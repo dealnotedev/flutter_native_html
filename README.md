@@ -300,9 +300,11 @@ width-based `@media` rules using `px`, `em`, or `rem`, and
 `prefers-color-scheme` queries with inherited CSS color tokens.
 
 With `display:flex`, `flex-direction` supports `row` and `column`.
-Horizontal rows support `justify-content`, `align-items`, and
-`flex-wrap:wrap`. Wrapped rows group items by their preferred widths and
-support start, center, and end cross-axis alignment. Columns stack items
+Horizontal rows support `justify-content`, `align-items`, `flex-wrap:wrap`,
+and `flex` sizing through absolute or percentage `flex-basis`, `flex-grow`,
+and `flex-shrink`. Percentage widths and width limits use the available row
+width. Wrapped rows group items by their preferred widths and support start,
+center, and end cross-axis alignment. Columns stack items
 vertically and support start, center, end, and stretch cross-axis alignment.
 Full Flexbox sizing, vertical wrapping, `gap`, `inline-flex`, CSS Grid, and
 web-font downloads are outside the supported subset. The renderer ignores

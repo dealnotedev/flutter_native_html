@@ -38,6 +38,10 @@ class CssDeclarationMapper {
       'display' => _display(value) != null,
       'flex-direction' => keyword == 'row' || keyword == 'column',
       'flex-wrap' => keyword == 'nowrap' || keyword == 'wrap',
+      'flex-grow' || 'flex-shrink' =>
+        _flexWideKeywords.contains(keyword) || _flexFactor(keyword) != null,
+      'flex-basis' =>
+        _flexWideKeywords.contains(keyword) || _flexBasis(keyword) != null,
       'font-size' => _fontSize(value, 16, 16) != null,
       'font-weight' => _fontWeight(value, parent: FontWeight.normal) != null,
       'font-style' => _fontStyle(value) != null,
@@ -66,6 +70,7 @@ class CssDeclarationMapper {
   }
 
   static const shorthandLonghands = {
+    'flex': ['flex-grow', 'flex-shrink', 'flex-basis'],
     'background': [
       'background-image',
       'background-color',
@@ -83,6 +88,7 @@ class CssDeclarationMapper {
   };
 
   static Map<String, String>? expandShorthand(String property, String value) {
+    if (property == 'flex') return _expandFlex(value);
     if (property == 'font') {
       final font = _fontShorthand(value, 16, 16, FontWeight.normal);
       if (font.fontSize == null || font.fontFamilies == null) return null;
@@ -142,6 +148,64 @@ class CssDeclarationMapper {
     };
   }
 
+  static const _flexWideKeywords = {'initial', 'inherit', 'unset'};
+
+  static Map<String, String>? _expandFlex(String value) {
+    final keyword = value.trim().toLowerCase();
+    (String, String, String) factors;
+    switch (keyword) {
+      case 'inherit':
+        factors = ('inherit', 'inherit', 'inherit');
+      case 'initial':
+      case 'unset':
+        factors = ('0', '1', 'auto');
+      case 'none':
+        factors = ('0', '0', 'auto');
+      case 'auto':
+        factors = ('1', '1', 'auto');
+      default:
+        final tokens = _splitCssTokens(keyword);
+        if (tokens.isEmpty || tokens.length > 3) return null;
+        var basis = '0%';
+        final basisIndex = tokens.indexWhere(
+          (token) => _flexFactor(token) == null,
+        );
+        // The basis can go before or after the two consecutive factors.
+        if (basisIndex >= 0) {
+          if (basisIndex != 0 && basisIndex != tokens.length - 1) return null;
+          basis = tokens.removeAt(basisIndex);
+        } else if (tokens.length == 3) {
+          // A third unitless token can only be a zero length.
+          basis = tokens.removeLast();
+        }
+        if (_flexBasis(basis) == null ||
+            tokens.any((token) => _flexFactor(token) == null)) {
+          return null;
+        }
+        factors = (
+          tokens.isEmpty ? '1' : tokens[0],
+          tokens.length < 2 ? '1' : tokens[1],
+          basis,
+        );
+    }
+    return {
+      'flex-grow': factors.$1,
+      'flex-shrink': factors.$2,
+      'flex-basis': factors.$3,
+    };
+  }
+
+  static double? _flexFactor(String value) {
+    final number = _nonNegativeFinite(double.tryParse(value));
+    return number == null || number > 1000000 ? null : number;
+  }
+
+  static CssLength? _flexBasis(String value) {
+    final unitless = double.tryParse(value);
+    if (unitless != null) return unitless == 0 ? CssLength.zero : null;
+    return _nonNegativeLength(value);
+  }
+
   static String _spaceBackgroundSlash(String value) {
     final result = StringBuffer();
     var depth = 0;
@@ -181,6 +245,7 @@ class CssDeclarationMapper {
         'max-width' => parentStyle?.maxWidth,
         'min-height' => parentStyle?.minHeight,
         'max-height' => parentStyle?.maxHeight,
+        'flex-basis' => parentStyle?.flexBasis,
         _ => null,
       };
       if (length case CssLength(unit: CssLengthUnit.em, value: final ems)) {
@@ -189,7 +254,9 @@ class CssDeclarationMapper {
       }
       // The initial width/height must override an HTML presentational hint.
       return length ??
-          (property == 'width' || property == 'height' ? CssLength.auto : null);
+          (const {'width', 'height', 'flex-basis'}.contains(property)
+              ? CssLength.auto
+              : null);
     }
 
     Color? color;
@@ -216,6 +283,9 @@ class CssDeclarationMapper {
     MainAxisAlignment? justifyContent;
     Axis? flexDirection;
     bool? flexWrap;
+    CssLength? flexBasis;
+    double? flexGrow;
+    double? flexShrink;
     CssEdges? margin;
     CssEdges? padding;
     CssBorders? borders;
@@ -446,6 +516,28 @@ class CssDeclarationMapper {
             'wrap' => true,
             'nowrap' => false,
             _ => flexWrap,
+          };
+          break;
+        case 'flex-grow':
+          flexGrow = switch (value.trim().toLowerCase()) {
+            'inherit' => parentStyle?.flexGrow ?? 0,
+            'initial' || 'unset' => 0,
+            final token => _flexFactor(token),
+          };
+          break;
+        case 'flex-shrink':
+          flexShrink = switch (value.trim().toLowerCase()) {
+            'inherit' => parentStyle?.flexShrink ?? 1,
+            'initial' || 'unset' => 1,
+            final token => _flexFactor(token),
+          };
+          break;
+        case 'flex-basis':
+          final token = value.trim().toLowerCase();
+          flexBasis = switch (token) {
+            'inherit' => sizingLength(prop, token),
+            'initial' || 'unset' => CssLength.auto,
+            _ => _flexBasis(token),
           };
           break;
         case 'align-items':
@@ -807,6 +899,9 @@ class CssDeclarationMapper {
       justifyContent: justifyContent,
       flexDirection: flexDirection,
       flexWrap: flexWrap,
+      flexBasis: flexBasis,
+      flexGrow: flexGrow,
+      flexShrink: flexShrink,
       margin: margin,
       padding: padding,
       borders: borders,

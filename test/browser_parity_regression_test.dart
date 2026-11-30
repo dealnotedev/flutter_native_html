@@ -1116,6 +1116,80 @@ void main() {
     expect(short.center.dx, closeTo(210, 0.1));
   });
 
+  testWidgets('percent flex items share a padded table cell and can wrap', (
+    tester,
+  ) async {
+    const label = 'The label should wrap beside the icon';
+    final image = MemoryImage(png);
+    const html =
+        '''
+<style>
+  .icon { flex:0 0 33.333333%;max-width:33.333333% }
+  .copy { flex:0 0 66.666667%;max-width:66.666667% }
+  @media (max-width:310px) {
+    .copy { flex-basis:100%;max-width:100% }
+  }
+</style>
+<table width="100%" cellpadding="0" cellspacing="0"><tr><td style="padding:0 15px">
+  <div style="display:flex;flex-wrap:wrap;align-items:start">
+    <div class="icon"><img src="https://example.test/icon.png" style="display:block"></div>
+    <div class="copy"><div style="padding-left:12px">$label</div></div>
+  </div>
+</td></tr></table>''';
+    final config = HtmlRenderConfig(
+      imageResolver: _Images(image),
+      enableTextSelection: false,
+      fitToWidth: true,
+    );
+    for (final width in [330.0, 390.0]) {
+      await _pump(tester, html, width: width, config: config);
+      await tester.runAsync(
+        () => precacheImage(image, tester.element(find.byType(HtmlEmailView))),
+      );
+      await tester.pumpAndSettle();
+      final icon = tester.getRect(find.byType(Image));
+      final copy = tester.getRect(find.text(label));
+      expect(icon.width, closeTo((width - 30) / 3, 0.1));
+      expect(icon.left, closeTo(15, 0.1));
+      expect(copy.left - icon.right, closeTo(12, 0.1));
+      expect(copy.top, closeTo(icon.top, 0.1));
+      expect(copy.right, closeTo(width - 15, 0.1));
+    }
+
+    await _pump(tester, html, width: 300, config: config);
+    await tester.pumpAndSettle();
+    final icon = tester.getRect(find.byType(Image));
+    final copy = tester.getRect(find.text(label));
+    expect(copy.top, closeTo(icon.bottom, 0.1));
+    expect(copy.left, closeTo(27, 0.1));
+    expect(copy.right, closeTo(285, 0.1));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('flex bases, width limits and factors size a non-wrapping row', (
+    tester,
+  ) async {
+    await _pump(tester, '''
+<div style="display:flex;align-items:start">
+  <div style="width:100px;min-width:0;flex:0 0 10%">A</div>
+  <div style="min-width:0;--item:1 1 0%;flex:var(--item);max-width:25%">B</div>
+  <div style="min-width:0;flex:2 1 0%;flex:invalid">C</div>
+</div>
+<div style="display:flex;align-items:start">
+  <div style="min-width:0;flex:0 1 75%">D</div>
+  <div style="min-width:0;flex:0 2 75%">E</div>
+</div>''', width: 400);
+    Rect rect(String value) => tester.getRect(find.text(value));
+    expect(rect('A').width, closeTo(40, 0.1));
+    expect(rect('B').width, closeTo(100, 0.1));
+    expect(rect('C').left, closeTo(140, 0.1));
+    expect(rect('C').width, closeTo(260, 0.1));
+    expect(rect('D').width, closeTo(233.33, 0.1));
+    expect(rect('E').right, closeTo(400, 0.1));
+    expect(rect('E').top, closeTo(rect('D').top, 0.1));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('collapsed table padding does not add to cell padding', (
     tester,
   ) async {

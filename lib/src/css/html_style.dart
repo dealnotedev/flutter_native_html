@@ -189,6 +189,9 @@ class HtmlStyle {
     this.justifyContent,
     this.flexDirection,
     this.flexWrap,
+    this.flexBasis,
+    this.flexGrow,
+    this.flexShrink,
     this.margin,
     this.padding,
     this.borders,
@@ -277,6 +280,9 @@ class HtmlStyle {
   final MainAxisAlignment? justifyContent;
   final Axis? flexDirection;
   final bool? flexWrap;
+  final CssLength? flexBasis;
+  final double? flexGrow;
+  final double? flexShrink;
   final CssEdges? margin;
   final CssEdges? padding;
   final CssBorders? borders;
@@ -422,6 +428,9 @@ class HtmlStyle {
       justifyContent: other.justifyContent ?? justifyContent,
       flexDirection: other.flexDirection ?? flexDirection,
       flexWrap: other.flexWrap ?? flexWrap,
+      flexBasis: other.flexBasis ?? flexBasis,
+      flexGrow: other.flexGrow ?? flexGrow,
+      flexShrink: other.flexShrink ?? flexShrink,
       margin: margin?.merge(other.margin) ?? other.margin,
       padding: other.resets.contains('padding')
           ? null

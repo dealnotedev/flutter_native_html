@@ -14,6 +14,7 @@ import 'css_border_radius.dart';
 import 'element_registry.dart';
 import 'html_build_result.dart';
 import 'html_render_context.dart';
+import 'layout/css_flex_row.dart';
 import 'layout/equal_height_row.dart';
 import 'layout/float_flow.dart';
 import 'layout/negative_margin.dart';
@@ -748,18 +749,68 @@ class HtmlTreeBuilder {
     final wraps = !column && ctx.style.flexWrap == true;
     final main = ctx.style.justifyContent ?? MainAxisAlignment.start;
     final cross = ctx.style.alignItems ?? CrossAxisAlignment.stretch;
-    final children = <Widget>[];
+    final items = <({dom.Node node, HtmlStyle style})>[];
     for (final node in element.nodes) {
       if (node is dom.Comment || node is dom.Text && node.text.trim().isEmpty) {
         continue;
       }
-      final itemCtx = node is dom.Element
-          ? contextFor(node, ctx.childInherited)
-          : ctx;
-      if (itemCtx.style.display == CssDisplay.none) continue;
-      final results = _buildNode(node, ctx.childInherited);
+      final style = node is dom.Element
+          ? _resolver.resolve(node, ctx.childInherited)
+          : ctx.childInherited;
+      if (style.display != CssDisplay.none) {
+        items.add((node: node, style: style));
+      }
+    }
+
+    final needsCssSizing =
+        !column &&
+        items.any((item) {
+          final style = item.style;
+          return style.flexBasis != null ||
+              style.flexGrow != null ||
+              style.flexShrink != null ||
+              style.width?.unit == CssLengthUnit.percent ||
+              style.minWidth?.unit == CssLengthUnit.percent ||
+              style.maxWidth?.unit == CssLengthUnit.percent;
+        });
+    final children = <Widget>[];
+    final itemStyles = <HtmlStyle>[];
+    for (final (:node, :style) in items) {
+      // A flex item's used width comes from the row. Render its decoration and
+      // descendants inside that width without applying its size hints twice.
+      final usedStyle =
+          needsCssSizing &&
+              node is dom.Element &&
+              !hasCustomElementHandler(node.localName ?? '')
+          ? style.merge(
+              HtmlStyle(
+                width: node.localName == 'img'
+                    ? const CssLength(100, CssLengthUnit.percent)
+                    : CssLength.auto,
+                minWidth: CssLength.auto,
+                maxWidth: CssLength.auto,
+                display: switch (style.display) {
+                  null ||
+                  CssDisplay.inline ||
+                  CssDisplay.inlineBlock => CssDisplay.block,
+                  _ => null,
+                },
+                resets: const {'float'},
+              ),
+            )
+          : style;
+      final results = _buildNode(
+        node,
+        ctx.childInherited,
+        resolvedStyle: usedStyle,
+      );
       if (results.isEmpty) continue;
-      final content = flow(results, itemCtx.style);
+      final content = flow(results, usedStyle);
+      if (needsCssSizing) {
+        itemStyles.add(style);
+        children.add(content);
+        continue;
+      }
       if (column) {
         children.add(
           cross == CrossAxisAlignment.stretch
@@ -769,11 +820,25 @@ class HtmlTreeBuilder {
         continue;
       }
       final item = IntrinsicWidth(child: content);
-      final width = node is dom.Element ? itemCtx.style.width : null;
+      final width = style.width;
       final fixed =
           width != null && !width.isAuto && width.unit != CssLengthUnit.percent;
       children.add(
         wraps || fixed ? item : Flexible(fit: FlexFit.loose, child: item),
+      );
+    }
+    if (needsCssSizing) {
+      return decorate(
+        CssFlexRow(
+          itemStyles: itemStyles,
+          rootFontSize: _rootStyle.resolvedFontSize,
+          wraps: wraps,
+          mainAxisAlignment: main,
+          crossAxisAlignment: cross,
+          textDirection: ctx.style.textDirection,
+          children: children,
+        ),
+        ctx.style,
       );
     }
     if (column) {
