@@ -1337,6 +1337,28 @@ class HtmlTreeBuilder {
         : containerStyle.toTextStyle();
 
     final preserveWs = containerStyle.preservesWhitespace;
+    final ellipsized =
+        containerStyle.preventsWrapping &&
+        containerStyle.overflowHidden == true &&
+        containerStyle.textOverflow == 'ellipsis';
+
+    double emptyLineHeight({TextScaler textScaler = TextScaler.noScaling}) {
+      if ((containerStyle.lineHeightPx ?? containerStyle.lineHeight) == 0) {
+        return 0;
+      }
+      final probe = TextPainter(
+        text: TextSpan(text: ' ', style: baseStyle),
+        textDirection: containerStyle.textDirection ?? TextDirection.ltr,
+        textScaler: textScaler,
+        strutStyle: _strutFor(containerStyle, TextLeadingDistribution.even),
+        textHeightBehavior: const TextHeightBehavior(
+          leadingDistribution: TextLeadingDistribution.even,
+        ),
+      )..layout();
+      final height = probe.height;
+      probe.dispose();
+      return height;
+    }
 
     void flushInline() {
       // Generic inline elements are represented by nested TextSpans. An empty
@@ -1355,20 +1377,11 @@ class HtmlTreeBuilder {
         // A BR-only block creates one empty CSS line per break. Flutter's
         // empty rich paragraph can combine fallback metrics with the strut,
         // so measure a normal line and reserve its space without extra text.
-        final probe = TextPainter(
-          text: TextSpan(text: ' ', style: baseStyle),
-          textDirection: containerStyle.textDirection ?? TextDirection.ltr,
-          strutStyle: _strutFor(containerStyle, TextLeadingDistribution.even),
-          textHeightBehavior: const TextHeightBehavior(
-            leadingDistribution: TextLeadingDistribution.even,
-          ),
-        )..layout();
         target.add(
           withFloats(
-            SizedBox(height: probe.height * '\n'.allMatches(plain).length),
+            SizedBox(height: emptyLineHeight() * '\n'.allMatches(plain).length),
           ),
         );
-        probe.dispose();
         buffer.clear();
         return;
       }
@@ -1378,7 +1391,8 @@ class HtmlTreeBuilder {
         // Plain CSS text splits extra line-height evenly. Inline placeholders
         // already contribute ascent/descent from their measured boxes; applying
         // even leading to that paragraph again inflates image and badge rows.
-        final distribution = spans.any(_hasInlineWidgetWithHeight)
+        final hasInlineWidget = spans.any(_hasInlineWidgetWithHeight);
+        final distribution = hasInlineWidget
             ? TextLeadingDistribution.proportional
             : TextLeadingDistribution.even;
         final uniformText = spans.every(
@@ -1392,12 +1406,23 @@ class HtmlTreeBuilder {
         if (!preserveWs) {
           _collapseAdjacentSpaces(spans);
           spans[0] = _trimSpanWhitespace(spans.first, start: true);
+        }
+        // Flutter can reuse the preceding line's metrics for an empty last
+        // line, doubling the height of a tall inline image. Lay out the blank
+        // lines independently. The first break terminates the content line.
+        final tail = hasInlineWidget && !ellipsized && plain.contains('\n')
+            ? _detachTrailingBreaks(TextSpan(children: spans), preserveWs)
+            : null;
+        final breakCount = tail?.breakCount ?? 0;
+        if (!preserveWs && breakCount == 0) {
           spans[spans.length - 1] = _trimSpanWhitespace(
             spans.last,
             start: false,
           );
         }
-        final source = TextSpan(children: spans);
+        final source = breakCount > 0
+            ? tail!.content
+            : TextSpan(children: spans);
         final wrapping = containerStyle.preventsWrapping || config.fitToWidth
             ? null
             : ParagraphWrap(source);
@@ -1407,16 +1432,8 @@ class HtmlTreeBuilder {
           textAlign: containerStyle.effectiveTextAlign ?? TextAlign.start,
           textDirection: containerStyle.textDirection,
           softWrap: !containerStyle.preventsWrapping,
-          maxLines:
-              containerStyle.preventsWrapping &&
-                  containerStyle.overflowHidden == true &&
-                  containerStyle.textOverflow == 'ellipsis'
-              ? 1
-              : null,
-          overflow:
-              containerStyle.preventsWrapping &&
-                  containerStyle.overflowHidden == true &&
-                  containerStyle.textOverflow == 'ellipsis'
+          maxLines: ellipsized ? 1 : null,
+          overflow: ellipsized
               ? TextOverflow.ellipsis
               : containerStyle.preventsWrapping
               ? TextOverflow.visible
@@ -1447,6 +1464,38 @@ class HtmlTreeBuilder {
           paragraph = ParagraphMinWidth(
             breaks: minContentBreaks,
             child: paragraph,
+          );
+        }
+        if (breakCount > 1) {
+          final blankLines = breakCount - 1;
+          final content = paragraph;
+          paragraph = Builder(
+            builder: (context) {
+              final height =
+                  blankLines *
+                  emptyLineHeight(textScaler: MediaQuery.textScalerOf(context));
+              final padded = Padding(
+                padding: EdgeInsets.only(bottom: height),
+                child: content,
+              );
+              if (SelectionContainer.maybeOf(context) == null) return padded;
+
+              // Keep the line endings selectable without letting a text
+              // paragraph with only newlines set the layout height.
+              return Stack(
+                fit: StackFit.passthrough,
+                children: [
+                  padded,
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: height,
+                    child: Text('\n' * blankLines, style: baseStyle),
+                  ),
+                ],
+              );
+            },
           );
         }
         // Preserve the intrinsic width of a nonbreaking-space sizing hack,
@@ -1726,6 +1775,55 @@ class HtmlTreeBuilder {
       (span is WidgetSpan && span is! InlineSpacerSpan) ||
       (span is TextSpan &&
           (span.children?.any(_hasInlineWidgetWithHeight) ?? false));
+
+  /// Walk the span tree in reverse paint order, retaining each span's style
+  /// and links while removing the trailing hard breaks and collapsible space.
+  static ({TextSpan content, int breakCount}) _detachTrailingBreaks(
+    TextSpan source,
+    bool preserveWhitespace,
+  ) {
+    var atEnd = true;
+    var breakCount = 0;
+    InlineSpan detach(InlineSpan span, bool preserve) {
+      if (span is! TextSpan) {
+        atEnd = false;
+        return span;
+      }
+      final keepSpaces = preserve || span is _PreservedWhitespaceSpan;
+      List<InlineSpan>? children;
+      if (span.children case final original?) {
+        for (var index = original.length - 1; index >= 0 && atEnd; index--) {
+          final child = detach(original[index], keepSpaces);
+          if (!identical(child, original[index])) {
+            (children ??= List.of(original))[index] = child;
+          }
+        }
+      }
+      final text = span.text;
+      String? trimmed;
+      if (atEnd && text != null) {
+        var end = text.length;
+        while (end > 0) {
+          final char = text.codeUnitAt(end - 1);
+          if (char == 0x0a) {
+            breakCount++;
+          } else if (keepSpaces ||
+              (char != 0x20 && char != 0x09 && char != 0x0c && char != 0x0d)) {
+            atEnd = false;
+            break;
+          }
+          end--;
+        }
+        if (end < text.length) trimmed = text.substring(0, end);
+      }
+      return trimmed == null && children == null
+          ? span
+          : copyTextSpan(span, text: trimmed, children: children);
+    }
+
+    final content = detach(source, preserveWhitespace) as TextSpan;
+    return (content: content, breakCount: breakCount);
+  }
 
   static bool _hasUniformTextMetrics(
     InlineSpan span,

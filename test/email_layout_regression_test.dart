@@ -50,6 +50,7 @@ Future<void> _pump(
   WidgetTester tester,
   String html, {
   double tableSpacing = 0,
+  bool enableTextSelection = false,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -62,7 +63,7 @@ Future<void> _pump(
               config: HtmlRenderConfig(
                 imageResolver: const _Images(),
                 defaultTableCellSpacing: tableSpacing,
-                enableTextSelection: false,
+                enableTextSelection: enableTextSelection,
               ),
             ),
           ),
@@ -475,6 +476,64 @@ void main() {
       );
     });
   }
+  for (final (name, tail, extraHeight) in [
+    ('one break', '<br>', 0.0),
+    ('two breaks', '<br><br>', 24.0),
+    ('three breaks', '<br><br><br>', 48.0),
+    ('nested breaks', '<span><br><b><br></b></span> ', 24.0),
+    ('breaks before text', '<br><br>Text', 48.0),
+  ]) {
+    testWidgets('tall inline image leaves normal space for $name', (
+      tester,
+    ) async {
+      const image =
+          '<img src="https://example.test/image" width="80" height="160">';
+      const start = '<div style="font-size:16px;line-height:24px">$image';
+      const end = '</div><div>After image</div>';
+      final after = find.text('After image');
+      await _pump(tester, '$start$end');
+      final baseline = tester.getTopLeft(after).dy;
+
+      await _pump(tester, '$start$tail$end');
+      expect(tester.getSize(find.byType(Image)), const Size(80, 160));
+      expect(tester.getTopLeft(after).dy - baseline, closeTo(extraHeight, 1));
+    });
+  }
+  testWidgets('selection keeps the blank line after a tall inline image', (
+    tester,
+  ) async {
+    String? clipboard;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        clipboard = (call.arguments as Map)['text'] as String;
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    await _pump(
+      tester,
+      '<div style="font-size:16px;line-height:24px">Caption'
+      '<img src="https://example.test/image" width="80" height="160"><br><br>'
+      '</div><div>After image</div>',
+      enableTextSelection: true,
+    );
+    final region = tester.state<SelectableRegionState>(
+      find.byType(SelectableRegion),
+    );
+    region.selectAll(SelectionChangedCause.keyboard);
+    Actions.invoke(
+      tester.element(find.byType(RichText).last),
+      CopySelectionTextIntent.copy,
+    );
+    await tester.pump();
+    expect(clipboard, 'Caption\nAfter image');
+  });
+
   testWidgets('middle aligned image does not duplicate inherited line leading', (
     tester,
   ) async {
