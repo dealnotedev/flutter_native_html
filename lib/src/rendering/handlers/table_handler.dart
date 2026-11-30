@@ -1501,10 +1501,7 @@ class TableHandler extends HtmlElementHandler {
         // the whole hero row disappears. Let the sole column fill the table,
         // while carrying the minimum width of nested content to its parent.
         hasFlex = true;
-        widths[col] = const MaxColumnWidth(
-          FlexColumnWidth(1),
-          _FixedOrMinContentColumnWidth(0),
-        );
+        widths[col] = const _FlexibleContentColumnWidth();
       } else if ((imageOnly && hasImageOnlyCell) ||
           inlineBlock ||
           intrinsicColumns) {
@@ -1528,19 +1525,13 @@ class TableHandler extends HtmlElementHandler {
         // shrink to fit, not balloon the column to the image's natural width.
         hasFlex = true;
         remainderColumns.add(col);
-        widths[col] = const MaxColumnWidth(
-          FlexColumnWidth(1),
-          _FixedOrMinContentColumnWidth(0),
-        );
+        widths[col] = const _FlexibleContentColumnWidth();
       }
     }
     if (percentTotal > 0 && percentTotal < 100 && remainderColumns.isNotEmpty) {
       final remainder = (100 - percentTotal) / remainderColumns.length;
       for (final col in remainderColumns) {
-        widths[col] = MaxColumnWidth(
-          FlexColumnWidth(remainder),
-          const _FixedOrMinContentColumnWidth(0),
-        );
+        widths[col] = _FlexibleContentColumnWidth(remainder);
       }
     }
     _fitFixedColumnsToTable(widths, context, canDistributeExtraWidth);
@@ -3073,6 +3064,30 @@ class _ShrinkToFitColumnWidth extends TableColumnWidth {
   double? flex(Iterable<RenderBox> cells) => null;
 }
 
+/// Carries the cells' preferred width to a shrink-to-fit ancestor while using
+/// min-content floors to distribute a known table width among columns.
+class _FlexibleContentColumnWidth extends IntrinsicColumnWidth {
+  const _FlexibleContentColumnWidth([double flex = 1]) : super(flex: flex);
+
+  @override
+  double minIntrinsicWidth(Iterable<RenderBox> cells, double containerWidth) {
+    final minContent = super.minIntrinsicWidth(cells, containerWidth);
+    // Nested full-width boxes can report a minimum wider than the table.
+    // Let the flex calculation allocate the available width in that case.
+    return containerWidth.isFinite &&
+            containerWidth > 0 &&
+            minContent > containerWidth
+        ? 0
+        : minContent;
+  }
+
+  @override
+  double maxIntrinsicWidth(Iterable<RenderBox> cells, double containerWidth) =>
+      containerWidth.isFinite
+      ? minIntrinsicWidth(cells, containerWidth)
+      : super.maxIntrinsicWidth(cells, containerWidth);
+}
+
 class _FixedOrMinContentColumnWidth extends TableColumnWidth {
   const _FixedOrMinContentColumnWidth(
     this.px, {
@@ -3110,15 +3125,6 @@ class _FixedOrMinContentColumnWidth extends TableColumnWidth {
     // fills the available space and stays centred, never overflowing — but
     // never below min-content (the widest unbreakable child).
     if (containerWidth.isFinite && containerWidth > 0 && t > containerWidth) {
-      // The `px == 0` form is used as a min-content floor for flexible columns.
-      // In email markup a full-width block wrapper (`display:block;width:100%`)
-      // can make Flutter report max-content as min-content during table
-      // intrinsic measurement. Trusting that value lets a flex column balloon
-      // past a fixed-width email container (Rozetka order emails hit ~1800px
-      // inside a 650px table). With no authored px floor, do not add any
-      // intrinsic floor: the FlexColumnWidth side of MaxColumnWidth will take
-      // the remaining space after fixed siblings (image/price columns), which
-      // is the CSS table behavior for ordinary text columns.
       if (px <= 0) return 0;
       t = minContent > containerWidth ? minContent : containerWidth;
     }

@@ -3134,9 +3134,11 @@ void main() {
         width: 320,
       ),
     );
-    final widths = tester.widget<Table>(find.byType(Table)).columnWidths!;
-    expect(widths[0], isA<IntrinsicColumnWidth>());
-    expect(widths[1].toString(), contains('FlexColumnWidth'));
+    final table = find.byType(Table);
+    final widths = tester.widget<Table>(table).columnWidths!;
+    final renderTable = tester.renderObject<RenderTable>(table);
+    expect(widths[0]!.flex(renderTable.column(0)), isNull);
+    expect(widths[1]!.flex(renderTable.column(1)), 1);
   });
 
   testWidgets('three legacy aligned percent tables share one row', (
@@ -3294,9 +3296,11 @@ void main() {
         width: 600,
       ),
     );
-    final widths = tester.widget<Table>(find.byType(Table)).columnWidths!;
-    expect(widths[0].toString(), contains('FlexColumnWidth(1.0)'));
-    expect(widths[1].toString(), contains('FlexColumnWidth(1.0)'));
+    final table = find.byType(Table);
+    final widths = tester.widget<Table>(table).columnWidths!;
+    final renderTable = tester.renderObject<RenderTable>(table);
+    expect(widths[0]!.flex(renderTable.column(0)), 1);
+    expect(widths[1]!.flex(renderTable.column(1)), 1);
   });
 
   testWidgets('@media (max-width) is ignored above the breakpoint', (

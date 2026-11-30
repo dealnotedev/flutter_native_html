@@ -1076,6 +1076,46 @@ void main() {
     expect(button.center.dx, closeTo(375 / 2, 2));
   });
 
+  testWidgets('an auto-width table can size to a nested flexible column', (
+    tester,
+  ) async {
+    String layout(String text) =>
+        '''
+<table align="center" cellpadding="0" cellspacing="0"><tr><td>
+  <table width="100%" cellpadding="0" cellspacing="0" style="max-width:640px">
+    <tr><td>
+      <table width="100%" cellpadding="0" cellspacing="0"><tr><td>$text</td></tr></table>
+    </td></tr>
+  </table>
+</td></tr></table>''';
+    const paragraph =
+        'The content should wrap at the available width. On a phone it should '
+        'use the whole column, and on larger screens it should respect its cap.';
+
+    for (final fitToWidth in [false, true]) {
+      for (final (width, expected) in [(420.0, 420.0), (800.0, 640.0)]) {
+        await _pump(
+          tester,
+          layout(paragraph),
+          width: width,
+          config: HtmlRenderConfig(
+            enableTextSelection: false,
+            fitToWidth: fitToWidth,
+          ),
+        );
+        final rect = tester.getRect(find.text(paragraph));
+        expect(rect.width, closeTo(expected, 0.1));
+        expect(rect.center.dx, closeTo(width / 2, 0.1));
+        expect(tester.takeException(), isNull);
+      }
+    }
+
+    await _pump(tester, layout('OK'), width: 420);
+    final short = tester.getRect(find.text('OK'));
+    expect(short.width, lessThan(100));
+    expect(short.center.dx, closeTo(210, 0.1));
+  });
+
   testWidgets('collapsed table padding does not add to cell padding', (
     tester,
   ) async {
