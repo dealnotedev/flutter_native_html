@@ -1,10 +1,19 @@
 name: flutter_native_html
 description: "Native (no-WebView) HTML renderer widget for displaying email bodies."
-publish_to: 'none'
 version: 0.1.2
+homepage: https://github.com/dealnotedev/flutter_native_html
+repository: https://github.com/dealnotedev/flutter_native_html
+issue_tracker: https://github.com/dealnotedev/flutter_native_html/issues
+topics:
+  - html
+  - email
+  - renderer
+  - widget
+  - webview
 
 environment:
   sdk: ^3.12.2
+  flutter: ">=3.47.0"
 
 dependencies:
   flutter:

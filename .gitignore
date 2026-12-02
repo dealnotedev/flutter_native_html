@@ -64,3 +64,14 @@ app.*.map.json
 /.agents/
 /.codex/
 /AGENTS.md
+
+# Platform folders accidentally generated at the package root (the runnable
+# app lives in example/). Workflow worktrees and IDE state stay local.
+/android/
+/ios/
+/linux/
+/macos/
+/windows/
+/web/
+/.claude/
+/.vs/

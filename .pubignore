@@ -1,0 +1,28 @@
+# .pubignore replaces .gitignore for `dart pub publish`, so it repeats the
+# local-only entries and drops development tooling from the archive.
+.dart_tool/
+.idea/
+.vs/
+.claude/
+.agents/
+.codex/
+.github/
+.local-email-lab/
+.email_test_store/
+build/
+coverage/
+tool/
+*.iml
+/android/
+/ios/
+/linux/
+/macos/
+/windows/
+/web/
+example/build/
+example/.dart_tool/
+example/coverage/
+example/android/.gradle/
+example/android/local.properties
+example/ios/Pods/
+pubspec_overrides.yaml
