@@ -1,10 +1,13 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 import 'vertical_align_box.dart';
 
+/// Where a cell of a [SpanningTable] sits: its first row and column, and how
+/// many rows and columns it spans.
 typedef SpanningCellPosition = ({int row, int column, int rows, int columns});
 
 /// Places cells in logical columns before any cell widgets are built.
@@ -47,7 +50,9 @@ typedef SpanningCellPosition = ({int row, int column, int rows, int columns});
   return (columns: occupiedUntil.length, cells: cells);
 }
 
+/// Places a child of a [SpanningTable] in its grid.
 class SpanningTableCell extends ParentDataWidget<_SpanningTableParentData> {
+  /// Creates a cell at [row], [column] spanning [rowSpan] x [columnSpan].
   const SpanningTableCell({
     super.key,
     required this.row,
@@ -57,9 +62,16 @@ class SpanningTableCell extends ParentDataWidget<_SpanningTableParentData> {
     required super.child,
   });
 
+  /// The cell's first row.
   final int row;
+
+  /// The cell's first column.
   final int column;
+
+  /// How many rows the cell spans.
   final int rowSpan;
+
+  /// How many columns the cell spans.
   final int columnSpan;
 
   @override
@@ -81,9 +93,24 @@ class SpanningTableCell extends ParentDataWidget<_SpanningTableParentData> {
 
   @override
   Type get debugTypicalAncestorWidgetClass => SpanningTable;
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(IntProperty('row', row))
+      ..add(IntProperty('column', column))
+      ..add(IntProperty('rowSpan', rowSpan))
+      ..add(IntProperty('columnSpan', columnSpan));
+  }
 }
 
+/// A table grid whose cells may span rows and columns ([SpanningTableCell]).
+/// Each cell is measured once at its span's width and then stretched over
+/// the rows it spans.
 class SpanningTable extends MultiChildRenderObjectWidget {
+  /// Creates a grid of [rows] x [columns]; every child must be a
+  /// [SpanningTableCell].
   const SpanningTable({
     super.key,
     required this.textDirection,
@@ -95,11 +122,22 @@ class SpanningTable extends MultiChildRenderObjectWidget {
     required super.children,
   });
 
+  /// The number of rows.
   final int rows;
+
+  /// The direction columns are placed in.
   final TextDirection textDirection;
+
+  /// The number of columns.
   final int columns;
+
+  /// Each column's declared width: px, a percentage, or neither (auto).
   final List<({double px, double percent})> columnWidths;
+
+  /// The gap between columns (and their share of `border-spacing`).
   final double horizontalSpacing;
+
+  /// The gap between rows.
   final double verticalSpacing;
 
   @override
@@ -121,6 +159,18 @@ class SpanningTable extends MultiChildRenderObjectWidget {
       ..horizontalSpacing = horizontalSpacing
       ..verticalSpacing = verticalSpacing
       ..textDirection = textDirection;
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(IntProperty('rows', rows))
+      ..add(IntProperty('columns', columns))
+      ..add(IterableProperty('columnWidths', columnWidths))
+      ..add(DoubleProperty('horizontalSpacing', horizontalSpacing))
+      ..add(DoubleProperty('verticalSpacing', verticalSpacing))
+      ..add(EnumProperty('textDirection', textDirection));
   }
 }
 
@@ -170,7 +220,7 @@ class _RenderSpanningTable extends RenderBox
   }
 
   set columnWidths(List<({double px, double percent})> value) {
-    if (identical(_columnWidths, value)) return;
+    if (listEquals(_columnWidths, value)) return;
     _columnWidths = value;
     markNeedsLayout();
   }
@@ -335,6 +385,13 @@ class _RenderSpanningTable extends RenderBox
     return constraints.constrain(Size(width, _gridHeight(heights)));
   }
 
+  // The grid reports no baseline, and its dry layout must agree.
+  @override
+  double? computeDryBaseline(
+    covariant BoxConstraints constraints,
+    TextBaseline baseline,
+  ) => null;
+
   @override
   void performLayout() {
     if (_rows <= 0 || _columns <= 0 || firstChild == null) {
@@ -391,4 +448,16 @@ class _RenderSpanningTable extends RenderBox
   @override
   bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
       defaultHitTestChildren(result, position: position);
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(IntProperty('rows', _rows))
+      ..add(IntProperty('columns', _columns))
+      ..add(IterableProperty('columnWidths', _columnWidths))
+      ..add(DoubleProperty('horizontalSpacing', _horizontalSpacing))
+      ..add(DoubleProperty('verticalSpacing', _verticalSpacing))
+      ..add(EnumProperty('textDirection', _textDirection));
+  }
 }
