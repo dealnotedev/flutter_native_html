@@ -1,0 +1,224 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_native_html/flutter_native_html.dart';
+import 'package:flutter_native_html/src/analysis/email_color_policy.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:html/dom.dart' as dom;
+
+class _Throwing extends HtmlElementHandler {
+  @override
+  Set<String> get tags => const {'x-boom'};
+
+  @override
+  List<HtmlBuildResult> build(dom.Element element, HtmlRenderContext context) =>
+      throw StateError('handler failed');
+}
+
+const _failing =
+    '<h1>Order update</h1><p>Your parcel from example.com ships today.</p>'
+    '<x-boom></x-boom><table><tr><td>Item</td><td>Qty 2</td></tr></table>';
+
+Future<void> _pump(WidgetTester tester, String html, HtmlRenderConfig config) =>
+    tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: HtmlEmailView(html: html, config: config),
+          ),
+        ),
+      ),
+    );
+
+/// Whether the rendered message contains [color] in any text span.
+bool _hasTextColor(WidgetTester tester, Color color) {
+  var found = false;
+  for (final text in tester.widgetList<RichText>(
+    find.descendant(
+      of: find.byType(HtmlEmailView),
+      matching: find.byType(RichText),
+    ),
+  )) {
+    text.text.visitChildren((span) {
+      if (span.style?.color == color) found = true;
+      return true;
+    });
+  }
+  return found;
+}
+
+void main() {
+  testWidgets('a throwing handler is reported and the plain text is shown', (
+    tester,
+  ) async {
+    final errors = <Object>[];
+    await _pump(
+      tester,
+      _failing,
+      HtmlRenderConfig(
+        handlers: [_Throwing()],
+        onError: (error, stack) => errors.add(error),
+      ),
+    );
+    // Reported through FlutterError.reportError...
+    expect(tester.takeException(), isA<StateError>());
+    // ...and through the host hook.
+    expect(errors, [isA<StateError>()]);
+    expect(find.byType(ErrorWidget), findsNothing);
+    final text = tester.widget<Text>(
+      find.descendant(
+        of: find.byType(HtmlEmailView),
+        matching: find.byType(Text),
+      ),
+    );
+    expect(text.data, contains('Order update'));
+    expect(text.data, contains('Your parcel from example.com ships today.'));
+    expect(text.data, contains('Item Qty 2'));
+  });
+
+  testWidgets('errorBuilder replaces a message that failed to render', (
+    tester,
+  ) async {
+    Object? builtFor;
+    String? plain;
+    await _pump(
+      tester,
+      _failing,
+      HtmlRenderConfig(
+        handlers: [_Throwing()],
+        errorBuilder: (context, error, plainText) {
+          builtFor = error;
+          plain = plainText;
+          return const Text('Could not display this message');
+        },
+      ),
+    );
+    expect(tester.takeException(), isA<StateError>());
+    expect(builtFor, isA<StateError>());
+    expect(plain, startsWith('Order update'));
+    expect(find.text('Could not display this message'), findsOneWidget);
+  });
+
+  testWidgets('content limits use the builder or the localizable notice', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      '<p>${'x' * 200}</p>',
+      const HtmlRenderConfig(
+        maxHtmlCharacters: 50,
+        contentLimitMessage: 'Nachricht ist zu groß.',
+      ),
+    );
+    expect(find.text('Nachricht ist zu groß.'), findsOneWidget);
+
+    HtmlContentLimitException? limit;
+    await _pump(
+      tester,
+      '<p>${'x' * 200}</p>',
+      HtmlRenderConfig(
+        maxHtmlCharacters: 50,
+        contentLimitBuilder: (context, exception) {
+          limit = exception;
+          return const Text('View original');
+        },
+      ),
+    );
+    expect(limit, isA<HtmlContentLimitException>());
+    expect(find.text('View original'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('an exhausted selector budget drops the author CSS only', (
+    tester,
+  ) async {
+    final errors = <Object>[];
+    await _pump(
+      tester,
+      '<style>p { color: #ff0000 } .a .b { font-weight: bold }</style>'
+      '<p>Readable text</p><p style="color:#00aa00">Inline style</p>',
+      HtmlRenderConfig(
+        maxCssMatchVisits: 1,
+        onError: (error, _) => errors.add(error),
+        enableTextSelection: false,
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('Readable text'), findsOneWidget);
+    expect(find.text('Email content is too large to render.'), findsNothing);
+    expect(errors, isNotEmpty);
+    // Inline styles still apply; the stylesheet does not.
+    expect(_hasTextColor(tester, const Color(0xff00aa00)), isTrue);
+    expect(_hasTextColor(tester, const Color(0xffff0000)), isFalse);
+  });
+
+  testWidgets('dark mode never rejects CSS that light mode renders', (
+    tester,
+  ) async {
+    final body = StringBuffer(
+      '<style>td p { color: #ff0000 } @media (prefers-color-scheme: dark) '
+      '{ .x { color: #00ff00 } }</style><table>',
+    );
+    for (var i = 0; i < 40; i++) {
+      body.write('<tr><td><p>Row $i</p></td><td><p>Cell $i</p></td></tr>');
+    }
+    body.write('</table>');
+    final html = body.toString();
+
+    Future<bool> rendersAuthorCss(
+      int budget,
+      HtmlEmailColorMode mode, {
+      Brightness? brightness,
+    }) async {
+      var limited = false;
+      await _pump(
+        tester,
+        html,
+        HtmlRenderConfig(
+          maxCssMatchVisits: budget,
+          colorMode: mode,
+          brightness: brightness,
+          enableTextSelection: false,
+          onError: (error, _) => limited = true,
+        ),
+      );
+      return !limited;
+    }
+
+    // The smallest budget (within 5%) at which light mode keeps the CSS.
+    var low = 1;
+    var high = 1 << 20;
+    expect(await rendersAuthorCss(high, HtmlEmailColorMode.original), isTrue);
+    while (high - low > high ~/ 20) {
+      final mid = (low + high) ~/ 2;
+      if (await rendersAuthorCss(mid, HtmlEmailColorMode.original)) {
+        high = mid;
+      } else {
+        low = mid;
+      }
+    }
+    // The dark colour analysis walks the document with a budget of its own.
+    expect(await rendersAuthorCss(high, HtmlEmailColorMode.dark), isTrue);
+    // Auto mode in a dark host walks every element to decide the policy.
+    expect(
+      await rendersAuthorCss(
+        high,
+        HtmlEmailColorMode.auto,
+        brightness: Brightness.dark,
+      ),
+      isTrue,
+    );
+  });
+
+  test('the colour policy degrades to light when its budget runs out', () {
+    final document = HtmlEmailParser().parse(
+      '<style>p { color: red }</style><p>Text</p><p>More</p>',
+    );
+    final policy = resolveEmailColorPolicy(
+      document,
+      width: 400,
+      config: const HtmlRenderConfig(maxCssMatchVisits: 1),
+      brightness: Brightness.dark,
+    );
+    expect(policy.brightness, Brightness.light);
+    expect(policy.adapt, isFalse);
+  });
+}

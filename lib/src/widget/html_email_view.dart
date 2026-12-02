@@ -384,7 +384,9 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     HtmlSelectionConfig selection,
     Widget child,
   ) {
-    if (!selection.enabled) return child;
+    // Selection handles and toolbars live in an overlay; a host without one
+    // (a bare `WidgetsApp.builder`) gets a non-selectable message.
+    if (!selection.enabled || Overlay.maybeOf(context) == null) return child;
     final onChanged = selection.onSelectionChanged == null
         ? null
         : _selectionChanged;
