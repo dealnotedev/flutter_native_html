@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
+import 'vertical_align_box.dart';
+
 /// A table row of px-wide cells, laid out like a browser's auto table on a
 /// narrow screen: each cell keeps its width while the row fits, and the
 /// [shrinkable] cells narrow toward their min-content widths when it does not
@@ -126,12 +128,14 @@ class RenderProportionalRow extends RenderBox
     i = 0;
     while (child != null) {
       // Stretch: backgrounds and borders fill the row, as table cells do.
-      if (child.size.height != height) {
-        child.layout(
-          BoxConstraints.tightFor(width: widths[i], height: height),
-          parentUsesSize: true,
-        );
-      }
+      // Every cell gets this final layout, even one as tall as the row:
+      // cells measured with an unbounded height expect it (see
+      // [VerticalAlignBox]). The constraints are not tight, so a later change
+      // inside the cell (an image decoding) still reaches this row.
+      child.layout(
+        stretchedCellConstraints(widths[i], height),
+        parentUsesSize: true,
+      );
       (child.parentData! as _RowParentData).offset = Offset(x, 0);
       x += widths[i];
       child = childAfter(child);

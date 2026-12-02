@@ -13,6 +13,7 @@ import '../html_render_context.dart';
 import '../layout/spanning_table.dart';
 import '../layout/percent_height.dart';
 import '../layout/proportional_row.dart';
+import '../layout/vertical_align_box.dart';
 import 'handler_utils.dart';
 
 /// Renders tables.
@@ -1164,10 +1165,13 @@ class TableHandler extends HtmlElementHandler {
     // Stretch the decorated box to the whole row, then align its content.
     // Aligning only the cell box leaves gaps in backgrounds and side borders
     // whenever a neighbouring cell is taller (for example a plan comparison).
+    // The aligning box lays the content out independently of the row height,
+    // so the table's stretch pass does not lay the content out again.
     content = _alignVertically(
-      SizedBox(width: double.infinity, child: content),
+      content,
       effectiveVerticalAlign,
       style.effectiveTextAlign,
+      fillWidth: true,
     );
     if (declaredHeight != null) {
       content = ConstrainedBox(
@@ -1187,9 +1191,15 @@ class TableHandler extends HtmlElementHandler {
         child: decorated,
       );
     }
+    // RenderTable measures the row with this cell, then lays it out again at
+    // the row height. StretchedCellBox turns that height into a minimum (so
+    // the decoration fills the row) and reports content changes, such as an
+    // image decoding after the first frame, back to the table.
     return TableCell(
       verticalAlignment: TableCellVerticalAlignment.intrinsicHeight,
-      child: _wrapCellLink(decorated, cell.element, cell.ctx),
+      child: StretchedCellBox(
+        child: _wrapCellLink(decorated, cell.element, cell.ctx),
+      ),
     );
   }
 
@@ -2013,10 +2023,7 @@ class TableHandler extends HtmlElementHandler {
       }
       final cellCtx = cell.ctx;
       final style = cellCtx.style;
-      Widget content = SizedBox(
-        width: double.infinity,
-        child: _cellContent(cellEl, cellCtx),
-      );
+      Widget content = _cellContent(cellEl, cellCtx);
       // A cell's (or row's) explicit height is a minimum — vital for the spacer
       // cells email layouts use for vertical rhythm (`<td height="48">&nbsp;`
       // with font-size:1px). The native path does this in [_nativeCell]; mirror
@@ -2025,20 +2032,16 @@ class TableHandler extends HtmlElementHandler {
         style.height ?? rowCtx.style.height,
         cellCtx,
       );
+      content = _alignVertically(
+        content,
+        style.verticalAlign,
+        style.effectiveTextAlign,
+        fillWidth: true,
+      );
       if (minHeight != null) {
         content = ConstrainedBox(
           constraints: BoxConstraints(minHeight: minHeight),
-          child: _alignVertically(
-            content,
-            style.verticalAlign,
-            style.effectiveTextAlign,
-          ),
-        );
-      } else {
-        content = _alignVertically(
-          content,
-          style.verticalAlign,
-          style.effectiveTextAlign,
+          child: content,
         );
       }
       final decorated = context.builder.decorate(
@@ -2638,9 +2641,10 @@ class TableHandler extends HtmlElementHandler {
 
   Widget _alignVertically(
     Widget child,
-    String? valign, [
-    TextAlign? textAlign,
-  ]) {
+    String? valign,
+    TextAlign? textAlign, {
+    bool fillWidth = false,
+  }) {
     // Horizontal placement follows the cell's text-align so a centred/right cell
     // in the fallback path positions its content accordingly — otherwise the box
     // shrinks to content at the left and `text-align:center` has no visible
@@ -2655,7 +2659,13 @@ class TableHandler extends HtmlElementHandler {
       'bottom' => 1.0,
       _ => 0.0,
     };
-    return Align(alignment: Alignment(x, y), child: child);
+    // Unlike Align, the content's constraints do not depend on the height the
+    // row stretches the cell to, so a stretched cell is not laid out twice.
+    return VerticalAlignBox(
+      alignment: Alignment(x, y),
+      fillWidth: fillWidth,
+      child: child,
+    );
   }
 
   /// The table's cell spacing as (horizontal, vertical) px. `cellspacing="N"`

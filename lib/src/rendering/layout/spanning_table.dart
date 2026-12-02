@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
+import 'vertical_align_box.dart';
+
 typedef SpanningCellPosition = ({int row, int column, int rows, int columns});
 
 /// Places cells in logical columns before any cell widgets are built.
@@ -363,8 +365,12 @@ class _RenderSpanningTable extends RenderBox
       final data = child.parentData! as _SpanningTableParentData;
       final spanWidth = _spanWidth(data, columnWidths);
       final spanHeight = _spanHeight(data, rowHeights);
+      // Stretch the cell over its rows. The constraints are not tight, so a
+      // cell whose content changes size later (an image decoding after the
+      // first frame) still re-runs this table's layout; see
+      // [stretchedCellConstraints].
       child.layout(
-        BoxConstraints.tightFor(width: spanWidth, height: spanHeight),
+        stretchedCellConstraints(spanWidth, spanHeight),
         parentUsesSize: true,
       );
       final x = columnOffsets[data.column];
