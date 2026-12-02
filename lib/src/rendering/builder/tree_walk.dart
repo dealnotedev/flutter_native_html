@@ -106,7 +106,9 @@ class TreeWalk {
     HtmlStyle? resolvedStyle,
   }) {
     if (node is dom.Text) {
-      final linkify = session.config.autoLinkify && !hasAnchorAncestor(node);
+      final linkify =
+          session.config.autoLinkify &&
+          !session.facts.insideAnchor(node.parent);
       return session.inline.buildText(
         node.text,
         inherited,

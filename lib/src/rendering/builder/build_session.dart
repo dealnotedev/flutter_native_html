@@ -16,6 +16,7 @@ import 'flex_layout.dart';
 import 'float_layout.dart';
 import 'inline_flow.dart';
 import 'margin_collapse.dart';
+import 'subtree_facts.dart';
 import 'tree_walk.dart';
 
 /// The services and per-build state shared by the tree builder's modules.
@@ -30,7 +31,7 @@ import 'tree_walk.dart';
 /// - outputs that only accumulate ([recognizers], [maxDeclaredFixedWidth],
 ///   [readsAvailableWidth]);
 /// - memo tables whose entries never depend on build order (resolved
-///   contexts, author declarations);
+///   contexts, subtree and ancestor facts, author declarations);
 /// - the scoped box-nesting counter, changed only through [nestBox], which
 ///   restores it when the nested build returns or throws;
 /// - the margins [MarginCollapser] moved to an ancestor.
@@ -162,4 +163,7 @@ class BuildSession {
 
   /// Floats and percent/legacy float columns.
   late final FloatLayout floats = FloatLayout(this);
+
+  /// Per-element facts about subtrees and ancestors, computed once.
+  late final SubtreeFacts facts = SubtreeFacts(this);
 }

@@ -10,7 +10,6 @@ import '../link_detector.dart';
 import '../link_gestures.dart';
 import '../text_wrapping.dart';
 import 'build_session.dart';
-import 'predicates.dart';
 
 /// Links in plain text (Gmail-style auto-linkification): detection, the
 /// style of a detected link and the recognizers of links drawn as text.
@@ -39,7 +38,7 @@ class AutoLinks {
     var detector = config.linkDetector ?? const DefaultHtmlLinkDetector();
     if (detector is DefaultHtmlLinkDetector &&
         detector.bareDomains &&
-        isCodeText(parent)) {
+        session.facts.insideCode(parent)) {
       // `config.py`, `example.com` in code samples are names, not links.
       detector = DefaultHtmlLinkDetector(
         bareDomains: false,
@@ -99,7 +98,7 @@ class AutoLinks {
       if (run.length < 2 ||
           texts.isEmpty ||
           !run.any(_isWordBreak) ||
-          hasAnchorAncestor(run.first)) {
+          session.facts.insideAnchor(run.first.parent)) {
         joined.addAll(run);
       } else {
         final buffer = StringBuffer();

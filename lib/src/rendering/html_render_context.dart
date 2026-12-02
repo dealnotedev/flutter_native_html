@@ -1,9 +1,11 @@
+import 'package:flutter/foundation.dart' show internal;
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
 import '../config/html_image_resolver.dart';
 import '../config/html_render_config.dart';
 import '../css/html_style.dart';
+import 'builder/subtree_facts.dart';
 import 'html_build_result.dart';
 import 'html_tree_builder.dart';
 
@@ -56,4 +58,12 @@ class HtmlRenderContext {
   /// Resolves a descendant, retaining inheritance through its ancestors.
   HtmlRenderContext contextFor(dom.Element descendant) =>
       builder.contextForDescendant(descendant, this);
+
+  /// What this context's element's subtree contains (text, images, tables,
+  /// floats, block children...), computed once per element for the whole
+  /// build. Handlers use it instead of walking the subtree again.
+  ///
+  /// Internal to the renderer. Requires an [element].
+  @internal
+  ElementFacts get subtreeFacts => builder.session.facts.of(element!, style);
 }

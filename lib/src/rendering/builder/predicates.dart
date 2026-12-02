@@ -149,24 +149,3 @@ EdgeInsets percentPadding(CssEdges? edges) {
     f(edges?.bottom),
   );
 }
-
-/// Whether [node] is inside an `<a>` element.
-bool hasAnchorAncestor(dom.Node node) {
-  var parent = node.parent;
-  while (parent != null) {
-    if ((parent.localName ?? '').toLowerCase() == 'a') return true;
-    parent = parent.parent;
-  }
-  return false;
-}
-
-/// Whether text inside [parent] is code (`code`, `pre`, `kbd`, `samp`, `tt`).
-bool isCodeText(dom.Element? parent) {
-  for (var node = parent; node != null; node = node.parent) {
-    switch ((node.localName ?? '').toLowerCase()) {
-      case 'code' || 'pre' || 'kbd' || 'samp' || 'tt':
-        return true;
-    }
-  }
-  return false;
-}
