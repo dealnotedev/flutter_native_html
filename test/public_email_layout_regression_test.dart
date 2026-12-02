@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
+import 'package:flutter_native_html/src/widget/html_image_placeholder.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _securityText =
@@ -68,9 +69,13 @@ void main() {
         390,
         false,
       );
+      // The blocked images paint their alt text inside their placeholders.
+      Finder placeholder(String alt) => find.byWidgetPredicate(
+        (widget) => widget is HtmlImagePlaceholder && widget.alt == alt,
+      );
       expect(
-        tester.getRect(find.text('3')).top,
-        greaterThan(tester.getRect(find.text('1')).bottom),
+        tester.getRect(placeholder('3')).top,
+        greaterThan(tester.getRect(placeholder('1')).bottom),
       );
       expect(tester.takeException(), isNull);
     },

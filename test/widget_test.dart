@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
+import 'package:flutter_native_html/src/widget/html_image_placeholder.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Widget _host(String html, {HtmlRenderConfig? config}) => MaterialApp(
@@ -47,7 +48,7 @@ void main() {
     await tester.pumpWidget(
       _host('<img src="https://example.com/x.png" alt="banner">'),
     );
-    expect(find.byIcon(Icons.image_not_supported_outlined), findsOneWidget);
+    expect(find.byType(HtmlImagePlaceholder), findsOneWidget);
     expect(find.byType(Image), findsNothing);
   });
 

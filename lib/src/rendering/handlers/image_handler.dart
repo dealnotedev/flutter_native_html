@@ -1,11 +1,16 @@
-import 'package:flutter/material.dart';
+import 'dart:math' as math;
+
 import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../../config/html_image_info.dart';
+import '../../config/html_image_providers.dart';
 import '../../config/html_image_resolver.dart';
 import '../../css/css_length.dart';
 import '../../css/html_style.dart';
 import '../../widget/html_image.dart';
+import '../../widget/html_image_placeholder.dart';
 import '../css_border_radius.dart';
 import '../element_handler.dart';
 import '../html_build_result.dart';
@@ -21,6 +26,10 @@ import 'handler_utils.dart';
 class ImageHandler extends HtmlElementHandler {
   const ImageHandler();
 
+  /// Layout width assumed for images without a declared width when choosing
+  /// their decode size: the classic email column, or the viewport if wider.
+  static const double _typicalEmailWidth = 640;
+
   @override
   Set<String> get tags => const {'img'};
 
@@ -30,78 +39,150 @@ class ImageHandler extends HtmlElementHandler {
     final alt = element.attributes['alt'];
     final attrs = attributesOf(element);
     final config = context.config;
+    final style = context.style;
+
+    final padding = _nonNegative(
+      style.padding?.resolve(
+            fontSize: style.resolvedFontSize,
+            rootFontSize: config.baseFontSize,
+          ) ??
+          EdgeInsets.zero,
+    );
+    final borders = _imageBorders(element, context);
+    final box = padding + _borderInsets(borders);
+    final borderBox = style.boxSizing == CssBoxSizing.borderBox;
 
     // Prefer a fixed CSS width; otherwise fall back to the width/height
     // attribute (emails often set `style="width:100%"` to fill a sized wrapper
-    // while the real pixel size lives in the width="N" attribute).
-    final declaredWidth =
-        _dimension(context, context.style.width) ??
-        _attrDimension(element, 'width');
-    final declaredHeight =
-        _dimension(context, context.style.height) ??
-        _attrDimension(element, 'height');
-    final padding =
-        context.style.padding?.resolve(
-          fontSize: context.style.resolvedFontSize,
-          rootFontSize: config.baseFontSize,
-        ) ??
-        EdgeInsets.zero;
-    final borderBox = context.style.boxSizing == CssBoxSizing.borderBox;
-    final width = declaredWidth == null
+    // while the real pixel size lives in the width="N" attribute). An explicit
+    // CSS `auto` beats the attribute, as in browsers.
+    final widthAuto = style.width?.isAuto ?? false;
+    final heightAuto = style.height?.isAuto ?? false;
+    final attrWidth = _attrDimension(element, 'width');
+    final attrHeight = _attrDimension(element, 'height');
+    final declaredWidth = widthAuto
         ? null
-        : (declaredWidth - (borderBox ? padding.horizontal : 0)).clamp(
-            0.0,
-            double.infinity,
-          );
-    final height = declaredHeight == null
+        : _dimension(context, style.width) ?? attrWidth;
+    final declaredHeight = heightAuto
         ? null
-        : (declaredHeight - (borderBox ? padding.vertical : 0)).clamp(
-            0.0,
-            double.infinity,
-          );
-    final widthFactor = context.style.width?.unit == CssLengthUnit.percent
-        ? (context.style.width!.value / 100).clamp(0.0, double.infinity)
+        : _dimension(context, style.height) ?? attrHeight;
+    double? contentSize(double? declared, double extra) => declared == null
+        ? null
+        : math.max(0.0, declared - (borderBox ? extra : 0));
+    var width = contentSize(declaredWidth, box.horizontal);
+    var height = contentSize(declaredHeight, box.vertical);
+    double? widthFactor = style.width?.unit == CssLengthUnit.percent
+        ? (style.width!.value / 100).clamp(0.0, double.infinity)
         : null;
+
+    // CSS `aspect-ratio` sizes the missing dimension. Its `auto <ratio>` form,
+    // like the ratio of the width/height attributes behind a CSS `auto` size,
+    // only holds space until the bitmap's own ratio is known.
+    final aspect = _aspectRatio(
+      context.builder.computedDeclarationsFor(element)['aspect-ratio'],
+    );
+    double? fixedRatio = aspect != null && !aspect.auto ? aspect.ratio : null;
+    var pendingRatio = aspect != null && aspect.auto ? aspect.ratio : null;
+    if ((widthAuto || heightAuto) &&
+        attrWidth != null &&
+        attrHeight != null &&
+        attrWidth > 0 &&
+        attrHeight > 0) {
+      pendingRatio ??= attrWidth / attrHeight;
+    }
+    if (fixedRatio != null && widthFactor == null) {
+      if (width != null && height == null) {
+        height = width / fixedRatio;
+      } else if (height != null && width == null) {
+        width = height * fixedRatio;
+      }
+    }
 
     final resolution = src.isEmpty
         ? const HtmlImageResolution.unavailable()
         : context.imageResolver.resolve(src, attrs);
+    final linkHref = _linkHref(element);
+    final info = HtmlImageInfo(
+      src: htmlImageSourceForLoading(src),
+      alt: alt,
+      attributes: attrs,
+      width: width,
+      height: height,
+      linkHref: linkHref,
+    );
 
     Widget child;
+    var pending = false;
     if (resolution.hasImage) {
+      var provider = resolution.provider!;
+      if (provider is HtmlBoundedImage) {
+        provider = provider.withTargetWidth(
+          _decodeWidth(context, width: width, widthFactor: widthFactor),
+        );
+      }
+      final errorBuilder = config.imageErrorBuilder;
       child = buildHtmlImage(
         pauseOffscreenAnimations: config.pauseOffscreenImageAnimations,
-        image: resolution.provider!,
+        image: provider,
         width: width,
         height: height,
-        fit: context.style.objectFit ?? BoxFit.contain,
+        // CSS `object-fit` defaults to `fill`: a box with another aspect ratio
+        // than the bitmap stretches it.
+        fit: style.objectFit ?? BoxFit.fill,
         semanticLabel: alt?.trim().isNotEmpty == true ? alt!.trim() : null,
         excludeFromSemantics: alt?.trim().isNotEmpty != true,
-        animate: context.style.visibilityHidden != true,
-        errorBuilder: (_, _, _) => _fallback(context, alt),
+        animate: style.visibilityHidden != true,
+        errorBuilder: (buildContext, error, _) =>
+            errorBuilder?.call(buildContext, info, error) ??
+            _fallback(context, alt),
       );
+      pending = true;
     } else if (resolution.blockedRemote) {
-      final placeholder =
-          config.blockedImageBuilder?.call(context.buildContext, src, attrs) ??
-          _DefaultBlockedImage(alt: alt, width: width, height: height);
-      // The placeholder can land in a slot narrower than its intrinsic size — a
-      // tiny inline icon (a 12px arrow) or a squeezed table column. Scale it
-      // down to fit (the child lays out unbounded, so its inner Row never
-      // overflows) instead of throwing a RenderFlex overflow.
-      child = FittedBox(
-        fit: BoxFit.scaleDown,
-        alignment: Alignment.centerLeft,
-        child: placeholder,
+      final emoji = _gmailEmojiGlyph(attrs, src, alt);
+      if (emoji != null) {
+        return [
+          InlineResult(TextSpan(text: emoji, style: style.toTextStyle())),
+        ];
+      }
+      final blocked = _blockedPlaceholder(
+        context,
+        info,
+        declaredWidth: declaredWidth,
+        declaredHeight: declaredHeight,
+        widthFactor: widthFactor,
       );
+      if (blocked == null) return const [];
+      child = blocked.child;
+      if (blocked.compact) {
+        width = null;
+        height = null;
+        widthFactor = null;
+        fixedRatio = null;
+        pendingRatio = null;
+      }
     } else {
       child = _fallback(context, alt);
     }
 
     // Rounded images (e.g. avatars with border-radius:50%).
-    child = _clip(child, context.style);
+    child = _clip(child, style);
     if (padding != EdgeInsets.zero) {
       child = Padding(padding: padding, child: child);
     }
+    // Border, background and opacity of the image box. The radius rounds the
+    // border; the image itself is already clipped above.
+    child = context.builder.decorate(
+      child,
+      HtmlStyle(
+        borders: borders,
+        backgroundColor: style.backgroundColor,
+        borderRadius: style.borderRadius,
+        borderRadiusPercent: style.borderRadiusPercent,
+        borderRadiusGeometry: style.borderRadiusGeometry,
+        opacity: style.opacity,
+      ),
+      inline: true,
+    );
 
     // Emulate the near-universal email `img { max-width: 100% }`: an image never
     // overflows its container — it scales down to the available width, keeping
@@ -114,22 +195,43 @@ class ImageHandler extends HtmlElementHandler {
     final fixedAnchorOverflow =
         width != null &&
         widthFactor == null &&
-        context.style.maxWidth == null &&
+        style.maxWidth == null &&
         _hasSmallerFixedInlineAnchor(element, context, width);
     if (fixedAnchorOverflow) {
       child = OverflowBox(
         alignment: Alignment.topLeft,
         fit: OverflowBoxFit.deferToChild,
-        minWidth: width + padding.horizontal,
-        maxWidth: width + padding.horizontal,
+        minWidth: width + box.horizontal,
+        maxWidth: width + box.horizontal,
         child: child,
       );
-    } else if (width != null || widthFactor != null) {
+    } else if (width != null ||
+        widthFactor != null ||
+        (fixedRatio != null && height == null)) {
       child = _MaxWidthFull(
-        naturalWidth: width == null ? null : width + padding.horizontal,
-        naturalHeight: height == null ? null : height + padding.vertical,
+        naturalWidth: width == null ? null : width + box.horizontal,
+        naturalHeight: height == null ? null : height + box.vertical,
         widthFactor: widthFactor,
-        reservePendingHeight: resolution.hasImage,
+        aspectRatio: height == null ? fixedRatio : null,
+        pendingRatio: pendingRatio,
+        reservePendingHeight: pending,
+        child: child,
+      );
+    }
+
+    // `min-width` / `min-height` are content-box sizes unless border-box.
+    final minWidth = _dimension(context, style.minWidth);
+    final minHeight = _dimension(context, style.minHeight);
+    if ((minWidth ?? 0) > 0 || (minHeight ?? 0) > 0) {
+      child = ConstrainedBox(
+        constraints: BoxConstraints(
+          minWidth: minWidth == null
+              ? 0
+              : math.max(0.0, minWidth + (borderBox ? 0 : box.horizontal)),
+          minHeight: minHeight == null
+              ? 0
+              : math.max(0.0, minHeight + (borderBox ? 0 : box.vertical)),
+        ),
         child: child,
       );
     }
@@ -142,11 +244,11 @@ class ImageHandler extends HtmlElementHandler {
         : second;
     final maxWidth = smaller(
       config.maxImageWidth,
-      _dimension(context, context.style.maxWidth),
+      _dimension(context, style.maxWidth),
     );
     final maxHeight = smaller(
       config.imageMaxHeight,
-      _dimension(context, context.style.maxHeight),
+      _dimension(context, style.maxHeight),
     );
     if (maxWidth != null || maxHeight != null) {
       child = ConstrainedBox(
@@ -162,32 +264,67 @@ class ImageHandler extends HtmlElementHandler {
     // image callback. Nested tap recognizers resolve to the innermost, so skip
     // the image tap wrapper when an anchor ancestor will handle the tap —
     // otherwise the link is dead (browsers always navigate).
+    final onInfoTap = config.onImageInfoTap;
+    // ignore: deprecated_member_use_from_same_package
     final onTap = config.onImageTap;
-    if (onTap != null && src.isNotEmpty && !_hasLinkAncestor(element)) {
-      child = GestureDetector(onTap: () => onTap(src, attrs), child: child);
+    if ((onInfoTap != null || onTap != null) &&
+        src.isNotEmpty &&
+        linkHref == null) {
+      child = _ImageTapTarget(
+        info: info,
+        onTap: onInfoTap ?? (_) => onTap!(src, attrs),
+        child: child,
+      );
     }
 
-    if (context.style.visibilityHidden ?? false) {
+    if (style.visibilityHidden ?? false) {
       child = IgnorePointer(
         child: ExcludeSemantics(child: Opacity(opacity: 0, child: child)),
       );
     }
 
-    // A `display:block` image with `margin:0 auto` is a centered block-level
-    // image (the common centered-logo idiom): render it as a centered block
-    // instead of flowing inline and following the parent's text-align. Other
-    // block images stay inline so they keep their intrinsic width in a tight
-    // cell (e.g. a 20px social icon in a padded cell) rather than being
-    // squeezed by the centering wrapper.
-    final style = context.style;
+    // Replaced elements include all four margins in their box. A logo's
+    // vertical margins must reserve space just like an icon's right margin
+    // before a button label.
     final m = style.margin;
-    final autoH = (m?.left?.isAuto ?? false) && (m?.right?.isAuto ?? false);
-    if (style.display == CssDisplay.block && width != null && autoH) {
+    final leftAuto = m?.left?.isAuto ?? false;
+    final rightAuto = m?.right?.isAuto ?? false;
+    double resolveMargin(CssLength? length) =>
+        (length?.resolve(
+                  fontSize: style.resolvedFontSize,
+                  rootFontSize: config.baseFontSize,
+                  fallback: 0,
+                ) ??
+                0)
+            .clamp(0.0, double.infinity);
+    final ml = leftAuto ? 0.0 : resolveMargin(m?.left);
+    final mr = rightAuto ? 0.0 : resolveMargin(m?.right);
+
+    // A `display:block` image with an `auto` horizontal margin is a block box
+    // positioned by that margin: `margin:0 auto` centres it (the common
+    // centred-logo idiom) at its declared or intrinsic width, and a single
+    // auto side pushes it to the opposite side.
+    if (style.display == CssDisplay.block &&
+        style.float == null &&
+        (leftAuto || rightAuto)) {
+      if (ml > 0 || mr > 0) {
+        child = Padding(
+          padding: EdgeInsets.only(left: ml, right: mr),
+          child: child,
+        );
+      }
       final block = context.builder.decorate(
-        Align(alignment: Alignment.topCenter, heightFactor: 1.0, child: child),
-        // Keep only the vertical margins (the horizontal ones are `auto`, i.e.
-        // the centering we just applied); preserves spacing like `margin:0 auto
-        // 10px`.
+        Align(
+          alignment: leftAuto && rightAuto
+              ? Alignment.topCenter
+              : leftAuto
+              ? Alignment.topRight
+              : Alignment.topLeft,
+          heightFactor: 1.0,
+          child: child,
+        ),
+        // Keep only the vertical margins (the horizontal ones are handled
+        // above); preserves spacing like `margin:0 auto 10px`.
         HtmlStyle(
           margin: CssEdges(top: m?.top, bottom: m?.bottom),
         ),
@@ -195,20 +332,8 @@ class ImageHandler extends HtmlElementHandler {
       return [BlockResult(block)];
     }
 
-    // Replaced inline elements include all four margins in their line box.
-    // A logo's vertical margins must reserve space just like an icon's right
-    // margin before a button label.
-    double h(CssLength? l) =>
-        l?.resolve(
-          fontSize: style.resolvedFontSize,
-          rootFontSize: context.config.baseFontSize,
-          fallback: 0,
-        ) ??
-        0;
-    final ml = h(m?.left).clamp(0.0, double.infinity);
-    final mr = h(m?.right).clamp(0.0, double.infinity);
-    final mt = h(m?.top).clamp(0.0, double.infinity);
-    final mb = h(m?.bottom).clamp(0.0, double.infinity);
+    final mt = resolveMargin(m?.top);
+    final mb = resolveMargin(m?.bottom);
     if (ml > 0 || mr > 0 || mt > 0 || mb > 0) {
       child = Padding(
         padding: EdgeInsets.fromLTRB(ml, mt, mr, mb),
@@ -223,11 +348,7 @@ class ImageHandler extends HtmlElementHandler {
             alignment: switch (style.float) {
               'right' => Alignment.topRight,
               'left' => Alignment.topLeft,
-              _ => switch (style.effectiveTextAlign) {
-                TextAlign.center => Alignment.topCenter,
-                TextAlign.right || TextAlign.end => Alignment.topRight,
-                _ => Alignment.topLeft,
-              },
+              _ => _blockAlignment(style),
             },
             heightFactor: 1,
             child: child,
@@ -263,17 +384,275 @@ class ImageHandler extends HtmlElementHandler {
     ];
   }
 
-  bool _hasLinkAncestor(dom.Element element) {
-    dom.Element? p = element.parent;
-    while (p != null) {
-      if ((p.localName ?? '').toLowerCase() == 'a' &&
-          p.attributes.containsKey('href')) {
-        return true;
-      }
-      p = p.parent;
-    }
-    return false;
+  /// Placement of a block-level image. CSS `text-align` aligns inline content
+  /// only, so it does not move a `display:block` image; the legacy HTML
+  /// alignment hints (`<center>`, `align="center"`) do, as in browsers
+  /// (`text-align: -webkit-center`).
+  static Alignment _blockAlignment(HtmlStyle style) {
+    final align =
+        style.blockAlign ??
+        (style.legacyTextAlign == true ? style.textAlign : null);
+    return switch (align) {
+      TextAlign.center => Alignment.topCenter,
+      TextAlign.right || TextAlign.end => Alignment.topRight,
+      _ => Alignment.topLeft,
+    };
   }
+
+  /// The stand-in for a remote image blocked for privacy, or null when the
+  /// image takes no space at all.
+  ({Widget child, bool compact})? _blockedPlaceholder(
+    HtmlRenderContext context,
+    HtmlImageInfo info, {
+    required double? declaredWidth,
+    required double? declaredHeight,
+    required double? widthFactor,
+  }) {
+    final config = context.config;
+    final style = context.style;
+    final mode = config.blockedImagePlaceholder;
+    bool tiny(double? size) => size != null && size <= 2;
+
+    // Tracking pixels and spacers (at most 2 px on a side) never show a
+    // placeholder. A spacer that is larger along its other side keeps that
+    // box, as the loaded transparent image would.
+    if (tiny(declaredWidth) || tiny(declaredHeight)) {
+      final keepsBox =
+          (declaredWidth != null && !tiny(declaredWidth)) ||
+          (declaredHeight != null && !tiny(declaredHeight)) ||
+          widthFactor != null;
+      return keepsBox && mode == HtmlBlockedImagePlaceholder.declaredBox
+          ? (child: const SizedBox.shrink(), compact: false)
+          : null;
+    }
+    final hasBox =
+        declaredWidth != null || declaredHeight != null || widthFactor != null;
+    final invisible =
+        (style.opacity ?? 1) <= 0 || style.visibilityHidden == true;
+    // `alt=""` marks a decorative image: without a declared box there is
+    // nothing to tell the reader.
+    final decorative = info.alt != null && info.alt!.trim().isEmpty;
+    if (!hasBox && (invisible || decorative)) return null;
+
+    final buildContext = context.buildContext;
+    final custom =
+        config.blockedImageInfoBuilder?.call(buildContext, info) ??
+        // ignore: deprecated_member_use_from_same_package
+        config.blockedImageBuilder?.call(
+          buildContext,
+          info.attributes['src'] ?? '',
+          info.attributes,
+        );
+    if (custom != null) {
+      // A custom placeholder can land in a slot narrower than its intrinsic
+      // size — a tiny inline icon (a 12px arrow) or a squeezed table column.
+      // Scale it down to fit instead of throwing a RenderFlex overflow.
+      return (
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: custom,
+        ),
+        compact: false,
+      );
+    }
+    if (mode == HtmlBlockedImagePlaceholder.hidden) return null;
+    if (invisible) {
+      // Keeps the declared box, like the loaded image would, and paints
+      // nothing.
+      return mode == HtmlBlockedImagePlaceholder.declaredBox
+          ? (child: const SizedBox.shrink(), compact: false)
+          : null;
+    }
+
+    // The tile derives its colours from the text colour at the image, so it
+    // follows the light or dark scheme and local backdrops.
+    final textStyle = style.toTextStyle();
+    final foreground =
+        style.color ??
+        textStyle.color ??
+        DefaultTextStyle.of(buildContext).style.color ??
+        const Color(0xFF000000);
+    final font = TextStyle(
+      fontFamily: textStyle.fontFamily,
+      fontFamilyFallback: textStyle.fontFamilyFallback,
+    );
+    if (mode == HtmlBlockedImagePlaceholder.compact) {
+      return (
+        child: HtmlImagePlaceholder(
+          alt: info.alt,
+          foreground: foreground,
+          maxAltLines: 1,
+          maxContentWidth: 160,
+          textStyle: font,
+        ),
+        compact: true,
+      );
+    }
+    return (
+      child: HtmlImagePlaceholder(
+        alt: info.alt,
+        foreground: foreground,
+        // Without a width the box is not fixed by the sizing wrapper.
+        fixedHeight: info.width == null && widthFactor == null
+            ? info.height
+            : null,
+        textStyle: font,
+      ),
+      compact: false,
+    );
+  }
+
+  /// The decode width (device pixels) for an image laid out at most [width]
+  /// (or [widthFactor] of the viewport) logical pixels wide, rounded up to a
+  /// coarse bucket so small layout changes keep the image cache key.
+  static int _decodeWidth(
+    HtmlRenderContext context, {
+    required double? width,
+    required double? widthFactor,
+  }) {
+    final config = context.config;
+    final pixelRatio =
+        MediaQuery.maybeDevicePixelRatioOf(context.buildContext) ?? 1.0;
+    // Pinch zoom magnifies the bitmap; keep it sharp up to the zoom limit.
+    final zoom = math.max(1.0, config.zoom?.maxScale ?? 1.0);
+    final available = context.builder.availableWidth;
+    final viewport = available.isFinite && available > 0
+        ? available
+        : _typicalEmailWidth;
+    var logical = widthFactor != null
+        ? viewport * widthFactor
+        : width ?? math.max(viewport, _typicalEmailWidth);
+    final maxWidth = config.maxImageWidth;
+    if (maxWidth != null && maxWidth < logical) logical = maxWidth;
+    return htmlDecodeWidthBucket(logical * pixelRatio * zoom);
+  }
+
+  /// The emoji a Gmail emoji image stands for, shown as text while remote
+  /// images are blocked. Gmail marks them with `data-emoji` (or the older
+  /// `goomoji`) and serves them from `fonts.gstatic.com/.../notoemoji/` or
+  /// `mail.google.com/mail/e/`; the emoji itself is the alt text.
+  static String? _gmailEmojiGlyph(
+    Map<String, String> attributes,
+    String src,
+    String? alt,
+  ) {
+    final glyph = (alt ?? attributes['data-emoji'] ?? '').trim();
+    if (glyph.isEmpty || glyph.length > 32 || _asciiLetter.hasMatch(glyph)) {
+      return null;
+    }
+    if (attributes.containsKey('data-emoji') ||
+        attributes.containsKey('goomoji') ||
+        attributes.containsKey('data-goomoji')) {
+      return glyph;
+    }
+    final uri = Uri.tryParse(htmlImageSourceForLoading(src));
+    if (uri == null) return null;
+    final host = uri.host.toLowerCase();
+    return (host == 'fonts.gstatic.com' && uri.path.contains('/notoemoji/')) ||
+            (host == 'mail.google.com' && uri.path.startsWith('/mail/e/'))
+        ? glyph
+        : null;
+  }
+
+  static final _asciiLetter = RegExp('[A-Za-z]');
+
+  /// Parses CSS `aspect-ratio` (`16/9`, `1.5`, `auto 4/3`). Null for `auto`,
+  /// degenerate ratios and invalid values.
+  static ({double ratio, bool auto})? _aspectRatio(String? raw) {
+    if (raw == null) return null;
+    final value = raw.trim().toLowerCase();
+    final autoKeyword = RegExp(r'(^|\s)auto(\s|$)');
+    final auto = autoKeyword.hasMatch(value);
+    final rest = value.replaceAll(autoKeyword, ' ').trim();
+    final match = RegExp(
+      r'^(\d*\.?\d+)\s*(?:/\s*(\d*\.?\d+))?$',
+    ).firstMatch(rest);
+    if (match == null) return null;
+    final width = double.parse(match.group(1)!);
+    final height = match.group(2) == null ? 1.0 : double.parse(match.group(2)!);
+    if (!(width > 0) || !(height > 0) || !width.isFinite || !height.isFinite) {
+      return null;
+    }
+    return (ratio: width / height, auto: auto);
+  }
+
+  /// The `href` of the nearest enclosing link, or null outside links.
+  static String? _linkHref(dom.Element element) {
+    for (var parent = element.parent; parent != null; parent = parent.parent) {
+      if ((parent.localName ?? '').toLowerCase() == 'a') {
+        final href = parent.attributes['href'];
+        if (href != null) return href.trim();
+      }
+    }
+    return null;
+  }
+
+  /// The image's borders. The `border` attribute sets a solid width whose
+  /// colour is the element's `currentColor` (a linked image's border takes
+  /// the link colour), unless the author's CSS styles the border itself.
+  static CssBorders? _imageBorders(
+    dom.Element element,
+    HtmlRenderContext context,
+  ) {
+    final borders = context.style.borders;
+    final color = context.style.color;
+    if (borders == null ||
+        color == null ||
+        !element.attributes.containsKey('border')) {
+      return borders;
+    }
+    bool authored(String property) =>
+        property.startsWith('border') &&
+        !property.endsWith('radius') &&
+        property != 'border-collapse' &&
+        property != 'border-spacing';
+    if (context.builder.computedDeclarationsFor(element).keys.any(authored)) {
+      return borders;
+    }
+    CssBorderSide? recolor(CssBorderSide? side) => side == null
+        ? null
+        : CssBorderSide(
+            width: side.width,
+            color: color,
+            style: side.style,
+            hairline: side.hairline,
+          );
+    return CssBorders(
+      top: recolor(borders.top),
+      right: recolor(borders.right),
+      bottom: recolor(borders.bottom),
+      left: recolor(borders.left),
+    );
+  }
+
+  /// Space the box decoration reserves for [borders].
+  static EdgeInsets _borderInsets(CssBorders? borders) {
+    if (borders == null) return EdgeInsets.zero;
+    double width(CssBorderSide? side) =>
+        side == null ||
+            side.style == CssBorderStyle.none ||
+            side.hairline ||
+            !side.width.isFinite ||
+            side.width <= 0
+        ? 0
+        : side.width;
+    return EdgeInsets.fromLTRB(
+      width(borders.left),
+      width(borders.top),
+      width(borders.right),
+      width(borders.bottom),
+    );
+  }
+
+  static EdgeInsets _nonNegative(EdgeInsets insets) => insets.isNonNegative
+      ? insets
+      : EdgeInsets.fromLTRB(
+          math.max(0, insets.left),
+          math.max(0, insets.top),
+          math.max(0, insets.right),
+          math.max(0, insets.bottom),
+        );
 
   bool _hasSmallerFixedInlineAnchor(
     dom.Element element,
@@ -344,6 +723,34 @@ class ImageHandler extends HtmlElementHandler {
   }
 }
 
+/// Reports taps on an image with its on-screen bounds.
+class _ImageTapTarget extends StatelessWidget {
+  const _ImageTapTarget({
+    required this.info,
+    required this.onTap,
+    required this.child,
+  });
+
+  final HtmlImageInfo info;
+  final ValueChanged<HtmlImageInfo> onTap;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    onTap: () {
+      final box = context.findRenderObject();
+      final rect = box is RenderBox && box.hasSize
+          ? MatrixUtils.transformRect(
+              box.getTransformTo(null),
+              Offset.zero & box.size,
+            )
+          : null;
+      onTap(info.withGlobalRect(rect));
+    },
+    child: child,
+  );
+}
+
 /// Caps an image at its container width (`max-width: 100%; height: auto`).
 /// It prefers the image's natural width but can shrink all the way down (its
 /// min-intrinsic width is 0, so a table column or a narrow line lets it shrink),
@@ -356,6 +763,8 @@ class _MaxWidthFull extends SingleChildRenderObjectWidget {
     required this.naturalWidth,
     required this.naturalHeight,
     this.widthFactor,
+    this.aspectRatio,
+    this.pendingRatio,
     required this.reservePendingHeight,
     required Widget child,
   }) : super(child: child);
@@ -366,6 +775,14 @@ class _MaxWidthFull extends SingleChildRenderObjectWidget {
   final double? naturalHeight;
   final double? widthFactor;
 
+  /// A CSS `aspect-ratio` (width / height) that fixes the height from the
+  /// width, overriding the natural size's ratio.
+  final double? aspectRatio;
+
+  /// The ratio (width / height) reserved while the image is pending, when the
+  /// height is not otherwise known. Null reserves a square.
+  final double? pendingRatio;
+
   /// A resolved provider may still decode later. An unavailable image has no
   /// future intrinsic dimensions and must retain the fallback's actual height.
   final bool reservePendingHeight;
@@ -375,6 +792,8 @@ class _MaxWidthFull extends SingleChildRenderObjectWidget {
     naturalWidth,
     naturalHeight,
     widthFactor,
+    aspectRatio,
+    pendingRatio,
     reservePendingHeight,
   );
 
@@ -387,6 +806,8 @@ class _MaxWidthFull extends SingleChildRenderObjectWidget {
       ..naturalWidth = naturalWidth
       ..naturalHeight = naturalHeight
       ..widthFactor = widthFactor
+      ..aspectRatio = aspectRatio
+      ..pendingRatio = pendingRatio
       ..reservePendingHeight = reservePendingHeight;
   }
 }
@@ -396,12 +817,16 @@ class _RenderMaxWidthFull extends RenderProxyBox {
     this._naturalWidth,
     this._naturalHeight,
     this._widthFactor,
+    this._aspectRatio,
+    this._pendingRatio,
     this._reservePendingHeight,
   );
 
   double? _naturalWidth;
   double? _naturalHeight;
   double? _widthFactor;
+  double? _aspectRatio;
+  double? _pendingRatio;
   bool _reservePendingHeight;
 
   set reservePendingHeight(bool value) {
@@ -428,11 +853,39 @@ class _RenderMaxWidthFull extends RenderProxyBox {
     markNeedsLayout();
   }
 
+  set aspectRatio(double? value) {
+    if (value == _aspectRatio) return;
+    _aspectRatio = value;
+    markNeedsLayout();
+  }
+
+  set pendingRatio(double? value) {
+    if (value == _pendingRatio) return;
+    _pendingRatio = value;
+    markNeedsLayout();
+  }
+
   // Aspect ratio (w/h), or 0 when the height is unknown (height stays intrinsic).
-  double get _ratio =>
-      (_naturalWidth != null && _naturalHeight != null && _naturalHeight! > 0)
-      ? _naturalWidth! / _naturalHeight!
-      : 0;
+  double get _ratio {
+    final fixed = _aspectRatio;
+    if (fixed != null && fixed > 0 && fixed.isFinite) return fixed;
+    return (_naturalWidth != null &&
+            _naturalHeight != null &&
+            _naturalHeight! > 0)
+        ? _naturalWidth! / _naturalHeight!
+        : 0;
+  }
+
+  /// Whether to hold space for an image that has not decoded yet. A failed
+  /// image holds none: like a browser, it keeps only its declared box.
+  bool get _pending =>
+      _reservePendingHeight && !RenderHtmlImageFailure.showsFailure(child);
+
+  /// The provisional height of a pending image [width] wide.
+  double _pendingHeight(double width) {
+    final ratio = _pendingRatio;
+    return ratio != null && ratio > 0 && ratio.isFinite ? width / ratio : width;
+  }
 
   double _resolveWidth(BoxConstraints constraints) {
     // Natural width: the pixel width if known, else the child's own intrinsic
@@ -451,6 +904,8 @@ class _RenderMaxWidthFull extends RenderProxyBox {
         width / _ratio > constraints.maxHeight) {
       width = constraints.maxHeight * _ratio;
     }
+    // A `min-width` enlarges the image; its height follows the ratio.
+    if (width < constraints.minWidth) width = constraints.minWidth;
     return width;
   }
 
@@ -459,14 +914,11 @@ class _RenderMaxWidthFull extends RenderProxyBox {
     var height = _ratio > 0
         ? width / _ratio
         : (_naturalHeight ?? child?.getMaxIntrinsicHeight(width) ?? 0);
-    if (_reservePendingHeight &&
-        _naturalHeight == null &&
-        height <= 0 &&
-        width > 0) {
+    if (_naturalHeight == null && height <= 0 && width > 0 && _pending) {
       // Before an image provider reports its intrinsic size, RenderImage can
       // answer 0 for intrinsic height. Keep percent/fixed-width images visible
       // instead of collapsing the whole email row to zero.
-      height = width;
+      height = _pendingHeight(width);
     }
     return constraints.constrain(Size(width, height));
   }
@@ -495,21 +947,26 @@ class _RenderMaxWidthFull extends RenderProxyBox {
           ?.getDryLayout(BoxConstraints.tightFor(width: resolvedWidth))
           .height;
       if (height != null && height > 0) return height;
-      if (_reservePendingHeight) return resolvedWidth;
+      if (_pending) return _pendingHeight(resolvedWidth);
     }
     final natural = _naturalWidth;
     final w = (natural != null && width > natural) ? natural : width;
-    if (_ratio > 0) return w / _ratio;
+    if (_ratio > 0) {
+      // Without a declared width the bitmap's own width is the natural one.
+      final intrinsic =
+          natural ?? child?.getMaxIntrinsicWidth(double.infinity) ?? 0;
+      return math.min(width, intrinsic) / _ratio;
+    }
     final height = child?.getMinIntrinsicHeight(w) ?? 0;
-    // Fixed-width pending images reserve a square during actual layout too.
+    // Fixed-width pending images reserve space during actual layout too.
     // An enclosing IntrinsicHeight/Table must include the same provisional
     // height, otherwise it constrains the real image row to zero until decode.
-    if (_reservePendingHeight &&
-        _naturalHeight == null &&
+    if (_naturalHeight == null &&
         height <= 0 &&
         w.isFinite &&
-        w > 0) {
-      return w;
+        w > 0 &&
+        _pending) {
+      return _pendingHeight(w);
     }
     return height;
   }
@@ -529,9 +986,20 @@ class _RenderMaxWidthFull extends RenderProxyBox {
       final newSize = _sizeFor(constraints);
       child?.layout(BoxConstraints.tight(newSize), parentUsesSize: true);
       size = newSize;
+    } else if (child != null && _pending) {
+      // Height unknown and the image may still be decoding: use its height at
+      // this width (its bitmap's ratio) or, until it has one, a provisional
+      // box. Asking for the intrinsic height makes this box depend on it, so
+      // the decoded ratio still propagates here through the tight layout,
+      // which sizes the image like the box it reserves.
+      var height = child!.getMaxIntrinsicHeight(width);
+      if (height <= 0 && width > 0) height = _pendingHeight(width);
+      final newSize = constraints.constrain(Size(width, height));
+      child!.layout(BoxConstraints.tight(newSize), parentUsesSize: true);
+      size = newSize;
     } else {
       // Height unknown (percent width, no height/aspect): fix the width and let
-      // the image choose its own height so it isn't collapsed to zero.
+      // the content choose its own height so it isn't collapsed to zero.
       child?.layout(
         BoxConstraints(
           minWidth: width,
@@ -540,59 +1008,7 @@ class _RenderMaxWidthFull extends RenderProxyBox {
         ),
         parentUsesSize: true,
       );
-      var height = child?.size.height ?? 0;
-      if (_reservePendingHeight && height <= 0 && width > 0) {
-        // Reserve a provisional square while an asynchronous provider has not
-        // reported its intrinsic dimensions yet. Do not lay the child out
-        // again with tight square constraints: that would make it a relayout
-        // boundary, preventing the decoded image's real aspect ratio from
-        // propagating back to this render object.
-        height = constraints.constrain(Size(width, width)).height;
-      }
-      size = constraints.constrain(Size(width, height));
+      size = constraints.constrain(Size(width, child?.size.height ?? 0));
     }
-  }
-}
-
-class _DefaultBlockedImage extends StatelessWidget {
-  const _DefaultBlockedImage({this.alt, this.width, this.height});
-
-  final String? alt;
-  final double? width;
-  final double? height;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: width,
-      height: height,
-      constraints: const BoxConstraints(minWidth: 48, minHeight: 32),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF1F1F1),
-        border: Border.all(color: const Color(0xFFDADADA)),
-        borderRadius: BorderRadius.circular(4),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(
-            Icons.image_not_supported_outlined,
-            size: 16,
-            color: Color(0xFF8A8A8A),
-          ),
-          if (alt != null && alt!.trim().isNotEmpty) ...[
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                alt!,
-                style: const TextStyle(fontSize: 12, color: Color(0xFF6B6B6B)),
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
   }
 }

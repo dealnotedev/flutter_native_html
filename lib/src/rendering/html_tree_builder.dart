@@ -84,6 +84,12 @@ class HtmlTreeBuilder {
       ?.trim()
       .toLowerCase();
 
+  /// The element's cascaded author declarations (stylesheet and inline style,
+  /// variables substituted). Lets handlers read properties that [HtmlStyle]
+  /// does not model, such as `aspect-ratio`.
+  Map<String, String> computedDeclarationsFor(dom.Element element) =>
+      _resolver.computedDeclarationsFor(element);
+
   late final ElementRegistry _registry = ElementRegistry(
     custom: config.handlers,
   );

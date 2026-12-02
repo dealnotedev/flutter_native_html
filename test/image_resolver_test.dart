@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:flutter/widgets.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
+import 'package:flutter_native_html/src/config/html_image_providers.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _AttributeResolver extends DefaultHtmlImageResolver {
@@ -71,9 +71,15 @@ void main() {
   test('non-base64 image data decodes binary percent escapes', () {
     const resolver = DefaultHtmlImageResolver(maxInlineImageBytes: 3);
     final result = resolver.resolve('data:image/png,%89%50%FF', const {});
+    // Inline images decode lazily, keyed by the URI text.
     final provider =
-        (result.provider! as ResizeImage).imageProvider as MemoryImage;
-    expect(provider.bytes, [0x89, 0x50, 0xff]);
+        (result.provider! as HtmlBoundedImage).imageProvider
+            as HtmlDataUriImage;
+    expect(decodeHtmlDataUri(provider.uri, provider.maxBytes), [
+      0x89,
+      0x50,
+      0xff,
+    ]);
     expect(
       resolver.resolve('data:image/png,%89%50%FF%01', const {}).hasImage,
       isFalse,

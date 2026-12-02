@@ -3,6 +3,15 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
+/// Builds an email `<img>`.
+///
+/// The image keeps showing its previous frame while a replacement provider
+/// decodes (no blank flash on rebuilds), and an image that failed to load is
+/// requested again when it is rebuilt at least [htmlImageRetryDelay] after the
+/// failure: the failed entry has been evicted from the image cache, so the
+/// new request reloads it. The widget built by [errorBuilder] is wrapped in an
+/// [HtmlImageFailure] marker so enclosing layout can tell a failed image from
+/// a pending one.
 Widget buildHtmlImage({
   required bool pauseOffscreenAnimations,
   required ImageProvider image,
@@ -15,19 +24,107 @@ Widget buildHtmlImage({
   bool animate = true,
   ImageErrorWidgetBuilder? errorBuilder,
 }) {
-  final standardImage = Image(
+  return _RetryingImage(
     image: image,
-    width: width,
-    height: height,
-    fit: fit,
-    alignment: alignment,
-    semanticLabel: semanticLabel,
-    excludeFromSemantics: excludeFromSemantics,
-    errorBuilder: errorBuilder,
+    build: (onError) {
+      final standardImage = Image(
+        image: image,
+        width: width,
+        height: height,
+        fit: fit,
+        alignment: alignment,
+        semanticLabel: semanticLabel,
+        excludeFromSemantics: excludeFromSemantics,
+        gaplessPlayback: true,
+        errorBuilder: (context, error, stackTrace) {
+          onError();
+          return HtmlImageFailure(
+            child:
+                errorBuilder?.call(context, error, stackTrace) ??
+                const SizedBox.shrink(),
+          );
+        },
+      );
+      if (!pauseOffscreenAnimations || kIsWeb) return standardImage;
+      if (!animate) return TickerMode(enabled: false, child: standardImage);
+      return _HtmlImage(image: standardImage);
+    },
   );
-  if (!pauseOffscreenAnimations || kIsWeb) return standardImage;
-  if (!animate) return TickerMode(enabled: false, child: standardImage);
-  return _HtmlImage(image: standardImage);
+}
+
+/// The minimum time between a failed load and its retry when the document is
+/// rebuilt. Bounds reload traffic while the document rebuilds every frame (for
+/// example during a theme animation).
+const Duration htmlImageRetryDelay = Duration(seconds: 2);
+
+/// Marks the widget shown for an image that failed to load.
+class HtmlImageFailure extends SingleChildRenderObjectWidget {
+  /// Wraps the error widget [child].
+  const HtmlImageFailure({super.key, super.child});
+
+  @override
+  RenderHtmlImageFailure createRenderObject(BuildContext context) =>
+      RenderHtmlImageFailure();
+}
+
+/// Render object of [HtmlImageFailure].
+class RenderHtmlImageFailure extends RenderProxyBox {
+  /// Creates the marker render object.
+  RenderHtmlImageFailure();
+
+  /// Whether the single-child chain starting at [node] shows a failed image
+  /// (as opposed to a pending or decoded one).
+  static bool showsFailure(RenderObject? node) {
+    while (node != null) {
+      if (node is RenderHtmlImageFailure) return true;
+      if (node is RenderImage) return false;
+      if (node is! RenderObjectWithChildMixin) return false;
+      node = node.child;
+    }
+    return false;
+  }
+}
+
+class _RetryingImage extends StatefulWidget {
+  const _RetryingImage({required this.image, required this.build});
+
+  final ImageProvider image;
+  final Widget Function(VoidCallback onError) build;
+
+  @override
+  State<_RetryingImage> createState() => _RetryingImageState();
+}
+
+class _RetryingImageState extends State<_RetryingImage> {
+  int _generation = 0;
+
+  /// Frame time stamp of the first build that showed the failure.
+  Duration? _failedAt;
+
+  // Frame time stamps are monotonic and follow the test clock, unlike a
+  // Stopwatch.
+  static Duration get _now =>
+      SchedulerBinding.instance.currentSystemFrameTimeStamp;
+
+  void _onError() => _failedAt ??= _now;
+
+  @override
+  void didUpdateWidget(covariant _RetryingImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final failedAt = _failedAt;
+    if (widget.image != oldWidget.image) {
+      _failedAt = null;
+    } else if (failedAt != null && _now - failedAt >= htmlImageRetryDelay) {
+      // An equal provider would reuse the failed stream. A new subtree
+      // resolves it again; the failed cache entry has been evicted.
+      _failedAt = null;
+      _generation++;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      KeyedSubtree(key: ValueKey(_generation), child: widget.build(_onError));
 }
 
 /// Keeps animated images from repainting the rest of the document or running
@@ -52,6 +149,10 @@ class _HtmlImageState extends State<_HtmlImage> with WidgetsBindingObserver {
   ImageStream? _stream;
   ImageStreamCompleterHandle? _keepAlive;
   ImageInfo? _frame;
+
+  /// Whether [_frame] belongs to the previous provider. It stays on screen
+  /// until the new provider delivers its first frame (gapless playback).
+  bool _staleFrame = false;
   Object? _error;
   StackTrace? _stackTrace;
   bool _animated = false;
@@ -94,8 +195,7 @@ class _HtmlImageState extends State<_HtmlImage> with WidgetsBindingObserver {
     _stopListening();
     _keepAlive?.dispose();
     _keepAlive = null;
-    _frame?.dispose();
-    _frame = null;
+    _staleFrame = _frame != null;
     _error = null;
     _stackTrace = null;
     _animated = false;
@@ -105,7 +205,8 @@ class _HtmlImageState extends State<_HtmlImage> with WidgetsBindingObserver {
 
   void _updateSubscription() {
     final shouldListen =
-        _error == null && (_frame == null || (_animationsEnabled && _visible));
+        _error == null &&
+        (_frame == null || _staleFrame || (_animationsEnabled && _visible));
     if (shouldListen && !_listening) {
       final keepAlive = _keepAlive;
       _keepAlive = null;
@@ -126,6 +227,8 @@ class _HtmlImageState extends State<_HtmlImage> with WidgetsBindingObserver {
 
   void _onFrame(ImageInfo frame, bool synchronousCall) {
     final previous = _frame;
+    final replacesStale = _staleFrame;
+    _staleFrame = false;
     _frame = frame;
     final image =
         (_rawImageKey.currentContext as RenderObjectElement?)?.renderObject;
@@ -136,7 +239,8 @@ class _HtmlImageState extends State<_HtmlImage> with WidgetsBindingObserver {
     } else {
       setState(() {
         _animated =
-            _animated || (previous != null && !frame.isCloneOf(previous));
+            _animated ||
+            (previous != null && !replacesStale && !frame.isCloneOf(previous));
       });
     }
     previous?.dispose();
