@@ -419,3 +419,140 @@ class _RenderPercentPadding extends RenderShiftedBox {
     properties.add(DiagnosticsProperty<EdgeInsets>('fractions', _fractions));
   }
 }
+
+/// [FractionallySizedBox] for a percentage `width`, except that an unbounded
+/// containing block (a horizontal scroll host) leaves the width to the child,
+/// as CSS treats a percentage of an indefinite width as `auto`. With a
+/// bounded width it lays out exactly like `FractionallySizedBox(widthFactor:)`.
+class FractionalWidthBox extends SingleChildRenderObjectWidget {
+  /// Creates a box [widthFactor] of the incoming maximum width wide.
+  const FractionalWidthBox({
+    super.key,
+    required this.widthFactor,
+    this.alignment = Alignment.center,
+    super.child,
+  });
+
+  /// The fraction of the incoming maximum width (0.5 for `50%`).
+  final double widthFactor;
+
+  /// Where the child sits inside a box larger than the child.
+  final Alignment alignment;
+
+  @override
+  RenderFractionalWidthBox createRenderObject(BuildContext context) =>
+      RenderFractionalWidthBox(widthFactor: widthFactor, alignment: alignment);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    RenderFractionalWidthBox renderObject,
+  ) {
+    renderObject
+      ..widthFactor = widthFactor
+      ..alignment = alignment;
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DoubleProperty('widthFactor', widthFactor))
+      ..add(DiagnosticsProperty<Alignment>('alignment', alignment));
+  }
+}
+
+/// The render object behind [FractionalWidthBox].
+class RenderFractionalWidthBox extends RenderAligningShiftedBox {
+  /// Creates the render object; see [FractionalWidthBox].
+  RenderFractionalWidthBox({
+    required this._widthFactor,
+    super.alignment = Alignment.center,
+    super.child,
+  }) : super(textDirection: null);
+
+  /// See [FractionalWidthBox.widthFactor].
+  double get widthFactor => _widthFactor;
+  double _widthFactor;
+  set widthFactor(double value) {
+    if (value == _widthFactor) return;
+    _widthFactor = value;
+    markNeedsLayout();
+  }
+
+  BoxConstraints _childConstraints(BoxConstraints constraints) {
+    if (!constraints.hasBoundedWidth) return constraints;
+    final width = constraints.maxWidth * _widthFactor;
+    return constraints.copyWith(minWidth: width, maxWidth: width);
+  }
+
+  double _childWidth(double width) =>
+      width.isFinite ? width * _widthFactor : width;
+
+  // Like FractionallySizedBox: the box must be child / factor wide to give
+  // the child its own intrinsic width.
+  double _boxWidth(double childWidth) =>
+      _widthFactor > 0 ? childWidth / _widthFactor : childWidth;
+
+  @override
+  double computeMinIntrinsicWidth(double height) =>
+      _boxWidth(child?.getMinIntrinsicWidth(height) ?? 0);
+
+  @override
+  double computeMaxIntrinsicWidth(double height) =>
+      _boxWidth(child?.getMaxIntrinsicWidth(height) ?? 0);
+
+  @override
+  double computeMinIntrinsicHeight(double width) =>
+      child?.getMinIntrinsicHeight(_childWidth(width)) ?? 0;
+
+  @override
+  double computeMaxIntrinsicHeight(double width) =>
+      child?.getMaxIntrinsicHeight(_childWidth(width)) ?? 0;
+
+  Size _emptySize(BoxConstraints constraints) =>
+      constraints.constrain(_childConstraints(constraints).smallest);
+
+  @override
+  Size computeDryLayout(covariant BoxConstraints constraints) {
+    final child = this.child;
+    if (child == null) return _emptySize(constraints);
+    return constraints.constrain(
+      child.getDryLayout(_childConstraints(constraints)),
+    );
+  }
+
+  @override
+  double? computeDryBaseline(
+    covariant BoxConstraints constraints,
+    TextBaseline baseline,
+  ) {
+    final child = this.child;
+    if (child == null) return null;
+    final childConstraints = _childConstraints(constraints);
+    final result = child.getDryBaseline(childConstraints, baseline);
+    if (result == null) return null;
+    final childSize = child.getDryLayout(childConstraints);
+    final size = constraints.constrain(childSize);
+    return result +
+        resolvedAlignment.alongOffset((size - childSize) as Offset).dy;
+  }
+
+  @override
+  void performLayout() {
+    final child = this.child;
+    if (child == null) {
+      size = _emptySize(constraints);
+      return;
+    }
+    child.layout(_childConstraints(constraints), parentUsesSize: true);
+    size = constraints.constrain(child.size);
+    alignChild();
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(DoubleProperty('widthFactor', _widthFactor));
+  }
+}

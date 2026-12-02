@@ -2277,7 +2277,9 @@ class HtmlTreeBuilder {
 
     if (percentWidth != null && percentWidth >= 0) {
       result = maxWidth == null && !percentagePlaceholder
-          ? FractionallySizedBox(
+          // Like FractionallySizedBox, but safe without a width bound
+          // (a horizontal scroll host); tables lane.
+          ? FractionalWidthBox(
               widthFactor: percentWidth,
               // HTML cell align positions this box even when its own CSS
               // text-align is left. Ordinary inherited CSS text-align must

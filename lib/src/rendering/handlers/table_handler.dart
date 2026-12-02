@@ -12,6 +12,7 @@ import '../html_build_result.dart';
 import '../html_render_context.dart';
 import '../layout/layout_nesting.dart';
 import '../layout/spanning_table.dart';
+import '../layout/percent_boxes.dart';
 import '../layout/percent_height.dart';
 import '../layout/proportional_row.dart';
 import '../layout/vertical_align_box.dart';
@@ -477,7 +478,7 @@ class TableHandler extends HtmlElementHandler {
     // `width:100%;max-width:200px` profile background.
     final hasPercentWidth = context.style.width?.unit == CssLengthUnit.percent;
     if (hasPercentWidth && !inline && !shrink && !parentInlineBlock) {
-      content = SizedBox(width: double.infinity, child: content);
+      content = FillWidth(child: content);
     }
 
     // CSS borders belong to the table's outer box, outside its padding. Legacy
@@ -556,11 +557,10 @@ class TableHandler extends HtmlElementHandler {
           : tableAlign == 'right' || parentCellAlign == 'right'
           ? Alignment.topRight
           : Alignment.topLeft;
-      decorated = SizedBox(
-        width: double.infinity,
+      decorated = FillWidth(
         child: fraction >= 1
             ? decorated
-            : FractionallySizedBox(
+            : FractionalWidthBox(
                 widthFactor: fraction,
                 alignment: alignment,
                 child: decorated,
@@ -596,8 +596,7 @@ class TableHandler extends HtmlElementHandler {
               heightFactor: 1,
               child: decorated,
             )
-          : SizedBox(
-              width: double.infinity,
+          : FillWidth(
               child: Align(
                 alignment: alignment,
                 heightFactor: 1.0,
@@ -1034,7 +1033,7 @@ class TableHandler extends HtmlElementHandler {
     // nested table can then become taller than that estimate and overflow the
     // sole outer row, clipping the footer. A one-cell wrapper has no column
     // geometry to preserve, so normal box layout adopts the actual height.
-    return SizedBox(width: double.infinity, child: decorated);
+    return FillWidth(child: decorated);
   }
 
   bool _hasSingleColumnPercentSpacerRow(List<_RowData> rowData) {
@@ -1752,10 +1751,14 @@ class TableHandler extends HtmlElementHandler {
         child: IntrinsicHeight(child: children.single),
       );
     } else {
-      content = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: children,
+      // Stretching needs a width bound; without one (a horizontal scroll
+      // host) the rows share their widest natural width.
+      content = BoundedWidth(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: children,
+        ),
       );
     }
     Widget result = content;
@@ -1976,21 +1979,23 @@ class TableHandler extends HtmlElementHandler {
     if (ordinaryCells.isNotEmpty) body.add(ordinaryCells);
 
     return row.ctx.decorate(
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final cells in [?header, ...body, ?footer])
-            _buildRowFallback(
-              row.ctx.element!,
-              context,
-              cellPadding,
-              rtl,
-              (h: 0.0, v: 0.0),
-              const [],
-              resolvedRow: _RowData(row.ctx, cells),
-            ),
-        ],
+      BoundedWidth(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final cells in [?header, ...body, ?footer])
+              _buildRowFallback(
+                row.ctx.element!,
+                context,
+                cellPadding,
+                rtl,
+                (h: 0.0, v: 0.0),
+                const [],
+                resolvedRow: _RowData(row.ctx, cells),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -2005,7 +2010,7 @@ class TableHandler extends HtmlElementHandler {
       final style = cellCtx.style;
       Widget content = _cellContent(cellEl, cellCtx);
       if (_fullWidthBlock(style)) {
-        content = SizedBox(width: double.infinity, child: content);
+        content = FillWidth(child: content);
       }
       children.add(
         _wrapCellLink(
@@ -2016,10 +2021,12 @@ class TableHandler extends HtmlElementHandler {
       );
     }
     if (children.isEmpty) return const SizedBox.shrink();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: children,
+    return BoundedWidth(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: children,
+      ),
     );
   }
 
@@ -2119,7 +2126,7 @@ class TableHandler extends HtmlElementHandler {
           !fullRowSpan && !cell.isRowGroup && _cellIsFixed(cellCtx, spec);
       final wrapped = _wrapCellLink(decorated, cellEl, cellCtx);
       final sized = singleCellRow && !fixed
-          ? SizedBox(width: double.infinity, child: wrapped)
+          ? FillWidth(child: wrapped)
           : _sizedCell(cellEl, cellCtx, wrapped, spec);
       // A flex child needs a bounded row, whatever the fixed-width estimate
       // said; the shrink-to-fit branch below lays its row out unbounded.
@@ -2177,11 +2184,15 @@ class TableHandler extends HtmlElementHandler {
       row = cells.single;
     } else if (hasFlexible) {
       // Flexible cells absorb the remaining width; the row fills its container.
-      row = IntrinsicHeight(
-        child: Row(
-          textDirection: TextDirection.ltr, // cells are already ordered above
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: cells,
+      // Without a width bound (a horizontal scroll host) the row takes its
+      // natural width instead of failing on unbounded flexible cells.
+      row = BoundedWidth(
+        child: IntrinsicHeight(
+          child: Row(
+            textDirection: TextDirection.ltr, // cells are already ordered above
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: cells,
+          ),
         ),
       );
     } else if (cells.every(
@@ -3045,14 +3056,30 @@ class _RenderTablePercentMinWidth extends RenderProxyBox {
       .tighten(width: constraints.constrainWidth(target(constraints.maxWidth)));
 
   @override
-  Size computeDryLayout(BoxConstraints constraints) => constraints.constrain(
-    child?.getDryLayout(childConstraints(constraints)) ?? constraints.smallest,
-  );
+  Size computeDryLayout(covariant BoxConstraints constraints) =>
+      constraints.constrain(
+        child?.getDryLayout(childConstraints(constraints)) ??
+            constraints.smallest,
+      );
+
+  @override
+  double? computeDryBaseline(
+    covariant BoxConstraints constraints,
+    TextBaseline baseline,
+  ) => child?.getDryBaseline(childConstraints(constraints), baseline);
 
   @override
   void performLayout() {
     child?.layout(childConstraints(constraints), parentUsesSize: true);
     size = constraints.constrain(child?.size ?? constraints.smallest);
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DoubleProperty('preferredWidth', preferredWidth))
+      ..add(DoubleProperty('minimumFactor', minimumFactor));
   }
 }
 
