@@ -128,6 +128,7 @@ class StyleResolver {
         _cascade(element).values.entries.where((e) => e.key.startsWith('--')),
       ),
       element.parent == null ? null : _variablesFor(element.parent!),
+      _matches.substitutionBudget,
     ),
   );
 
@@ -143,26 +144,43 @@ class StyleResolver {
     CssVariables variables,
   ) {
     final values = <String, String>{};
-    final expanded = <(String, String), Map<String, String>?>{};
     for (final MapEntry(key: property, value: raw)
         in declarations.values.entries) {
       if (property.startsWith('--')) continue;
       final value = variables.resolve(raw);
       if (value == null) continue;
       final shorthand = declarations.pendingShorthands[property];
-      final computed = shorthand == null
-          ? value
-          : expanded.putIfAbsent(
-              (shorthand, value),
-              () => CssDeclarationMapper.expandShorthand(shorthand, value),
-            )?[property];
-      if (computed != null &&
-          CssDeclarationMapper.accepts(property, computed)) {
-        values[property] = computed;
+      if (shorthand == null && identical(value, raw)) {
+        // Nothing was substituted (resolve returns a value without `var(`
+        // itself), and the parser accepted the declaration already.
+        values[property] = value;
+        continue;
       }
+      // Elements sharing a custom-property scope receive the same substituted
+      // value, so a universal `var()` rule is expanded and validated once per
+      // document instead of once per element.
+      final computed = _substitutedValues.putIfAbsent(
+        (property, shorthand, value),
+        () {
+          final longhand = shorthand == null
+              ? value
+              : _expandedShorthands.putIfAbsent(
+                  (shorthand, value),
+                  () => CssDeclarationMapper.expandShorthand(shorthand, value),
+                )?[property];
+          return longhand != null &&
+                  CssDeclarationMapper.accepts(property, longhand)
+              ? longhand
+              : null;
+        },
+      );
+      if (computed != null) values[property] = computed;
     }
     return values;
   }
+
+  final _substitutedValues = <(String, String?, String), String?>{};
+  final _expandedShorthands = <(String, String), Map<String, String>?>{};
 
   String? colorSchemeFor(dom.Element element) {
     final own = computedDeclarationsFor(element)['color-scheme'];
@@ -657,9 +675,7 @@ class StyleResolver {
     // overrides it. Negative hints clamp to 0 (Flutter insets assert on them).
     double? spacing;
     if (tag == 'table') {
-      final raw = RegExp(
-        r'^\s*(-?\d+(?:\.\d+)?)',
-      ).firstMatch(attrs['cellspacing'] ?? '');
+      final raw = _leadingNumber.firstMatch(attrs['cellspacing'] ?? '');
       final value = raw == null ? null : double.tryParse(raw.group(1)!);
       if (value != null && value.isFinite) spacing = value < 0 ? 0 : value;
     }
@@ -695,12 +711,16 @@ class StyleResolver {
     final direct = CssColor.tryParse(raw);
     if (direct != null) return direct;
     final trimmed = raw.trim();
-    if (RegExp(r'^[0-9a-fA-F]{3}$').hasMatch(trimmed) ||
-        RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(trimmed)) {
+    if (_bareHexColor.hasMatch(trimmed)) {
       return CssColor.tryParse('#$trimmed');
     }
     return null;
   }
+
+  static final RegExp _leadingNumber = RegExp(r'^\s*(-?\d+(?:\.\d+)?)');
+  static final RegExp _bareHexColor = RegExp(
+    r'^(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$',
+  );
 
   static CssLength? _dimensionAttr(String raw) {
     // HTML width/height attributes are bare pixels (`width="600"`) or percent,

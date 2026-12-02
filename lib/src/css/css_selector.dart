@@ -1,5 +1,8 @@
 import 'package:html/dom.dart' as dom;
 
+import 'css_scanner.dart';
+import 'css_variables.dart';
+
 /// Combinator between two compound selectors.
 enum CssCombinator { descendant, child, adjacentSibling, generalSibling }
 
@@ -32,7 +35,7 @@ class CssAttrSelector {
       case CssAttrOp.equals:
         return actual == v;
       case CssAttrOp.includesWord:
-        return v.isNotEmpty && actual.split(RegExp(r'\s+')).contains(v);
+        return v.isNotEmpty && _containsWord(actual, v);
       case CssAttrOp.dashMatch:
         return actual == v || actual.startsWith('$v-');
       case CssAttrOp.prefix:
@@ -42,6 +45,24 @@ class CssAttrSelector {
       case CssAttrOp.contains:
         return v.isNotEmpty && actual.contains(v);
     }
+  }
+
+  /// Whether [word] is one of the whitespace-separated words of [list],
+  /// without allocating the split list on every match.
+  static bool _containsWord(String list, String word) {
+    final n = list.length;
+    var i = 0;
+    while (i < n) {
+      while (i < n && isRegExpSpace(list.codeUnitAt(i))) {
+        i++;
+      }
+      final start = i;
+      while (i < n && !isRegExpSpace(list.codeUnitAt(i))) {
+        i++;
+      }
+      if (i - start == word.length && list.startsWith(word, start)) return true;
+    }
+    return false;
   }
 }
 
@@ -59,8 +80,10 @@ class CssCompoundSelector {
     this.root = false,
     this.nthChild,
     this.not,
+    List<CssCompoundSelector>? nots,
   }) : classes = classes ?? <String>{},
-       attrs = attrs ?? const [];
+       attrs = attrs ?? const [],
+       nots = nots ?? (not == null ? const [] : [not]);
 
   final String? tag; // lowercase, or null / '*' for universal
   final String? id;
@@ -71,7 +94,18 @@ class CssCompoundSelector {
   final bool link;
   final bool root;
   final String? nthChild;
+
+  /// The first `:not()` argument, or null; see [nots] for all of them.
   final CssCompoundSelector? not;
+
+  /// Every `:not()` argument (`p:not(.a):not(.b)`); a matching element must
+  /// match none of them.
+  final List<CssCompoundSelector> nots;
+
+  /// [nthChild] parsed once into its `(a, b)` terms, or null when invalid.
+  late final (int, int)? _nthTerms = nthChild == null
+      ? null
+      : _parseNth(nthChild!);
 
   bool matches(dom.Element element, [CssMatchContext? context]) {
     context?.visit();
@@ -104,17 +138,20 @@ class CssCompoundSelector {
     }
     if (nthChild != null) {
       if (siblings == null) return false;
+      final terms = _nthTerms;
+      if (terms == null) return false;
       final index = context?.position(element) ?? siblings.indexOf(element) + 1;
-      if (!_matchesNth(nthChild!, index)) return false;
+      if (!_matchesNth(terms, index)) return false;
     }
-    if (not?.matches(element, context) ?? false) return false;
+    for (final excluded in nots) {
+      if (excluded.matches(element, context)) return false;
+    }
     return true;
   }
 
-  /// Tests the 1-based [index] against a CSS `An+B` micro-syntax expression
-  /// (`2n`, `2n+1`, `odd`, `even`, `3`, `-n+3`, …). An element matches when
-  /// `index == a*n + b` for some non-negative integer `n`.
-  static bool _matchesNth(String raw, int index) {
+  /// Parses a CSS `An+B` micro-syntax expression (`2n`, `2n+1`, `odd`,
+  /// `even`, `3`, `-n+3`, …) into its `(a, b)` terms, or null when invalid.
+  static (int, int)? _parseNth(String raw) {
     final expr = raw.trim().toLowerCase().replaceAll(' ', '');
     int a;
     int b;
@@ -134,22 +171,29 @@ class CssCompoundSelector {
         a = -1;
       } else {
         final pa = int.tryParse(left);
-        if (pa == null) return false;
+        if (pa == null) return null;
         a = pa;
       }
       if (right.isEmpty) {
         b = 0;
       } else {
         final pb = int.tryParse(right);
-        if (pb == null) return false;
+        if (pb == null) return null;
         b = pb;
       }
     } else {
       final exact = int.tryParse(expr);
-      if (exact == null) return false;
+      if (exact == null) return null;
       a = 0;
       b = exact;
     }
+    return (a, b);
+  }
+
+  /// Whether the 1-based [index] equals `a*n + b` for some non-negative
+  /// integer `n`.
+  static bool _matchesNth((int, int) terms, int index) {
+    final (a, b) = terms;
     final diff = index - b;
     if (a == 0) return diff == 0;
     if (diff == 0) return true; // n == 0
@@ -159,18 +203,25 @@ class CssCompoundSelector {
 
   /// Specificity contribution as (#id, #class, #type). Attribute selectors
   /// count at the class level, like CSS.
-  (int, int, int) get specificity => (
-    (id != null ? 1 : 0) + (not?.specificity.$1 ?? 0),
-    classes.length +
+  (int, int, int) get specificity {
+    var ids = id != null ? 1 : 0;
+    var classLevel =
+        classes.length +
         attrs.length +
         (firstChild ? 1 : 0) +
         (lastChild ? 1 : 0) +
         (link ? 1 : 0) +
         (root ? 1 : 0) +
-        (nthChild == null ? 0 : 1) +
-        (not?.specificity.$2 ?? 0),
-    ((tag != null && tag != '*') ? 1 : 0) + (not?.specificity.$3 ?? 0),
-  );
+        (nthChild == null ? 0 : 1);
+    var types = (tag != null && tag != '*') ? 1 : 0;
+    for (final excluded in nots) {
+      final (i, c, t) = excluded.specificity;
+      ids += i;
+      classLevel += c;
+      types += t;
+    }
+    return (ids, classLevel, types);
+  }
 }
 
 class _SeqItem {
@@ -245,33 +296,52 @@ class CssSelector {
     return (ids, classes, types);
   }
 
+  /// Longest selector, after trimming, that [tryParse] accepts. Longer ones
+  /// are dropped like any other unsupported selector, which bounds parsing
+  /// work no matter how large the stylesheet is.
+  static const int maxLength = 1024;
+
+  /// Most compound selectors (`a`, `.b`, `td[x]` …) in one complex selector.
+  static const int maxCompounds = 32;
+
+  /// Most simple selectors (classes, ids, attribute selectors and
+  /// pseudo-classes) after the type selector of one compound selector.
+  static const int maxSimpleSelectors = 32;
+
+  /// Deepest `:not()` nesting accepted.
+  static const int maxNotDepth = 4;
+
   /// Parses a single complex selector. Returns `null` when it contains tokens
-  /// outside the supported subset (attribute/pseudo selectors), so the caller
-  /// can skip it rather than mis-apply it.
+  /// outside the supported subset (unsupported pseudo-classes, pseudo-elements,
+  /// escapes, namespaces …) or exceeds [maxLength], [maxCompounds],
+  /// [maxSimpleSelectors] or [maxNotDepth], so the caller can skip it rather
+  /// than mis-apply it. Never throws.
+  ///
+  /// Parsing is a single linear scan: the regular expressions it replaces
+  /// backtracked quadratically on inputs such as a long run of `[` or an
+  /// attribute selector padded with whitespace.
   static CssSelector? tryParse(String raw) {
     final text = raw.trim();
-    if (text.isEmpty) return null;
-    // Pseudo-classes/elements are unsupported; skipping is safer than a partial
-    // match. (Attribute selectors ARE supported — common in responsive email,
-    // e.g. `table[class="table"]{width:100%}`.) A `:` inside an attribute value
-    // like `[href="https://…"]` is fine, so only bail on a `:` outside brackets.
+    if (text.isEmpty || text.length > maxLength) return null;
+    // Attribute selectors ARE supported — common in responsive email, e.g.
+    // `table[class="table"]{width:100%}` — and a `:` inside an attribute value
+    // like `[href="https://…"]` is part of that value, not a pseudo-class.
     final items = <_SeqItem>[];
     CssCombinator? pendingCombo;
-    final tokens = _tokenize(text);
-    for (final token in tokens) {
-      if (token == '>') {
-        pendingCombo = CssCombinator.child;
-        continue;
+    for (final token in _tokenize(text)) {
+      switch (token) {
+        case '>':
+          pendingCombo = CssCombinator.child;
+          continue;
+        case '+':
+          pendingCombo = CssCombinator.adjacentSibling;
+          continue;
+        case '~':
+          pendingCombo = CssCombinator.generalSibling;
+          continue;
       }
-      if (token == '+') {
-        pendingCombo = CssCombinator.adjacentSibling;
-        continue;
-      }
-      if (token == '~') {
-        pendingCombo = CssCombinator.generalSibling;
-        continue;
-      }
-      final compound = _parseCompound(token);
+      if (items.length >= maxCompounds) return null;
+      final compound = _parseCompound(token, 0);
       if (compound == null) return null;
       items.add(
         _SeqItem(
@@ -284,98 +354,103 @@ class CssSelector {
     return items.isEmpty ? null : CssSelector(items);
   }
 
-  static CssCompoundSelector? _parseCompound(String token) {
-    // Pull out any `[...]` attribute selectors first, then parse the remaining
-    // tag/.class/#id text.
+  /// Parses one compound selector: an optional type selector (`td`, `*`)
+  /// followed by `.class`, `#id`, `[attr…]` and supported `:pseudo`
+  /// selectors in any order.
+  static CssCompoundSelector? _parseCompound(String token, int notDepth) {
+    final n = token.length;
+    var i = 0;
+    String? tag;
+    String? id;
+    final classes = <String>{};
     final attrs = <CssAttrSelector>[];
-    var failed = false;
-    var rest = token.replaceAllMapped(_compoundArguments, (m) {
-      if (m.group(1) == null) return m.group(0)!;
-      final attr = _parseAttr(m.group(1)!);
-      if (attr == null) {
-        failed = true;
-      } else {
-        attrs.add(attr);
-      }
-      return '';
-    });
-    if (failed) return null;
-
+    final nots = <CssCompoundSelector>[];
     var firstChild = false;
     var lastChild = false;
     var link = false;
     var root = false;
     String? nthChild;
-    CssCompoundSelector? not;
-    rest = rest.replaceAllMapped(_pseudoPattern, (match) {
-      final name = match.group(1)!.toLowerCase();
-      final argument = match.group(2);
-      if (name == 'root') {
-        if (argument != null) {
-          failed = true;
-        } else {
-          root = true;
-        }
-      } else if (name == 'first-child') {
-        firstChild = true;
-      } else if (name == 'last-child') {
-        lastChild = true;
-      } else if (name == 'link') {
-        if (argument != null) {
-          failed = true;
-        } else {
-          link = true;
-        }
-      } else if (name == 'nth-child') {
-        if (argument == null) {
-          failed = true;
-        } else {
-          nthChild = argument;
-        }
-      } else if (name == 'not') {
-        if (argument == null ||
-            argument.isEmpty ||
-            _tokenize(argument).length != 1) {
-          failed = true;
-        } else {
-          not = _parseCompound(argument.trim());
-          if (not == null) failed = true;
-        }
-      }
-      return '';
-    });
-    if (failed || rest.contains(':')) return null;
 
-    String? tag;
-    String? id;
-    final classes = <String>{};
-    if (rest.isNotEmpty) {
-      final matches = RegExp(r'([.#]?)([A-Za-z0-9_*-]+)').allMatches(rest);
-      var consumed = 0;
-      for (final m in matches) {
-        consumed += m.group(0)!.length;
-        final prefix = m.group(1)!;
-        final name = m.group(2)!;
-        switch (prefix) {
-          case '.':
-            classes.add(name);
-            break;
-          case '#':
-            id = name;
-            break;
-          default:
-            tag = name.toLowerCase();
-        }
+    if (n > 0 && token.codeUnitAt(0) == 0x2a) {
+      tag = '*';
+      i = 1;
+    } else {
+      final end = _nameEnd(token, 0);
+      if (end > 0) {
+        tag = token.substring(0, end).toLowerCase();
+        i = end;
       }
-      if (consumed != rest.length) return null; // stray unsupported chars
     }
+
+    var simpleSelectors = 0;
+    while (i < n) {
+      if (++simpleSelectors > maxSimpleSelectors) return null;
+      final c = token.codeUnitAt(i);
+      switch (c) {
+        case 0x2e || 0x23: // . #
+          final end = _nameEnd(token, i + 1);
+          if (end == i + 1) return null;
+          final name = token.substring(i + 1, end);
+          if (c == 0x2e) {
+            classes.add(name);
+          } else {
+            // `#a#b` can never match: an element has a single id.
+            if (id != null && id != name) return null;
+            id = name;
+          }
+          i = end;
+        case 0x5b: // [
+          final close = _closingBracket(token, i + 1, 0x5b, 0x5d);
+          if (close < 0) return null;
+          final attr = _parseAttr(token.substring(i + 1, close));
+          if (attr == null) return null;
+          attrs.add(attr);
+          i = close + 1;
+        case 0x3a: // :
+          final end = _nameEnd(token, i + 1);
+          // A bare `:` or a `::pseudo-element`.
+          if (end == i + 1) return null;
+          final name = token.substring(i + 1, end).toLowerCase();
+          i = end;
+          String? argument;
+          if (i < n && token.codeUnitAt(i) == 0x28) {
+            final close = _closingBracket(token, i + 1, 0x28, 0x29);
+            if (close < 0) return null;
+            argument = token.substring(i + 1, close);
+            i = close + 1;
+          }
+          switch (name) {
+            case 'first-child' when argument == null:
+              firstChild = true;
+            case 'last-child' when argument == null:
+              lastChild = true;
+            case 'link' when argument == null:
+              link = true;
+            case 'root' when argument == null:
+              root = true;
+            case 'nth-child' when argument != null:
+              nthChild = argument;
+            case 'not' when argument != null && notDepth < maxNotDepth:
+              // Only a single compound selector is supported as the argument.
+              if (_tokenize(argument).length != 1) return null;
+              final excluded = _parseCompound(argument.trim(), notDepth + 1);
+              if (excluded == null) return null;
+              nots.add(excluded);
+            default:
+              return null;
+          }
+        default:
+          return null;
+      }
+    }
+
     final hasPseudo =
         firstChild ||
         lastChild ||
         link ||
         root ||
         nthChild != null ||
-        not != null;
+        nots.isNotEmpty;
     if (tag == null &&
         id == null &&
         classes.isEmpty &&
@@ -393,102 +468,174 @@ class CssSelector {
       link: link,
       root: root,
       nthChild: nthChild,
-      not: not,
+      not: nots.isEmpty ? null : nots.first,
+      nots: nots,
     );
   }
 
-  // Consume functional pseudos as a unit so their attribute predicates stay
-  // in the argument rather than attaching to the enclosing compound.
-  static final RegExp _compoundArguments = RegExp(
-    r'''\[((?:"[^"]*"|'[^']*'|[^\]"'])*)\]|\((?:"[^"]*"|'[^']*'|[^()'"])*\)''',
-  );
-  static final RegExp _pseudoPattern = RegExp(
-    r''':(first-child|last-child|nth-child|not|link|root)(?![\w-])(?:\(((?:"[^"]*"|'[^']*'|[^()'"])*)\))?''',
-    caseSensitive: false,
-  );
-  static final RegExp _attrPattern = RegExp(
-    r'''^\s*([A-Za-z_][\w-]*)\s*(?:([~^$*|]?=)\s*("[^"]*"|'[^']*'|[^\s\]]+))?\s*$''',
-  );
-
-  /// Parses the inside of an attribute selector (`class="cell"`, `id`,
-  /// `data-x^="on"`). Returns null when it isn't a shape we understand.
-  static CssAttrSelector? _parseAttr(String inner) {
-    final m = _attrPattern.firstMatch(inner);
-    if (m == null) return null;
-    final name = m.group(1)!.toLowerCase();
-    final opStr = m.group(2);
-    if (opStr == null) return CssAttrSelector(name, CssAttrOp.exists, null);
-    var value = m.group(3) ?? '';
-    if (value.length >= 2 && (value.startsWith('"') || value.startsWith("'"))) {
-      value = value.substring(1, value.length - 1);
+  /// End of the name (`[A-Za-z0-9_-]` or any non-ASCII code unit) starting at
+  /// [start]; equals [start] when there is none.
+  static int _nameEnd(String text, int start) {
+    var i = start;
+    while (i < text.length) {
+      final c = text.codeUnitAt(i);
+      if (c != 0x2d && c < 0x80 && !isAsciiWordChar(c)) break;
+      i++;
     }
-    final op = switch (opStr) {
-      '=' => CssAttrOp.equals,
-      '~=' => CssAttrOp.includesWord,
-      '|=' => CssAttrOp.dashMatch,
-      '^=' => CssAttrOp.prefix,
-      r'$=' => CssAttrOp.suffix,
-      '*=' => CssAttrOp.contains,
-      _ => null,
-    };
-    return op == null ? null : CssAttrSelector(name, op, value);
+    return i;
   }
 
-  /// Splits a complex selector into compound tokens and `>` combinators,
-  /// without breaking inside `[...]` attribute selectors or quotes.
+  /// Index of the [close] bracket that balances an already consumed [open]
+  /// bracket, scanning from [from]; quoted strings and backslash escapes are
+  /// skipped. Returns -1 when unbalanced.
+  static int _closingBracket(String text, int from, int open, int close) {
+    final n = text.length;
+    var depth = 0;
+    for (var i = from; i < n; i++) {
+      final c = text.codeUnitAt(i);
+      if (c == 0x5c) {
+        i++;
+      } else if (c == 0x22 || c == 0x27) {
+        for (i++; i < n && text.codeUnitAt(i) != c; i++) {
+          if (text.codeUnitAt(i) == 0x5c) i++;
+        }
+        if (i >= n) return -1;
+      } else if (c == open) {
+        depth++;
+      } else if (c == close) {
+        if (depth == 0) return i;
+        depth--;
+      }
+    }
+    return -1;
+  }
+
+  static int _skipSpaces(String text, int from) {
+    var i = from;
+    while (i < text.length && isRegExpSpace(text.codeUnitAt(i))) {
+      i++;
+    }
+    return i;
+  }
+
+  /// Parses the inside of an attribute selector (`class="cell"`, `id`,
+  /// `data-x^="on"`). Returns null when it isn't a shape we understand
+  /// (including case-sensitivity flags such as `[x="a" i]`).
+  static CssAttrSelector? _parseAttr(String inner) {
+    final n = inner.length;
+    var i = _skipSpaces(inner, 0);
+    final nameStart = i;
+    if (i >= n) return null;
+    final first = inner.codeUnitAt(i);
+    if (first == 0x2d || (first >= 0x30 && first <= 0x39)) return null;
+    while (i < n) {
+      final c = inner.codeUnitAt(i);
+      if (c != 0x2d && !isAsciiWordChar(c)) break;
+      i++;
+    }
+    if (i == nameStart) return null;
+    final name = inner.substring(nameStart, i).toLowerCase();
+    i = _skipSpaces(inner, i);
+    if (i == n) return CssAttrSelector(name, CssAttrOp.exists, null);
+
+    CssAttrOp? op;
+    final c = inner.codeUnitAt(i);
+    if (c == 0x3d) {
+      op = CssAttrOp.equals;
+      i++;
+    } else if (i + 1 < n && inner.codeUnitAt(i + 1) == 0x3d) {
+      op = switch (c) {
+        0x7e => CssAttrOp.includesWord, // ~=
+        0x7c => CssAttrOp.dashMatch, // |=
+        0x5e => CssAttrOp.prefix, // ^=
+        0x24 => CssAttrOp.suffix, // $=
+        0x2a => CssAttrOp.contains, // *=
+        _ => null,
+      };
+      i += 2;
+    }
+    if (op == null) return null;
+
+    i = _skipSpaces(inner, i);
+    if (i >= n) return null;
+    final String value;
+    final quote = inner.codeUnitAt(i);
+    if (quote == 0x22 || quote == 0x27) {
+      final end = inner.indexOf(String.fromCharCode(quote), i + 1);
+      if (end < 0) return null;
+      value = inner.substring(i + 1, end);
+      i = end + 1;
+    } else {
+      final start = i;
+      while (i < n) {
+        final d = inner.codeUnitAt(i);
+        if (d == 0x5d || isRegExpSpace(d)) break;
+        i++;
+      }
+      value = inner.substring(start, i);
+    }
+    return _skipSpaces(inner, i) == n ? CssAttrSelector(name, op, value) : null;
+  }
+
+  /// Splits a complex selector into compound tokens and `>`/`+`/`~`
+  /// combinators, without breaking inside `[...]`, `(...)`, quotes or after a
+  /// backslash escape.
   static List<String> _tokenize(String text) {
     final tokens = <String>[];
-    final buffer = StringBuffer();
+    var start = 0;
     var depth = 0;
-    String? quote;
-    void flush() {
-      if (buffer.isNotEmpty) {
-        tokens.add(buffer.toString());
-        buffer.clear();
-      }
+    int? quote;
+    void flush(int end) {
+      if (end > start) tokens.add(text.substring(start, end));
     }
 
     for (var i = 0; i < text.length; i++) {
-      final ch = text[i];
-      if (quote != null) {
-        buffer.write(ch);
-        if (ch == quote) quote = null;
+      final c = text.codeUnitAt(i);
+      if (c == 0x5c) {
+        i++;
         continue;
       }
-      switch (ch) {
-        case '"':
-        case "'":
-          quote = ch;
-          buffer.write(ch);
-        case '[':
-        case '(':
+      if (quote != null) {
+        if (c == quote) quote = null;
+        continue;
+      }
+      switch (c) {
+        case 0x22 || 0x27: // " '
+          quote = c;
+        case 0x5b || 0x28: // [ (
           depth++;
-          buffer.write(ch);
-        case ']':
-        case ')':
+        case 0x5d || 0x29: // ] )
           if (depth > 0) depth--;
-          buffer.write(ch);
-        case '>' when depth == 0:
-        case '+' when depth == 0:
-        case '~' when depth == 0:
-          flush();
-          tokens.add(ch);
-        case ' ' when depth == 0:
-        case '\t' when depth == 0:
-        case '\n' when depth == 0:
-          flush();
-        default:
-          buffer.write(ch);
+        case 0x3e || 0x2b || 0x7e when depth == 0: // > + ~
+          flush(i);
+          tokens.add(String.fromCharCode(c));
+          start = i + 1;
+        case _ when depth == 0 && isCssWhitespace(c):
+          flush(i);
+          start = i + 1;
       }
     }
-    flush();
+    flush(text.length);
     return tokens;
   }
 }
 
-/// Per-resolution sibling index and work budget for authored selectors.
+/// Per-resolution sibling index and work budgets for authored styles: one
+/// for selector matching and one for custom-property (`var()`) substitution.
 class CssMatchContext {
-  CssMatchContext({int maxVisits = 2000000}) : _remaining = maxVisits;
+  /// Creates a context allowing [maxVisits] selector-match steps and
+  /// [maxSubstitutedCharacters] characters of `var()` substitution.
+  CssMatchContext({
+    int maxVisits = 2000000,
+    int maxSubstitutedCharacters = CssSubstitutionBudget.defaultMaxCharacters,
+  }) : _remaining = maxVisits,
+       substitutionBudget = CssSubstitutionBudget(
+         maxCharacters: maxSubstitutedCharacters,
+       );
+
+  /// Shared by every style resolver using this context, so `var()`
+  /// substitution across a whole render pass is bounded.
+  final CssSubstitutionBudget substitutionBudget;
 
   int _remaining;
   final _siblings = <dom.Element, (int, dom.Element?)>{};

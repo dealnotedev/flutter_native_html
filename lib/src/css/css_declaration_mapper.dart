@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import 'css_color.dart';
 import 'css_declaration_expander.dart';
 import 'css_length.dart';
+import 'css_scanner.dart';
 import 'html_style.dart';
 
 /// Translates a parsed CSS declaration map (`property -> value`) into a typed
@@ -207,15 +208,30 @@ class CssDeclarationMapper {
   }
 
   static String _spaceBackgroundSlash(String value) {
+    if (!value.contains('/')) return value;
     final result = StringBuffer();
     var depth = 0;
-    for (final char in value.split('')) {
-      if (char == '(') depth++;
-      if (char == ')' && depth > 0) depth--;
-      result.write(char == '/' && depth == 0 ? ' / ' : char);
+    var start = 0;
+    for (var i = 0; i < value.length; i++) {
+      final c = value.codeUnitAt(i);
+      if (c == 0x28) depth++;
+      if (c == 0x29 && depth > 0) depth--;
+      if (c == 0x2f && depth == 0) {
+        result
+          ..write(value.substring(start, i))
+          ..write(' / ');
+        start = i + 1;
+      }
     }
+    result.write(value.substring(start));
     return result.toString();
   }
+
+  /// One or more whitespace characters, for splitting space-separated values.
+  static final RegExp _whitespaceRun = RegExp(r'\s+');
+
+  /// A quote at either end of a font family name.
+  static final RegExp _outerQuotes = RegExp(r'''^["']|["']$''');
 
   const CssDeclarationMapper._();
 
@@ -619,7 +635,7 @@ class CssDeclarationMapper {
         case 'border-spacing':
           // One length (both axes) or two (horizontal, vertical); a negative
           // or unparsable value drops the whole declaration.
-          final parts = value.trim().split(RegExp(r'\s+'));
+          final parts = value.trim().split(_whitespaceRun);
           if (parts.isEmpty || parts.length > 2) break;
           final h = len(parts[0]);
           final v = parts.length == 2 ? len(parts[1]) : h;
@@ -744,7 +760,7 @@ class CssDeclarationMapper {
           );
           break;
         case 'border-radius':
-          final first = value.trim().split(RegExp(r'\s+')).first;
+          final first = value.trim().split(_whitespaceRun).first;
           if (first.endsWith('%')) {
             final parsed = double.tryParse(first.replaceAll('%', ''));
             if (parsed != null && parsed.isFinite && parsed >= 0) {
@@ -757,19 +773,19 @@ class CssDeclarationMapper {
           break;
         case 'border-top-left-radius':
           brTopLeft =
-              len(value.trim().split(RegExp(r'\s+')).first) ?? brTopLeft;
+              len(value.trim().split(_whitespaceRun).first) ?? brTopLeft;
           break;
         case 'border-top-right-radius':
           brTopRight =
-              len(value.trim().split(RegExp(r'\s+')).first) ?? brTopRight;
+              len(value.trim().split(_whitespaceRun).first) ?? brTopRight;
           break;
         case 'border-bottom-right-radius':
           brBottomRight =
-              len(value.trim().split(RegExp(r'\s+')).first) ?? brBottomRight;
+              len(value.trim().split(_whitespaceRun).first) ?? brBottomRight;
           break;
         case 'border-bottom-left-radius':
           brBottomLeft =
-              len(value.trim().split(RegExp(r'\s+')).first) ?? brBottomLeft;
+              len(value.trim().split(_whitespaceRun).first) ?? brBottomLeft;
           break;
         case 'box-sizing':
           boxSizing = switch (value.trim().toLowerCase()) {
@@ -999,14 +1015,14 @@ class CssDeclarationMapper {
   static List<String>? _fontFamilies(String value) {
     final list = value
         .split(',')
-        .map((e) => e.trim().replaceAll(RegExp(r'''^["']|["']$'''), ''))
+        .map((e) => e.trim().replaceAll(_outerQuotes, ''))
         .where((e) => e.isNotEmpty)
         .toList();
     return list.isEmpty ? null : list;
   }
 
   static TextDecoration? _textDecoration(String value) {
-    final tokens = value.trim().toLowerCase().split(RegExp(r'\s+'));
+    final tokens = value.trim().toLowerCase().split(_whitespaceRun);
     final decorations = <TextDecoration>[];
     for (final t in tokens) {
       switch (t) {
@@ -1105,7 +1121,7 @@ class CssDeclarationMapper {
   }
 
   static String? _listStyleType(String value) {
-    for (final token in value.trim().toLowerCase().split(RegExp(r'\s+'))) {
+    for (final token in value.trim().toLowerCase().split(_whitespaceRun)) {
       switch (token) {
         case 'none':
         case 'disc':
@@ -1138,7 +1154,7 @@ class CssDeclarationMapper {
       value != null && value.isFinite && value >= 0 ? value : null;
 
   static CssEdges _edges(String value) {
-    final tokens = value.trim().split(RegExp(r'\s+'));
+    final tokens = value.trim().split(_whitespaceRun);
     CssLength? at(int i) =>
         i < tokens.length ? CssLength.tryParse(tokens[i]) : null;
     switch (tokens.length) {
@@ -1157,22 +1173,20 @@ class CssDeclarationMapper {
 
   static List<String> _splitCssTokens(String value) {
     final tokens = <String>[];
-    final buffer = StringBuffer();
     var parenDepth = 0;
+    var start = 0;
     for (var i = 0; i < value.length; i++) {
-      final ch = value[i];
-      if (ch == '(') parenDepth++;
-      if (ch == ')' && parenDepth > 0) parenDepth--;
-      if (RegExp(r'\s').hasMatch(ch) && parenDepth == 0) {
-        if (buffer.isNotEmpty) {
-          tokens.add(buffer.toString());
-          buffer.clear();
-        }
-      } else {
-        buffer.write(ch);
+      final c = value.codeUnitAt(i);
+      if (c == 0x28) parenDepth++;
+      if (c == 0x29 && parenDepth > 0) parenDepth--;
+      // Whitespace inside parentheses stays in the token; whitespace at the
+      // top level separates tokens and is dropped.
+      if (parenDepth == 0 && isRegExpSpace(c)) {
+        if (i > start) tokens.add(value.substring(start, i));
+        start = i + 1;
       }
     }
-    if (buffer.isNotEmpty) tokens.add(buffer.toString());
+    if (value.length > start) tokens.add(value.substring(start));
     return tokens;
   }
 
@@ -1209,7 +1223,7 @@ class CssDeclarationMapper {
 
   static Color? _colorFromShorthand(String value) {
     // Don't treat tokens inside url(...) as colors.
-    final withoutUrl = value.replaceAll(_urlPattern, ' ').trim();
+    final withoutUrl = replaceCssUrls(value).trim();
     for (final token in _splitCssTokens(withoutUrl)) {
       final c = CssColor.tryParse(token);
       if (c != null) return c;
@@ -1228,30 +1242,15 @@ class CssDeclarationMapper {
     final lower = value.toLowerCase();
     if (!lower.contains('gradient(')) return null;
 
-    final colorToken = RegExp(
-      r'#[0-9a-f]{3,8}\b|(?:rgb|rgba|hsl|hsla)\([^)]*\)',
-      caseSensitive: false,
-    ).firstMatch(value)?.group(0);
+    final colorToken = firstColorToken(value);
     return colorToken == null ? null : CssColor.tryParse(colorToken);
   }
 
-  static final RegExp _urlPattern = RegExp(
-    r'url\(\s*([^)]+?)\s*\)',
-    caseSensitive: false,
-  );
-
   /// Extracts the URL from a `url(...)` token (in `background[-image]`).
-  static String? _urlFrom(String value) {
-    final m = _urlPattern.firstMatch(value);
-    if (m == null) return null;
-    var url = m.group(1)!.trim();
-    if (url.length >= 2 &&
-        ((url.startsWith('"') && url.endsWith('"')) ||
-            (url.startsWith("'") && url.endsWith("'")))) {
-      url = url.substring(1, url.length - 1);
-    }
-    return url.isEmpty ? null : url;
-  }
+  ///
+  /// Uses a linear scanner: the former `url\(\s*([^)]+?)\s*\)` expression
+  /// backtracked cubically on `url(` followed by a long whitespace run.
+  static String? _urlFrom(String value) => cssUrlArgument(value);
 
   static String? _gradientFrom(String value) {
     final image = value.trim();
@@ -1268,7 +1267,7 @@ class CssDeclarationMapper {
     double fontSize,
     double rootFontSize,
   ) {
-    final tokens = value.trim().toLowerCase().split(RegExp(r'\s+'));
+    final tokens = value.trim().toLowerCase().split(_whitespaceRun);
     if (tokens.length > 4) return null;
     if (tokens.length == 1) tokens.add('center');
 
@@ -1335,7 +1334,7 @@ class CssDeclarationMapper {
     if (v == 'cover' || v == 'contain') return v;
     // `100%` or `100% 100%` / `100% auto`: treat as full-width scale.
     if (v.startsWith('100%')) return '100%';
-    final first = v.split(RegExp(r'\s+')).first;
+    final first = v.split(_whitespaceRun).first;
     if (first.endsWith('px') &&
         double.tryParse(first.substring(0, first.length - 2)) != null) {
       return first; // e.g. "16px"
@@ -1344,12 +1343,9 @@ class CssDeclarationMapper {
   }
 
   static CssBackgroundRepeat? _backgroundRepeat(String value) {
-    final tokens = value
-        .replaceAll(_urlPattern, ' ')
-        .trim()
-        .toLowerCase()
-        .split(RegExp(r'\s+'))
-        .where((t) => t.isNotEmpty);
+    final tokens = replaceCssUrls(
+      value,
+    ).trim().toLowerCase().split(_whitespaceRun).where((t) => t.isNotEmpty);
     for (final token in tokens) {
       switch (token) {
         case 'repeat':
@@ -1378,10 +1374,7 @@ class CssDeclarationMapper {
     String? sizeToken;
     String? weightToken;
     // `14px/20px` and `14px / 20px` both carry the line-height.
-    final tokens = value
-        .trim()
-        .replaceAll(RegExp(r'\s*/\s*'), '/')
-        .split(RegExp(r'\s+'));
+    final tokens = joinSlashes(value.trim()).split(_whitespaceRun);
     final remainder = <String>[];
     for (final t in tokens) {
       final s = _fontStyle(t);

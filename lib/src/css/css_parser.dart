@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' show Brightness;
 
 import 'css_declaration_mapper.dart';
+import 'css_scanner.dart';
 import 'css_selector.dart';
 import 'css_stylesheet.dart';
 import 'css_declaration_expander.dart';
@@ -132,11 +133,9 @@ class CssParser {
         lower.contains('not screen')) {
       return const CssMediaClause(applicable: false);
     }
-    final mediaType = lower
-        .replaceAll(_anyFeature, ' ')
-        .replaceFirst('@media', ' ')
-        .replaceAll(RegExp(r'\b(only|screen|all|and)\b'), ' ')
-        .trim();
+    final mediaType = replaceParenthesizedGroups(
+      lower,
+    ).replaceFirst('@media', ' ').replaceAll(_mediaTypeWords, ' ').trim();
     if (mediaType.isNotEmpty) {
       return const CssMediaClause(applicable: false);
     }
@@ -144,10 +143,9 @@ class CssParser {
     double? minWidth;
     Brightness? brightness;
     var applicable = true;
-    for (final group in _anyFeature.allMatches(prelude)) {
-      final colorScheme = _colorSchemeFeature.firstMatch(
-        group.group(1)!.trim(),
-      );
+    for (final (open, close) in parenthesizedGroups(prelude)) {
+      final feature = prelude.substring(open + 1, close).trim();
+      final colorScheme = _colorSchemeFeature.firstMatch(feature);
       if (colorScheme != null) {
         final requested = colorScheme.group(1)!.toLowerCase() == 'dark'
             ? Brightness.dark
@@ -156,7 +154,7 @@ class CssParser {
         brightness = requested;
         continue;
       }
-      final m = _widthFeature.firstMatch(group.group(1)!.trim());
+      final m = _widthFeature.firstMatch(feature);
       if (m == null) {
         applicable = false; // a feature we don't understand
         continue;
@@ -182,7 +180,7 @@ class CssParser {
     );
   }
 
-  static final RegExp _anyFeature = RegExp(r'\(([^)]*)\)');
+  static final RegExp _mediaTypeWords = RegExp(r'\b(only|screen|all|and)\b');
   static final RegExp _colorSchemeFeature = RegExp(
     r'^prefers-color-scheme\s*:\s*(light|dark)$',
     caseSensitive: false,
@@ -206,9 +204,10 @@ class CssParser {
       final prop = lower == 'word-wrap' ? 'overflow-wrap' : lower;
       var value = part.substring(colon + 1).trim();
       if (prop.isEmpty || value.isEmpty) continue;
-      final hadImportant = _importantPattern.hasMatch(value);
-      if (hadImportant) {
-        value = value.replaceAll(_importantPattern, '').trim();
+      final withoutFlag = withoutImportant(value);
+      final hadImportant = withoutFlag != null;
+      if (withoutFlag != null) {
+        value = withoutFlag;
         if (value.isEmpty) continue;
       }
       // Nonzero CSS widths require a unit. Ignore invalid declarations before
@@ -247,52 +246,36 @@ class CssParser {
     return CssDecls(values, important, pending);
   }
 
-  static final RegExp _importantPattern = RegExp(
-    r'\s*!\s*important\s*$',
-    caseSensitive: false,
-  );
-
   /// Splits a declaration block on `;`, but not on semicolons inside
   /// parentheses (e.g. data URIs) or quotes.
   static List<String> _splitDeclarations(String text) {
+    // Slices instead of a per-character buffer: this runs for every inline
+    // style attribute and stylesheet block.
     final parts = <String>[];
-    final buffer = StringBuffer();
+    var start = 0;
     var depth = 0;
-    String? quote;
+    int? quote;
     for (var i = 0; i < text.length; i++) {
-      final ch = text[i];
+      final c = text.codeUnitAt(i);
       if (quote != null) {
-        buffer.write(ch);
-        if (ch == quote) quote = null;
+        if (c == quote) quote = null;
         continue;
       }
-      switch (ch) {
-        case '"':
-        case "'":
-          quote = ch;
-          buffer.write(ch);
-          break;
-        case '(':
+      switch (c) {
+        case 0x22 || 0x27: // " '
+          quote = c;
+        case 0x28: // (
           depth++;
-          buffer.write(ch);
-          break;
-        case ')':
+        case 0x29: // )
           if (depth > 0) depth--;
-          buffer.write(ch);
-          break;
-        case ';':
+        case 0x3b: // ;
           if (depth == 0) {
-            parts.add(buffer.toString());
-            buffer.clear();
-          } else {
-            buffer.write(ch);
+            parts.add(text.substring(start, i));
+            start = i + 1;
           }
-          break;
-        default:
-          buffer.write(ch);
       }
     }
-    if (buffer.isNotEmpty) parts.add(buffer.toString());
+    if (start < text.length) parts.add(text.substring(start));
     return parts;
   }
 
