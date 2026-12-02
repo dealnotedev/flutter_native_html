@@ -371,26 +371,63 @@ class _RenderSpanningTable extends RenderBox
   double computeMaxIntrinsicHeight(double width) =>
       _intrinsicHeight(width, minimum: false);
 
-  @override
-  Size computeDryLayout(BoxConstraints constraints) {
-    if (_rows <= 0 || _columns <= 0 || firstChild == null) {
-      return constraints.smallest;
-    }
+  /// The column widths, row heights and size a layout under [constraints]
+  /// produces, from dry layouts.
+  ({double width, List<double> columns, List<double> rows}) _dryGrid(
+    BoxConstraints constraints,
+  ) {
     final width = constraints.constrainWidth(_availableWidth(constraints));
-    final heights = _rowHeights(
-      _resolvedColumnWidths(width),
+    final columns = _resolvedColumnWidths(width);
+    final rows = _rowHeights(
+      columns,
       (child, spanWidth) =>
           child.getDryLayout(BoxConstraints(maxWidth: spanWidth)).height,
     );
-    return constraints.constrain(Size(width, _gridHeight(heights)));
+    return (width: width, columns: columns, rows: rows);
   }
 
-  // The grid reports no baseline, and its dry layout must agree.
+  @override
+  Size computeDryLayout(covariant BoxConstraints constraints) {
+    if (_rows <= 0 || _columns <= 0 || firstChild == null) {
+      return constraints.smallest;
+    }
+    final grid = _dryGrid(constraints);
+    return constraints.constrain(Size(grid.width, _gridHeight(grid.rows)));
+  }
+
+  // Like a CSS table, the grid's baseline is its first cell's (the first, in
+  // child order, that has one). Mirrors computeDistanceToActualBaseline.
   @override
   double? computeDryBaseline(
     covariant BoxConstraints constraints,
     TextBaseline baseline,
-  ) => null;
+  ) {
+    if (_rows <= 0 || _columns <= 0 || firstChild == null) return null;
+    final grid = _dryGrid(constraints);
+    for (RenderBox? child = firstChild; child != null;) {
+      final data = child.parentData! as _SpanningTableParentData;
+      final result = child.getDryBaseline(
+        stretchedCellConstraints(
+          _spanWidth(data, grid.columns),
+          _spanHeight(data, grid.rows),
+        ),
+        baseline,
+      );
+      if (result != null) {
+        var top = 0.0;
+        for (var r = 0; r < data.row; r++) {
+          top += grid.rows[r] + _verticalSpacing;
+        }
+        return result + top;
+      }
+      child = data.nextSibling;
+    }
+    return null;
+  }
+
+  @override
+  double? computeDistanceToActualBaseline(TextBaseline baseline) =>
+      defaultComputeDistanceToFirstActualBaseline(baseline);
 
   @override
   void performLayout() {

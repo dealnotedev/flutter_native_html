@@ -336,28 +336,70 @@ class _RenderEqualHeightRow extends RenderBox
     ),
   );
 
+  /// The widths, measured heights and size a layout under [constraints]
+  /// produces, from dry layouts.
+  ({List<double> widths, List<double> heights, Size size}) _dryRow(
+    List<RenderBox> children,
+    BoxConstraints constraints,
+  ) {
+    final widths = _columnWidths(children, _available(constraints));
+    final heights = [
+      for (var i = 0; i < children.length; i++)
+        children[i].getDryLayout(_measureConstraints(widths[i])).height,
+    ];
+    final height = heights.fold(0.0, math.max);
+    return (
+      widths: widths,
+      heights: heights,
+      size: _sizeFor(constraints, widths, height),
+    );
+  }
+
   @override
   Size computeDryLayout(covariant BoxConstraints constraints) {
     final children = _children;
     if (children.isEmpty) return constraints.smallest;
-    final widths = _columnWidths(children, _available(constraints));
-    var height = 0.0;
-    for (var i = 0; i < children.length; i++) {
-      height = math.max(
-        height,
-        children[i].getDryLayout(_measureConstraints(widths[i])).height,
-      );
-    }
-    return _sizeFor(constraints, widths, height);
+    return _dryRow(children, constraints).size;
   }
 
-  // The row reports no baseline (see computeDistanceToActualBaseline), and
-  // its dry layout must agree.
+  BoxConstraints _finalConstraints(double width, double rowHeight) => _stretch
+      ? stretchedCellConstraints(width, rowHeight)
+      : _measureConstraints(width);
+
+  double _cellTop(double rowHeight, double cellHeight) {
+    final free = math.max(0.0, rowHeight - cellHeight);
+    return switch (_crossAxisAlignment) {
+      CrossAxisAlignment.center => free / 2,
+      CrossAxisAlignment.end => free,
+      _ => 0.0,
+    };
+  }
+
+  // Like a CSS table, the row's baseline is its first cell's (the first, in
+  // child order, that has one). Mirrors computeDistanceToActualBaseline.
   @override
   double? computeDryBaseline(
     covariant BoxConstraints constraints,
     TextBaseline baseline,
-  ) => null;
+  ) {
+    final children = _children;
+    if (children.isEmpty) return null;
+    final row = _dryRow(children, constraints);
+    for (var i = 0; i < children.length; i++) {
+      final result = children[i].getDryBaseline(
+        _finalConstraints(row.widths[i], row.size.height),
+        baseline,
+      );
+      if (result != null) {
+        return result + _cellTop(row.size.height, row.heights[i]);
+      }
+    }
+    return null;
+  }
+
+  @override
+  double? computeDistanceToActualBaseline(TextBaseline baseline) =>
+      defaultComputeDistanceToFirstActualBaseline(baseline);
 
   @override
   void performLayout() {
@@ -403,9 +445,7 @@ class _RenderEqualHeightRow extends RenderBox
       // constraints are not tight, so a later change inside the cell (an image
       // decoding) still reaches this row; see [stretchedCellConstraints].
       children[i].layout(
-        _stretch
-            ? stretchedCellConstraints(widths[i], rowHeight)
-            : _measureConstraints(widths[i]),
+        _finalConstraints(widths[i], rowHeight),
         parentUsesSize: true,
       );
       totalWidth += widths[i];
@@ -422,12 +462,7 @@ class _RenderEqualHeightRow extends RenderBox
     var x = rtl ? size.width - startOffset : startOffset;
     for (var i = 0; i < children.length; i++) {
       final data = children[i].parentData! as _EqualHeightParentData;
-      final crossFree = math.max(0.0, rowHeight - heights[i]);
-      final y = switch (_crossAxisAlignment) {
-        CrossAxisAlignment.center => crossFree / 2,
-        CrossAxisAlignment.end => crossFree,
-        _ => 0.0,
-      };
+      final y = _cellTop(rowHeight, heights[i]);
       if (rtl) {
         x -= widths[i];
         data.offset = Offset(x, y);

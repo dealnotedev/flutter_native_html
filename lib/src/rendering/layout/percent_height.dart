@@ -201,57 +201,107 @@ class _RenderPercentSpacerColumn extends RenderBox
     return height;
   }
 
-  @override
-  Size computeDryLayout(covariant BoxConstraints constraints) {
-    final childConstraints = BoxConstraints(
+  /// Each child's final constraints and the size a layout under
+  /// [constraints] produces, from dry layouts. Mirrors [performLayout].
+  ({List<BoxConstraints> children, Size size}) _dryColumn(
+    BoxConstraints constraints,
+  ) {
+    final looseChildConstraints = BoxConstraints(
       minWidth: constraints.hasBoundedWidth ? constraints.maxWidth : 0,
       maxWidth: constraints.maxWidth,
     );
     var width = constraints.hasBoundedWidth ? constraints.maxWidth : 0.0;
+    var nonSpacerHeight = 0.0;
+    var spacerCount = 0;
+    final firstSizes = <Size?>[];
     var index = 0;
     var child = firstChild;
-    if (!constraints.hasBoundedWidth) {
-      while (child != null) {
-        if (!_isSpacer(index)) {
-          final childWidth = child.getDryLayout(childConstraints).width;
-          if (childWidth > width) width = childWidth;
-        }
-        final data = child.parentData! as _PercentSpacerColumnParentData;
-        child = data.nextSibling;
-        index++;
-      }
-    }
-    // Mirrors performLayout: rows are laid out again at the column's width
-    // when the first pass gave them another one.
-    final laidOutWidth = constraints.constrainWidth(width);
-    final finalConstraints = BoxConstraints(
-      minWidth: laidOutWidth,
-      maxWidth: laidOutWidth,
-    );
-    var height = 0.0;
-    index = 0;
-    child = firstChild;
     while (child != null) {
-      if (!_isSpacer(index)) {
-        final first = child.getDryLayout(childConstraints);
-        height += first.width == laidOutWidth
-            ? first.height
-            : child.getDryLayout(finalConstraints).height;
+      if (_isSpacer(index)) {
+        spacerCount++;
+        firstSizes.add(null);
+      } else {
+        final size = child.getDryLayout(looseChildConstraints);
+        firstSizes.add(size);
+        nonSpacerHeight += size.height;
+        if (!constraints.hasBoundedWidth && size.width > width) {
+          width = size.width;
+        }
       }
       final data = child.parentData! as _PercentSpacerColumnParentData;
       child = data.nextSibling;
       index++;
     }
-    if (constraints.hasBoundedHeight) height = constraints.maxHeight;
-    return constraints.constrain(Size(laidOutWidth, height));
+    final remaining = constraints.hasBoundedHeight
+        ? (constraints.maxHeight - nonSpacerHeight).clamp(0.0, double.infinity)
+        : 0.0;
+    final spacerHeight = spacerCount == 0 ? 0.0 : remaining / spacerCount;
+    final laidOutWidth = constraints.constrainWidth(width);
+    final finalConstraints = <BoxConstraints>[];
+    var y = 0.0;
+    index = 0;
+    child = firstChild;
+    while (child != null) {
+      final first = firstSizes[index];
+      final BoxConstraints childConstraints;
+      if (first == null) {
+        childConstraints = BoxConstraints.tightFor(
+          width: laidOutWidth,
+          height: spacerHeight,
+        );
+      } else if (first.width != laidOutWidth) {
+        childConstraints = BoxConstraints(
+          minWidth: laidOutWidth,
+          maxWidth: laidOutWidth,
+        );
+      } else {
+        childConstraints = looseChildConstraints;
+      }
+      finalConstraints.add(childConstraints);
+      y += first == null || first.width != laidOutWidth
+          ? child.getDryLayout(childConstraints).height
+          : first.height;
+      final data = child.parentData! as _PercentSpacerColumnParentData;
+      child = data.nextSibling;
+      index++;
+    }
+    final height = constraints.hasBoundedHeight ? constraints.maxHeight : y;
+    return (
+      children: finalConstraints,
+      size: constraints.constrain(Size(laidOutWidth, height)),
+    );
   }
 
-  // The column reports no baseline, and its dry layout must agree.
+  @override
+  Size computeDryLayout(covariant BoxConstraints constraints) =>
+      _dryColumn(constraints).size;
+
+  // The first child with a baseline gives the column's, as for a Column.
+  // Mirrors computeDistanceToActualBaseline.
   @override
   double? computeDryBaseline(
     covariant BoxConstraints constraints,
     TextBaseline baseline,
-  ) => null;
+  ) {
+    final column = _dryColumn(constraints);
+    var y = 0.0;
+    var index = 0;
+    var child = firstChild;
+    while (child != null) {
+      final childConstraints = column.children[index];
+      final result = child.getDryBaseline(childConstraints, baseline);
+      if (result != null) return result + y;
+      y += child.getDryLayout(childConstraints).height;
+      final data = child.parentData! as _PercentSpacerColumnParentData;
+      child = data.nextSibling;
+      index++;
+    }
+    return null;
+  }
+
+  @override
+  double? computeDistanceToActualBaseline(TextBaseline baseline) =>
+      defaultComputeDistanceToFirstActualBaseline(baseline);
 
   @override
   void performLayout() {
