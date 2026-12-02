@@ -214,17 +214,42 @@ class _EmailDemoWidgetState extends State<EmailDemoWidget> {
     });
   }
 
-  HtmlRenderConfig _buildConfig() => HtmlRenderConfig(
-    imageResolver: DefaultHtmlImageResolver(
-      allowRemoteImages: _allowRemoteImages,
-      inlineAttachments: _inlineImages,
-    ),
-    fitToWidth: _fitToWidth,
-    colorMode: _colorMode,
-    onLinkTap: (url, _) => _toast('Link tapped: $url'),
-    onImageTap: (src, _) => _toast('Image tapped: $src'),
-    blockedImageBuilder: _buildBlockedImage,
-  );
+  /// The view's config lives in state and is rebuilt only when one of its
+  /// inputs changes, so unrelated `setState` calls (the drag overlay, the
+  /// sample picker's hover) reuse the rendered message. The callbacks are
+  /// methods, which the view reads when an event happens.
+  HtmlRenderConfig? _config;
+  Object? _configInputs;
+
+  HtmlRenderConfig get _renderConfig {
+    final inputs = (_allowRemoteImages, _inlineImages, _fitToWidth, _colorMode);
+    final config = _config;
+    if (config != null && inputs == _configInputs) return config;
+    _configInputs = inputs;
+    return _config = HtmlRenderConfig(
+      imageResolver: DefaultHtmlImageResolver(
+        allowRemoteImages: _allowRemoteImages,
+        inlineAttachments: _inlineImages,
+      ),
+      overflow: _fitToWidth
+          ? HtmlOverflowStrategy.fitToWidth
+          : HtmlOverflowStrategy.clip,
+      colorMode: _colorMode,
+      onLinkTap: _onLinkTap,
+      onImageTap: _onImageTap,
+      blockedImageBuilder: _buildBlockedImage,
+      onError: _onRenderError,
+    );
+  }
+
+  void _onLinkTap(String url, Map<String, String> _) =>
+      _toast('Link tapped: $url');
+
+  void _onImageTap(String src, Map<String, String> _) =>
+      _toast('Image tapped: $src');
+
+  void _onRenderError(Object error, StackTrace _) =>
+      debugPrint('HtmlEmailView rendering problem: $error');
 
   void _toast(String message) {
     if (!mounted) return;
@@ -369,7 +394,7 @@ class _EmailDemoWidgetState extends State<EmailDemoWidget> {
                   // Re-create when source or image policy changes.
                   key: ValueKey(_currentKey),
                   html: _currentHtml,
-                  config: _buildConfig(),
+                  config: _renderConfig,
                 ),
               ),
             ),

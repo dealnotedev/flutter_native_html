@@ -35,6 +35,10 @@ typedef HtmlBlockedImageBuilder =
 /// It is additionally called with a `CssMatchLimitException` when the CSS
 /// selector budget ([HtmlRenderConfig.maxCssMatchVisits]) is exhausted; the
 /// message is then rendered without its `<style>` rules instead of failing.
+///
+/// The view builds the message during layout, so the callback can run inside
+/// a build or layout phase: log or record the error, and defer any
+/// `setState` (for example with a post-frame callback).
 typedef HtmlRenderErrorCallback =
     void Function(Object error, StackTrace stackTrace);
 
