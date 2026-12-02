@@ -221,7 +221,9 @@ class _EmailDemoWidgetState extends State<EmailDemoWidget> {
     ),
     fitToWidth: _fitToWidth,
     colorMode: _colorMode,
-    onLinkTap: (url, _) => _toast('Link tapped: $url'),
+    links: HtmlLinkCallbacks(
+      onTap: (link) => _toast('Link tapped: ${link.url}'),
+    ),
     onImageTap: (src, _) => _toast('Image tapped: $src'),
     blockedImageBuilder: _buildBlockedImage,
   );

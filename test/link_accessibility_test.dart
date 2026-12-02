@@ -11,8 +11,13 @@ Widget _host(String html, HtmlRenderConfig config) => MaterialApp(
   ),
 );
 
-List<SemanticsNode> _links() =>
-    find.semantics.byFlag(SemanticsFlag.isLink).evaluate().toList();
+/// The link nodes assistive technology sees (nodes merged into an ancestor
+/// are part of that ancestor's node).
+List<SemanticsNode> _links() => find.semantics
+    .byFlag(SemanticsFlag.isLink)
+    .evaluate()
+    .where((node) => !node.isMergedIntoParent)
+    .toList();
 
 void main() {
   testWidgets('one styled link is one link node labelled with its text', (
@@ -70,6 +75,22 @@ void main() {
     final label = links.single.getSemanticsData().label;
     expect(label, contains('Card title'));
     expect(label, contains('Card subtitle'));
+    semantics.dispose();
+  });
+
+  testWidgets('a button cell and its link are one node', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await tester.pumpWidget(
+      _host(
+        '<table><tr><td style="padding:16px;background:#3366cc">'
+        '<a href="https://example.com/cta" style="color:#ffffff">'
+        'Get <b>started</b></a></td></tr></table>',
+        HtmlRenderConfig(links: HtmlLinkCallbacks(onTap: (_) {})),
+      ),
+    );
+    final links = _links();
+    expect(links, hasLength(1));
+    expect(links.single.getSemanticsData().label, 'Get started');
     semantics.dispose();
   });
 

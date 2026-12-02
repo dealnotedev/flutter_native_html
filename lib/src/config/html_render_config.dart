@@ -89,6 +89,7 @@ class HtmlRenderConfig {
     this.pauseOffscreenImageAnimations = false,
     this.sanitizer = const HtmlSanitizer(),
     this.handlers = const [],
+    @Deprecated('Use links: HtmlLinkCallbacks(onTap: ...) instead.')
     this.onLinkTap,
     this.onImageTap,
     this.blockedImageBuilder,
@@ -301,6 +302,7 @@ class HtmlRenderConfig {
     bool? pauseOffscreenImageAnimations,
     HtmlSanitizer? sanitizer,
     List<HtmlElementHandler>? handlers,
+    @Deprecated('Use links: HtmlLinkCallbacks(onTap: ...) instead.')
     Object? onLinkTap = _unsetConfigValue,
     Object? onImageTap = _unsetConfigValue,
     Object? blockedImageBuilder = _unsetConfigValue,
