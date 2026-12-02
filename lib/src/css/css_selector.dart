@@ -126,8 +126,16 @@ final class CssSelector {
   }
 
   /// Parses one complex selector in tokens `[start, end)` (see [tryParse]).
-  static CssSelector? parseComplex(CssTokenList tokens, int start, int end) =>
-      _SelectorParser(tokens).complex(start, end);
+  ///
+  /// When [strict], the selector lists of `:is()` and `:where()` are not
+  /// forgiving: one invalid entry makes the selector invalid, as
+  /// `@supports selector()` requires (CSS Conditional Rules 4).
+  static CssSelector? parseComplex(
+    CssTokenList tokens,
+    int start,
+    int end, {
+    bool strict = false,
+  }) => _SelectorParser(tokens, strict: strict).complex(start, end);
 
   /// Parses a selector list (`h1, h2.title`): null when any selector is
   /// invalid, so the whole rule is dropped as in a browser. A selector that
@@ -833,9 +841,12 @@ final class _CompoundBuilder {
 }
 
 final class _SelectorParser {
-  _SelectorParser(this.t);
+  _SelectorParser(this.t, {this.strict = false});
 
   final CssTokenList t;
+
+  /// Whether forgiving selector lists are parsed like plain ones.
+  final bool strict;
 
   /// Nesting of selector-taking pseudo-classes around the current position.
   int _depth = 0;
@@ -1126,7 +1137,11 @@ final class _SelectorParser {
           _ => _LogicalKind.isAny,
         };
         _depth++;
-        final selectors = list(start, end, forgiving: kind != _LogicalKind.not);
+        final selectors = list(
+          start,
+          end,
+          forgiving: !strict && kind != _LogicalKind.not,
+        );
         _depth--;
         if (selectors == null) return null;
         if (kind == _LogicalKind.not && selectors.isEmpty) return null;

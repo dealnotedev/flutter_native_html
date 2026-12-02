@@ -528,6 +528,7 @@ final class _StylesheetBuilder {
             _t,
             index + 1,
             math.min(close, _t.length),
+            strict: true,
           ) !=
           null;
     }
