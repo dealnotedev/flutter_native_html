@@ -308,6 +308,22 @@ class RenderFitToWidth extends RenderProxyBox {
   }
 }
 
+/// Excludes [child] from the minimum intrinsic width that [FitToWidth] scales
+/// by, for content that shrinks to any width on its own (for example a
+/// scale-down placeholder of a blocked image).
+class FitToWidthMinContentExempt extends SingleChildRenderObjectWidget {
+  const FitToWidthMinContentExempt({super.key, required Widget super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderMinContentExempt();
+}
+
+class _RenderMinContentExempt extends RenderProxyBox {
+  @override
+  double computeMinIntrinsicWidth(double height) => 0;
+}
+
 /// The right edge of what [root] and its laid-out descendants paint, in
 /// [root]'s coordinates, honouring paint transforms and clips.
 ///

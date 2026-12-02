@@ -1,5 +1,3 @@
-import 'dart:ui' show Brightness;
-
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart'
     show MaterialApp, SelectionArea, Scaffold, ThemeData;

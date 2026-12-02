@@ -5,6 +5,7 @@ import 'package:html/dom.dart' as dom;
 import '../../config/html_image_resolver.dart';
 import '../../css/css_length.dart';
 import '../../css/html_style.dart';
+import '../../widget/fit_to_width.dart';
 import '../../widget/html_image.dart';
 import '../css_border_radius.dart';
 import '../element_handler.dart';
@@ -93,6 +94,9 @@ class ImageHandler extends HtmlElementHandler {
         alignment: Alignment.centerLeft,
         child: placeholder,
       );
+      // A scale-down placeholder can shrink to any width, so its alt text
+      // must not make fit-to-width shrink the whole message.
+      if (config.fitToWidth) child = FitToWidthMinContentExempt(child: child);
     } else {
       child = _fallback(context, alt);
     }
