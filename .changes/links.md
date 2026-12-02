@@ -40,7 +40,8 @@
     CJK text, full-width punctuation, guillemets and quotes.
   - A URL broken with `<wbr>` is one link, and copied text no longer contains
     the invisible U+200B break characters.
-  - Email addresses accept any letters-only top-level domain.
+  - Email addresses accept any letters-only top-level domain (such as
+    `.test`), but image and file names like `icon@2x.png` are not linked.
   - Auto-detected links report `HtmlLinkInfo.isAutoDetected` and the
     attributes `href` and `data-auto-link` (`url`, `email` or `phone`), also
     through the deprecated `onLinkTap`.

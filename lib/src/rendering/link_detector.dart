@@ -98,8 +98,9 @@ abstract class HtmlLinkDetector {
 ///   file extensions (`.md`, `.py`, `.rs`, `.sh`, `.so`, …) need a path or a
 ///   subdomain, so `README.md` and `main.py` stay plain text.
 /// * Email addresses when [emails] is true (any letters-only top-level
-///   domain). A `@` in a URL path (`example.com/@name`) never turns a web
-///   link into a `mailto:` link.
+///   domain except file extensions, so `icon@2x.png` stays text). A `@` in
+///   a URL path (`example.com/@name`) never turns a web link into a
+///   `mailto:` link.
 /// * Phone numbers when [phones] is true: 7 to 15 digits that start with `+`
 ///   or use separators, excluding dates and IP addresses.
 ///
@@ -421,8 +422,12 @@ class _LinkScanner {
       return false;
     }
     // The `@` is evidence enough: any letters-only top-level domain counts
-    // (`name@example.test`), unlike for bare domains.
-    return _host(at + 1, end) != null;
+    // (`name@example.test`), unlike for bare domains, except file extensions
+    // (`icon@2x.png` is an image name).
+    final host = _host(at + 1, end);
+    if (host == null) return false;
+    final tld = stripInvisibleBreaks(text.substring(host.$2, end));
+    return _isKnownTld(tld) || !_fileExtensions.contains(tld.toLowerCase());
   }
 
   /// Validates a host name. Returns (label count, start of the last label).
@@ -765,6 +770,14 @@ bool _isKnownTld(String tld) {
 /// needs a path or subdomain before it is treated as a domain.
 const Set<String> _ambiguousSuffixes = {
   'am', 'cc', 'md', 'mk', 'ml', 'pm', 'ps', 'py', 'rs', 'sh', 'so', //
+};
+
+/// File extensions that are not top-level domains; `name@2x.png` is a file.
+const Set<String> _fileExtensions = {
+  'png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'bmp', 'ico', 'tif', 'tiff', //
+  'heic', 'pdf', 'txt', 'csv', 'log', 'json', 'xml', 'yml', 'yaml', 'html', //
+  'htm', 'css', 'js', 'ts', 'mp3', 'mp4', 'mov', 'wav', 'doc', 'docx', //
+  'xls', 'xlsx', 'ppt', 'pptx', 'gz', 'tgz', 'rar', 'tar', 'dart', 'java', //
 };
 
 const Set<String> _genericTlds = {

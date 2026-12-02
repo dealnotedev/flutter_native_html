@@ -105,6 +105,13 @@ void main() {
       ]);
     });
 
+    test('emails accept any top-level domain but not file names', () {
+      expect(_links('demo@example.test and icon@2x.png or a@b.md'), [
+        ('demo@example.test', 'mailto:demo@example.test'),
+        ('a@b.md', 'mailto:a@b.md'),
+      ]);
+    });
+
     test('balanced parentheses stay in the URL, unbalanced ones do not', () {
       expect(_links('See https://en.wikipedia.org/wiki/Mercury_(planet).'), [
         (
