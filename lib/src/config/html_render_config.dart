@@ -110,6 +110,9 @@ class HtmlRenderConfig {
     this.maxCssRules = 10000,
     this.enableTextSelection = true,
     this.zoom,
+    // --- tables lane ---
+    this.maxLayoutNesting = 32,
+    // --- end tables lane ---
   }) : assert(
          fitToWidthMinScale > 0 && fitToWidthMinScale <= 1,
          'fitToWidthMinScale must be greater than 0 and at most 1',
@@ -135,7 +138,9 @@ class HtmlRenderConfig {
        assert(maxHtmlCharacters > 0),
        assert(maxDomNodes > 0),
        assert(maxCssCharacters > 0),
-       assert(maxCssRules > 0);
+       assert(maxCssRules > 0),
+       // --- tables lane ---
+       assert(maxLayoutNesting > 0, 'maxLayoutNesting must be positive');
 
   /// Resolves `<img src>` to an image (or blocks it). Defaults to the
   /// privacy-first resolver that suppresses remote images.
@@ -250,6 +255,22 @@ class HtmlRenderConfig {
   /// [HtmlEmailView.zoomController].
   final HtmlZoomConfig? zoom;
 
+  // --- tables lane ---
+
+  /// How many layout containers (tables, `display:table` boxes and
+  /// `display:flex` rows) may nest inside each other before deeper ones are
+  /// rendered as plain block flow.
+  ///
+  /// Real email designs rarely nest more than about ten tables, but every
+  /// container level adds layout and intrinsic-sizing work, and generated or
+  /// hostile mail can nest hundreds. Up to this depth containers keep their
+  /// grid or row layout; past it their rows, cells and items stack
+  /// vertically, without table semantics, so all of their content still
+  /// renders at linear cost. Must be positive.
+  final int maxLayoutNesting;
+
+  // --- end tables lane ---
+
   HtmlRenderConfig copyWith({
     HtmlImageResolver? imageResolver,
     bool? pauseOffscreenImageAnimations,
@@ -280,6 +301,9 @@ class HtmlRenderConfig {
     int? maxCssRules,
     bool? enableTextSelection,
     Object? zoom = _unsetConfigValue,
+    // --- tables lane ---
+    int? maxLayoutNesting,
+    // --- end tables lane ---
   }) {
     return HtmlRenderConfig(
       imageResolver: imageResolver ?? this.imageResolver,
@@ -336,6 +360,9 @@ class HtmlRenderConfig {
       zoom: identical(zoom, _unsetConfigValue)
           ? this.zoom
           : zoom as HtmlZoomConfig?,
+      // --- tables lane ---
+      maxLayoutNesting: maxLayoutNesting ?? this.maxLayoutNesting,
+      // --- end tables lane ---
     );
   }
 }
