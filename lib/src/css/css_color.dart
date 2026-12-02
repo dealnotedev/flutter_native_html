@@ -31,7 +31,7 @@ class CssColor {
       }
       if (depth != 0 || comma == null) return null;
       final name = value.substring(4, comma).trim();
-      if (!RegExp(r'^--[\w-]+$').hasMatch(name)) return null;
+      if (!_customPropertyName.hasMatch(name)) return null;
       value = value.substring(comma + 1, value.length - 1).trim();
     }
     if (value.isEmpty) return null;
@@ -95,6 +95,9 @@ class CssColor {
     return Color.fromARGB(a, rgb[0], rgb[1], rgb[2]);
   }
 
+  static final RegExp _customPropertyName = RegExp(r'^--[\w-]+$');
+  static final RegExp _argumentSeparators = RegExp(r'[\s,/]+');
+
   static List<String> _argsOf(String value) {
     final open = value.indexOf('(');
     final close = value.lastIndexOf(')');
@@ -103,7 +106,7 @@ class CssColor {
         .substring(open + 1, close)
         // Comma syntax `rgb(r,g,b)` and modern space syntax `rgb(r g b / a)`
         // both split on any run of commas, slashes and whitespace.
-        .split(RegExp(r'[\s,/]+'))
+        .split(_argumentSeparators)
         .map((e) => e.trim())
         .where((e) => e.isNotEmpty)
         .toList();

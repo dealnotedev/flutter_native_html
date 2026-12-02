@@ -1,3 +1,5 @@
+import 'css_scanner.dart';
+
 /// Expands box shorthands before specificity and !important are compared.
 /// Every generated longhand keeps the priority of its original declaration.
 class CssDeclarationExpander {
@@ -63,7 +65,7 @@ class CssDeclarationExpander {
     if (property != 'margin' && property != 'padding') {
       return {property: value};
     }
-    final tokens = value.trim().split(RegExp(r'\s+'));
+    final tokens = value.trim().split(_whitespaceRun);
     if (tokens.isEmpty || tokens.length > 4) return const {};
     // An invalid shorthand must not partially overwrite an earlier value.
     if (tokens.any(
@@ -112,11 +114,10 @@ class CssDeclarationExpander {
     final result = <String>[];
     var start = 0, depth = 0;
     for (var i = 0; i <= value.length; i++) {
-      if (i < value.length) {
-        if (value[i] == '(') depth++;
-        if (value[i] == ')') depth--;
-      }
-      if (i == value.length || (depth == 0 && _whitespace.hasMatch(value[i]))) {
+      final c = i < value.length ? value.codeUnitAt(i) : -1;
+      if (c == 0x28) depth++;
+      if (c == 0x29) depth--;
+      if (c < 0 || (depth == 0 && isRegExpSpace(c))) {
         if (i > start) result.add(value.substring(start, i));
         start = i + 1;
       }
@@ -124,7 +125,8 @@ class CssDeclarationExpander {
     return result;
   }
 
-  static final _whitespace = RegExp(r'\s');
+  /// One or more whitespace characters, for splitting space-separated values.
+  static final _whitespaceRun = RegExp(r'\s+');
   static final _length = RegExp(
     r'^-?(?:\d*\.)?\d+(?:px|pt|em|rem|%)?$',
     caseSensitive: false,

@@ -47,7 +47,12 @@ class CssLength {
     return CssLength(number, unit);
   }
 
-  static final RegExp _pattern = RegExp(r'^(-?\d*\.?\d+)\s*(px|pt|em|rem|%|)$');
+  // `\d+(?:\.\d+)?|\.\d+` accepts exactly what `\d*\.?\d+` did, but splits a
+  // digit run only one way: the old form backtracked quadratically on a long
+  // run of digits followed by an unknown unit.
+  static final RegExp _pattern = RegExp(
+    r'^(-?(?:\d+(?:\.\d+)?|\.\d+))\s*(px|pt|em|rem|%|)$',
+  );
 
   /// Resolves this length to logical pixels.
   ///
