@@ -538,6 +538,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       // A pathological stylesheet exhausted the selector budget: render the
       // message with its inline styles only instead of refusing it.
       _report(error, stack, flutterError: false);
+      _disposeRecognizers();
       try {
         final result = _buildDocument(
           layoutContext,

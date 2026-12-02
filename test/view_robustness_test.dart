@@ -223,6 +223,25 @@ void main() {
     });
   });
 
+  testWidgets('fit-to-width reports its scaled minimum width', (tester) async {
+    await tester.pumpWidget(
+      const Directionality(
+        textDirection: TextDirection.ltr,
+        child: Center(
+          child: FitToWidth(
+            declaredWidthHint: 600,
+            minScale: 0.5,
+            child: SizedBox(height: 10),
+          ),
+        ),
+      ),
+    );
+    final fit = tester.renderObject<RenderFitToWidth>(find.byType(FitToWidth));
+    // A 600 px layout fits any width down to 600 * minScale.
+    expect(fit.getMinIntrinsicWidth(double.infinity), 300);
+    expect(fit.getDryLayout(const BoxConstraints(maxWidth: 300)).width, 300);
+  });
+
   group('double-tap zoom', () {
     Future<HtmlZoomController> pumpZoom(WidgetTester tester) async {
       final controller = HtmlZoomController();
