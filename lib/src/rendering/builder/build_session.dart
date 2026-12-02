@@ -1,0 +1,165 @@
+import 'package:flutter/gestures.dart';
+import 'package:flutter/widgets.dart';
+
+import '../../config/html_image_resolver.dart';
+import '../../config/html_render_config.dart';
+import '../../css/html_style.dart';
+import '../../css/style_resolver.dart';
+import '../element_registry.dart';
+import '../html_tree_builder.dart';
+import 'auto_links.dart';
+import 'block_flow.dart';
+import 'box_decoration.dart';
+import 'context_factory.dart';
+import 'css_table_layout.dart';
+import 'flex_layout.dart';
+import 'float_layout.dart';
+import 'inline_flow.dart';
+import 'margin_collapse.dart';
+import 'tree_walk.dart';
+
+/// The services and per-build state shared by the tree builder's modules.
+///
+/// One session exists per [HtmlTreeBuilder], that is per build of one
+/// document at one width. The modules (tree walk, block flow, inline flow,
+/// box decoration, flex, CSS tables, floats, margins) are
+/// created lazily from it and reach each other through it, so none of them
+/// keeps a reference to another module's private state.
+///
+/// State that changes while the tree is built is limited to:
+/// - outputs that only accumulate ([recognizers], [maxDeclaredFixedWidth],
+///   [readsAvailableWidth]);
+/// - memo tables whose entries never depend on build order (resolved
+///   contexts, author declarations);
+/// - the scoped box-nesting counter, changed only through [nestBox], which
+///   restores it when the nested build returns or throws;
+/// - the margins [MarginCollapser] moved to an ancestor.
+class BuildSession {
+  BuildSession({
+    required this.owner,
+    required this.config,
+    required this.buildContext,
+    required this.rootStyle,
+    required this.resolver,
+    required this.lineHeightQuirk,
+    required this.allowDataUriImages,
+  });
+
+  /// The public facade. It is also the key of the layout nesting budget
+  /// (`layout_nesting.dart`), which handlers reach through
+  /// `HtmlRenderContext.builder`.
+  final HtmlTreeBuilder owner;
+
+  /// The configuration of this build.
+  final HtmlRenderConfig config;
+
+  /// The Flutter context the document is built in.
+  final BuildContext buildContext;
+
+  /// The document's root (initial) style.
+  final HtmlStyle rootStyle;
+
+  /// Resolves computed styles; memoizes per element.
+  final StyleResolver resolver;
+
+  /// See `ParsedEmail.lineHeightQuirk`.
+  final bool lineHeightQuirk;
+
+  /// Whether `data:` image URIs may be loaded (backgrounds included).
+  final bool allowDataUriImages;
+
+  /// Built-in and host element handlers.
+  late final ElementRegistry registry = ElementRegistry(
+    custom: config.handlers,
+  );
+
+  /// The document-scoped image resolver (it owns the inline image cache).
+  late final HtmlImageResolver imageResolver = config.imageResolver
+      .forDocument();
+
+  /// The locale of the surrounding [Localizations], used by link detection.
+  late final Locale? locale = buildContext
+      .findAncestorWidgetOfExactType<Localizations>()
+      ?.locale;
+
+  // --- Outputs ---
+
+  /// Gesture recognizers created during this build (links). Disposed by the
+  /// owning widget.
+  final List<GestureRecognizer> recognizers = [];
+
+  /// The widest declared fixed-pixel width resolved after responsive CSS.
+  double maxDeclaredFixedWidth = 0;
+
+  /// Records a declared fixed width for the fit-to-width hint.
+  void noteFixedWidth(double? px) {
+    if (px != null && px.isFinite && px > maxDeclaredFixedWidth) {
+      maxDeclaredFixedWidth = px;
+    }
+  }
+
+  bool _readsAvailableWidth = false;
+
+  /// Whether this build made a decision from [availableWidth].
+  bool get readsAvailableWidth => _readsAvailableWidth;
+
+  /// The logical px width the email is being laid out at. Reading it marks
+  /// the build as width-dependent ([readsAvailableWidth]).
+  double get availableWidth {
+    _readsAvailableWidth = true;
+    return resolver.availableWidth;
+  }
+
+  // --- Box nesting budget (a scoped counter) ---
+
+  int _boxDepth = 0;
+
+  /// How many widget-producing boxes enclose the content being built now.
+  int get boxDepth => _boxDepth;
+
+  /// Whether a box may still be created at the current nesting, within
+  /// [HtmlRenderConfig.maxBoxNesting].
+  bool get canNestBox => _boxDepth < config.maxBoxNesting;
+
+  /// Runs [build] one box level deeper and restores the level afterwards.
+  T nestBox<T>(T Function() build) {
+    _boxDepth++;
+    try {
+      return build();
+    } finally {
+      _boxDepth--;
+    }
+  }
+
+  // --- Modules ---
+
+  /// Recursion over the DOM and dispatch to handlers or display types.
+  late final TreeWalk walk = TreeWalk(this);
+
+  /// Render contexts for elements and their descendants.
+  late final ContextFactory contexts = ContextFactory(this);
+
+  /// Block boxes and the vertical flow of a block's children.
+  late final BlockFlow blocks = BlockFlow(this);
+
+  /// Vertical margin collapsing.
+  late final MarginCollapser margins = MarginCollapser(this);
+
+  /// Text runs, inline elements and inline-blocks.
+  late final InlineFlow inline = InlineFlow(this);
+
+  /// Auto-detected links and link recognizers.
+  late final AutoLinks links = AutoLinks(this);
+
+  /// Box decoration (margin, padding, border, background, sizing).
+  late final BoxDecorator boxes = BoxDecorator(this);
+
+  /// `display:flex` containers.
+  late final FlexLayout flex = FlexLayout(this);
+
+  /// Anonymous `display:table` / `table-cell` rows.
+  late final CssTableLayout cssTables = CssTableLayout(this);
+
+  /// Floats and percent/legacy float columns.
+  late final FloatLayout floats = FloatLayout(this);
+}

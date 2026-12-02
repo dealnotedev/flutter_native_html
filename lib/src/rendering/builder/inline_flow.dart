@@ -1,0 +1,470 @@
+import 'package:flutter/gestures.dart';
+import 'package:flutter/widgets.dart';
+import 'package:html/dom.dart' as dom;
+
+import '../../css/css_length.dart';
+import '../../css/html_style.dart';
+import '../html_build_result.dart';
+import '../html_link_info.dart';
+import '../html_render_context.dart';
+import '../link_detector.dart';
+import '../link_gestures.dart';
+import '../text_wrapping.dart';
+import 'build_session.dart';
+import 'predicates.dart';
+import 'text_style_application.dart';
+import 'whitespace.dart';
+
+/// Inline content: text runs (white space, wrapping, auto-links), inline
+/// elements (plain, padded and boxed spans) and inline-blocks.
+class InlineFlow {
+  InlineFlow(this.session);
+
+  final BuildSession session;
+
+  /// Builds the text of one text node whose parent's children inherit
+  /// [inherited].
+  List<HtmlBuildResult> buildText(
+    String raw,
+    HtmlStyle inherited,
+    dom.Element? parent, {
+    required bool linkify,
+  }) {
+    if (raw.isEmpty) return const [];
+    final preserve = inherited.preservesWhitespace;
+    final preserveNewlines = inherited.preservesNewlines;
+    final textStyle = inherited.toTextStyle();
+    if (preserve) {
+      return _spansFor(raw, textStyle, linkify, inherited, parent);
+    }
+    final collapsed = collapseWhiteSpace(
+      raw,
+      preserveNewlines: preserveNewlines,
+    );
+    if (isCollapsibleWhitespaceOnly(collapsed)) {
+      // Only collapsible whitespace: keep a single space the flow step can drop
+      // at edges. (A non-breaking space is NOT collapsible — it falls through to
+      // a real span below so e.g. a coloured `<div>&nbsp;</div>` spacer keeps
+      // its line-box height.)
+      return [
+        InlineResult(
+          TextSpan(text: ' ', style: textStyle),
+          isWhitespaceOnly: true,
+        ),
+      ];
+    }
+    return _spansFor(collapsed, textStyle, linkify, inherited, parent);
+  }
+
+  /// Builds spans for a text run, optionally turning bare emails/URLs into
+  /// tappable links (Gmail-style auto-linkification).
+  List<HtmlBuildResult> _spansFor(
+    String text,
+    TextStyle style,
+    bool linkify,
+    HtmlStyle inherited,
+    dom.Element? parent,
+  ) {
+    final transform = inherited.textTransform;
+    final wrapping = inherited.preventsWrapping
+        ? null
+        : switch (inherited.wordBreak) {
+            CssWordBreak.breakAll => TextWrapping.breakAll,
+            CssWordBreak.breakWord => TextWrapping.anywhere,
+            _ when inherited.overflowWrap == CssOverflowWrap.anywhere =>
+              TextWrapping.anywhere,
+            _ => null,
+          };
+    final links = session.links;
+    InlineResult run(String value, TextStyle style, [HtmlLinkTarget? link]) {
+      final recognizer = link == null ? null : links.linkRecognizer(link);
+      final cursor = link == null ? null : SystemMouseCursors.click;
+      final onEnter = link != null && link.hasHover
+          ? (PointerEnterEvent event) =>
+                link.enter(textLinkRectAt(event.position, recognizer!))
+          : null;
+      final onExit = link != null && link.hasHover
+          ? (PointerExitEvent _) => link.exit()
+          : null;
+      // `<wbr>` and soft hyphens stay in the text but not in the spoken label.
+      final label = link == null ? null : stripInvisibleBreaks(value);
+      final semanticsLabel = label == value ? null : label;
+      return InlineResult(
+        wrapping == null
+            ? TextSpan(
+                text: value,
+                style: style,
+                recognizer: recognizer,
+                mouseCursor: cursor,
+                onEnter: onEnter,
+                onExit: onExit,
+                semanticsLabel: semanticsLabel,
+              )
+            : WrappingTextSpan(
+                wrapping: wrapping,
+                text: value,
+                style: style,
+                recognizer: recognizer,
+                mouseCursor: cursor,
+                onEnter: onEnter,
+                onExit: onExit,
+                semanticsLabel: semanticsLabel,
+              ),
+      );
+    }
+
+    if (!linkify || inherited.visibilityHidden == true) {
+      return [run(transformText(text, transform), style)];
+    }
+    final detected = links.detectLinks(text, parent);
+    if (detected.isEmpty) {
+      return [run(transformText(text, transform), style)];
+    }
+
+    final results = <HtmlBuildResult>[];
+    final linkStyle = links.autoLinkStyle(style, inherited, parent);
+    final config = session.config;
+    var last = 0;
+    for (final (link, url) in detected) {
+      if (link.start > last) {
+        results.add(
+          run(
+            transformText(text.substring(last, link.start), transform),
+            style,
+          ),
+        );
+      }
+      final visible = text.substring(link.start, link.end);
+      final target = HtmlLinkTarget.maybeCreate(
+        config,
+        () => HtmlLinkInfo.fromHref(
+          url,
+          text: visible,
+          isAutoDetected: true,
+          attributes: {'href': url, 'data-auto-link': link.kind.name},
+        ),
+      );
+      results.add(run(transformText(visible, transform), linkStyle, target));
+      last = link.end;
+    }
+    if (last < text.length) {
+      results.add(run(transformText(text.substring(last), transform), style));
+    }
+    return results;
+  }
+
+  /// A `display:inline` element without a handler.
+  List<HtmlBuildResult> buildInlineElement(
+    dom.Element element,
+    HtmlRenderContext ctx,
+  ) {
+    // Keep the first traversal even when this inline wrapper contains a
+    // block/column. Rebuilding on fallback doubles work at every level.
+    // A boxed span sits in a WidgetSpan; past the box budget it stays a
+    // plain (wrapping, undecorated) text span.
+    final needsBox = inlineNeedsBox(ctx.style);
+    final boxed =
+        (needsBox || ctx.style.preventsWrapping) && session.canNestBox;
+    // Plain horizontal padding becomes spacer WidgetSpans around the
+    // span's text. Each padded level nests a TextSpan with placeholders,
+    // which Flutter walks recursively (and, with many levels, at a
+    // super-linear cost), so padded spans count against the box budget
+    // too; past it they keep their text and styling but not their
+    // padding.
+    final padding = boxed
+        ? null
+        : ctx.style.padding?.resolve(
+            fontSize: ctx.style.resolvedFontSize,
+            rootFontSize: session.rootStyle.resolvedFontSize,
+          );
+    final spaced =
+        padding != null &&
+        (padding.left > 0 || padding.right > 0) &&
+        session.canNestBox;
+    final children = session.walk.buildBoxChildren(
+      element,
+      ctx,
+      boxed: boxed || spaced,
+    );
+    if (children.any((child) => child is! InlineResult)) {
+      return [
+        BlockResult(session.blocks.blockFromResults(element, ctx, children)),
+      ];
+    }
+    if (boxed) {
+      if (!children.any(
+        (child) => child is InlineResult && hasInlineContent(child.span),
+      )) {
+        return const [];
+      }
+      final content = session.blocks.flow(children, ctx.style);
+      // Flutter TextSpan cannot disable wrapping within just one inline
+      // run. Keep nowrap text atomic without applying CSS box dimensions
+      // (which do not apply to a non-replaced inline span).
+      final box = needsBox
+          ? session.boxes.decorate(content, ctx.style, inline: true)
+          : content;
+      return [
+        InlineResult(
+          WidgetSpan(alignment: PlaceholderAlignment.middle, child: box),
+        ),
+      ];
+    }
+    final span = inlineFromResults(children, ctx);
+    if (!spaced) return [InlineResult(span)];
+    // Plain inline padding does not make its text atomic. Horizontal
+    // edges occupy inline space; vertical edges do not enlarge the line.
+    final before = [
+      if (padding.left > 0)
+        InlineSpacerSpan(child: SizedBox(width: padding.left, height: 0)),
+    ];
+    final after = [
+      if (padding.right > 0)
+        InlineSpacerSpan(child: SizedBox(width: padding.right, height: 0)),
+    ];
+    // An unstyled span is only a list of children: put the spacers
+    // beside them instead of adding a TextSpan level for each padded
+    // element.
+    if (span.runtimeType == TextSpan &&
+        span is TextSpan &&
+        span.style == null &&
+        span.text == null) {
+      return [
+        InlineResult(
+          TextSpan(children: [...before, ...?span.children, ...after]),
+        ),
+      ];
+    }
+    return [
+      InlineResult(TextSpan(children: [...before, span, ...after])),
+    ];
+  }
+
+  /// A `display:inline-block` element without a handler.
+  List<HtmlBuildResult> buildInlineBlock(
+    dom.Element element,
+    HtmlRenderContext ctx,
+  ) {
+    final walk = session.walk;
+    final blocks = session.blocks;
+    final boxes = session.boxes;
+    if (!session.canNestBox) {
+      // Past the box budget the content flows inline, without a box.
+      final results = walk.buildChildNodes(element, ctx.childInherited);
+      if (results.any((result) => result is! InlineResult)) {
+        return [BlockResult(blocks.flow(results, ctx.style))];
+      }
+      return [InlineResult(inlineFromResults(results, ctx))];
+    }
+    // Flows inline but keeps its box (width/height/padding/background).
+    final results = session.nestBox(
+      () => walk.buildChildNodes(element, ctx.childInherited),
+    );
+    final w = ctx.style.width;
+    final mw = ctx.style.maxWidth;
+    final hasBlock = results.any((result) => result is! InlineResult);
+    final shrinkBlockChildren =
+        hasBlock && (w == null || w.isAuto) && mw == null;
+    final content = shrinkBlockChildren
+        ? IntrinsicWidth(child: blocks.flow(results, ctx.style))
+        : blocks.flow(results, ctx.style);
+    // A percent-width inline-block is a column (MJML `mj-column-per-N`): the
+    // flow step rows a run of them side by side, or stacks them when they
+    // don't fit (each 100% on a narrow layout). The effective column width
+    // is min(width, max-width) — MJML sets width:100% but caps it with
+    // max-width:50% to get a half-width column.
+    double? pct;
+    final percentWidth =
+        w != null && !w.isAuto && w.unit == CssLengthUnit.percent;
+    if (percentWidth) pct = w.value;
+    if (mw != null && mw.unit == CssLengthUnit.percent) {
+      pct = pct == null ? mw.value : (mw.value < pct ? mw.value : pct);
+    }
+    if (pct != null) {
+      // The column row already allots the percentage. Resolving the
+      // box's own percentage again inside that share made a desktop MJML
+      // `width:33%` column a third of a third.
+      final columnStyle = percentWidth
+          ? ctx.style.merge(
+              const HtmlStyle(width: CssLength(100, CssLengthUnit.percent)),
+            )
+          : ctx.style;
+      final column = boxes.decorate(content, columnStyle, inline: true);
+      if (percentWidth && pct >= 0) {
+        final width = pct == 0
+            ? CssLength.zero
+            : CssLength(pct, CssLengthUnit.percent);
+        return [
+          PercentInlineBlockResult(
+            column,
+            pct,
+            () => InlineBlockResult(
+              boxes.decorateBox(
+                content,
+                ctx.style.merge(HtmlStyle(width: width)),
+                inline: true,
+                percentagePlaceholder: true,
+              ),
+            ),
+          ),
+        ];
+      }
+      return [ColumnResult(column, pct)];
+    }
+    return [
+      InlineBlockResult(boxes.decorate(content, ctx.style, inline: true)),
+    ];
+  }
+
+  /// Combines an element's children into a single [InlineSpan]. Returns `null`
+  /// if any child is block-level (so the caller renders a block instead).
+  InlineSpan? buildInline(dom.Element element, HtmlRenderContext ctx) {
+    final children = session.walk.buildChildNodes(element, ctx.childInherited);
+    if (children.any((child) => child is! InlineResult)) return null;
+    return inlineFromResults(children, ctx);
+  }
+
+  /// The span of an inline element whose children built to [children] (all
+  /// [InlineResult]s).
+  InlineSpan inlineFromResults(
+    List<HtmlBuildResult> children,
+    HtmlRenderContext ctx,
+  ) {
+    final spans = <InlineSpan>[];
+    for (final child in children) {
+      switch (child) {
+        case InlineResult(:final span):
+          spans.add(span);
+        case BlockResult():
+        case ColumnResult():
+        case FloatResult():
+          throw StateError('Non-inline content must be assembled by flow()');
+      }
+    }
+    final background = ctx.style.visibilityHidden == true
+        ? null
+        : ctx.style.backgroundColor;
+    final spanStyle = background == null
+        ? null
+        : TextStyle(backgroundColor: background);
+    if (ctx.style.preservesWhitespace) {
+      return PreservedWhitespaceSpan(children: spans, style: spanStyle);
+    }
+    // An unstyled wrapper around one text span adds nothing but a level of
+    // nesting, which Flutter walks recursively for every placeholder in the
+    // paragraph (deeply nested `<font>`/`<span>` wrappers).
+    if (spanStyle == null && spans.length == 1 && spans.single is TextSpan) {
+      return spans.single;
+    }
+    return TextSpan(children: spans, style: spanStyle);
+  }
+
+  /// Whether a nominally-inline element needs a real box instead of a
+  /// [TextSpan]. TextSpan can carry text styling and a square background, but
+  /// not CSS box decoration. Plain fixed padding is represented by inline
+  /// spacers so that the text can still wrap between words.
+  bool inlineNeedsBox(HtmlStyle style) {
+    final fontSize = style.resolvedFontSize;
+    final rootFontSize = session.rootStyle.resolvedFontSize;
+
+    bool hasNonZeroEdges(CssEdges? edges) {
+      if (edges == null || edges.isEmpty) return false;
+      final resolved = clampNonNegative(
+        edges.resolve(fontSize: fontSize, rootFontSize: rootFontSize),
+      );
+      return resolved != null &&
+          (resolved.left > 0 ||
+              resolved.right > 0 ||
+              resolved.top > 0 ||
+              resolved.bottom > 0);
+    }
+
+    bool hasPercentEdge(CssEdges? edges) {
+      if (edges == null || edges.isEmpty) return false;
+      bool percent(CssLength? length) =>
+          length != null &&
+          length.unit == CssLengthUnit.percent &&
+          length.value > 0;
+      return percent(edges.left) ||
+          percent(edges.right) ||
+          percent(edges.top) ||
+          percent(edges.bottom);
+    }
+
+    final hasPadding =
+        hasNonZeroEdges(style.padding) || hasPercentEdge(style.padding);
+    final hasMargin =
+        hasNonZeroEdges(style.margin) || hasPercentEdge(style.margin);
+    final hasBorder =
+        borderExtent(style.borders, true) > 0 ||
+        borderExtent(style.borders, false) > 0;
+    // CSS dimensions do not apply to non-replaced inline elements. In
+    // particular, max-width on a price span must not turn it into a clipped
+    // inline-block. Explicit inline-blocks take their own sizing path above.
+    final hasRadius =
+        style.borderRadius != null ||
+        style.borderRadiusPercent != null ||
+        style.borderRadiusGeometry != null;
+
+    return (hasPadding &&
+            (style.preventsWrapping ||
+                style.backgroundColor != null ||
+                hasPercentEdge(style.padding))) ||
+        hasMargin ||
+        hasBorder ||
+        style.backgroundImage != null ||
+        ((style.backgroundColor != null || hasBorder) && hasRadius) ||
+        style.opacity != null ||
+        style.overflowHidden == true;
+  }
+}
+
+/// Let Flutter wrap mixed inline-blocks as one paragraph. Each placeholder
+/// measures against the full line width, so a percentage is relative to the
+/// containing block even after a pixel-width sibling takes part of the line.
+Iterable<HtmlBuildResult> joinMixedInlineBlocks(
+  List<HtmlBuildResult> results,
+) sync* {
+  var start = 0;
+  while (start < results.length) {
+    final first = results[start];
+    if (first is! InlineBlockResult && first is! PercentInlineBlockResult) {
+      yield first;
+      start++;
+      continue;
+    }
+
+    var hasNonPercentBlock = false;
+    var end = start;
+    for (; end < results.length; end++) {
+      final result = results[end];
+      if (result is InlineBlockResult) {
+        hasNonPercentBlock = true;
+      } else if (result is! PercentInlineBlockResult &&
+          !(result is InlineResult && result.isWhitespaceOnly)) {
+        break;
+      }
+    }
+    for (; start < end; start++) {
+      final result = results[start];
+      yield hasNonPercentBlock && result is PercentInlineBlockResult
+          ? result.asInline()
+          : result;
+    }
+  }
+}
+
+/// An inline-block: its box as a placeholder in the text run.
+class InlineBlockResult extends InlineResult {
+  InlineBlockResult(Widget box)
+    : super(WidgetSpan(alignment: PlaceholderAlignment.middle, child: box));
+}
+
+/// A percent-width inline-block: a column of a column row, or — among
+/// fixed-width inline-blocks — [asInline] in the text run.
+class PercentInlineBlockResult extends ColumnResult {
+  const PercentInlineBlockResult(super.widget, super.percent, this.asInline);
+
+  /// The same box as an inline placeholder.
+  final InlineResult Function() asInline;
+}

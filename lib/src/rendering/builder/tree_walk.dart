@@ -1,0 +1,180 @@
+import 'package:flutter/widgets.dart';
+import 'package:html/dom.dart' as dom;
+
+import '../../css/html_style.dart';
+import '../html_build_result.dart';
+import '../html_render_context.dart';
+import 'build_session.dart';
+import 'predicates.dart';
+
+/// Recursion over the DOM: builds nodes into [HtmlBuildResult]s and
+/// dispatches each element to its handler or, without one, to the module of
+/// its computed `display`.
+class TreeWalk {
+  TreeWalk(this.session);
+
+  final BuildSession session;
+
+  /// Builds the full body element into a single block widget.
+  Widget buildRoot(dom.Element body) {
+    final resolver = session.resolver;
+    final parentStyle = resolver.documentParentStyle(body);
+    if (parentStyle.display == CssDisplay.none) return const SizedBox.shrink();
+    final style = resolver.resolve(body, parentStyle.inheritedOnly());
+    if (style.display == CssDisplay.none) return const SizedBox.shrink();
+    final ctx = session.contexts.withStyle(body, style);
+    return session.blocks.buildBlock(body, ctx);
+  }
+
+  /// Builds all child nodes of [element] into a flat result list. [inherited]
+  /// is the inherited-only style children should start from.
+  List<HtmlBuildResult> buildChildNodes(
+    dom.Element element,
+    HtmlStyle inherited,
+  ) => buildNodes(element.nodes, inherited);
+
+  /// Builds [element]'s children, one box level deeper when [boxed] and the
+  /// budget allows it.
+  List<HtmlBuildResult> buildBoxChildren(
+    dom.Element element,
+    HtmlRenderContext ctx, {
+    required bool boxed,
+  }) => boxed && session.canNestBox
+      ? session.nestBox(() => buildChildNodes(element, ctx.childInherited))
+      : buildChildNodes(element, ctx.childInherited);
+
+  /// Builds a run of existing DOM nodes without cloning or reparenting them.
+  ///
+  /// Consecutive `display:table-cell` elements become one anonymous table
+  /// row, and the vertical margins of adjacent normal-flow blocks collapse
+  /// ([MarginCollapser]).
+  List<HtmlBuildResult> buildNodes(
+    Iterable<dom.Node> nodes,
+    HtmlStyle inherited,
+  ) {
+    final results = <HtmlBuildResult>[];
+    final siblings = session.margins.siblings();
+    final anonymousCells = <dom.Element>[];
+    void flushAnonymousCells() {
+      if (anonymousCells.isEmpty) return;
+      results.add(
+        BlockResult(
+          session.cssTables.buildAnonymousRow(anonymousCells, inherited),
+        ),
+      );
+      anonymousCells.clear();
+      siblings.reset();
+    }
+
+    for (final node in session.links.joinWordBreaks(nodes, inherited)) {
+      if (node is dom.Element) {
+        var style = session.resolver.resolve(node, inherited);
+        if (style.display == CssDisplay.none) continue;
+        if (style.display == CssDisplay.tableCell) {
+          anonymousCells.add(node);
+          continue;
+        }
+        flushAnonymousCells();
+        style = siblings.before(node, style);
+        results.addAll(buildNode(node, inherited, resolvedStyle: style));
+        siblings.after();
+      } else {
+        if (anonymousCells.isNotEmpty &&
+            node is dom.Text &&
+            isCollapsibleWhitespaceOnly(node.text)) {
+          continue;
+        }
+        flushAnonymousCells();
+        results.addAll(buildNode(node, inherited));
+        if (node is dom.Text &&
+            (inherited.preservesWhitespace ||
+                inherited.preservesNewlines ||
+                !isCollapsibleWhitespaceOnly(node.text))) {
+          siblings.reset();
+        }
+      }
+    }
+    flushAnonymousCells();
+    return results;
+  }
+
+  /// Builds one node: text through the inline flow, an element through its
+  /// handler or its display type.
+  List<HtmlBuildResult> buildNode(
+    dom.Node node,
+    HtmlStyle inherited, {
+    HtmlStyle? resolvedStyle,
+  }) {
+    if (node is dom.Text) {
+      final linkify = session.config.autoLinkify && !hasAnchorAncestor(node);
+      return session.inline.buildText(
+        node.text,
+        inherited,
+        node.parent,
+        linkify: linkify,
+      );
+    }
+    if (node is dom.Element) {
+      final style = resolvedStyle ?? session.resolver.resolve(node, inherited);
+      if (style.display == CssDisplay.none) return const [];
+      final ctx = session.contexts.withStyle(node, style);
+      return buildElement(node, ctx);
+    }
+    return const [];
+  }
+
+  /// Builds [element] through its registered handler, or by its display.
+  List<HtmlBuildResult> buildElement(
+    dom.Element element,
+    HtmlRenderContext ctx,
+  ) {
+    final handler = session.registry.handlerFor(element.localName ?? '');
+    if (handler != null) return handler.build(element, ctx);
+    return buildGeneric(element, ctx);
+  }
+
+  /// Generic fallback for tags without a dedicated handler: render as inline or
+  /// block according to the computed `display`.
+  List<HtmlBuildResult> buildGeneric(
+    dom.Element element,
+    HtmlRenderContext ctx,
+  ) {
+    if (ctx.style.float != null) {
+      return session.floats.buildFloatElement(element, ctx);
+    }
+    switch (ctx.style.display ?? CssDisplay.inline) {
+      case CssDisplay.none:
+        return const [];
+      case CssDisplay.flex:
+        return session.flex.buildFlexElement(element, ctx);
+      case CssDisplay.inline:
+        return session.inline.buildInlineElement(element, ctx);
+      case CssDisplay.inlineBlock:
+        return session.inline.buildInlineBlock(element, ctx);
+      case CssDisplay.block:
+        return session.blocks.buildBlockElement(element, ctx);
+      case CssDisplay.listItem:
+      case CssDisplay.tableRowGroup:
+      case CssDisplay.tableRow:
+      case CssDisplay.tableCell:
+        return [BlockResult(session.blocks.buildBlock(element, ctx))];
+      case CssDisplay.table:
+        return [
+          BlockResult(session.cssTables.buildAnonymousCssTable(element, ctx)),
+        ];
+    }
+  }
+
+  /// Whether the host provided an override for this element name.
+  bool hasCustomElementHandler(String tag) =>
+      session.registry.customHandlerFor(tag) != null;
+
+  /// Invokes a host override for a child whose layout is owned by its parent.
+  List<HtmlBuildResult>? buildCustomElement(
+    dom.Element element,
+    HtmlRenderContext context,
+  ) {
+    final handler = session.registry.customHandlerFor(element.localName ?? '');
+    return handler?.build(element, context);
+  }
+}

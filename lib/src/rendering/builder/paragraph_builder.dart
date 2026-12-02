@@ -1,0 +1,211 @@
+import 'package:flutter/widgets.dart';
+
+import '../../css/html_style.dart';
+import '../html_build_result.dart';
+import '../layout/paragraph_min_width.dart';
+import '../text_wrapping.dart';
+import 'build_session.dart';
+import 'predicates.dart';
+import 'text_style_application.dart';
+import 'whitespace.dart';
+
+/// Turns the runs of inline results of one block into rich-text paragraphs.
+///
+/// One assembler serves one block's flow: it holds what every paragraph of
+/// that block shares (the base text style, white-space mode and overflow).
+class ParagraphAssembler {
+  ParagraphAssembler(
+    this.session,
+    this.containerStyle, {
+    required this.textWidthBasis,
+  }) : baseStyle = paragraphBaseStyle(containerStyle),
+       preserveWhitespace = containerStyle.preservesWhitespace,
+       ellipsized =
+           containerStyle.preventsWrapping &&
+           containerStyle.overflowHidden == true &&
+           containerStyle.textOverflow == 'ellipsis';
+
+  final BuildSession session;
+
+  /// The style of the block the paragraphs are laid out in.
+  final HtmlStyle containerStyle;
+
+  /// How a paragraph measures its width (see [Text.textWidthBasis]).
+  final TextWidthBasis textWidthBasis;
+
+  /// The paragraph's base text style.
+  final TextStyle baseStyle;
+
+  /// `white-space:pre`/`pre-wrap`: no trimming or collapsing at edges.
+  final bool preserveWhitespace;
+
+  /// `white-space:nowrap; overflow:hidden; text-overflow:ellipsis`.
+  final bool ellipsized;
+
+  double _emptyLineHeight({TextScaler textScaler = TextScaler.noScaling}) =>
+      emptyLineHeight(containerStyle, baseStyle, textScaler: textScaler);
+
+  /// The widget for one run of inline results, or null when the run creates
+  /// no line box (it is empty or only collapsible white space).
+  Widget? build(List<InlineResult> buffer) {
+    final preserveWs = preserveWhitespace;
+    // Generic inline elements are represented by nested TextSpans. An empty
+    // formatting node such as `<em></em>` therefore still reaches this
+    // buffer even though it has no text or replaced content. If it precedes
+    // a block, emitting Text.rich for that span creates a phantom line box
+    // (notably above email CTA links). Browsers generate no line box for
+    // such structurally empty inline runs, so discard them before trimming
+    // boundary whitespace. WidgetSpans remain meaningful even when their
+    // child has no text (images and sized inline-blocks use them).
+    final meaningful = buffer
+        .where((result) => hasInlineContent(result.span))
+        .toList();
+    final plain = meaningful.map((r) => r.span.toPlainText()).join();
+    if (!preserveWs && plain.contains('\n') && plain.trim().isEmpty) {
+      // A BR-only block creates one empty CSS line per break. Flutter's
+      // empty rich paragraph can combine fallback metrics with the strut,
+      // so measure a normal line and reserve its space without extra text.
+      return SizedBox(
+        height: _emptyLineHeight() * '\n'.allMatches(plain).length,
+      );
+    }
+    final trimmed = trimWhitespace(meaningful);
+    if (trimmed.isEmpty) return null;
+    final spans = [for (final r in trimmed) r.span];
+    // Plain CSS text splits extra line-height evenly. Inline placeholders
+    // already contribute ascent/descent from their measured boxes; applying
+    // even leading to that paragraph again inflates image and badge rows.
+    final hasInlineWidget = spans.any(hasInlineWidgetWithHeight);
+    final distribution = hasInlineWidget
+        ? TextLeadingDistribution.proportional
+        : TextLeadingDistribution.even;
+    final uniformText = spans.every(
+      (span) => hasUniformTextMetrics(span, baseStyle, baseStyle),
+    );
+    // Drop collapsible whitespace at the very start/end of the line, the way
+    // CSS strips it at a block's edges. Without this a source-indented run
+    // like `<td>\n  •</td>` keeps a leading space before the bullet, which
+    // in a narrow cell wraps the bullet onto a second line. Skipped under
+    // `white-space:pre*`, and a non-breaking space is never stripped.
+    if (!preserveWs) {
+      collapseAdjacentSpaces(spans);
+      spans[0] = trimSpanWhitespace(spans.first, start: true);
+    }
+    // Flutter can reuse the preceding line's metrics for an empty last
+    // line, doubling the height of a tall inline image. Lay out the blank
+    // lines independently. The first break terminates the content line.
+    final tail = hasInlineWidget && !ellipsized && plain.contains('\n')
+        ? detachTrailingBreaks(TextSpan(children: spans), preserveWs)
+        : null;
+    final breakCount = tail?.breakCount ?? 0;
+    if (!preserveWs && breakCount == 0) {
+      spans[spans.length - 1] = trimSpanWhitespace(spans.last, start: false);
+    }
+    final source = breakCount > 0 ? tail!.content : TextSpan(children: spans);
+    // Authored `word-break`/`overflow-wrap` breaks also count for
+    // fit-to-width: one long breakable URL must not shrink the message.
+    final wrapping = containerStyle.preventsWrapping
+        ? null
+        : ParagraphWrap(source);
+    Widget paragraph = Text.rich(
+      wrapping?.text ?? source,
+      textWidthBasis: textWidthBasis,
+      textAlign: containerStyle.effectiveTextAlign ?? TextAlign.start,
+      textDirection: containerStyle.textDirection,
+      softWrap: !containerStyle.preventsWrapping,
+      maxLines: ellipsized ? 1 : null,
+      overflow: ellipsized
+          ? TextOverflow.ellipsis
+          : containerStyle.preventsWrapping
+          ? TextOverflow.visible
+          : null,
+      // Uniform text already carries this line-height. A duplicate strut
+      // can add a rounded pixel when a fallback emoji supplies metrics.
+      // Keep the CSS floor for smaller/different inline runs and widgets.
+      // In (limited-)quirks mode the block's strut only counts on lines
+      // with the block's direct text, and such text already carries the
+      // same metrics; lines of spans or images take their own height.
+      strutStyle: uniformText || session.lineHeightQuirk
+          ? null
+          : strutFor(containerStyle, distribution),
+      textHeightBehavior: TextHeightBehavior(leadingDistribution: distribution),
+      style: baseStyle,
+    );
+    final zeroWhitespaceLine =
+        plain.trim().isEmpty &&
+        (containerStyle.lineHeightPx == 0 || containerStyle.lineHeight == 0);
+    // `<wbr>` (U+200B) is a break opportunity, not text: browsers copy
+    // nothing for it, so keep it out of the clipboard as well.
+    if (wrapping?.hasVisualBreaks == true ||
+        source.toPlainText(includeSemanticsLabels: false).contains(softBreak)) {
+      paragraph = SoftBreakSelection(child: paragraph);
+    }
+    var minContentBreaks = wrapping?.minContentBreaks ?? const <int>[];
+    if (session.config.fitToWidth && wrapping != null) {
+      // Measure long link-like tokens as `overflow-wrap: break-word`
+      // (Apple Mail's default) for the fit decision; the engine already
+      // breaks an overlong word when it paints.
+      minContentBreaks = mergeBreaks(
+        minContentBreaks,
+        longTokenBreaks(wrapping.text),
+      );
+    }
+    if (containerStyle.preventsWrapping || minContentBreaks.isNotEmpty) {
+      paragraph = ParagraphMinWidth(breaks: minContentBreaks, child: paragraph);
+    }
+    if (breakCount > 1) {
+      paragraph = _withBlankLines(
+        paragraph,
+        breakCount - 1,
+        containerStyle,
+        baseStyle,
+      );
+    }
+    // Preserve the intrinsic width of a nonbreaking-space sizing hack,
+    // while respecting its zero CSS line box. No visible glyph is clipped.
+    return zeroWhitespaceLine
+        ? SizedBox(height: 0, child: paragraph)
+        : paragraph;
+  }
+
+  /// [content] followed by [blankLines] empty lines measured at the text
+  /// scale of where it is placed. Static, so the builder closure captures
+  /// only the styles, not the build session.
+  static Widget _withBlankLines(
+    Widget content,
+    int blankLines,
+    HtmlStyle containerStyle,
+    TextStyle baseStyle,
+  ) => Builder(
+    builder: (context) {
+      final height =
+          blankLines *
+          emptyLineHeight(
+            containerStyle,
+            baseStyle,
+            textScaler: MediaQuery.textScalerOf(context),
+          );
+      final padded = Padding(
+        padding: EdgeInsets.only(bottom: height),
+        child: content,
+      );
+      if (SelectionContainer.maybeOf(context) == null) return padded;
+
+      // Keep the line endings selectable without letting a text
+      // paragraph with only newlines set the layout height.
+      return Stack(
+        fit: StackFit.passthrough,
+        children: [
+          padded,
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: height,
+            child: Text('\n' * blankLines, style: baseStyle),
+          ),
+        ],
+      );
+    },
+  );
+}

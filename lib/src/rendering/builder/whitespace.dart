@@ -1,0 +1,153 @@
+/// White-space processing of text runs (CSS Text 3 §4): collapsing source
+/// white space, trimming it at line edges and around boundaries between
+/// differently styled runs.
+library;
+
+import 'package:flutter/painting.dart';
+
+import '../html_build_result.dart';
+import '../text_wrapping.dart';
+
+/// A span whose children keep their white space (`white-space:pre` and
+/// `pre-wrap`): collapsing and edge trimming skip it.
+class PreservedWhitespaceSpan extends TextSpan {
+  const PreservedWhitespaceSpan({super.children, super.style});
+}
+
+// Collapsible whitespace = any whitespace EXCEPT a non-breaking space
+// (U+00A0), which CSS keeps as significant content.
+final RegExp _whitespaceRun = RegExp(r'[^\S\u00A0]+');
+
+/// Collapses [raw]'s white space for a text node whose `white-space` does not
+/// preserve spaces. With [preserveNewlines] (`pre-line`) a line feed and the
+/// spaces around it become one line feed.
+String collapseWhiteSpace(String raw, {required bool preserveNewlines}) =>
+    preserveNewlines
+    ? raw
+          .replaceAll(RegExp(r'[\t\f\v ]+'), ' ')
+          .replaceAll(RegExp(r' *\r?\n *'), '\n')
+    : raw.replaceAll(_whitespaceRun, ' ');
+
+/// [spans] without the white-space-only results at either end.
+List<InlineResult> trimWhitespace(List<InlineResult> spans) {
+  var start = 0;
+  var end = spans.length;
+  while (start < end && spans[start].isWhitespaceOnly) {
+    start++;
+  }
+  while (end > start && spans[end - 1].isWhitespaceOnly) {
+    end--;
+  }
+  return spans.sublist(start, end);
+}
+
+// Collapsible white space at the start or end of a line's text; a
+// non-breaking space is never stripped.
+final RegExp _leadingCollapsible = RegExp(r'^[^\S\u00A0]+');
+final RegExp _trailingCollapsible = RegExp(r'[^\S\u00A0]+$');
+
+/// HTML collapses an ASCII space even when the two source runs are separated
+/// by a style/link boundary. Preserve span metadata and non-breaking spaces.
+void collapseAdjacentSpaces(List<InlineSpan> spans) {
+  var previousSpace = false;
+  var lineStart = false;
+  InlineSpan visit(InlineSpan span) {
+    if (span is! TextSpan || span is PreservedWhitespaceSpan) {
+      previousSpace = false;
+      lineStart = false;
+      return span;
+    }
+    var text = span.text;
+    if (text != null && text.isNotEmpty) {
+      if ((previousSpace || lineStart) && text.startsWith(' ')) {
+        text = text.substring(1);
+      }
+      if (text.isNotEmpty) {
+        previousSpace = text.endsWith(' ');
+        lineStart = text.endsWith('\n');
+      }
+    }
+    final children = span.children?.map(visit).toList();
+    return copyTextSpan(span, text: text, children: children);
+  }
+
+  for (var i = 0; i < spans.length; i++) {
+    spans[i] = visit(spans[i]);
+  }
+}
+
+/// Strips collapsible whitespace from the [start] (or end) of [span]'s text,
+/// recursing into the first/last child so a leading space inside a nested run
+/// (e.g. `<b>` at the line start) is trimmed too. A non-breaking space is left
+/// intact. [TextSpan] style/recognizer/cursor are preserved; a [WidgetSpan]
+/// (e.g. an inline image at the edge) is returned unchanged.
+InlineSpan trimSpanWhitespace(InlineSpan span, {required bool start}) {
+  if (span is! TextSpan || span is PreservedWhitespaceSpan) return span;
+  final text = span.text;
+  // A source newline has already collapsed to a space. This newline is an
+  // explicit BR and must create an empty first line when it precedes text.
+  if (start && text == '\n') return span;
+  if (text != null && text.isNotEmpty) {
+    final trimmed = text.replaceFirst(
+      start ? _leadingCollapsible : _trailingCollapsible,
+      '',
+    );
+    if (trimmed == text) return span;
+    return copyTextSpan(span, text: trimmed);
+  }
+  final children = span.children;
+  if (children == null || children.isEmpty) return span;
+  final newChildren = List<InlineSpan>.of(children);
+  final i = start ? 0 : newChildren.length - 1;
+  newChildren[i] = trimSpanWhitespace(newChildren[i], start: start);
+  return copyTextSpan(span, children: newChildren);
+}
+
+/// Walk the span tree in reverse paint order, retaining each span's style
+/// and links while removing the trailing hard breaks and collapsible space.
+({TextSpan content, int breakCount}) detachTrailingBreaks(
+  TextSpan source,
+  bool preserveWhitespace,
+) {
+  var atEnd = true;
+  var breakCount = 0;
+  InlineSpan detach(InlineSpan span, bool preserve) {
+    if (span is! TextSpan) {
+      atEnd = false;
+      return span;
+    }
+    final keepSpaces = preserve || span is PreservedWhitespaceSpan;
+    List<InlineSpan>? children;
+    if (span.children case final original?) {
+      for (var index = original.length - 1; index >= 0 && atEnd; index--) {
+        final child = detach(original[index], keepSpaces);
+        if (!identical(child, original[index])) {
+          (children ??= List.of(original))[index] = child;
+        }
+      }
+    }
+    final text = span.text;
+    String? trimmed;
+    if (atEnd && text != null) {
+      var end = text.length;
+      while (end > 0) {
+        final char = text.codeUnitAt(end - 1);
+        if (char == 0x0a) {
+          breakCount++;
+        } else if (keepSpaces ||
+            (char != 0x20 && char != 0x09 && char != 0x0c && char != 0x0d)) {
+          atEnd = false;
+          break;
+        }
+        end--;
+      }
+      if (end < text.length) trimmed = text.substring(0, end);
+    }
+    return trimmed == null && children == null
+        ? span
+        : copyTextSpan(span, text: trimmed, children: children);
+  }
+
+  final content = detach(source, preserveWhitespace) as TextSpan;
+  return (content: content, breakCount: breakCount);
+}
