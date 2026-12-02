@@ -57,9 +57,8 @@ Future<void> _decode(WidgetTester tester, ImageProvider image) async {
   await tester.pumpAndSettle();
 }
 
-double _top(WidgetTester tester, String text) => tester
-    .getTopLeft(find.textContaining(text, findRichText: true).first)
-    .dy;
+double _top(WidgetTester tester, String text) =>
+    tester.getTopLeft(find.textContaining(text, findRichText: true).first).dy;
 
 void main() {
   late Uint8List wide;

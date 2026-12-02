@@ -3096,13 +3096,20 @@ class _RenderTablePercentMinWidth extends RenderProxyBox {
     return childWidth > preferredWidth ? childWidth : preferredWidth;
   }
 
+  // Layout never gives the child more than the offered width, so measure
+  // the child at the same width.
+  double _childWidth(double width) {
+    final wanted = target(width);
+    return width.isFinite && wanted > width ? width : wanted;
+  }
+
   @override
   double computeMinIntrinsicHeight(double width) =>
-      child?.getMinIntrinsicHeight(target(width)) ?? 0;
+      child?.getMinIntrinsicHeight(_childWidth(width)) ?? 0;
 
   @override
   double computeMaxIntrinsicHeight(double width) =>
-      child?.getMaxIntrinsicHeight(target(width)) ?? 0;
+      child?.getMaxIntrinsicHeight(_childWidth(width)) ?? 0;
 
   BoxConstraints childConstraints(BoxConstraints constraints) => constraints
       .tighten(width: constraints.constrainWidth(target(constraints.maxWidth)));
