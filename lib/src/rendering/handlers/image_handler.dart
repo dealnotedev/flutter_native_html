@@ -145,7 +145,7 @@ class ImageHandler extends HtmlElementHandler {
       _dimension(context, context.style.maxWidth),
     );
     final maxHeight = smaller(
-      config.imageMaxHeight,
+      config.maxImageHeight,
       _dimension(context, context.style.maxHeight),
     );
     if (maxWidth != null || maxHeight != null) {

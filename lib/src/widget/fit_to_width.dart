@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
@@ -10,11 +12,20 @@ import 'package:flutter/widgets.dart';
 /// The render object combines it with the child's minimum intrinsic width. The
 /// latter captures compound layouts (for example 300px + 300px columns) and
 /// unbreakable content, while ordinary wrapping text remains viewport-sized.
+/// After layout the painted extent is checked as well, so content that paints
+/// past its measured width (for example a fixed-width cell inside a shrunk
+/// table) is scaled down once more instead of being cut off.
+///
+/// With [scaleDown] false the child is never scaled: it is laid out at
+/// `max(viewportWidth, required width)` so that an enclosing horizontal
+/// scroll view can pan across content wider than the viewport.
 class FitToWidth extends SingleChildRenderObjectWidget {
   const FitToWidth({
     super.key,
     required this.declaredWidthHint,
     this.minScale = 0.5,
+    this.scaleDown = true,
+    this.viewportWidth,
     required Widget super.child,
   });
 
@@ -25,20 +36,35 @@ class FitToWidth extends SingleChildRenderObjectWidget {
   /// painted extent still fits instead of becoming unreachable overflow.
   final double minScale;
 
+  /// Whether oversized content is scaled down (fit to width) or laid out at
+  /// its natural width for horizontal panning.
+  final bool scaleDown;
+
+  /// The visible width when the incoming constraints are unbounded (inside a
+  /// horizontal scroll view). Null uses the incoming maximum width.
+  final double? viewportWidth;
+
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      RenderFitToWidth(declaredWidthHint, minScale);
+      RenderFitToWidth(declaredWidthHint, minScale, scaleDown, viewportWidth);
 
   @override
   void updateRenderObject(BuildContext context, RenderFitToWidth renderObject) {
     renderObject
       ..declaredWidthHint = declaredWidthHint
-      ..minScale = minScale;
+      ..minScale = minScale
+      ..scaleDown = scaleDown
+      ..viewportWidth = viewportWidth;
   }
 }
 
 class RenderFitToWidth extends RenderProxyBox {
-  RenderFitToWidth(this._declaredWidthHint, this._minScale);
+  RenderFitToWidth(
+    this._declaredWidthHint,
+    this._minScale, [
+    this._scaleDown = true,
+    this._viewportWidth,
+  ]);
 
   double _declaredWidthHint;
   set declaredWidthHint(double value) {
@@ -54,9 +80,44 @@ class RenderFitToWidth extends RenderProxyBox {
     markNeedsLayout();
   }
 
+  bool _scaleDown;
+  set scaleDown(bool value) {
+    if (value == _scaleDown) return;
+    _scaleDown = value;
+    markNeedsLayout();
+  }
+
+  double? _viewportWidth;
+  set viewportWidth(double? value) {
+    if (value == _viewportWidth) return;
+    _viewportWidth = value;
+    markNeedsLayout();
+  }
+
   double _scale = 1.0;
 
+  /// The current paint scale (1 when the content fits).
+  double get scale => _scale;
+
+  /// How often the child's minimum intrinsic width was computed. Intrinsics
+  /// are cached until the child's subtree lays out again.
+  @visibleForTesting
+  int debugRequiredWidthComputations = 0;
+
+  double? _requiredWidthCache;
+
+  @override
+  void markNeedsLayout() {
+    // A descendant relayout (for example an image that finished loading)
+    // reaches this box through the intrinsic cache; recompute then only.
+    _requiredWidthCache = null;
+    super.markNeedsLayout();
+  }
+
   double _requiredWidth(RenderBox child) {
+    final cached = _requiredWidthCache;
+    if (cached != null) return cached;
+    debugRequiredWidthComputations++;
     var intrinsic = 0.0;
     try {
       intrinsic = child.getMinIntrinsicWidth(double.infinity);
@@ -66,12 +127,22 @@ class RenderFitToWidth extends RenderProxyBox {
       // hint remains a safe fallback in that case.
     }
     if (!intrinsic.isFinite || intrinsic < 0) intrinsic = 0;
-    return intrinsic > _declaredWidthHint ? intrinsic : _declaredWidthHint;
+    return _requiredWidthCache = intrinsic > _declaredWidthHint
+        ? intrinsic
+        : _declaredWidthHint;
   }
+
+  double _available(BoxConstraints constraints) =>
+      constraints.hasBoundedWidth || _viewportWidth == null
+      ? constraints.maxWidth
+      : _viewportWidth!;
 
   ({double width, double scale}) _fit(RenderBox child, double available) {
     if (!available.isFinite) return (width: available, scale: 1);
     final required = _requiredWidth(child);
+    if (!_scaleDown) {
+      return (width: math.max(available, required), scale: 1);
+    }
     if (required <= available + 0.5) return (width: available, scale: 1);
     final scale = available / required;
     return scale < _minScale
@@ -90,6 +161,25 @@ class RenderFitToWidth extends RenderProxyBox {
   }
 
   @override
+  double computeMinIntrinsicWidth(double height) {
+    final child = this.child;
+    if (child == null) return 0;
+    final required = _requiredWidth(child);
+    // Scaled content fits any width down to the minimum scale.
+    return _scaleDown ? required * _minScale : required;
+  }
+
+  @override
+  double computeMaxIntrinsicWidth(double height) {
+    final child = this.child;
+    if (child == null) return 0;
+    return math.max(
+      child.getMaxIntrinsicWidth(height),
+      _scaleDown ? 0.0 : _requiredWidth(child),
+    );
+  }
+
+  @override
   double computeMinIntrinsicHeight(double width) =>
       _intrinsicHeight(width, minimum: true);
 
@@ -105,24 +195,70 @@ class RenderFitToWidth extends RenderProxyBox {
       _scale = 1.0;
       return;
     }
-    final fit = _fit(child, constraints.maxWidth);
+    final available = _available(constraints);
+    final fit = _fit(child, available);
     _scale = fit.scale;
-    if (_scale == 1) {
-      child.layout(constraints, parentUsesSize: true);
-      size = child.size;
+    if (!_scaleDown) {
+      child.layout(
+        BoxConstraints(
+          minWidth: fit.width.isFinite ? fit.width : 0,
+          maxWidth: fit.width,
+        ),
+        parentUsesSize: true,
+      );
+      size = constraints.constrain(child.size);
       return;
     }
-    child.layout(BoxConstraints(maxWidth: fit.width), parentUsesSize: true);
+    if (_scale == 1 && fit.width == constraints.maxWidth) {
+      child.layout(constraints, parentUsesSize: true);
+    } else {
+      child.layout(BoxConstraints(maxWidth: fit.width), parentUsesSize: true);
+    }
+    if (available.isFinite) {
+      // The minimum intrinsic width can undercount what is painted (a
+      // fixed-width box inside a shrunk cell, a nowrap run). Scale once more
+      // so the painted extent fits as well, down to the minimum scale.
+      final painted = _paintedRight(child);
+      final extent = math.max(painted, child.size.width);
+      if (extent * _scale > available + 0.5) {
+        _scale = math.max(_minScale, math.min(_scale, available / extent));
+      }
+    }
     size = constraints.constrain(
-      Size(constraints.maxWidth, child.size.height * _scale),
+      Size(
+        _scale == 1 ? child.size.width : constraints.maxWidth,
+        child.size.height * _scale,
+      ),
     );
+  }
+
+  /// The right edge of everything [root] paints, in its own coordinates.
+  double _paintedRight(RenderBox root) {
+    var right = 0.0;
+    // Descendant sizes may only be read by their parents during layout;
+    // a layout callback permits this read-only measurement in debug builds.
+    invokeLayoutCallback<BoxConstraints>((_) {
+      right = measurePaintedRight(root);
+    });
+    return right;
   }
 
   @override
   Size computeDryLayout(BoxConstraints constraints) {
     final child = this.child;
     if (child == null) return constraints.smallest;
-    final fit = _fit(child, constraints.maxWidth);
+    final available = _available(constraints);
+    final fit = _fit(child, available);
+    if (!_scaleDown) {
+      return constraints.constrain(
+        child.getDryLayout(
+          BoxConstraints(
+            minWidth: fit.width.isFinite ? fit.width : 0,
+            maxWidth: fit.width,
+          ),
+        ),
+      );
+    }
     if (fit.scale == 1) return child.getDryLayout(constraints);
     final childSize = child.getDryLayout(BoxConstraints(maxWidth: fit.width));
     return constraints.constrain(
@@ -137,6 +273,8 @@ class RenderFitToWidth extends RenderProxyBox {
     final child = this.child;
     if (child == null) return;
     if (_scale == 1.0) {
+      // Release the transform layer of a previous scaled paint.
+      layer = null;
       context.paintChild(child, offset);
       return;
     }
@@ -168,4 +306,52 @@ class RenderFitToWidth extends RenderProxyBox {
   void applyPaintTransform(RenderBox child, Matrix4 transform) {
     if (_scale != 1.0) transform.multiply(_transform);
   }
+}
+
+/// The right edge of what [root] and its laid-out descendants paint, in
+/// [root]'s coordinates, honouring paint transforms and clips.
+///
+/// Non-wrapping paragraphs count their full line width, which may exceed
+/// their box. Offstage and fully transparent subtrees are skipped.
+double measurePaintedRight(RenderBox root) {
+  var right = root.hasSize ? root.size.width : 0.0;
+  void visit(RenderObject node, Matrix4 transform, Rect? clip) {
+    if (node is RenderOffstage && node.offstage ||
+        node is RenderOpacity && node.opacity == 0) {
+      return;
+    }
+    if (node is RenderBox && node.hasSize) {
+      var bounds = Offset.zero & node.size;
+      if (node is RenderParagraph && !node.softWrap) {
+        final width = node.getMaxIntrinsicWidth(double.infinity);
+        if (width > bounds.width) {
+          bounds = Rect.fromLTWH(0, 0, width, bounds.height);
+        }
+      }
+      var rect = MatrixUtils.transformRect(transform, bounds);
+      if (clip != null) rect = rect.intersect(clip);
+      if (!rect.isEmpty && rect.isFinite && rect.right > right) {
+        right = rect.right;
+      }
+    }
+    node.visitChildren((child) {
+      final local = node.describeApproximatePaintClip(child);
+      var childClip = clip;
+      if (local != null) {
+        final inRoot = MatrixUtils.transformRect(transform, local);
+        childClip = clip == null ? inRoot : clip.intersect(inRoot);
+      }
+      final childTransform = transform.clone();
+      node.applyPaintTransform(child, childTransform);
+      visit(child, childTransform, childClip);
+    });
+  }
+
+  root.visitChildren((child) {
+    final transform = Matrix4.identity();
+    root.applyPaintTransform(child, transform);
+    final local = root.describeApproximatePaintClip(child);
+    visit(child, transform, local);
+  });
+  return right;
 }

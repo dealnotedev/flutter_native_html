@@ -11,6 +11,7 @@ import '../css/style_resolver.dart';
 import '../parsing/html_email_parser.dart';
 import '../parsing/html_table_attributes.dart';
 import 'email_color_policy.dart';
+import 'media_breakpoints.dart';
 
 /// Estimated space already provided by a document, in layout logical pixels.
 ///
@@ -64,11 +65,14 @@ class HtmlDocumentInsetsEstimate {
 /// a fixed-width overflow leaves its horizontal sides unknown. The caller owns
 /// any fallback for unknown sides and any decision to add margins.
 /// Pass the host's [brightness] for auto mode; config overrides take precedence.
+///
+/// [textDirection] defaults to [HtmlRenderConfig.documentDirection] (LTR when
+/// unset), the same base direction [HtmlEmailView] renders with.
 HtmlDocumentInsetsEstimate estimateHtmlDocumentInsets(
   ParsedEmail document, {
   required double availableWidth,
   HtmlRenderConfig config = const HtmlRenderConfig(),
-  TextDirection textDirection = TextDirection.ltr,
+  TextDirection? textDirection,
   Brightness brightness = Brightness.light,
 }) {
   if (!availableWidth.isFinite || availableWidth <= 0) {
@@ -78,35 +82,89 @@ HtmlDocumentInsetsEstimate estimateHtmlDocumentInsets(
       'Must be finite and positive',
     );
   }
-  final rootStyle = HtmlStyle(
-    fontSize: config.baseFontSize,
-    textDirection: textDirection,
-    color: config.defaultColor,
-  );
-  try {
-    final matches = CssMatchContext();
-    final resolver = StyleResolver(
-      stylesheet: document.stylesheet,
-      rootStyle: rootStyle,
-      availableWidth: availableWidth,
-      brightness: resolveEmailColorPolicy(
-        document,
-        width: availableWidth,
-        config: config,
-        brightness: brightness,
-        matchContext: matches,
-      ).brightness,
-      matchContext: matches,
-    );
-    final parent = resolver.documentParentStyle(document.root);
-    return parent.display == CssDisplay.none
-        ? const _Content.empty().estimate
-        : _Estimator(
-            config,
-            resolver,
-          ).element(document.root, parent, availableWidth).estimate;
-  } on CssMatchLimitException {
-    return const _Content.unknown().estimate;
+  return HtmlInsetsEstimator(
+    document,
+    config: config,
+    textDirection: textDirection ?? config.effectiveDocumentDirection,
+    brightness: brightness,
+  ).estimate(availableWidth);
+}
+
+/// Estimates insets of one document at several widths, reusing the CSS
+/// cascade while the width stays within the same `@media` interval.
+///
+/// Internal to the package (not exported): [HtmlEmailView] keeps one per
+/// rendered document, config and host brightness, so the fallback padding
+/// does not re-run the cascade on every layout.
+class HtmlInsetsEstimator {
+  /// Creates an estimator. [brightness] is the host's preferred appearance in
+  /// auto mode (see [resolveEmailColorPolicy]).
+  HtmlInsetsEstimator(
+    this.document, {
+    required this.config,
+    required this.textDirection,
+    this.brightness = Brightness.light,
+  });
+
+  /// The analysed document.
+  final ParsedEmail document;
+
+  /// The configuration whose cascade inputs are used.
+  final HtmlRenderConfig config;
+
+  /// The document base direction.
+  final TextDirection textDirection;
+
+  /// The host's preferred appearance in auto mode.
+  final Brightness brightness;
+
+  late final _breakpoints = HtmlMediaBreakpoints.of(document.stylesheet);
+  StyleResolver? _resolver;
+  (int, int)? _resolverMedia;
+  double? _lastWidth;
+  HtmlDocumentInsetsEstimate? _lastEstimate;
+
+  /// Estimates the insets at [width] (finite and positive).
+  HtmlDocumentInsetsEstimate estimate(double width) {
+    if (width == _lastWidth) return _lastEstimate!;
+    final media = _breakpoints.signature(width);
+    var resolver = _resolver;
+    if (resolver == null || media != _resolverMedia) {
+      // Within one media interval the cascade is identical; only the
+      // numeric layout below depends on the exact width.
+      resolver = _resolver = StyleResolver(
+        stylesheet: document.stylesheet,
+        rootStyle: HtmlStyle(
+          fontSize: config.baseFontSize,
+          textDirection: textDirection,
+          color: config.defaultColor,
+        ),
+        availableWidth: width,
+        // The colour policy has a selector budget of its own.
+        brightness: resolveEmailColorPolicy(
+          document,
+          width: width,
+          config: config,
+          brightness: brightness,
+        ).brightness,
+        matchContext: CssMatchContext(maxVisits: config.maxCssMatchVisits),
+      );
+      _resolverMedia = media;
+    }
+    HtmlDocumentInsetsEstimate result;
+    try {
+      final parent = resolver.documentParentStyle(document.root);
+      result = parent.display == CssDisplay.none
+          ? const _Content.empty().estimate
+          : _Estimator(
+              config,
+              resolver,
+            ).element(document.root, parent, width).estimate;
+    } on CssMatchLimitException {
+      result = const _Content.unknown().estimate;
+    }
+    _lastWidth = width;
+    return _lastEstimate = result;
   }
 }
 

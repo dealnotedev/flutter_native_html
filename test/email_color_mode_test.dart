@@ -585,10 +585,13 @@ void main() {
             .darkBackgroundColor,
         const Color(0xff303034),
       );
+      // copyWith is typed: a null argument keeps the value and the explicit
+      // clear flag returns brightness to the host theme.
       final copy = config.copyWith(
-        brightness: null,
+        clearBrightness: true,
         colorMode: HtmlEmailColorMode.original,
       );
+      expect(config.copyWith(brightness: null).brightness, Brightness.dark);
       expect(copy.brightness, isNull);
       expect(copy.colorMode, HtmlEmailColorMode.original);
     },
