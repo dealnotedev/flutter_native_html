@@ -7,7 +7,11 @@
 /// HtmlEmailView(
 ///   html: emailBody,
 ///   config: HtmlRenderConfig(
-///     onLinkTap: (url, _) => launchUrl(Uri.parse(url)),
+///     links: HtmlLinkCallbacks(
+///       onTap: (link) {
+///         if (link.uri != null) launchUrl(link.uri!);
+///       },
+///     ),
 ///     imageResolver: const DefaultHtmlImageResolver(allowRemoteImages: false),
 ///   ),
 /// )
@@ -23,6 +27,14 @@ export 'src/config/html_render_config.dart';
 export 'src/config/html_image_resolver.dart';
 export 'src/parsing/html_sanitizer.dart';
 export 'src/parsing/html_email_parser.dart';
+export 'src/parsing/url_normalizer.dart' show HtmlNormalizedUrl;
+export 'src/rendering/html_link_info.dart';
+export 'src/rendering/link_detector.dart'
+    show
+        DefaultHtmlLinkDetector,
+        HtmlDetectedLink,
+        HtmlDetectedLinkKind,
+        HtmlLinkDetector;
 export 'src/analysis/html_document_insets.dart';
 export 'src/analysis/html_page_layout.dart';
 

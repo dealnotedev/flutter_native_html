@@ -1,4 +1,3 @@
-import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
@@ -6,14 +5,18 @@ import '../../css/css_length.dart';
 import '../../css/html_style.dart';
 import '../element_handler.dart';
 import '../html_build_result.dart';
+import '../html_link_info.dart';
 import '../text_wrapping.dart';
 import '../html_render_context.dart';
 import '../layout/percent_boxes.dart';
+import '../link_gestures.dart';
 import 'handler_utils.dart';
 
-/// Renders `<a href>`. Never navigates itself — taps are forwarded to
-/// `HtmlRenderConfig.onLinkTap`. Works for both inline links (the common case)
-/// and links wrapping block content (e.g. a linked image or button cell).
+/// Renders `<a href>`. Never navigates itself — gestures are reported through
+/// `HtmlRenderConfig.links` (or the deprecated `onLinkTap`) with an
+/// [HtmlLinkInfo] whose target is normalized like a browser would. Works for
+/// both inline links (the common case) and links wrapping block content (e.g.
+/// a linked image or button cell). Each link is one semantics node.
 class AnchorHandler extends HtmlElementHandler {
   const AnchorHandler();
 
@@ -44,16 +47,20 @@ class AnchorHandler extends HtmlElementHandler {
 
     final children = context.builder.buildChildNodes(element, childInherited);
 
-    GestureRecognizer? recognizer;
-    final onTap =
-        context.style.visibilityHidden == true ||
-            context.style.pointerEventsNone == true
-        ? null
-        : context.config.onLinkTap;
-    if (href != null && onTap != null) {
-      recognizer = TapGestureRecognizer()..onTap = () => onTap(href, attrs);
-      context.builder.recognizers.add(recognizer);
-    }
+    final interactive =
+        href != null &&
+        context.style.visibilityHidden != true &&
+        context.style.pointerEventsNone != true;
+    final link = interactive
+        ? HtmlLinkTarget.maybeCreate(
+            context.config,
+            () => HtmlLinkInfo.fromHref(
+              href,
+              text: _linkText(element, children),
+              attributes: attrs,
+            ),
+          )
+        : null;
 
     final hasBlock = children.any((r) => r is! InlineResult);
     final display = context.style.display;
@@ -86,9 +93,7 @@ class AnchorHandler extends HtmlElementHandler {
     if (asBlock) {
       var widget = context.builder.flow(children, context.style);
       widget = context.builder.decorate(widget, context.style);
-      if (href != null && onTap != null) {
-        widget = _tappable(widget, () => onTap(href, attrs));
-      }
+      if (link != null) widget = HtmlLinkBox(target: link, child: widget);
       if (isInlineBlock) {
         return [
           InlineResult(
@@ -171,9 +176,7 @@ class AnchorHandler extends HtmlElementHandler {
               ),
             );
       var box = context.builder.decorate(content, boxStyle, inline: true);
-      if (href != null && onTap != null) {
-        box = _tappable(box, () => onTap(href, attrs));
-      }
+      if (link != null) box = HtmlLinkBox(target: link, child: box);
       return [
         InlineResult(
           WidgetSpan(alignment: PlaceholderAlignment.middle, child: box),
@@ -196,17 +199,24 @@ class AnchorHandler extends HtmlElementHandler {
     while (end > start && inlines[end - 1].isWhitespaceOnly) {
       end--;
     }
-    final linkTap = (href != null && onTap != null)
-        ? () => onTap(href, attrs)
-        : null;
+    final recognizer = link == null
+        ? null
+        : context.builder.linkRecognizer(link);
     final spans = [
       for (final r in inlines.sublist(start, end))
-        recognizer == null
+        link == null || recognizer == null
             ? r.span
-            : _attachRecognizer(r.span, recognizer, linkTap),
+            : _attachLink(r.span, link, recognizer),
     ];
-    final linkSpan = TextSpan(children: spans);
-    final link = InlineResult(linkSpan);
+    final ariaLabel = element.attributes['aria-label']?.trim();
+    final linkSpan = recognizer == null
+        ? TextSpan(children: spans)
+        : HtmlLinkGroupSpan(
+            linkRecognizer: recognizer,
+            label: ariaLabel == null || ariaLabel.isEmpty ? null : ariaLabel,
+            children: spans,
+          );
+    final inlineLink = InlineResult(linkSpan);
 
     // Horizontal margins apply to inline boxes too (e.g. icon links with
     // `margin-right` between them). Emit them as inline spacers.
@@ -220,10 +230,10 @@ class AnchorHandler extends HtmlElementHandler {
         0;
     final ml = h(margin?.left);
     final mr = h(margin?.right);
-    if (ml <= 0 && mr <= 0) return [link];
+    if (ml <= 0 && mr <= 0) return [inlineLink];
     return [
       if (ml > 0) InlineResult(_spacer(ml)),
-      link,
+      inlineLink,
       if (mr > 0) InlineResult(_spacer(mr)),
     ];
   }
@@ -329,46 +339,63 @@ class AnchorHandler extends HtmlElementHandler {
     return childElement;
   }
 
-  /// Wraps a tappable link box so the pointer turns into a hand on hover
-  /// (a bare [GestureDetector] doesn't change the cursor; an inline text link
-  /// gets the click cursor from its span instead).
-  static Widget _tappable(Widget child, VoidCallback onTap) => MouseRegion(
-    cursor: SystemMouseCursors.click,
-    child: Semantics(
-      link: true,
-      child: GestureDetector(onTap: onTap, child: child),
-    ),
-  );
+  /// The link's visible text: the text of its inline content, or the
+  /// element's text when it wraps blocks.
+  static String _linkText(dom.Element element, List<HtmlBuildResult> children) {
+    if (children.any((child) => child is! InlineResult)) return element.text;
+    final buffer = StringBuffer();
+    for (final child in children) {
+      buffer.write(
+        (child as InlineResult).span.toPlainText(
+          includeSemanticsLabels: false,
+          includePlaceholders: false,
+        ),
+      );
+    }
+    return buffer.toString();
+  }
 
   static WidgetSpan _spacer(double width) => InlineSpacerSpan(
     alignment: PlaceholderAlignment.middle,
     child: SizedBox(width: width),
   );
 
-  /// Attaches [recognizer] to every text-bearing leaf span. A recognizer set on
-  /// a parent span with only children is ignored by Flutter's hit-testing, so
-  /// it must be applied to the spans that actually carry text. An inline image
-  /// (a [WidgetSpan], e.g. a linked social icon) gets a tap+cursor wrapper
-  /// instead, since a recognizer can't attach to it.
-  InlineSpan _attachRecognizer(
+  /// Attaches [recognizer] (and hover reporting) to every text-bearing leaf
+  /// span. A recognizer set on a parent span with only children is ignored by
+  /// Flutter's hit-testing, so it must be applied to the spans that actually
+  /// carry text. An inline image (a [WidgetSpan], e.g. a linked social icon)
+  /// becomes an [HtmlLinkBox] instead, since a recognizer can't attach to it.
+  InlineSpan _attachLink(
     InlineSpan span,
-    GestureRecognizer recognizer,
-    VoidCallback? onTap,
+    HtmlLinkTarget link,
+    HtmlLinkRecognizer recognizer,
   ) {
     if (span is TextSpan) {
       final hasText = span.text != null;
-      return copyTextSpan(
-        span,
-        recognizer: hasText ? recognizer : span.recognizer,
+      final children = span.children
+          ?.map((child) => _attachLink(child, link, recognizer))
+          .toList();
+      if (!hasText) return copyTextSpan(span, children: children);
+      final hover = hasText && link.hasHover;
+      return WrappingTextSpan(
+        wrapping: span is WrappingTextSpan ? span.wrapping : null,
+        text: span.text,
+        children: children,
+        style: span.style,
+        recognizer: recognizer,
         // Hand cursor on hover for the tappable text, matching block links.
-        cursor: hasText ? SystemMouseCursors.click : span.mouseCursor,
-        children: span.children
-            ?.map((child) => _attachRecognizer(child, recognizer, onTap))
-            .toList(),
+        mouseCursor: SystemMouseCursors.click,
+        onEnter: hover
+            ? (event) => link.enter(textLinkRectAt(event.position, recognizer))
+            : span.onEnter,
+        onExit: hover ? (_) => link.exit() : span.onExit,
+        semanticsLabel: span.semanticsLabel,
+        locale: span.locale,
+        spellOut: span.spellOut,
       );
     }
-    if (span is WidgetSpan && onTap != null) {
-      final child = _tappable(span.child, onTap);
+    if (span is WidgetSpan) {
+      final child = HtmlLinkBox(target: link, child: span.child);
       if (span is InlineSpacerSpan) {
         return InlineSpacerSpan(alignment: span.alignment, child: child);
       }

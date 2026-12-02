@@ -2,10 +2,14 @@ import 'package:flutter/widgets.dart';
 
 import '../parsing/html_sanitizer.dart';
 import '../rendering/element_handler.dart';
+import '../rendering/html_link_info.dart';
+import '../rendering/link_detector.dart';
 import 'html_image_resolver.dart';
 
-/// Called when the user taps an `<a href>`. The widget never navigates on its
-/// own — the host app decides what to do with the URL.
+/// Called when the user taps an `<a href>` or an auto-detected link. The
+/// widget never navigates on its own — the host app decides what to do with
+/// the URL. Used by the deprecated [HtmlRenderConfig.onLinkTap]; see
+/// [HtmlLinkCallbacks] for the richer replacement.
 typedef HtmlLinkTapCallback =
     void Function(String url, Map<String, String> attributes);
 
@@ -85,6 +89,7 @@ class HtmlRenderConfig {
     this.pauseOffscreenImageAnimations = false,
     this.sanitizer = const HtmlSanitizer(),
     this.handlers = const [],
+    @Deprecated('Use links: HtmlLinkCallbacks(onTap: ...) instead.')
     this.onLinkTap,
     this.onImageTap,
     this.blockedImageBuilder,
@@ -113,6 +118,10 @@ class HtmlRenderConfig {
     // --- tables lane ---
     this.maxLayoutNesting = 32,
     // --- end tables lane ---
+    // --- links lane ---
+    this.linkDetector,
+    this.links,
+    // --- end links lane ---
   }) : assert(
          fitToWidthMinScale > 0 && fitToWidthMinScale <= 1,
          'fitToWidthMinScale must be greater than 0 and at most 1',
@@ -156,6 +165,17 @@ class HtmlRenderConfig {
   /// Custom handlers; take precedence over built-ins for the same tag.
   final List<HtmlElementHandler> handlers;
 
+  /// Called when the user taps a link, with the normalized target (see
+  /// [HtmlLinkInfo.url]; `Uri.parse` accepts it) and the anchor's
+  /// attributes.
+  ///
+  /// Superseded by [links], whose callbacks also report the link text,
+  /// whether the link was auto-detected or looks deceptive, and its position.
+  /// When [links] has an `onTap`, this callback is not called.
+  @Deprecated(
+    'Use links: HtmlLinkCallbacks(onTap: (link) => ...) instead. '
+    'HtmlLinkInfo carries the normalized url, a parsed uri and the link text.',
+  )
   final HtmlLinkTapCallback? onLinkTap;
   final HtmlImageTapCallback? onImageTap;
   final HtmlBlockedImageBuilder? blockedImageBuilder;
@@ -190,14 +210,22 @@ class HtmlRenderConfig {
   /// bitmap backdrops and Original mode retain their own backgrounds.
   final Color darkBackgroundColor;
 
-  /// Auto-detects bare email addresses and URLs in text and turns them into
-  /// tappable links (like Gmail). Matches on the host via [onLinkTap].
+  /// Auto-detects web addresses and email addresses in plain text and turns
+  /// them into links (like Gmail). Detection uses [linkDetector]; taps and
+  /// other gestures are reported through [links] with
+  /// [HtmlLinkInfo.isAutoDetected] set.
   final bool autoLinkify;
 
-  /// Color for auto-detected links (see [autoLinkify]). When null (the
-  /// default), auto-links keep the surrounding text's appearance and are merely
-  /// tappable — matching how the bare address looked in the source. Set a color
-  /// to render them Gmail-style (colored + underlined).
+  /// Color for auto-detected links (see [autoLinkify]).
+  ///
+  /// When null (the default), an auto-detected link looks like an unstyled
+  /// link in a mail client: the default link blue, underlined. An email whose
+  /// own stylesheet styles `a` elements restyles its auto-links the same way
+  /// (`a {color: inherit; text-decoration: none}` makes them blend into the
+  /// text), and an author `a {color}` recolors them.
+  ///
+  /// When set, auto-links use this color and an underline whatever the
+  /// email's stylesheet says.
   final Color? autoLinkColor;
 
   /// Hard cap on rendered image width in logical px (in addition to the
@@ -270,12 +298,31 @@ class HtmlRenderConfig {
   final int maxLayoutNesting;
 
   // --- end tables lane ---
+  // --- links lane ---
+
+  /// Finds links in plain text when [autoLinkify] is true. Null uses
+  /// `const DefaultHtmlLinkDetector()`. Ignored when [autoLinkify] is false.
+  ///
+  /// Detected targets whose scheme the [sanitizer] does not allow on links
+  /// are dropped.
+  final HtmlLinkDetector? linkDetector;
+
+  /// Handlers for taps, long presses, secondary clicks and hovering on links
+  /// (authored `<a href>` and auto-detected ones). The widget never navigates
+  /// by itself.
+  ///
+  /// Supersedes [onLinkTap]: when [links] has an `onTap`, [onLinkTap] is not
+  /// called; otherwise taps still reach [onLinkTap].
+  final HtmlLinkCallbacks? links;
+
+  // --- end links lane ---
 
   HtmlRenderConfig copyWith({
     HtmlImageResolver? imageResolver,
     bool? pauseOffscreenImageAnimations,
     HtmlSanitizer? sanitizer,
     List<HtmlElementHandler>? handlers,
+    @Deprecated('Use links: HtmlLinkCallbacks(onTap: ...) instead.')
     Object? onLinkTap = _unsetConfigValue,
     Object? onImageTap = _unsetConfigValue,
     Object? blockedImageBuilder = _unsetConfigValue,
@@ -304,6 +351,10 @@ class HtmlRenderConfig {
     // --- tables lane ---
     int? maxLayoutNesting,
     // --- end tables lane ---
+    // --- links lane ---
+    Object? linkDetector = _unsetConfigValue,
+    Object? links = _unsetConfigValue,
+    // --- end links lane ---
   }) {
     return HtmlRenderConfig(
       imageResolver: imageResolver ?? this.imageResolver,
@@ -363,6 +414,14 @@ class HtmlRenderConfig {
       // --- tables lane ---
       maxLayoutNesting: maxLayoutNesting ?? this.maxLayoutNesting,
       // --- end tables lane ---
+      // --- links lane ---
+      linkDetector: identical(linkDetector, _unsetConfigValue)
+          ? this.linkDetector
+          : linkDetector as HtmlLinkDetector?,
+      links: identical(links, _unsetConfigValue)
+          ? this.links
+          : links as HtmlLinkCallbacks?,
+      // --- end links lane ---
     );
   }
 }

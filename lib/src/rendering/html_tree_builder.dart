@@ -8,11 +8,14 @@ import '../css/css_color.dart';
 import '../css/css_length.dart';
 import '../css/html_style.dart';
 import '../css/style_resolver.dart';
+import '../parsing/url_normalizer.dart';
 import 'css_background.dart';
 import 'css_border_decoration.dart';
 import 'css_border_radius.dart';
 import 'element_registry.dart';
+import 'handlers/break_handler.dart';
 import 'html_build_result.dart';
+import 'html_link_info.dart';
 import 'html_render_context.dart';
 import 'layout/css_flex_row.dart';
 import 'layout/layout_nesting.dart';
@@ -21,6 +24,8 @@ import 'layout/float_flow.dart';
 import 'layout/negative_margin.dart';
 import 'layout/paragraph_min_width.dart';
 import 'layout/percent_boxes.dart';
+import 'link_detector.dart';
+import 'link_gestures.dart';
 import 'text_wrapping.dart';
 
 /// Walks the sanitized DOM and produces the Flutter widget tree.
@@ -148,7 +153,7 @@ class HtmlTreeBuilder {
       previousBlockBottom = null;
     }
 
-    for (final node in nodes) {
+    for (final node in _joinWordBreaks(nodes, inherited)) {
       if (node is dom.Element) {
         var style = _resolver.resolve(node, inherited);
         if (style.display == CssDisplay.none) continue;
@@ -320,68 +325,206 @@ class HtmlTreeBuilder {
               TextWrapping.anywhere,
             _ => null,
           };
-    InlineResult run(
-      String value,
-      TextStyle style, [
-      GestureRecognizer? recognizer,
-    ]) => InlineResult(
-      wrapping == null
-          ? TextSpan(text: value, style: style, recognizer: recognizer)
-          : WrappingTextSpan(
-              wrapping: wrapping,
-              text: value,
-              style: style,
-              recognizer: recognizer,
-            ),
-    );
+    InlineResult run(String value, TextStyle style, [HtmlLinkTarget? link]) {
+      final recognizer = link == null ? null : linkRecognizer(link);
+      final cursor = link == null ? null : SystemMouseCursors.click;
+      final onEnter = link != null && link.hasHover
+          ? (PointerEnterEvent event) =>
+                link.enter(textLinkRectAt(event.position, recognizer!))
+          : null;
+      final onExit = link != null && link.hasHover
+          ? (PointerExitEvent _) => link.exit()
+          : null;
+      // `<wbr>` and soft hyphens stay in the text but not in the spoken label.
+      final label = link == null ? null : stripInvisibleBreaks(value);
+      final semanticsLabel = label == value ? null : label;
+      return InlineResult(
+        wrapping == null
+            ? TextSpan(
+                text: value,
+                style: style,
+                recognizer: recognizer,
+                mouseCursor: cursor,
+                onEnter: onEnter,
+                onExit: onExit,
+                semanticsLabel: semanticsLabel,
+              )
+            : WrappingTextSpan(
+                wrapping: wrapping,
+                text: value,
+                style: style,
+                recognizer: recognizer,
+                mouseCursor: cursor,
+                onEnter: onEnter,
+                onExit: onExit,
+                semanticsLabel: semanticsLabel,
+              ),
+      );
+    }
 
     if (!linkify || inherited.visibilityHidden == true) {
       return [run(_transform(text, transform), style)];
     }
-    final matches = _linkPattern.allMatches(text).where((m) {
-      if (m.group(1) != null) {
-        final scheme = Uri.tryParse(m.group(1)!)?.scheme.toLowerCase();
-        if (scheme != 'http' && scheme != 'https') return false;
-      }
-      // Bare-domain matches (group 4) only count with a plausible TLD.
-      if (m.group(4) == null) return true;
-      return _isKnownDomain(_stripTrailingPunctuation(m.group(0)!));
-    }).toList();
-    if (matches.isEmpty) {
+    final links = _detectLinks(text, parent);
+    if (links.isEmpty) {
       return [run(_transform(text, transform), style)];
     }
 
     final results = <HtmlBuildResult>[];
     final linkStyle = _autoLinkStyle(style, inherited, parent);
-    final onTap = config.onLinkTap;
     var last = 0;
-    for (final m in matches) {
-      if (m.start > last) {
+    for (final (link, url) in links) {
+      if (link.start > last) {
         results.add(
-          run(_transform(text.substring(last, m.start), transform), style),
+          run(_transform(text.substring(last, link.start), transform), style),
         );
       }
-      final raw = m.group(0)!;
-      final token = _stripTrailingPunctuation(raw);
-      final trailing = raw.substring(token.length);
-
-      GestureRecognizer? recognizer;
-      if (onTap != null) {
-        final url = _toUrl(token);
-        recognizer = TapGestureRecognizer()..onTap = () => onTap(url, const {});
-        recognizers.add(recognizer);
-      }
-      results.add(run(_transform(token, transform), linkStyle, recognizer));
-      if (trailing.isNotEmpty) {
-        results.add(run(_transform(trailing, transform), style));
-      }
-      last = m.end;
+      final visible = text.substring(link.start, link.end);
+      final target = HtmlLinkTarget.maybeCreate(
+        config,
+        () => HtmlLinkInfo.fromHref(
+          url,
+          text: visible,
+          isAutoDetected: true,
+          attributes: {'href': url, 'data-auto-link': link.kind.name},
+        ),
+      );
+      results.add(run(_transform(visible, transform), linkStyle, target));
+      last = link.end;
     }
     if (last < text.length) {
       results.add(run(_transform(text.substring(last), transform), style));
     }
     return results;
   }
+
+  /// Creates (and keeps for disposal) the recognizer of a link drawn as text.
+  HtmlLinkRecognizer linkRecognizer(HtmlLinkTarget link) {
+    final recognizer = HtmlLinkRecognizer(link);
+    recognizers.add(recognizer);
+    return recognizer;
+  }
+
+  /// Links in a run of plain text, with their normalized targets. Detected
+  /// links that overlap, fall outside the text or use a scheme the sanitizer
+  /// does not allow on links are dropped.
+  List<(HtmlDetectedLink, String)> _detectLinks(
+    String text,
+    dom.Element? parent,
+  ) {
+    var detector = config.linkDetector ?? const DefaultHtmlLinkDetector();
+    if (detector is DefaultHtmlLinkDetector &&
+        detector.bareDomains &&
+        _isCodeText(parent)) {
+      // `config.py`, `example.com` in code samples are names, not links.
+      detector = DefaultHtmlLinkDetector(
+        bareDomains: false,
+        emails: detector.emails,
+        phones: detector.phones,
+        idn: detector.idn,
+        maxTokenLength: detector.maxTokenLength,
+      );
+    }
+    Iterable<HtmlDetectedLink> found;
+    try {
+      found = detector.detect(text, locale: _locale);
+    } catch (error, stack) {
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          stack: stack,
+          library: 'flutter_native_html',
+          context: ErrorDescription('while detecting links in text'),
+        ),
+      );
+      return const [];
+    }
+    final allowed = config.sanitizer.allowedLinkSchemes;
+    final links = <(HtmlDetectedLink, String)>[];
+    var last = 0;
+    for (final link in found) {
+      if (link.start < last || link.end > text.length) continue;
+      final url = HtmlNormalizedUrl.parse(link.url);
+      final scheme = url.uri?.scheme.toLowerCase();
+      if (scheme == null ||
+          scheme.isEmpty ||
+          !allowed.contains(scheme) ||
+          scheme == 'javascript' ||
+          scheme == 'vbscript' ||
+          scheme == 'data') {
+        continue;
+      }
+      links.add((link, url.value));
+      last = link.end;
+    }
+    return links;
+  }
+
+  late final Locale? _locale = buildContext
+      .findAncestorWidgetOfExactType<Localizations>()
+      ?.locale;
+
+  static bool _isCodeText(dom.Element? parent) {
+    for (var node = parent; node != null; node = node.parent) {
+      switch ((node.localName ?? '').toLowerCase()) {
+        case 'code' || 'pre' || 'kbd' || 'samp' || 'tt':
+          return true;
+      }
+    }
+    return false;
+  }
+
+  /// Joins text separated only by `<wbr>` into one text node (with U+200B
+  /// where each `<wbr>` was), so an address broken with `<wbr>` is detected
+  /// whole. The output renders exactly like the separate nodes.
+  Iterable<dom.Node> _joinWordBreaks(
+    Iterable<dom.Node> nodes,
+    HtmlStyle inherited,
+  ) {
+    if (!config.autoLinkify || !nodes.any(_isWordBreak)) return nodes;
+    final joined = <dom.Node>[];
+    final run = <dom.Node>[];
+    void flush() {
+      final texts = run.whereType<dom.Text>();
+      if (run.length < 2 ||
+          texts.isEmpty ||
+          !run.any(_isWordBreak) ||
+          _hasAnchorAncestor(run.first)) {
+        joined.addAll(run);
+      } else {
+        final buffer = StringBuffer();
+        for (final node in run) {
+          if (node is dom.Text) {
+            buffer.write(node.text);
+          } else if (_resolver
+                  .resolve(node as dom.Element, inherited)
+                  .display !=
+              CssDisplay.none) {
+            buffer.write(softBreak);
+          }
+        }
+        joined.add(dom.Text(buffer.toString())..parentNode = run.first.parent);
+      }
+      run.clear();
+    }
+
+    for (final node in nodes) {
+      if (node is dom.Text || _isWordBreak(node)) {
+        run.add(node);
+      } else {
+        flush();
+        joined.add(node);
+      }
+    }
+    flush();
+    return joined;
+  }
+
+  bool _isWordBreak(dom.Node node) =>
+      node is dom.Element &&
+      (node.localName ?? '').toLowerCase() == 'wbr' &&
+      node.nodes.isEmpty &&
+      _registry.handlerFor('wbr') is BreakHandler;
 
   /// The style an auto-detected email/URL should render with.
   ///
@@ -481,79 +624,10 @@ class HtmlTreeBuilder {
     return false;
   }
 
-  static String _toUrl(String token) {
-    if (token.contains('@') && !token.contains('://')) return 'mailto:$token';
-    // `www.` and bare domains (no scheme) get an https scheme.
-    if (!token.contains('://')) return 'https://$token';
-    return token;
-  }
-
-  static String _stripTrailingPunctuation(String token) {
-    var end = token.length;
-    while (end > 0 && _trailingPunctuation.contains(token[end - 1])) {
-      end--;
-    }
-    return token.substring(0, end);
-  }
-
-  static const String _trailingPunctuation = '.,;:!?)]}\'"><';
-
   // Collapsible whitespace = any whitespace EXCEPT a non-breaking space
   // (U+00A0), which CSS keeps as significant content.
   static final RegExp _whitespaceRun = RegExp(r'[^\S\u00A0]+');
   static final RegExp _collapsibleWhitespace = RegExp(r'[^\S\u00A0]');
-
-  /// Matches a URL with scheme (group 1), a `www.` URL (2), a bare email
-  /// address (3), or a bare domain like `novaposhta.ua` (4). Bare-domain
-  /// matches are kept only when their TLD looks real (see [_isKnownDomain]).
-  static final RegExp _linkPattern = RegExp(
-    r'([A-Za-z][A-Za-z0-9+.\-]*:\/\/[^\s]+)'
-    r'|(www\.[^\s]+)'
-    r'|([A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,})'
-    r'|((?:[A-Za-z0-9](?:[A-Za-z0-9\-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}(?:[\/?#][^\s]*)?)',
-    caseSensitive: false,
-  );
-
-  /// Whether a bare-domain match (no scheme/`www`/`@`) has a plausible TLD: any
-  /// two-letter ccTLD, or a known multi-letter gTLD. Guards against linkifying
-  /// ordinary `word.Word` text.
-  static bool _isKnownDomain(String token) {
-    final host = token.split(RegExp(r'[/?#]')).first;
-    final dot = host.lastIndexOf('.');
-    if (dot < 0) return false;
-    final tld = host.substring(dot + 1).toLowerCase();
-    return tld.length == 2 || _knownTlds.contains(tld);
-  }
-
-  static const Set<String> _knownTlds = {
-    'com',
-    'org',
-    'net',
-    'edu',
-    'gov',
-    'mil',
-    'int',
-    'info',
-    'biz',
-    'name',
-    'pro',
-    'mobi',
-    'asia',
-    'xyz',
-    'top',
-    'site',
-    'online',
-    'store',
-    'tech',
-    'blog',
-    'shop',
-    'app',
-    'dev',
-    'cloud',
-    'space',
-    'world',
-    'agency',
-  };
 
   static String _transform(String text, CssTextTransform? transform) {
     switch (transform) {
@@ -1514,7 +1588,12 @@ class HtmlTreeBuilder {
             plain.trim().isEmpty &&
             (containerStyle.lineHeightPx == 0 ||
                 containerStyle.lineHeight == 0);
-        if (wrapping?.hasVisualBreaks == true) {
+        // `<wbr>` (U+200B) is a break opportunity, not text: browsers copy
+        // nothing for it, so keep it out of the clipboard as well.
+        if (wrapping?.hasVisualBreaks == true ||
+            source
+                .toPlainText(includeSemanticsLabels: false)
+                .contains(softBreak)) {
           paragraph = SoftBreakSelection(child: paragraph);
         }
         final minContentBreaks = wrapping?.minContentBreaks ?? const <int>[];

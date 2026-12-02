@@ -2,6 +2,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
+import 'link_gestures.dart';
+
 enum TextWrapping { breakAll, anywhere }
 
 /// Keeps the computed wrapping policy on the text run through link and
@@ -32,6 +34,15 @@ TextSpan copyTextSpan(
   MouseCursor? cursor,
   String? semanticsLabel,
 }) {
+  if (span is HtmlLinkGroupSpan) {
+    return span.copy(
+      text: text,
+      children: children,
+      recognizer: recognizer,
+      cursor: cursor,
+      semanticsLabel: semanticsLabel,
+    );
+  }
   return WrappingTextSpan(
     wrapping: span is WrappingTextSpan ? span.wrapping : null,
     text: text ?? span.text,
