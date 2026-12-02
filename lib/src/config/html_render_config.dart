@@ -110,6 +110,11 @@ class HtmlRenderConfig {
     this.maxCssRules = 10000,
     this.enableTextSelection = true,
     this.zoom,
+    // --- parse-depth lane ---
+    this.maxDomDepth = 512,
+    this.maxBoxNesting = 96,
+    this.maxDataUriCharacters = 8 * 1024 * 1024,
+    // --- end parse-depth lane ---
   }) : assert(
          fitToWidthMinScale > 0 && fitToWidthMinScale <= 1,
          'fitToWidthMinScale must be greater than 0 and at most 1',
@@ -135,7 +140,11 @@ class HtmlRenderConfig {
        assert(maxHtmlCharacters > 0),
        assert(maxDomNodes > 0),
        assert(maxCssCharacters > 0),
-       assert(maxCssRules > 0);
+       assert(maxCssRules > 0),
+       // --- parse-depth lane ---
+       assert(maxDomDepth > 0),
+       assert(maxBoxNesting >= 0),
+       assert(maxDataUriCharacters >= 0);
 
   /// Resolves `<img src>` to an image (or blocks it). Defaults to the
   /// privacy-first resolver that suppresses remote images.
@@ -250,6 +259,30 @@ class HtmlRenderConfig {
   /// [HtmlEmailView.zoomController].
   final HtmlZoomConfig? zoom;
 
+  // --- parse-depth lane ---
+
+  /// Maximum element nesting depth, counted from the document (`<html>` is
+  /// 1, `<body>` 2). Deeper elements are flattened, as Blink does at 512,
+  /// rather than rejected: their text and images still render. Lower it to
+  /// bound parsing and layout work further. See `HtmlEmailParser.maxDomDepth`.
+  final int maxDomDepth;
+
+  /// Maximum nesting of widget-producing boxes: inline-blocks, decorated or
+  /// `nowrap` inline spans, `<sub>`/`<sup>`, decorated blocks, floats and
+  /// flex containers. Each such level expands into several widget and render
+  /// object levels, so a few hundred of them overflow the stack long before
+  /// [maxDomDepth]. Deeper boxes render their content flat, without their
+  /// own decoration (borders, backgrounds, padding, sizing). Zero renders
+  /// every box flat.
+  final int maxBoxNesting;
+
+  /// A separate allowance for `data:` URLs in `src`, `href`, `background` and
+  /// `poster` attributes (inline images), so they do not count against
+  /// [maxHtmlCharacters]. Payload beyond it counts as ordinary HTML.
+  final int maxDataUriCharacters;
+
+  // --- end parse-depth lane ---
+
   HtmlRenderConfig copyWith({
     HtmlImageResolver? imageResolver,
     bool? pauseOffscreenImageAnimations,
@@ -280,6 +313,10 @@ class HtmlRenderConfig {
     int? maxCssRules,
     bool? enableTextSelection,
     Object? zoom = _unsetConfigValue,
+    // --- parse-depth lane ---
+    int? maxDomDepth,
+    int? maxBoxNesting,
+    int? maxDataUriCharacters,
   }) {
     return HtmlRenderConfig(
       imageResolver: imageResolver ?? this.imageResolver,
@@ -336,6 +373,10 @@ class HtmlRenderConfig {
       zoom: identical(zoom, _unsetConfigValue)
           ? this.zoom
           : zoom as HtmlZoomConfig?,
+      // --- parse-depth lane ---
+      maxDomDepth: maxDomDepth ?? this.maxDomDepth,
+      maxBoxNesting: maxBoxNesting ?? this.maxBoxNesting,
+      maxDataUriCharacters: maxDataUriCharacters ?? this.maxDataUriCharacters,
     );
   }
 }

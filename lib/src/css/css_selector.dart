@@ -1,5 +1,7 @@
 import 'package:html/dom.dart' as dom;
 
+import '../parsing/html_content_limit.dart';
+
 /// Combinator between two compound selectors.
 enum CssCombinator { descendant, child, adjacentSibling, generalSibling }
 
@@ -488,14 +490,22 @@ class CssSelector {
 
 /// Per-resolution sibling index and work budget for authored selectors.
 class CssMatchContext {
-  CssMatchContext({int maxVisits = 2000000}) : _remaining = maxVisits;
+  CssMatchContext({int maxVisits = 2000000})
+    : _remaining = maxVisits,
+      _maxVisits = maxVisits;
 
   int _remaining;
+  final int _maxVisits;
   final _siblings = <dom.Element, (int, dom.Element?)>{};
   final _indexedParents = <dom.Element>{};
 
   void visit() {
-    if (--_remaining < 0) throw const CssMatchLimitException();
+    if (--_remaining < 0) {
+      throw CssMatchLimitException(
+        observed: _maxVisits + 1,
+        allowed: _maxVisits,
+      );
+    }
   }
 
   void _index(dom.Element element) {
@@ -520,6 +530,9 @@ class CssMatchContext {
   }
 }
 
-class CssMatchLimitException implements Exception {
-  const CssMatchLimitException();
+/// Selector matching exceeded its work budget
+/// ([HtmlContentLimit.selectorBudget]).
+class CssMatchLimitException extends HtmlContentLimitException {
+  const CssMatchLimitException({super.observed = 0, super.allowed = 0})
+    : super(HtmlContentLimit.selectorBudget);
 }

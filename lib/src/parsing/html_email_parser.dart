@@ -3,7 +3,11 @@ import 'package:html/parser.dart' as html_parser;
 
 import '../css/css_parser.dart';
 import '../css/css_stylesheet.dart';
+import 'html_content_limit.dart';
+import 'html_nesting_limiter.dart';
 import 'html_sanitizer.dart';
+
+export 'html_content_limit.dart';
 
 /// The outcome of parsing an email body: the sanitized DOM root to render plus
 /// the author stylesheet collected from all `<style>` blocks.
@@ -14,6 +18,7 @@ class ParsedEmail {
     this.colorScheme,
     this.lineHeightQuirk = false,
     this.allowDataUriImages = true,
+    this.limits = ParsedEmailLimits.none,
   });
 
   /// The author's doctype puts the document in quirks or limited-quirks mode
@@ -34,20 +39,23 @@ class ParsedEmail {
   /// The head's color-scheme hint, including the legacy supported-color-schemes
   /// spelling. It is data for rendering policy, never active HTML.
   final String? colorScheme;
-}
 
-class HtmlContentLimitException implements Exception {
-  const HtmlContentLimitException(this.message);
-  final String message;
-  @override
-  String toString() => 'HtmlContentLimitException: $message';
+  /// Content limits the parser enforced by simplifying this message rather
+  /// than rejecting it (for example nesting flattened at
+  /// [HtmlEmailParser.maxDomDepth]).
+  final ParsedEmailLimits limits;
 }
 
 /// Turns a raw HTML email string into a [ParsedEmail].
 ///
-/// Pipeline: lenient HTML5 parse → collect `<style>` CSS → sanitize the DOM →
-/// hand back the body for the tree builder. `<style>` text is gathered *before*
-/// sanitization (which strips the elements) so author CSS survives.
+/// Pipeline: bound nesting in a linear pre-scan → lenient HTML5 parse →
+/// expand `<noscript>` fallback content → enforce node and depth limits →
+/// collect `<style>` CSS → sanitize the DOM → hand back the body for the tree
+/// builder. `<style>` text is gathered *before* sanitization (which strips the
+/// elements) so author CSS survives.
+///
+/// Every rejected limit throws a [HtmlContentLimitException] naming the
+/// [HtmlContentLimit], the observed amount and the allowed maximum.
 class HtmlEmailParser {
   HtmlEmailParser({
     HtmlSanitizer? sanitizer,
@@ -56,48 +64,113 @@ class HtmlEmailParser {
     this.maxDomDepth = 512,
     this.maxCssCharacters = 512 * 1024,
     this.maxCssRules = 10000,
-  }) : sanitizer = sanitizer ?? const HtmlSanitizer();
+    this.maxDataUriCharacters = defaultMaxDataUriCharacters,
+  }) : assert(maxHtmlCharacters > 0),
+       assert(maxDomNodes > 0),
+       assert(maxDomDepth > 0),
+       assert(maxCssCharacters > 0),
+       assert(maxCssRules > 0),
+       assert(maxDataUriCharacters >= 0),
+       sanitizer = sanitizer ?? const HtmlSanitizer();
+
+  /// The default for [maxDataUriCharacters]: 8 MiB of inline image data.
+  static const int defaultMaxDataUriCharacters = 8 * 1024 * 1024;
 
   final HtmlSanitizer sanitizer;
+
+  /// Maximum characters of HTML source, not counting the `data:` URL
+  /// payloads that fit in [maxDataUriCharacters].
   final int maxHtmlCharacters;
+
+  /// Maximum nodes in the parsed document, counting elements whose nesting
+  /// was flattened at [maxDomDepth].
   final int maxDomNodes;
 
-  /// Maximum element nesting depth. The sanitizer and tree builder both recurse
-  /// one stack frame per level, so an attacker can keep the node *count* under
-  /// [maxDomNodes] while nesting thousands deep to overflow the stack. Like
-  /// Blink's parser (which stops nesting at 512 open elements), nodes below
-  /// this depth are inserted as siblings at the limit rather than children,
-  /// so a legacy email with hundreds of unclosed `<font>` tags still renders.
+  /// Maximum element nesting depth, counted from the document (`<html>` is
+  /// 1, `<body>` 2). The sanitizer and tree builder both recurse one stack
+  /// frame per level, and the HTML5 parser slows down quadratically with
+  /// depth, so an attacker could otherwise keep the node *count* under
+  /// [maxDomNodes] while nesting thousands deep. Like Blink's parser (which
+  /// stops nesting at 512 open elements), deeper elements are flattened
+  /// rather than rejected: a linear pre-scan removes start tags that would
+  /// open past this depth, keeping their text and images, and any nodes the
+  /// HTML5 parser still places deeper are inserted as siblings at the limit.
+  /// So a legacy email with hundreds of unclosed `<font>` tags still renders.
+  /// See [ParsedEmail.limits].
   final int maxDomDepth;
   final int maxCssCharacters;
   final int maxCssRules;
 
+  /// A separate allowance for `data:` URLs in `src`, `href`, `background`
+  /// and `poster` attribute values (inline images), which would otherwise
+  /// count against [maxHtmlCharacters]. Payload beyond this allowance counts
+  /// as ordinary HTML characters.
+  final int maxDataUriCharacters;
+
+  /// How many nested `<noscript>` levels are parsed as fallback content.
+  /// Deeper ones are dropped: each level would re-parse its content again.
+  static const int _maxNoscriptLevels = 4;
+
   ParsedEmail parse(String htmlSource) {
-    if (htmlSource.length > maxHtmlCharacters) {
-      throw const HtmlContentLimitException('HTML size limit exceeded');
+    final length = htmlSource.length;
+    if (length > maxHtmlCharacters + maxDataUriCharacters) {
+      throw HtmlContentLimitException(
+        HtmlContentLimit.htmlCharacters,
+        observed: length - maxDataUriCharacters,
+        allowed: maxHtmlCharacters,
+      );
     }
-    final parser = html_parser.HtmlParser(htmlSource, generateSpans: false);
+    final scan = limitHtmlNesting(htmlSource, maxDepth: maxDomDepth - 1);
+    if (length > maxHtmlCharacters) {
+      final dataAllowance = scan.dataUriCharacters < maxDataUriCharacters
+          ? scan.dataUriCharacters
+          : maxDataUriCharacters;
+      final counted = length - dataAllowance;
+      if (counted > maxHtmlCharacters) {
+        throw HtmlContentLimitException(
+          HtmlContentLimit.htmlCharacters,
+          observed: counted,
+          allowed: maxHtmlCharacters,
+        );
+      }
+    }
+    var flattened = scan.flattenedTags;
+    final parser = html_parser.HtmlParser(scan.html, generateSpans: false);
     final document = parser.parse();
     // The HTML parser applies the spec's doctype table; a missing doctype
     // also reads as quirks there, which webmail (and fragments) never get.
     final lineHeightQuirk =
         document.nodes.any((node) => node is dom.DocumentType) &&
         parser.compatMode != 'no quirks';
-    var nodes = 0;
+    if (!sanitizer.forbiddenTags.contains('noscript')) {
+      flattened += _expandNoscript(document.body);
+    }
+    // Flattened elements still count: flattening must not make an oversized
+    // document acceptable.
+    var nodes = flattened;
+    void checkNodes() {
+      if (nodes > maxDomNodes) {
+        throw HtmlContentLimitException(
+          HtmlContentLimit.domNodes,
+          observed: nodes,
+          allowed: maxDomNodes,
+        );
+      }
+    }
+
+    checkNodes();
     final pending = <(dom.Node, int)>[(document, 0)];
     while (pending.isNotEmpty) {
       final (node, depth) = pending.removeLast();
       nodes++;
-      if (nodes > maxDomNodes) {
-        throw const HtmlContentLimitException('DOM node limit exceeded');
-      }
+      checkNodes();
       if (depth >= maxDomDepth && node.nodes.isNotEmpty) {
         // The hoisted nodes become childless siblings already behind the
         // walk, so count them here.
-        nodes += _hoistDescendants(node);
-        if (nodes > maxDomNodes) {
-          throw const HtmlContentLimitException('DOM node limit exceeded');
-        }
+        final hoisted = _hoistDescendants(node);
+        nodes += hoisted.nodes;
+        flattened += hoisted.elements;
+        checkNodes();
       }
       for (final child in node.nodes) {
         pending.add((child, depth + 1));
@@ -129,26 +202,64 @@ class HtmlEmailParser {
       colorScheme: colorScheme,
       lineHeightQuirk: lineHeightQuirk,
       allowDataUriImages: sanitizer.allowDataUriImages,
+      limits: flattened == 0
+          ? ParsedEmailLimits.none
+          : ParsedEmailLimits(flattenedTags: flattened),
     );
+  }
+
+  /// Parses the content of each `<noscript>` in [body] as HTML, as a mail
+  /// view with scripting disabled renders it. `package:html` tokenizes
+  /// `<noscript>` like a scripting browser, so its content arrives as one raw
+  /// text node. Returns the number of flattened start tags.
+  int _expandNoscript(dom.Element? body) {
+    if (body == null) return 0;
+    var flattened = 0;
+    final pending = <(dom.Node, int)>[(body, 0)];
+    while (pending.isNotEmpty) {
+      final (node, level) = pending.removeLast();
+      if (node is dom.Element && node.localName == 'noscript') {
+        if (level >= _maxNoscriptLevels) {
+          node.remove();
+          continue;
+        }
+        final source = node.nodes.whereType<dom.Text>().map((t) => t.text);
+        final scan = limitHtmlNesting(source.join(), maxDepth: maxDomDepth - 1);
+        flattened += scan.flattenedTags;
+        final fragment = html_parser.parseFragment(scan.html, container: 'div');
+        node.nodes.clear();
+        node.nodes.addAll(fragment.nodes.toList());
+        for (final child in node.nodes) {
+          pending.add((child, level + 1));
+        }
+        continue;
+      }
+      for (final child in node.nodes) {
+        pending.add((child, level));
+      }
+    }
+    return flattened;
   }
 
   /// Moves every descendant of [node] (in document order, each emptied of its
   /// own children) to follow [node] as siblings, as Blink inserts elements
   /// opened past its depth limit. Iterative, so depth costs no stack.
-  static int _hoistDescendants(dom.Node node) {
+  static ({int nodes, int elements}) _hoistDescendants(dom.Node node) {
     final parent = node.parent;
-    if (parent == null) return 0;
+    if (parent == null) return (nodes: 0, elements: 0);
     final flat = <dom.Node>[];
     final stack = <dom.Node>[...node.nodes.reversed];
     for (final child in node.nodes.toList()) {
       child.remove();
     }
+    var elements = 0;
     while (stack.isNotEmpty) {
       final current = stack.removeLast();
       final children = current.nodes.toList();
       for (final child in children) {
         child.remove();
       }
+      if (current is dom.Element) elements++;
       flat.add(current);
       stack.addAll(children.reversed);
     }
@@ -156,7 +267,7 @@ class HtmlEmailParser {
     for (final moved in flat) {
       parent.nodes.insert(++index, moved);
     }
-    return flat.length;
+    return (nodes: flat.length, elements: elements);
   }
 
   CssStylesheet _collectStylesheet(dom.Document document) {
@@ -169,7 +280,11 @@ class HtmlEmailParser {
       final media = node.attributes['media'];
       characters += text.length + (media?.length ?? 0) + 1;
       if (characters > maxCssCharacters) {
-        throw const HtmlContentLimitException('CSS size limit exceeded');
+        throw HtmlContentLimitException(
+          HtmlContentLimit.cssCharacters,
+          observed: characters,
+          allowed: maxCssCharacters,
+        );
       }
       blocks.add((text, media));
     }
@@ -178,7 +293,11 @@ class HtmlEmailParser {
       maxRules: maxCssRules,
     );
     if (stylesheet.rules.length > maxCssRules) {
-      throw const HtmlContentLimitException('CSS rule limit exceeded');
+      throw HtmlContentLimitException(
+        HtmlContentLimit.cssRules,
+        observed: stylesheet.rules.length,
+        allowed: maxCssRules,
+      );
     }
     return stylesheet;
   }

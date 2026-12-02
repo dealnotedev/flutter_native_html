@@ -92,7 +92,10 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
         oldWidget.config.maxHtmlCharacters != widget.config.maxHtmlCharacters ||
         oldWidget.config.maxDomNodes != widget.config.maxDomNodes ||
         oldWidget.config.maxCssCharacters != widget.config.maxCssCharacters ||
-        oldWidget.config.maxCssRules != widget.config.maxCssRules) {
+        oldWidget.config.maxCssRules != widget.config.maxCssRules ||
+        oldWidget.config.maxDomDepth != widget.config.maxDomDepth ||
+        oldWidget.config.maxDataUriCharacters !=
+            widget.config.maxDataUriCharacters) {
       _parsed = null; // re-parse on next build
       _disposeBuilder();
     }
@@ -130,13 +133,19 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       return prepared;
     }
     if (_parsed == null || _parsedSource != widget.html) {
-      _contentRejected = widget.html.length > widget.config.maxHtmlCharacters;
+      // Inline data: images have their own allowance; the parser applies
+      // the exact split.
+      _contentRejected =
+          widget.html.length >
+          widget.config.maxHtmlCharacters + widget.config.maxDataUriCharacters;
       final parser = HtmlEmailParser(
         sanitizer: widget.config.sanitizer,
         maxHtmlCharacters: widget.config.maxHtmlCharacters,
         maxDomNodes: widget.config.maxDomNodes,
+        maxDomDepth: widget.config.maxDomDepth,
         maxCssCharacters: widget.config.maxCssCharacters,
         maxCssRules: widget.config.maxCssRules,
+        maxDataUriCharacters: widget.config.maxDataUriCharacters,
       );
       try {
         _parsed = parser.parse(_contentRejected ? '' : widget.html);
