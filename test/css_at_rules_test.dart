@@ -247,18 +247,32 @@ void main() {
 @media (max-width: 600px) {
   @font-face { font-family: Narrow; src: local(Narrow) }
 }
+@supports (frobnicate: 1) { @font-face { font-family: Unsupported } }
+@layer fonts { @font-face { font-family: Layered } }
 @font-face { }
 p { font-family: "Example Sans", sans-serif }
 ''');
       expect(sheet.rules, hasLength(1));
-      expect(sheet.fontFaces, hasLength(2));
+      expect(sheet.fontFaces, hasLength(3));
       final face = sheet.fontFaces.first;
       expect(face.family, '"Example Sans"');
       expect(face.source, startsWith('url(https://example.com/example.woff2)'));
       expect(face.source, endsWith('format("woff")'));
       expect(face.descriptors['font-weight'], '400 700');
       expect(face.descriptors['font-display'], 'swap');
-      expect(sheet.fontFaces.last.family, 'Narrow');
+      expect(face.media, isNull);
+      final narrow = sheet.fontFaces[1];
+      expect(narrow.family, 'Narrow');
+      // The loader decides with the face's @media condition.
+      expect(
+        narrow.media!.matches(const CssMediaEnvironment(width: 400)),
+        isTrue,
+      );
+      expect(
+        narrow.media!.matches(const CssMediaEnvironment(width: 700)),
+        isFalse,
+      );
+      expect(sheet.fontFaces.last.family, 'Layered');
     });
   });
 

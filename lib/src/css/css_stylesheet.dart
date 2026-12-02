@@ -43,11 +43,17 @@ class CssDecls {
 /// (`font-family`, `src`, `font-weight`, …) as written, keyed by lower-case
 /// name.
 final class CssFontFaceRule {
-  /// Creates a rule with [descriptors].
-  const CssFontFaceRule(this.descriptors);
+  /// Creates a rule with [descriptors], inside the `@media` condition
+  /// [media] (null when unconditional).
+  const CssFontFaceRule(this.descriptors, {this.media});
 
   /// Descriptor name -> value text.
   final Map<String, String> descriptors;
+
+  /// The `@media` condition around the rule, or null. A font loader should
+  /// use the face only where it matches. (`@supports` conditions are
+  /// evaluated while parsing: a face behind a false one is not collected.)
+  final CssMediaQuery? media;
 
   /// The `font-family` descriptor, if any.
   String? get family => descriptors['font-family'];

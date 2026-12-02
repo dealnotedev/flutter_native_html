@@ -329,11 +329,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
         config.brightness == null;
     return (
       document: document,
-      // Media feature overrides start a new build only when they change a
-      // media query result (see build), not by changing the config.
-      config: config.mediaFeatures == null
-          ? config
-          : config.copyWith(clearMediaFeatures: true),
+      config: config,
       brightness: followsHost
           ? CupertinoTheme.maybeBrightnessOf(context) ?? Brightness.light
           : null,
@@ -343,6 +339,24 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       textScaler: MediaQuery.maybeTextScalerOf(context),
       locale: Localizations.maybeLocaleOf(context),
     );
+  }
+
+  /// Whether [a] and [b] build the same message. Media feature overrides
+  /// are left out: they start a new build only when they change a media
+  /// query result (see [build]).
+  static bool _sameInputs(_ViewInputs a, _ViewInputs? b) {
+    if (b == null) return false;
+    if (a == b) return true;
+    if (a.config.mediaFeatures == b.config.mediaFeatures) return false;
+    _ViewInputs withoutOverrides(_ViewInputs inputs) => (
+      document: inputs.document,
+      config: inputs.config.copyWith(clearMediaFeatures: true),
+      brightness: inputs.brightness,
+      fontFamily: inputs.fontFamily,
+      textScaler: inputs.textScaler,
+      locale: inputs.locale,
+    );
+    return withoutOverrides(a) == withoutOverrides(b);
   }
 
   /// The host's media features that the message's `@media` queries read,
@@ -389,10 +403,8 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       return _failureWidget(context, failure!);
     }
     final inputs = _readInputs(document);
-    if (inputs != _inputs) {
-      _inputs = inputs;
-      _invalidate();
-    }
+    if (!_sameInputs(inputs, _inputs)) _invalidate();
+    _inputs = inputs;
     final media = _readMedia(inputs);
     if (media != _media) {
       _media = media;

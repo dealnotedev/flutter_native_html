@@ -5,6 +5,7 @@ import 'package:flutter_native_html/src/analysis/media_breakpoints.dart';
 import 'package:flutter_native_html/src/css/css_parser.dart';
 import 'package:flutter_native_html/src/css/css_stylesheet.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:html/dom.dart' as dom;
 
 /// A portrait phone-sized frame: 500 x 800, a pixel ratio of 2, a coarse
 /// pointer without hover, light scheme, no motion or contrast preference.
@@ -627,6 +628,24 @@ void main() {
       );
       expect(HtmlEmailView.debugDocumentBuildCount, builds);
     });
+
+    testWidgets('handlers see the configured media features', (tester) async {
+      final probe = _MediaFeaturesProbe();
+      HtmlRenderConfig at(double ratio) => HtmlRenderConfig(
+        enableTextSelection: false,
+        handlers: [probe],
+        mediaFeatures: HtmlMediaFeatures(devicePixelRatio: ratio),
+      );
+      const html =
+          '<style>@media (min-resolution: 2dppx) { p { font-size: 20px } }'
+          '</style><p>Lead</p><x-probe></x-probe>';
+      await tester.pumpWidget(_host(html, config: at(1)));
+      expect(probe.seen, [const HtmlMediaFeatures(devicePixelRatio: 1)]);
+      // A changed result rebuilds with the current overrides.
+      await tester.pumpWidget(_host(html, config: at(2)));
+      expect(probe.seen.last, const HtmlMediaFeatures(devicePixelRatio: 2));
+      expect(probe.seen, hasLength(2));
+    });
   });
 
   test('nested @media conditions all apply', () {
@@ -652,4 +671,18 @@ void main() {
       [true, false, true],
     );
   });
+}
+
+/// Records the media features of the config each `<x-probe>` is built with.
+class _MediaFeaturesProbe extends HtmlElementHandler {
+  final seen = <HtmlMediaFeatures?>[];
+
+  @override
+  Set<String> get tags => const {'x-probe'};
+
+  @override
+  List<HtmlBuildResult> build(dom.Element element, HtmlRenderContext context) {
+    seen.add(context.config.mediaFeatures);
+    return const [];
+  }
 }

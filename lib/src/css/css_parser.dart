@@ -412,7 +412,9 @@ final class _StylesheetBuilder {
           descriptors[cssAsciiLowerCase(declaration.name)] = declaration.value;
         });
         if (descriptors.isNotEmpty) {
-          _fontFaces.add(CssFontFaceRule(Map.unmodifiable(descriptors)));
+          _fontFaces.add(
+            CssFontFaceRule(Map.unmodifiable(descriptors), media: media),
+          );
         }
       // `@container` is treated as never matching; `@page`, `@keyframes`
       // and unknown at-rules hold nothing for the message's elements.
