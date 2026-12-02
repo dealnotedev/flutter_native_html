@@ -112,7 +112,7 @@ class HtmlRenderConfig {
     this.zoom,
     // --- parse-depth lane ---
     this.maxDomDepth = 512,
-    this.maxBoxNesting = 96,
+    this.maxBoxNesting = 64,
     this.maxDataUriCharacters = 8 * 1024 * 1024,
     // --- end parse-depth lane ---
   }) : assert(

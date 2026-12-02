@@ -5,6 +5,14 @@ import '../element_handler.dart';
 import '../html_build_result.dart';
 import '../html_render_context.dart';
 
+/// Renders `<sub>` and `<sup>`: smaller text shifted below or above the
+/// baseline.
+///
+/// The shift needs a [WidgetSpan] per element. Nested ones count against
+/// `HtmlRenderConfig.maxBoxNesting`; past it they stay plain smaller text, so
+/// pathological nesting cannot overflow the stack. Their font size compounds
+/// (0.75x per level) but the style resolver keeps it at 1 logical px or more,
+/// which text layout needs.
 class SubSupHandler extends HtmlElementHandler {
   const SubSupHandler();
 
@@ -13,10 +21,32 @@ class SubSupHandler extends HtmlElementHandler {
 
   @override
   List<HtmlBuildResult> build(dom.Element element, HtmlRenderContext context) {
-    final content = context.builder.flow(
-      context.buildChildren(element),
-      context.style,
-    );
+    final builder = context.builder;
+    final boxed = builder.canNestBox;
+    final results = boxed
+        ? builder.nestBox(() => context.buildChildren(element))
+        : context.buildChildren(element);
+    final inline = results.every((result) => result is InlineResult);
+    // Without visible content there is nothing to shift. Flutter's dry
+    // baseline pass (used by fit-to-width) also fails on an empty shifted
+    // placeholder.
+    if (!boxed ||
+        (inline &&
+            !results.any(
+              (result) => _hasVisibleContent((result as InlineResult).span),
+            ))) {
+      if (!inline) return [BlockResult(builder.flow(results, context.style))];
+      return [
+        InlineResult(
+          TextSpan(
+            children: [
+              for (final result in results) (result as InlineResult).span,
+            ],
+          ),
+        ),
+      ];
+    }
+    final content = builder.flow(results, context.style);
     final size = context.style.resolvedFontSize;
     final isSub = (element.localName ?? '').toLowerCase() == 'sub';
     return [
@@ -31,5 +61,12 @@ class SubSupHandler extends HtmlElementHandler {
         ),
       ),
     ];
+  }
+
+  static bool _hasVisibleContent(InlineSpan span) {
+    if (span is PlaceholderSpan) return true;
+    if (span is! TextSpan) return true;
+    if ((span.text ?? '').trim().isNotEmpty) return true;
+    return span.children?.any(_hasVisibleContent) ?? false;
   }
 }

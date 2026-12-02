@@ -91,6 +91,45 @@ class HtmlTreeBuilder {
     }
   }
 
+  // --- Box nesting budget ---
+
+  int _boxDepth = 0;
+
+  /// How many widget-producing boxes enclose the content being built now.
+  int get boxDepth => _boxDepth;
+
+  /// Whether a box (an inline-block, a decorated or `nowrap` inline span,
+  /// `<sub>`/`<sup>`, a decorated block, a float or a flex row) may still be
+  /// created at the current nesting, within [HtmlRenderConfig.maxBoxNesting].
+  ///
+  /// Every such level expands into several widget and render-object levels
+  /// that Flutter builds and lays out recursively, so a few hundred nested
+  /// boxes overflow the stack. Past the budget, content renders flat: a
+  /// handler builds its children inline or in normal flow, and [decorate]
+  /// returns content without the box's own decoration.
+  bool get canNestBox => _boxDepth < config.maxBoxNesting;
+
+  /// Builds a box's content one box level deeper. Wrap the building of a
+  /// box's children in it, after checking [canNestBox].
+  T nestBox<T>(T Function() build) {
+    _boxDepth++;
+    try {
+      return build();
+    } finally {
+      _boxDepth--;
+    }
+  }
+
+  /// Builds [element]'s children, one box level deeper when [boxed] and the
+  /// budget allows it.
+  List<HtmlBuildResult> _buildBoxChildren(
+    dom.Element element,
+    HtmlRenderContext ctx, {
+    required bool boxed,
+  }) => boxed && canNestBox
+      ? nestBox(() => buildChildNodes(element, ctx.childInherited))
+      : buildChildNodes(element, ctx.childInherited);
+
   /// Builds the full body element into a single block widget.
   Widget buildRoot(dom.Element body) {
     final parentStyle = _resolver.documentParentStyle(body);
@@ -581,11 +620,18 @@ class HtmlTreeBuilder {
     // block alignment; percentage table floats use ColumnResult separately.
     if (ctx.style.float != null) {
       final width = ctx.style.width;
+      if ((width == null || width.isAuto) && !canNestBox) {
+        // Past the box budget a float flows with the content around it.
+        return buildChildNodes(element, ctx.childInherited);
+      }
       if (width == null || width.isAuto) {
         return [
           FloatResult(
             decorate(
-              flow(buildChildNodes(element, ctx.childInherited), ctx.style),
+              flow(
+                nestBox(() => buildChildNodes(element, ctx.childInherited)),
+                ctx.style,
+              ),
               ctx.style,
               inline: true,
             ),
@@ -599,16 +645,27 @@ class HtmlTreeBuilder {
       case CssDisplay.none:
         return const [];
       case CssDisplay.flex:
+        if (!canNestBox) {
+          // Past the box budget the items stack in normal flow.
+          return [
+            BlockResult(
+              flow(buildChildNodes(element, ctx.childInherited), ctx.style),
+            ),
+          ];
+        }
         return [BlockResult(_buildFlex(element, ctx))];
       case CssDisplay.inline:
         // Keep the first traversal even when this inline wrapper contains a
         // block/column. Rebuilding on fallback doubles work at every level.
-        final children = buildChildNodes(element, ctx.childInherited);
+        // A boxed span sits in a WidgetSpan; past the box budget it stays a
+        // plain (wrapping, undecorated) text span.
+        final needsBox = _inlineNeedsBox(ctx.style);
+        final boxed = (needsBox || ctx.style.preventsWrapping) && canNestBox;
+        final children = _buildBoxChildren(element, ctx, boxed: boxed);
         if (children.any((child) => child is! InlineResult)) {
           return [BlockResult(_blockFromResults(element, ctx, children))];
         }
-        final needsBox = _inlineNeedsBox(ctx.style);
-        if (needsBox || ctx.style.preventsWrapping) {
+        if (boxed) {
           if (!children.any(
             (child) => child is InlineResult && _hasInlineContent(child.span),
           )) {
@@ -655,8 +712,18 @@ class HtmlTreeBuilder {
           ),
         ];
       case CssDisplay.inlineBlock:
+        if (!canNestBox) {
+          // Past the box budget the content flows inline, without a box.
+          final results = buildChildNodes(element, ctx.childInherited);
+          if (results.any((result) => result is! InlineResult)) {
+            return [BlockResult(flow(results, ctx.style))];
+          }
+          return [InlineResult(_inlineFromResults(results, ctx))];
+        }
         // Flows inline but keeps its box (width/height/padding/background).
-        final results = buildChildNodes(element, ctx.childInherited);
+        final results = nestBox(
+          () => buildChildNodes(element, ctx.childInherited),
+        );
         final w = ctx.style.width;
         final mw = ctx.style.maxWidth;
         final hasBlock = results.any((result) => result is! InlineResult);
@@ -710,7 +777,11 @@ class HtmlTreeBuilder {
         }
         return [_InlineBlockResult(decorate(content, ctx.style, inline: true))];
       case CssDisplay.block:
-        final results = buildChildNodes(element, ctx.childInherited);
+        final results = _buildBoxChildren(
+          element,
+          ctx,
+          boxed: !_isBareBox(ctx.style),
+        );
         // A bare wrapper around one narrow floated table (Constant Contact's
         // `<div><table align="left">image</table></div>` before the text
         // block) passes the float on, so the next block wraps beside it.
@@ -775,6 +846,8 @@ class HtmlTreeBuilder {
         });
     final children = <Widget>[];
     final itemStyles = <HtmlStyle>[];
+    // The items are one box level deeper than the flex container.
+    _boxDepth++;
     for (final (:node, :style) in items) {
       // A flex item's used width comes from the row. Render its decoration and
       // descendants inside that width without applying its size hints twice.
@@ -827,6 +900,7 @@ class HtmlTreeBuilder {
         wraps || fixed ? item : Flexible(fit: FlexFit.loose, child: item),
       );
     }
+    _boxDepth--;
     if (needsCssSizing) {
       return decorate(
         CssFlexRow(
@@ -903,6 +977,20 @@ class HtmlTreeBuilder {
     Iterable<dom.Element>? cellElements,
     bool decorateTable = true,
   }) {
+    if (!canNestBox) {
+      // Past the box budget the cells stack in normal flow. Each cell is
+      // built directly, not through [buildNodes], which would collect the
+      // cells into this anonymous table again.
+      return flow(
+        cellElements == null
+            ? buildChildNodes(element, ctx.childInherited)
+            : [
+                for (final cell in cellElements)
+                  ..._buildNode(cell, ctx.childInherited),
+              ],
+        ctx.style,
+      );
+    }
     if (cellElements == null) {
       final childDisplays = [
         for (final child in element.children)
@@ -931,6 +1019,8 @@ class HtmlTreeBuilder {
     var anyFlex = false;
     var allMiddle = true;
 
+    // The cells are one box level deeper than the row.
+    _boxDepth++;
     for (final node in cellElements ?? element.nodes) {
       // Whitespace/comments between cells carry no column.
       if (node is! dom.Element) continue;
@@ -966,6 +1056,7 @@ class HtmlTreeBuilder {
         cells.add((child: cell, percent: null, fixedPx: null));
       }
     }
+    _boxDepth--;
     if (cells.isEmpty) return decorate(const SizedBox.shrink(), ctx.style);
 
     // A flex row fills and distributes; a content-sized row follows the box's
@@ -1250,7 +1341,11 @@ class HtmlTreeBuilder {
   }
 
   Widget buildBlock(dom.Element element, HtmlRenderContext ctx) {
-    final results = buildChildNodes(element, ctx.childInherited);
+    final results = _buildBoxChildren(
+      element,
+      ctx,
+      boxed: !_isBareBox(ctx.style),
+    );
     return _blockFromResults(element, ctx, results);
   }
 
@@ -2025,8 +2120,12 @@ class HtmlTreeBuilder {
   /// When [inline] is true the result is meant to sit inside a `WidgetSpan`
   /// (inline-block), so the fixed-width Align wrapper — which exists only to
   /// resist the block flow's `stretch` — is skipped.
+  ///
+  /// Past the box budget ([canNestBox] is false) the content is returned
+  /// unchanged: deeply nested boxes render flat instead of overflowing the
+  /// stack.
   Widget decorate(Widget content, HtmlStyle style, {bool inline = false}) =>
-      _decorate(content, style, inline: inline);
+      canNestBox ? _decorate(content, style, inline: inline) : content;
 
   Widget _decorate(
     Widget content,
