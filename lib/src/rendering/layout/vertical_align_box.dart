@@ -6,21 +6,22 @@ import 'package:flutter/widgets.dart';
 /// The constraints a table row (or a CSS flex line) gives a cell it stretches
 /// to [height] at [width].
 ///
-/// The cell's content sees [height] as its maximum height, so percentage
-/// heights inside the cell resolve against the row, as in browsers. The
-/// constraints are deliberately not tight: a tightly constrained child is a
-/// relayout boundary, and a cell whose content changes size later (an image
-/// decoding after the first frame) must still make its row lay out again. The
-/// minimum height is therefore a hair (at most a millionth of a pixel per
-/// 1000px) below [height]; a cell that does not fill the row is that much
-/// shorter, which no display can show.
+/// The cell is at least [height] tall, and its content sees (about) [height]
+/// as its maximum height, so percentage heights inside the cell resolve
+/// against the row, as in browsers. The constraints are deliberately not
+/// tight: a tightly constrained child is a relayout boundary, and a cell whose
+/// content changes size later (an image decoding after the first frame) must
+/// still make its row lay out again, even from an empty, zero-height row. The
+/// maximum height is therefore a hair (a millionth of a pixel per 1000px)
+/// above [height]; content that fills it overlaps the next row by that much,
+/// which no display can show.
 BoxConstraints stretchedCellConstraints(double width, double height) {
   final slack = math.max(1e-6, height * 1e-9);
   return BoxConstraints(
     minWidth: width,
     maxWidth: width,
-    minHeight: math.max(0.0, height - slack),
-    maxHeight: height,
+    minHeight: height,
+    maxHeight: height + slack,
   );
 }
 
@@ -137,13 +138,14 @@ class RenderVerticalAlignBox extends RenderShiftedBox {
         : loose;
   }
 
+  // The full bounded width, but only as tall as the content or the row's
+  // minimum: a stretching parent passes the row height as the minimum and a
+  // hair more as the maximum (see [stretchedCellConstraints]).
   Size _sizeFor(BoxConstraints constraints, Size childSize) =>
       constraints.constrain(
         Size(
           constraints.hasBoundedWidth ? constraints.maxWidth : childSize.width,
-          constraints.hasBoundedHeight
-              ? constraints.maxHeight
-              : childSize.height,
+          childSize.height,
         ),
       );
 
