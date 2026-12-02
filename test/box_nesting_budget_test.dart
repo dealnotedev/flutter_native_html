@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -34,49 +35,66 @@ int _borderedBoxes(WidgetTester tester) => tester
 void main() {
   // Each level of these used to add a WidgetSpan, RichText and decoration
   // stack; Flutter's recursive build and layout overflowed the stack at
-  // 120-150 levels, far below maxDomDepth (512).
+  // 120-150 levels, far below maxDomDepth (512). 505 levels is as deep as
+  // the default maxDomDepth lets markup nest inside <html><body>.
+  const depth = 505;
   final deepBoxes = <String, String>{
     'inline-blocks': _nest(
       '<div style="display:inline-block;border:1px solid #f00;padding:1px">',
       '</div>',
-      300,
+      depth,
       'deep text',
     ),
     'bordered spans': _nest(
       '<span style="border:1px solid #f00">',
       '</span>',
-      300,
+      depth,
       'deep text',
     ),
     'padded background spans': _nest(
       '<span style="padding:2px;background:#eeeeee">',
       '</span>',
-      300,
+      depth,
+      'deep text',
+    ),
+    // Plain inline padding is drawn with spacer placeholders around the
+    // text, one TextSpan level per span: 500 levels overflowed the stack
+    // (or took 18 s to build) before these counted against the budget.
+    'padded spans': _nest(
+      '<span style="padding:1px">',
+      '</span>',
+      depth,
+      'deep text',
+    ),
+    'bordered padded spans': _nest(
+      '<span style="border:1px solid red;padding:1px">',
+      '</span>',
+      depth,
       'deep text',
     ),
     'nowrap spans': _nest(
       '<span style="white-space:nowrap">',
       '</span>',
-      300,
+      depth,
       'deep text',
     ),
     'flex rows': _nest(
       '<div style="display:flex">',
       '</div>',
-      300,
+      depth,
       'deep text',
     ),
     'css tables': _nest(
       '<div style="display:table"><div style="display:table-cell">',
       '</div></div>',
-      300,
+      depth,
       'deep text',
     ),
-    'floats': _nest('<div style="float:left">', '</div>', 300, 'deep text'),
+    'floats': _nest('<div style="float:left">', '</div>', depth, 'deep text'),
     'decorated blocks': _nest(
       '<div style="border-left:2px solid #00f;padding-left:2px">',
       '</div>',
-      300,
+      depth,
       'deep text',
     ),
     'mixed boxes': _nest(
@@ -84,14 +102,14 @@ void main() {
           '<div style="display:inline-block;border:1px solid #0f0">'
           '<div style="display:flex"><blockquote><sup>',
       '</sup></blockquote></div></div></span>',
-      60,
+      depth ~/ 5,
       'deep text',
     ),
   };
 
   for (final MapEntry(key: name, value: html) in deepBoxes.entries) {
     for (final fit in [false, true]) {
-      testWidgets('300 nested $name render flat past the budget '
+      testWidgets('$depth nested $name render flat past the budget '
           '(fitToWidth: $fit)', (tester) async {
         await tester.pumpWidget(
           _host(html, config: HtmlRenderConfig(fitToWidth: fit)),
@@ -101,6 +119,42 @@ void main() {
       });
     }
   }
+
+  testWidgets('padded spans keep their padding up to maxBoxNesting', (
+    tester,
+  ) async {
+    // Every padded span adds a spacer placeholder on each side.
+    int spacers() => tester
+        .renderObject<RenderParagraph>(find.byType(RichText).first)
+        .childCount;
+    const span = '<span style="padding:0 2px">';
+    await tester.pumpWidget(
+      _host(
+        _nest(span, '</span>', 10, 'x'),
+        config: const HtmlRenderConfig(maxBoxNesting: 4),
+      ),
+    );
+    expect(spacers(), 8);
+
+    await tester.pumpWidget(_host(_nest(span, '</span>', 10, 'x')));
+    expect(spacers(), 20);
+
+    await tester.pumpWidget(_host(_nest(span, '</span>', depth, 'x')));
+    expect(tester.takeException(), isNull);
+    expect(spacers(), 2 * const HtmlRenderConfig().maxBoxNesting);
+    expect(find.textContaining('x'), findsOneWidget);
+
+    // Padding adds inline space where the budget allows it.
+    double lineWidth() => tester
+        .renderObject<RenderParagraph>(find.byType(RichText).first)
+        .getMaxIntrinsicWidth(double.infinity);
+    await tester.pumpWidget(_host('<p>a<span>b</span>c</p>'));
+    final plain = lineWidth();
+    await tester.pumpWidget(
+      _host('<p>a<span style="padding:0 20px">b</span>c</p>'),
+    );
+    expect(lineWidth(), closeTo(plain + 40, 0.01));
+  });
 
   testWidgets('boxes keep their decoration up to maxBoxNesting', (
     tester,

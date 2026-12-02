@@ -33,6 +33,16 @@ class FloatFlow extends MultiChildRenderObjectWidget {
       ..floatWidth = floatWidth
       ..right = right;
   }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DoubleProperty('floatWidth', floatWidth, ifNull: 'intrinsic'))
+      ..add(
+        FlagProperty('right', value: right, ifTrue: 'right', ifFalse: 'left'),
+      );
+  }
 }
 
 class _FloatFlowParentData extends ContainerBoxParentData<RenderBox> {}
@@ -77,8 +87,13 @@ class RenderFloatFlow extends RenderBox
 
   /// Lays out every child for [width] (or, when [measure], only estimates
   /// heights from intrinsics, as Column does); returns the total height.
-  /// Offsets are written only for a real layout.
-  double _run(double width, {required bool measure}) {
+  /// Offsets are written only for a real layout; a measuring run reports each
+  /// child's estimated position and constraints to [place] instead.
+  double _run(
+    double width, {
+    required bool measure,
+    void Function(RenderBox child, double y, BoxConstraints constraints)? place,
+  }) {
     final float = firstChild;
     if (float == null) return 0;
     if (!width.isFinite) width = computeMaxIntrinsicWidth(double.infinity);
@@ -87,6 +102,7 @@ class RenderFloatFlow extends RenderBox
     if (measure) {
       final w = math.min(float.getMaxIntrinsicWidth(double.infinity), slot);
       floatSize = Size(w, float.getMaxIntrinsicHeight(w));
+      place?.call(float, 0, BoxConstraints(maxWidth: slot));
     } else {
       float.layout(BoxConstraints(maxWidth: slot), parentUsesSize: true);
       floatSize = float.size;
@@ -141,6 +157,12 @@ class RenderFloatFlow extends RenderBox
         (child.parentData! as _FloatFlowParentData).offset = Offset(
           beside && !_right ? floatSize.width : 0,
           y,
+        );
+      } else {
+        place?.call(
+          child,
+          y,
+          BoxConstraints.tightFor(width: beside ? besideWidth : width),
         );
       }
       y += height;
@@ -203,6 +225,31 @@ class RenderFloatFlow extends RenderBox
   double? computeDistanceToActualBaseline(TextBaseline baseline) =>
       defaultComputeDistanceToFirstActualBaseline(baseline);
 
+  // Mirrors computeDistanceToActualBaseline: the first child (in child order,
+  // so the float first) that has a baseline, at the position the measuring
+  // run of computeDryLayout gives it.
+  @override
+  double? computeDryBaseline(
+    covariant BoxConstraints constraints,
+    TextBaseline baseline,
+  ) {
+    final width = constraints.maxWidth.isFinite
+        ? constraints.maxWidth
+        : computeMaxIntrinsicWidth(double.infinity);
+    final placements = <(RenderBox, double, BoxConstraints)>[];
+    _run(
+      width,
+      measure: true,
+      place: (child, y, childConstraints) =>
+          placements.add((child, y, childConstraints)),
+    );
+    for (final (child, y, childConstraints) in placements) {
+      final result = child.getDryBaseline(childConstraints, baseline);
+      if (result != null) return result + y;
+    }
+    return null;
+  }
+
   @override
   void paint(PaintingContext context, Offset offset) =>
       defaultPaint(context, offset);
@@ -210,4 +257,14 @@ class RenderFloatFlow extends RenderBox
   @override
   bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
       defaultHitTestChildren(result, position: position);
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DoubleProperty('floatWidth', _floatWidth, ifNull: 'intrinsic'))
+      ..add(
+        FlagProperty('right', value: _right, ifTrue: 'right', ifFalse: 'left'),
+      );
+  }
 }

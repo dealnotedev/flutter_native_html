@@ -121,7 +121,7 @@ void main() {
       await _tapText(tester, 'first');
       await _tapText(tester, 'second');
       expect(urls, ['https://example.com/x/y', 'https://example.com/z']);
-      // The README's handler does not throw on what it receives.
+      // A legacy `Uri.parse(url)` handler does not throw on what it receives.
       for (final url in urls) {
         expect(() => Uri.parse(url), returnsNormally);
       }

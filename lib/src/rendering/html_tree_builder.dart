@@ -130,9 +130,10 @@ class HtmlTreeBuilder {
   /// How many widget-producing boxes enclose the content being built now.
   int get boxDepth => _boxDepth;
 
-  /// Whether a box (an inline-block, a decorated or `nowrap` inline span,
-  /// `<sub>`/`<sup>`, a decorated block, a float or a flex row) may still be
-  /// created at the current nesting, within [HtmlRenderConfig.maxBoxNesting].
+  /// Whether a box (an inline-block, a decorated, padded or `nowrap` inline
+  /// span, `<sub>`/`<sup>`, a decorated block, a float or a flex row) may
+  /// still be created at the current nesting, within
+  /// [HtmlRenderConfig.maxBoxNesting].
   ///
   /// Every such level expands into several widget and render-object levels
   /// that Flutter builds and lays out recursively, so a few hundred nested
@@ -766,7 +767,27 @@ class HtmlTreeBuilder {
         // plain (wrapping, undecorated) text span.
         final needsBox = _inlineNeedsBox(ctx.style);
         final boxed = (needsBox || ctx.style.preventsWrapping) && canNestBox;
-        final children = _buildBoxChildren(element, ctx, boxed: boxed);
+        // Plain horizontal padding becomes spacer WidgetSpans around the
+        // span's text. Each padded level nests a TextSpan with placeholders,
+        // which Flutter walks recursively (and, with many levels, at a
+        // super-linear cost), so padded spans count against the box budget
+        // too; past it they keep their text and styling but not their
+        // padding.
+        final padding = boxed
+            ? null
+            : ctx.style.padding?.resolve(
+                fontSize: ctx.style.resolvedFontSize,
+                rootFontSize: _rootStyle.resolvedFontSize,
+              );
+        final spaced =
+            padding != null &&
+            (padding.left > 0 || padding.right > 0) &&
+            canNestBox;
+        final children = _buildBoxChildren(
+          element,
+          ctx,
+          boxed: boxed || spaced,
+        );
         if (children.any((child) => child is! InlineResult)) {
           return [BlockResult(_blockFromResults(element, ctx, children))];
         }
@@ -790,31 +811,32 @@ class HtmlTreeBuilder {
           ];
         }
         final span = _inlineFromResults(children, ctx);
-        final padding = ctx.style.padding?.resolve(
-          fontSize: ctx.style.resolvedFontSize,
-          rootFontSize: _rootStyle.resolvedFontSize,
-        );
-        if (padding == null || (padding.left <= 0 && padding.right <= 0)) {
-          return [InlineResult(span)];
-        }
+        if (!spaced) return [InlineResult(span)];
         // Plain inline padding does not make its text atomic. Horizontal
         // edges occupy inline space; vertical edges do not enlarge the line.
-        return [
-          InlineResult(
-            TextSpan(
-              children: [
-                if (padding.left > 0)
-                  InlineSpacerSpan(
-                    child: SizedBox(width: padding.left, height: 0),
-                  ),
-                span,
-                if (padding.right > 0)
-                  InlineSpacerSpan(
-                    child: SizedBox(width: padding.right, height: 0),
-                  ),
-              ],
+        final before = [
+          if (padding.left > 0)
+            InlineSpacerSpan(child: SizedBox(width: padding.left, height: 0)),
+        ];
+        final after = [
+          if (padding.right > 0)
+            InlineSpacerSpan(child: SizedBox(width: padding.right, height: 0)),
+        ];
+        // An unstyled span is only a list of children: put the spacers
+        // beside them instead of adding a TextSpan level for each padded
+        // element.
+        if (span.runtimeType == TextSpan &&
+            span is TextSpan &&
+            span.style == null &&
+            span.text == null) {
+          return [
+            InlineResult(
+              TextSpan(children: [...before, ...?span.children, ...after]),
             ),
-          ),
+          ];
+        }
+        return [
+          InlineResult(TextSpan(children: [...before, span, ...after])),
         ];
       case CssDisplay.inlineBlock:
         if (!canNestBox) {
@@ -1386,6 +1408,12 @@ class HtmlTreeBuilder {
         : TextStyle(backgroundColor: background);
     if (ctx.style.preservesWhitespace) {
       return _PreservedWhitespaceSpan(children: spans, style: spanStyle);
+    }
+    // An unstyled wrapper around one text span adds nothing but a level of
+    // nesting, which Flutter walks recursively for every placeholder in the
+    // paragraph (deeply nested `<font>`/`<span>` wrappers).
+    if (spanStyle == null && spans.length == 1 && spans.single is TextSpan) {
+      return spans.single;
     }
     return TextSpan(children: spans, style: spanStyle);
   }

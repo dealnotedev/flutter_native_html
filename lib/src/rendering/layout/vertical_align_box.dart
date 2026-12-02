@@ -251,8 +251,9 @@ class RenderVerticalAlignBox extends RenderShiftedBox {
 ///
 /// This box passes the row height on as [stretchedCellConstraints] (never as
 /// a tight height), so the cell's content keeps reporting changes upwards,
-/// and it forwards every change of its own layout to the table so the row
-/// height follows the content.
+/// and it forwards every change of its own layout to the table (through the
+/// boxes [Table] puts around each cell) so the row height follows the
+/// content.
 class StretchedCellBox extends SingleChildRenderObjectWidget {
   /// Wraps a table cell's [child].
   const StretchedCellBox({super.key, super.child});
@@ -277,13 +278,25 @@ class RenderStretchedCellBox extends RenderProxyBox {
         ).copyWith(minWidth: constraints.minWidth)
       : constraints;
 
+  /// How many ancestors [markNeedsLayout] looks through for the table.
+  static const int _maxTableDistance = 8;
+
   @override
   void markNeedsLayout() {
     super.markNeedsLayout();
     // The table's row height depends on this cell even though the table's
     // final layout of the cell is tight (a relayout boundary). Without this
-    // a change inside the cell would stop here.
-    parent?.markNeedsLayout();
+    // a change inside the cell would stop here. Flutter's [Table] wraps each
+    // cell in its own boxes (cell semantics), and those are tightly laid out
+    // relayout boundaries too, so every box up to the table is marked. With
+    // intrinsic column widths their cached intrinsics happened to carry the
+    // change up; with fixed or percentage columns nothing did.
+    RenderObject? node = parent;
+    for (var i = 0; node != null && i < _maxTableDistance; i++) {
+      node.markNeedsLayout();
+      if (node is RenderTable) return;
+      node = node.parent;
+    }
   }
 
   @override

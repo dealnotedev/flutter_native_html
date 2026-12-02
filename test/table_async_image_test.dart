@@ -100,6 +100,48 @@ void main() {
           '</table>',
       1.0,
     ),
+    // Percentage columns are sized without asking the cells for their
+    // intrinsic widths, so nothing but the cell itself carries an image's
+    // change to the table (Flutter wraps each cell in a semantics box that
+    // its tight final layout turns into a relayout boundary).
+    (
+      'percentage cell table',
+      (String img) =>
+          '<table width="100%" cellpadding="0" cellspacing="0">'
+          '<tr><td width="100%">$img</td></tr>'
+          '<tr><td>Footer</td></tr></table>',
+      0.0,
+    ),
+    (
+      'percentage cells table',
+      (String img) =>
+          '<table width="100%" cellpadding="0" cellspacing="0"><tr>'
+          '<td width="60%">$img</td>'
+          '<td width="40%" style="background:#eee">Side</td></tr>'
+          '<tr><td>Footer</td><td>End</td></tr></table>',
+      0.0,
+    ),
+    (
+      'nested percentage table',
+      (String img) =>
+          '<table width="100%" cellpadding="0" cellspacing="0"><tr>'
+          '<td style="width:100%"><table width="100%" cellpadding="0" '
+          'cellspacing="0"><tr><td width="60%">$img</td>'
+          '<td width="40%">Side</td></tr></table></td></tr>'
+          '<tr><td>Footer</td></tr></table>',
+      0.0,
+    ),
+    // A ragged table is laid out row by row (IntrinsicHeight around a Row
+    // of flexible cells) instead of with Flutter's Table.
+    (
+      'ragged percentage table',
+      (String img) =>
+          '<table width="100%" cellpadding="0" cellspacing="0"><tr>'
+          '<td width="60%">$img</td>'
+          '<td width="40%" style="background:#eee">Side</td></tr>'
+          '<tr><td>Footer</td></tr></table>',
+      0.0,
+    ),
     (
       'display:table row',
       (String img) =>
@@ -154,6 +196,69 @@ void main() {
       expect(decoded.size, const Size(112, 160));
       expect(_top(tester, 'Footer'), greaterThan(pendingTop));
       expect(_top(tester, 'Footer'), closeTo(decoded.bottom + gap, 0.5));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('a full-width image in a percentage cell drops its pending '
+      'square', (tester) async {
+    final image = MemoryImage(Uint8List.fromList(wide));
+    await tester.pumpWidget(
+      _host(
+        '<table width="100%"><tr><td width="100%">'
+        '<img src="https://example.com/wide.png" width="600" '
+        'style="display:block;height:auto;width:100%"></td></tr></table>'
+        '<p>After text</p>',
+        image,
+      ),
+    );
+    final pendingTop = _top(tester, 'After text');
+
+    await _decode(tester, image);
+    final decoded = tester.getRect(find.byType(Image));
+    // 220x110 scaled to the 398px cell content box: 398x199, at the top of
+    // the cell instead of centred in a 398px square.
+    expect(decoded.width, closeTo(398, 0.5));
+    expect(decoded.height, closeTo(199, 0.5));
+    expect(decoded.top, closeTo(1, 0.5));
+    final after = _top(tester, 'After text');
+    expect(after, lessThan(pendingTop - 150));
+    // Only the cell padding and the paragraph's margin lie between them.
+    expect(after, inInclusiveRange(decoded.bottom + 1, decoded.bottom + 20));
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final (name, row) in [
+    (
+      'a centred full-width cell',
+      (String img) => '<td align="center" style="width:100%">$img</td>',
+    ),
+    (
+      'a 60%/40% row',
+      (String img) => '<td width="60%">$img</td><td width="40%">Side</td>',
+    ),
+  ]) {
+    testWidgets('text after an unsized image in $name does not overlap it', (
+      tester,
+    ) async {
+      final image = MemoryImage(Uint8List.fromList(tall));
+      await tester.pumpWidget(
+        _host(
+          '<table width="100%"><tr>'
+          '${row('<img src="https://example.com/tall.png" '
+          'style="max-width:152px;border:1px solid">')}'
+          '</tr></table><p>After text</p>',
+          image,
+        ),
+      );
+      final pendingTop = _top(tester, 'After text');
+
+      await _decode(tester, image);
+      final decoded = tester.getRect(find.byType(Image));
+      expect(decoded.size, const Size(112, 160));
+      final after = _top(tester, 'After text');
+      expect(after, greaterThan(pendingTop + 100));
+      expect(after, greaterThanOrEqualTo(decoded.bottom + 16));
       expect(tester.takeException(), isNull);
     });
   }

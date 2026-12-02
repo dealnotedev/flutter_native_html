@@ -6,9 +6,12 @@
   unclosed `<div>`s now parse in about 50 ms instead of 35 s, and markup that
   keeps re-opening unclosed `<font>`/`<b>` tags across blocks is bounded too.
 - New `HtmlRenderConfig.maxBoxNesting` (default 64). Nested inline-blocks,
-  decorated or `nowrap` spans, `<sub>`/`<sup>`, decorated blocks, floats and
-  flex rows beyond it render flat, without their own decoration, instead of
-  overflowing the stack (300 nested bordered spans used to crash).
+  decorated, padded or `nowrap` spans, `<sub>`/`<sup>`, decorated blocks,
+  floats and flex rows beyond it render flat, without their own decoration
+  or padding, instead of overflowing the stack (300 nested bordered spans
+  used to crash; 500 nested `<span style="padding:1px">` took 18 s to build
+  or overflowed). Unstyled inline wrappers no longer add a text span level
+  each, so deeply nested `<font>`/`<span>` markup stays shallow.
   Custom handlers can use the same budget through
   `HtmlTreeBuilder.canNestBox` and `HtmlTreeBuilder.nestBox`.
 - Computed font sizes stay between 1 and 2000 logical px (`0` is kept), so

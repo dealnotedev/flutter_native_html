@@ -281,6 +281,13 @@ class RenderHtmlImagePlaceholder extends RenderBox {
   Size computeDryLayout(covariant BoxConstraints constraints) =>
       _sizeFor(constraints);
 
+  // Like an image, the placeholder has no text baseline.
+  @override
+  double? computeDryBaseline(
+    covariant BoxConstraints constraints,
+    TextBaseline baseline,
+  ) => null;
+
   @override
   void performLayout() {
     size = _sizeFor(constraints);

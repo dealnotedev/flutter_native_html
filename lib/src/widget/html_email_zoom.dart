@@ -534,6 +534,22 @@ class _RenderEmailZoom extends RenderProxyBox {
     );
   }
 
+  // The body is painted scaled from the top, so its baseline scales too.
+  @override
+  double? computeDistanceToActualBaseline(TextBaseline baseline) {
+    final result = child?.getDistanceToActualBaseline(baseline);
+    return result == null ? null : result * _scale;
+  }
+
+  @override
+  double? computeDryBaseline(
+    covariant BoxConstraints constraints,
+    TextBaseline baseline,
+  ) {
+    final result = child?.getDryBaseline(constraints, baseline);
+    return result == null ? null : result * _scale;
+  }
+
   @override
   double computeMinIntrinsicHeight(double width) =>
       super.computeMinIntrinsicHeight(width) * _scale;

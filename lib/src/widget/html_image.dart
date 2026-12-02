@@ -72,6 +72,15 @@ class RenderHtmlImageFailure extends RenderProxyBox {
   /// Creates the marker render object.
   RenderHtmlImageFailure();
 
+  // The error widget's baseline, or none. RenderProxyBox would report a
+  // missing dry baseline as unsupported (an assertion in debug builds) where
+  // the actual baseline is simply null.
+  @override
+  double? computeDryBaseline(
+    covariant BoxConstraints constraints,
+    TextBaseline baseline,
+  ) => child?.getDryBaseline(constraints, baseline);
+
   /// Whether the single-child chain starting at [node] shows a failed image
   /// (as opposed to a pending or decoded one).
   static bool showsFailure(RenderObject? node) {

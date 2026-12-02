@@ -76,6 +76,13 @@ class _RenderNegativeHorizontalMargin extends RenderShiftedBox {
       ? constraints.smallest
       : _outer(constraints, child!.getDryLayout(_inner(constraints)));
 
+  // The child sits at the top, laid out with the inner constraints.
+  @override
+  double? computeDryBaseline(
+    covariant BoxConstraints constraints,
+    TextBaseline baseline,
+  ) => child?.getDryBaseline(_inner(constraints), baseline);
+
   @override
   double computeMinIntrinsicWidth(double height) =>
       ((child?.getMinIntrinsicWidth(height) ?? 0) + _extent).clamp(

@@ -222,6 +222,8 @@ class ImageHandler extends HtmlElementHandler {
         reservePendingHeight: pending,
         child: child,
       );
+    } else if (resolution.hasImage) {
+      child = _NaturalWidthIntrinsics(child: child);
     }
 
     // `min-width` / `min-height` are content-box sizes unless border-box.
@@ -757,6 +759,49 @@ class _ImageTapTarget extends StatelessWidget {
   );
 }
 
+/// Answers an unsized image's intrinsic heights for the width it takes.
+///
+/// An image without a declared width lays out at its natural size, scaled
+/// down to a narrower container. [RenderImage] reports its intrinsic height
+/// for a given width as if it were stretched to that width, so a row sized
+/// by intrinsics (IntrinsicHeight around a row of flexible table cells) was
+/// as tall as the image scaled up to the cell, with the image centred in it.
+/// This box asks for the height at the narrower of the offered width and the
+/// natural width.
+class _NaturalWidthIntrinsics extends SingleChildRenderObjectWidget {
+  const _NaturalWidthIntrinsics({required Widget child}) : super(child: child);
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderNaturalWidthIntrinsics();
+}
+
+class _RenderNaturalWidthIntrinsics extends RenderProxyBox {
+  double _usedWidth(double width) =>
+      math.min(width, child?.getMaxIntrinsicWidth(double.infinity) ?? 0);
+
+  @override
+  double computeMinIntrinsicHeight(double width) =>
+      child?.getMinIntrinsicHeight(_usedWidth(width)) ?? 0;
+
+  @override
+  double computeMaxIntrinsicHeight(double width) =>
+      child?.getMaxIntrinsicHeight(_usedWidth(width)) ?? 0;
+
+  // Like _RenderMaxWidthFull: a bitmap has no baseline and is not asked.
+  @override
+  double? computeDryBaseline(
+    covariant BoxConstraints constraints,
+    TextBaseline baseline,
+  ) {
+    final child = this.child;
+    if (child == null || _RenderMaxWidthFull._endsWithoutBaseline(child)) {
+      return null;
+    }
+    return child.getDryBaseline(constraints, baseline);
+  }
+}
+
 /// Caps an image at its container width (`max-width: 100%; height: auto`).
 /// It prefers the image's natural width but can shrink all the way down (its
 /// min-intrinsic width is 0, so a table column or a narrow line lets it shrink),
@@ -983,6 +1028,55 @@ class _RenderMaxWidthFull extends RenderProxyBox {
 
   @override
   Size computeDryLayout(BoxConstraints constraints) => _sizeFor(constraints);
+
+  /// The constraints [performLayout] gives the child under [constraints].
+  BoxConstraints _childConstraints(BoxConstraints constraints) {
+    final width = _resolveWidth(constraints);
+    if (_ratio > 0 || _naturalHeight != null) {
+      return BoxConstraints.tight(_sizeFor(constraints));
+    }
+    final child = this.child;
+    if (child != null && _pending) {
+      var height = child.getMaxIntrinsicHeight(width);
+      if (height <= 0 && width > 0) height = _pendingHeight(width);
+      return BoxConstraints.tight(constraints.constrain(Size(width, height)));
+    }
+    return BoxConstraints(
+      minWidth: width,
+      maxWidth: width,
+      maxHeight: constraints.maxHeight,
+    );
+  }
+
+  /// Whether the single-child chain below this box ends in a bitmap or a
+  /// blocked-image placeholder, neither of which has a baseline. (A failed
+  /// image shows a host widget, which may.)
+  static bool _endsWithoutBaseline(RenderObject? node) {
+    while (node != null) {
+      if (node is RenderImage || node is RenderHtmlImagePlaceholder) {
+        return true;
+      }
+      if (node is RenderHtmlImageFailure ||
+          node is! RenderObjectWithChildMixin) {
+        return false;
+      }
+      node = node.child;
+    }
+    return true;
+  }
+
+  // The child's baseline, like the actual one. A bitmap has none; it is not
+  // asked, because RenderImage does not implement dry baselines and would
+  // fail a debug check where release builds answer null.
+  @override
+  double? computeDryBaseline(
+    covariant BoxConstraints constraints,
+    TextBaseline baseline,
+  ) {
+    final child = this.child;
+    if (child == null || _endsWithoutBaseline(child)) return null;
+    return child.getDryBaseline(_childConstraints(constraints), baseline);
+  }
 
   @override
   void performLayout() {

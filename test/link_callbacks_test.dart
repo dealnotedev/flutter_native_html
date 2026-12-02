@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -471,5 +473,17 @@ void main() {
       expect(taps.last.url, 'https://example.com/cta');
       expect(taps, hasLength(2));
     });
+  });
+
+  test('the README shows the link callbacks, not the deprecated onLinkTap', () {
+    final readme = File('README.md').readAsStringSync();
+    final usage = readme.substring(
+      readme.indexOf('## Usage'),
+      readme.indexOf('```', readme.indexOf('```dart') + 7),
+    );
+    expect(usage, contains('links: HtmlLinkCallbacks('));
+    expect(usage, contains('link.uri'));
+    expect(usage, isNot(contains('onLinkTap:')));
+    expect(usage, isNot(contains('Uri.parse(url)')));
   });
 }

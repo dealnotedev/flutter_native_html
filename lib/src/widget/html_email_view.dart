@@ -349,10 +349,13 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     }
     final config = inputs.config;
 
-    Widget body = _DocumentLayout(
-      generation: _generation,
-      view: View.maybeOf(context),
-      builder: _layoutDocument,
+    Widget body = _HostBuilders(
+      config: config,
+      child: _DocumentLayout(
+        generation: _generation,
+        view: View.maybeOf(context),
+        builder: _layoutDocument,
+      ),
     );
     if (config.fallbackHorizontalPadding > 0 && config.handlers.isEmpty) {
       final estimator = _estimator ??= HtmlInsetsEstimator(
@@ -535,10 +538,15 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
 
   /// Invokes the host's placeholder builder inside its own [Builder], so its
   /// inherited lookups (for example `MediaQuery.of`) rebuild only the
-  /// placeholder.
+  /// placeholder. The builder is read from [_HostBuilders], so a new closure
+  /// rebuilds the placeholders (and only them) although the equal config
+  /// keeps the message.
   Widget _blockedImageInfo(BuildContext _, HtmlImageInfo info) => Builder(
     builder: (context) {
-      final builder = widget.config.blockedImageInfoBuilder;
+      final builder = _HostBuilders.of(
+        context,
+        _HostBuilder.blockedImageInfo,
+      )?.blockedImageInfoBuilder;
       if (builder == null) return const SizedBox.shrink();
       try {
         return builder(context, info);
@@ -558,7 +566,10 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
   ) => Builder(
     builder: (context) {
       // ignore: deprecated_member_use_from_same_package
-      final builder = widget.config.blockedImageBuilder;
+      final builder = _HostBuilders.of(
+        context,
+        _HostBuilder.blockedImage,
+      )?.blockedImageBuilder;
       if (builder == null) return const SizedBox.shrink();
       try {
         return builder(context, src, attributes);
@@ -570,9 +581,14 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
   );
 
   /// Calls the host's current [HtmlRenderConfig.imageErrorBuilder] when an
-  /// image fails, guarding the message against a throwing builder.
+  /// image fails, guarding the message against a throwing builder. [context]
+  /// is the failed image's, which rebuilds when the host passes a new
+  /// closure.
   Widget _imageError(BuildContext context, HtmlImageInfo info, Object error) {
-    final builder = widget.config.imageErrorBuilder;
+    final builder = _HostBuilders.of(
+      context,
+      _HostBuilder.imageError,
+    )?.imageErrorBuilder;
     if (builder == null) return const SizedBox.shrink();
     try {
       return builder(context, info, error);
@@ -872,6 +888,52 @@ String _plainTextOfSource(String html) {
   return _normalizePlainText(text);
 }
 
+// --- Host builders ---
+
+/// The host builders a widget in the message can depend on.
+enum _HostBuilder { blockedImageInfo, blockedImage, imageError }
+
+/// Gives the message's widgets the host's current builder callbacks.
+///
+/// [HtmlRenderConfig] compares callbacks by presence, so a config that only
+/// carries a new closure keeps the built message. Event callbacks are read
+/// when the event happens; a builder's output, though, is already on screen.
+/// The widgets that run a host builder depend on that builder here, and are
+/// built again (alone) when the host passes a different one.
+class _HostBuilders extends InheritedModel<_HostBuilder> {
+  const _HostBuilders({required this.config, required super.child});
+
+  final HtmlRenderConfig config;
+
+  Object? _builder(_HostBuilder aspect) => switch (aspect) {
+    _HostBuilder.blockedImageInfo => config.blockedImageInfoBuilder,
+    // ignore: deprecated_member_use_from_same_package
+    _HostBuilder.blockedImage => config.blockedImageBuilder,
+    _HostBuilder.imageError => config.imageErrorBuilder,
+  };
+
+  /// The current [config], registering [context] as depending on the
+  /// builder named by [aspect].
+  static HtmlRenderConfig? of(BuildContext context, _HostBuilder aspect) =>
+      InheritedModel.inheritFrom<_HostBuilders>(
+        context,
+        aspect: aspect,
+      )?.config;
+
+  @override
+  bool updateShouldNotify(_HostBuilders oldWidget) => _HostBuilder.values.any(
+    (aspect) => _builder(aspect) != oldWidget._builder(aspect),
+  );
+
+  @override
+  bool updateShouldNotifyDependent(
+    _HostBuilders oldWidget,
+    Set<_HostBuilder> dependencies,
+  ) => dependencies.any(
+    (aspect) => _builder(aspect) != oldWidget._builder(aspect),
+  );
+}
+
 // --- Layout builder that answers intrinsics ---
 
 /// Builds the message for the layout width, like a [LayoutBuilder], but
@@ -999,6 +1061,13 @@ class _RenderDocumentLayout extends RenderBox
       child.getDryLayout(_childConstraints(constraints)),
     );
   }
+
+  // Answered from the last built message, like the intrinsics.
+  @override
+  double? computeDryBaseline(
+    covariant BoxConstraints constraints,
+    TextBaseline baseline,
+  ) => child?.getDryBaseline(_childConstraints(constraints), baseline);
 
   @override
   void performLayout() {

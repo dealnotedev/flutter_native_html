@@ -266,6 +266,40 @@ class RenderFitToWidth extends RenderProxyBox {
     );
   }
 
+  // The child is painted scaled from the top-left corner, so its baseline
+  // scales with it.
+  @override
+  double? computeDistanceToActualBaseline(TextBaseline baseline) {
+    final result = child?.getDistanceToActualBaseline(baseline);
+    return result == null ? null : result * _scale;
+  }
+
+  // Mirrors computeDryLayout.
+  @override
+  double? computeDryBaseline(
+    covariant BoxConstraints constraints,
+    TextBaseline baseline,
+  ) {
+    final child = this.child;
+    if (child == null) return null;
+    final fit = _fit(child, _available(constraints));
+    if (!_scaleDown) {
+      return child.getDryBaseline(
+        BoxConstraints(
+          minWidth: fit.width.isFinite ? fit.width : 0,
+          maxWidth: fit.width,
+        ),
+        baseline,
+      );
+    }
+    if (fit.scale == 1) return child.getDryBaseline(constraints, baseline);
+    final result = child.getDryBaseline(
+      BoxConstraints(maxWidth: fit.width),
+      baseline,
+    );
+    return result == null ? null : result * fit.scale;
+  }
+
   Matrix4 get _transform => Matrix4.diagonal3Values(_scale, _scale, 1.0);
 
   @override
@@ -322,6 +356,14 @@ class FitToWidthMinContentExempt extends SingleChildRenderObjectWidget {
 class _RenderMinContentExempt extends RenderProxyBox {
   @override
   double computeMinIntrinsicWidth(double height) => 0;
+
+  // The child's baseline or none (RenderProxyBox treats none as unsupported
+  // in debug builds).
+  @override
+  double? computeDryBaseline(
+    covariant BoxConstraints constraints,
+    TextBaseline baseline,
+  ) => child?.getDryBaseline(constraints, baseline);
 }
 
 /// The right edge of what [root] and its laid-out descendants paint, in

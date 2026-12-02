@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/config/html_image_providers.dart';
@@ -18,6 +20,20 @@ class _CountingHandler extends HtmlElementHandler {
     builds++;
     return const [];
   }
+}
+
+/// Blocks every image except `broken.png`, which resolves to [failing], an
+/// image whose bytes cannot be decoded.
+class _FailingFor extends HtmlImageResolver {
+  const _FailingFor(this.failing);
+
+  final ImageProvider failing;
+
+  @override
+  HtmlImageResolution resolve(String src, Map<String, String> attributes) =>
+      src.contains('broken')
+      ? HtmlImageResolution.image(failing)
+      : const HtmlImageResolution.blocked();
 }
 
 class _Host extends StatefulWidget {
@@ -214,18 +230,131 @@ void main() {
         await tester.pump();
       }
       expect(counter.builds, 1);
-      // The placeholder keeps what it built: a new builder closure alone
-      // does not rebuild the message.
-      expect(find.text('G0'), findsOneWidget);
+      // A new builder closure rebuilds the placeholder, not the message.
+      expect(find.text('G0'), findsNothing);
+      expect(find.text('G3'), findsOneWidget);
 
       // The paragraph spans the view; tap the link text at its start.
       await tester.tapAt(
         tester.getTopLeft(find.textContaining('Link')) + const Offset(8, 8),
       );
       expect(linkTaps, ['3:https://example.com/a']);
-      await tester.tap(find.text('G0'));
+      await tester.tap(find.text('G3'));
       // The protocol-relative source is normalized like a link.
       expect(imageTaps, ['3:https://cdn.example.com/logo.png']);
+      expect(counter.builds, 1);
+    });
+
+    testWidgets('placeholder and error builders follow a new closure', (
+      tester,
+    ) async {
+      // A host that keeps an equal config but changes what its builders
+      // return: only the widgets built by them follow, the message is not
+      // rebuilt, and an unchanged (identical) builder builds nothing again.
+      final counter = _CountingHandler();
+      var label = 'first';
+      var infoBuilds = 0;
+      var errorBuilds = 0;
+      final resolver = _FailingFor(
+        MemoryImage(Uint8List.fromList(const [0, 1, 2, 3])),
+      );
+      Widget errorWidget(BuildContext context, HtmlImageInfo info, Object _) {
+        errorBuilds++;
+        return Text('error $label');
+      }
+
+      await tester.pumpWidget(
+        _Host(
+          html:
+              '<x-count></x-count>'
+              '<p><img src="https://example.com/a.png" width="80" height="40">'
+              '</p><p><img src="https://example.com/b.png" width="80" '
+              'height="40"></p>'
+              '<p><img src="https://example.com/broken.png" width="80" '
+              'height="40"></p>',
+          configFor: (generation) => HtmlRenderConfig(
+            handlers: [counter],
+            imageResolver: resolver,
+            blockedImageInfoBuilder: (context, info) {
+              infoBuilds++;
+              return Text('info $label');
+            },
+            // The same function every build.
+            imageErrorBuilder: errorWidget,
+            enableTextSelection: false,
+          ),
+        ),
+      );
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+      expect(find.text('info first'), findsNWidgets(2));
+      expect(find.text('error first'), findsOneWidget);
+      final errorsBefore = errorBuilds;
+
+      label = 'second';
+      tester.state<_HostState>(find.byType(_Host)).rebuild();
+      await tester.pump();
+      expect(counter.builds, 1);
+      expect(find.text('info first'), findsNothing);
+      expect(find.text('info second'), findsNWidgets(2));
+      // The error builder is the same function: nothing asked it again.
+      expect(errorBuilds, errorsBefore);
+      expect(infoBuilds, 4);
+    });
+
+    testWidgets('the deprecated blockedImageBuilder follows a new closure', (
+      tester,
+    ) async {
+      final counter = _CountingHandler();
+      var label = 'first';
+      await tester.pumpWidget(
+        _Host(
+          html:
+              '<x-count></x-count><img src="https://example.com/a.png" '
+              'width="80" height="40">',
+          configFor: (generation) => HtmlRenderConfig(
+            handlers: [counter],
+            // ignore: deprecated_member_use_from_same_package
+            blockedImageBuilder: (context, src, attributes) =>
+                Text('blocked $label'),
+            enableTextSelection: false,
+          ),
+        ),
+      );
+      expect(find.text('blocked first'), findsOneWidget);
+      label = 'second';
+      tester.state<_HostState>(find.byType(_Host)).rebuild();
+      await tester.pump();
+      expect(find.text('blocked second'), findsOneWidget);
+      expect(counter.builds, 1);
+    });
+
+    testWidgets('a new image error builder replaces a failed image', (
+      tester,
+    ) async {
+      final counter = _CountingHandler();
+      final resolver = _FailingFor(
+        MemoryImage(Uint8List.fromList(const [0, 1, 2, 3])),
+      );
+      await tester.pumpWidget(
+        _Host(
+          html:
+              '<x-count></x-count><img src="https://example.com/broken.png" '
+              'width="80" height="40">',
+          configFor: (generation) => HtmlRenderConfig(
+            handlers: [counter],
+            imageResolver: resolver,
+            imageErrorBuilder: (context, info, error) => Text('G$generation'),
+            enableTextSelection: false,
+          ),
+        ),
+      );
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+      expect(find.text('G0'), findsOneWidget);
+      tester.state<_HostState>(find.byType(_Host)).rebuild();
+      await tester.pump();
+      expect(find.text('G1'), findsOneWidget);
       expect(counter.builds, 1);
     });
 

@@ -10,7 +10,8 @@ Built for the constraints of email rendering:
 - **No scripting.** `<script>`, `on*` handlers and `javascript:` URLs are stripped.
 - **Privacy-first images.** Remote images are **blocked by default** (no tracking
   pixels); `data:` and `cid:` inline images render. The host opts into remote loads.
-- **Links never auto-open.** Taps are surfaced via `onLinkTap` — the app decides.
+- **Links never auto-open.** Taps, long presses, right clicks and hovers are
+  reported through `links: HtmlLinkCallbacks(...)` — the app decides.
 - **Inline + `<style>` CSS** with a real cascade (specificity + source order).
 
 ## Usage
@@ -21,8 +22,15 @@ import 'package:flutter_native_html/flutter_native_html.dart';
 HtmlEmailView(
   html: emailBody,
   config: HtmlRenderConfig(
-    onLinkTap: (url, attrs) => launchUrl(Uri.parse(url)),
-    onImageTap: (src, attrs) => openViewer(src),
+    links: HtmlLinkCallbacks(
+      onTap: (link) {
+        // link.uri is the browser-normalized target (null if it is not a URL).
+        final uri = link.uri;
+        if (uri != null) launchUrl(uri);
+      },
+      onLongPress: (link) => showLinkMenu(link.url, link.globalRect),
+    ),
+    onImageInfoTap: (image) => openViewer(image.src),
     imageResolver: const DefaultHtmlImageResolver(
       allowRemoteImages: false,           // flip to true on user consent
       inlineAttachments: {/* cid -> bytes */},
@@ -30,6 +38,14 @@ HtmlEmailView(
   ),
 )
 ```
+
+Each link callback receives an `HtmlLinkInfo`: the authored `rawHref`, the
+normalized `url` and parsed `uri` (whitespace, line breaks, `//host` and
+Unicode hosts repaired as a browser would), the visible `text`,
+`isAutoDetected`, `isDeceptive` (the text shows a different host than the
+link opens) and the anchor's `attributes`. The older
+`onLinkTap: (url, attrs) => ...` still works but is deprecated; it receives
+the same normalized `url`.
 
 Place it inside a width-bounded parent (e.g. `ListView`/`Padding`); it sizes its
 height to content. Run the demo with `cd example && flutter run` to browse sample

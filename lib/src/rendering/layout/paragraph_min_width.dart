@@ -32,6 +32,14 @@ class _RenderParagraphMinWidth extends RenderProxyBox {
     markNeedsLayout();
   }
 
+  // The paragraph's baseline or none (RenderProxyBox treats none as
+  // unsupported in debug builds).
+  @override
+  double? computeDryBaseline(
+    covariant BoxConstraints constraints,
+    TextBaseline baseline,
+  ) => child?.getDryBaseline(constraints, baseline);
+
   @override
   double computeMinIntrinsicWidth(double height) {
     if (_breaks.isEmpty) return super.computeMaxIntrinsicWidth(height);

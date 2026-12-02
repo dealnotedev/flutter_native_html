@@ -211,8 +211,10 @@ class HtmlSelectionConfig {
 /// [blockedImageInfoBuilder], [imageErrorBuilder], [onError], [errorBuilder],
 /// [contentLimitBuilder], the selection callbacks and the deprecated
 /// [onLinkTap], [onImageTap] and [blockedImageBuilder]) are compared by
-/// presence only — the view reads the current ones when an event happens, so
-/// a new closure takes effect without a rebuild. [imageResolver], [sanitizer],
+/// presence only, so a new closure never rebuilds the message: the view
+/// reads the current callbacks when an event happens, and when a builder
+/// changes (`!=`) it builds again only the widgets that builder made (the
+/// placeholders, or the failed images). [imageResolver], [sanitizer],
 /// [linkDetector] and [handlers] are compared with `==`.
 @immutable
 class HtmlRenderConfig {
@@ -392,12 +394,14 @@ class HtmlRenderConfig {
   /// [HtmlBlockedImagePlaceholder]). Null uses the default placeholder.
   ///
   /// Invoked inside the placeholder's own build, so its inherited
-  /// dependencies stay local and a new closure does not rebuild the message.
+  /// dependencies stay local. A different builder rebuilds the placeholders,
+  /// not the message.
   final HtmlBlockedImageInfoBuilder? blockedImageInfoBuilder;
 
   /// Builds the placeholder for a blocked remote image from its `src` and
   /// attributes. Invoked inside the placeholder's own build, so its inherited
-  /// dependencies stay local. Ignored when [blockedImageInfoBuilder] is set.
+  /// dependencies stay local; a different builder rebuilds the placeholders,
+  /// not the message. Ignored when [blockedImageInfoBuilder] is set.
   @Deprecated(
     'Use blockedImageInfoBuilder, which also receives the resolved size. '
     'Deprecated in flutter_native_html 0.2.0.',
@@ -406,8 +410,8 @@ class HtmlRenderConfig {
 
   /// Builds what is shown when an image fails to load or decode. The widget
   /// is laid out inside the image's declared box. Null shows the alt text.
-  /// Read when the image fails, so a new closure does not rebuild the
-  /// message.
+  /// Invoked inside the failed image's build; a different builder rebuilds
+  /// the failed images, not the message.
   final HtmlImageErrorBuilder? imageErrorBuilder;
 
   // --- Styling ---
@@ -575,9 +579,9 @@ class HtmlRenderConfig {
   /// renders at linear cost. Must be positive.
   final int maxLayoutNesting;
 
-  /// Maximum nesting of widget-producing boxes: inline-blocks, decorated or
-  /// `nowrap` inline spans, `<sub>`/`<sup>`, decorated blocks, floats and
-  /// flex containers. Each such level expands into several widget and render
+  /// Maximum nesting of widget-producing boxes: inline-blocks, decorated,
+  /// horizontally padded or `nowrap` inline spans, `<sub>`/`<sup>`,
+  /// decorated blocks, floats and flex containers. Each such level expands into several widget and render
   /// object levels, so a few hundred of them overflow the stack long before
   /// [maxDomDepth]. Deeper boxes render their content flat, without their
   /// own decoration (borders, backgrounds, padding, sizing). Zero renders
