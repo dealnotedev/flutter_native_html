@@ -20,6 +20,7 @@ Future<void> _pump(
               child: HtmlEmailView(
                 html: html,
                 config: HtmlRenderConfig(
+                  pauseOffscreenImageAnimations: false,
                   fitToWidth: fit,
                   fitToWidthMinScale: minScale,
                 ),
@@ -219,6 +220,7 @@ void main() {
                     '<a href="https://example.test">Open</a>'
                     '</td></tr></table>',
                 config: HtmlRenderConfig(
+                  pauseOffscreenImageAnimations: false,
                   fitToWidth: true,
                   onLinkTap: (url, _) => tapped = url,
                 ),
@@ -248,7 +250,10 @@ void main() {
             width: width,
             child: const HtmlEmailView(
               html: html,
-              config: HtmlRenderConfig(fitToWidth: true),
+              config: HtmlRenderConfig(
+                pauseOffscreenImageAnimations: false,
+                fitToWidth: true,
+              ),
             ),
           ),
         ),

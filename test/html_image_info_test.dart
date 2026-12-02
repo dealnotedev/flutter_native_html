@@ -239,11 +239,12 @@ void main() {
     expect(kept.blockedImageInfoBuilder, same(builder));
     expect(kept.onImageInfoTap, same(onTap));
     expect(kept.imageErrorBuilder, same(onError));
+    // copyWith(x: null) keeps a value; the clear flags reset it.
     final cleared = config.copyWith(
       blockedImagePlaceholder: HtmlBlockedImagePlaceholder.hidden,
-      blockedImageInfoBuilder: null,
-      onImageInfoTap: null,
-      imageErrorBuilder: null,
+      clearBlockedImageInfoBuilder: true,
+      clearOnImageInfoTap: true,
+      clearImageErrorBuilder: true,
     );
     expect(cleared.blockedImagePlaceholder, HtmlBlockedImagePlaceholder.hidden);
     expect(cleared.blockedImageInfoBuilder, isNull);

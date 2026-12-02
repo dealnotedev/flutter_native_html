@@ -43,6 +43,8 @@ Widget _host(String html, ImageProvider image) => MaterialApp(
           config: HtmlRenderConfig(
             imageResolver: _Images(image),
             enableTextSelection: false,
+            // The tests locate the decoded bitmap through its Image widget.
+            pauseOffscreenImageAnimations: false,
           ),
         ),
       ),

@@ -1,13 +1,31 @@
-import 'package:flutter/material.dart';
+import 'dart:math' as math;
+
+import 'package:flutter/cupertino.dart'
+    show
+        CupertinoAdaptiveTextSelectionToolbar,
+        CupertinoLocalizations,
+        CupertinoTheme,
+        cupertinoTextSelectionHandleControls;
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart'
+    show AdaptiveTextSelectionToolbar, MaterialLocalizations, SelectionArea;
+import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/widgets.dart';
+import 'package:html/dom.dart' as dom;
 
 import '../analysis/email_color_policy.dart';
 import '../analysis/html_document_insets.dart';
+import '../analysis/media_breakpoints.dart';
+import '../config/html_image_info.dart';
 import '../config/html_render_config.dart';
 import '../css/css_selector.dart';
+import '../css/css_stylesheet.dart';
 import '../css/email_color_transform.dart';
 import '../css/html_style.dart';
 import '../css/style_resolver.dart';
 import '../parsing/html_email_parser.dart';
+import '../rendering/html_link_info.dart';
 import '../rendering/html_tree_builder.dart';
 import 'fallback_horizontal_padding.dart';
 import 'fit_to_width.dart';
@@ -21,8 +39,19 @@ import 'html_email_zoom.dart';
 /// [HtmlRenderConfig.onLinkTap] rather than opened automatically.
 ///
 /// Place it inside a width-bounded parent (e.g. a `ListView`, `Padding`, or
-/// `SizedBox`); it sizes its height to content.
+/// `SizedBox`); it sizes its height to content. Under an unbounded width
+/// (a `Row` or horizontal list) it lays the message out at the screen width,
+/// at most 600 logical px. It answers intrinsic size queries (`AlertDialog`,
+/// `IntrinsicHeight`) from its last layout.
+///
+/// The built message is cached: a parent rebuild with an equal
+/// [HtmlRenderConfig] (see its `==`) reuses it, and so does a width change that
+/// crosses no `@media` breakpoint when nothing else depends on the width.
+/// Exceptions thrown while rendering are reported through
+/// [FlutterError.reportError] and [HtmlRenderConfig.onError], and the view
+/// shows [HtmlRenderConfig.errorBuilder] or the message's plain text instead.
 class HtmlEmailView extends StatefulWidget {
+  /// Renders the raw HTML email body [html].
   const HtmlEmailView({
     super.key,
     required this.html,
@@ -45,6 +74,8 @@ class HtmlEmailView extends StatefulWidget {
 
   /// The raw HTML email body.
   final String html;
+
+  /// The prepared document rendered by [HtmlEmailView.document].
   final ParsedEmail? document;
 
   /// Rendering configuration (image policy, link handling, styling, custom
@@ -55,33 +86,84 @@ class HtmlEmailView extends StatefulWidget {
   /// Without one, the view keeps its own and resets it for a new message.
   final HtmlZoomController? zoomController;
 
+  /// The number of message builds (style cascade plus widget tree) performed
+  /// by all views since the program started. A diagnostic for tests and
+  /// performance work; it never resets.
+  @visibleForTesting
+  static int get debugDocumentBuildCount => _documentBuildCount;
+  static int _documentBuildCount = 0;
+
   @override
   State<HtmlEmailView> createState() => _HtmlEmailViewState();
+}
+
+/// Everything a message build reads from the widget and its ancestors.
+/// Any change starts a new build generation.
+typedef _ViewInputs = ({
+  ParsedEmail document,
+  HtmlRenderConfig config,
+  Brightness? brightness,
+  String? fontFamily,
+  TextScaler? textScaler,
+  Locale? locale,
+});
+
+/// A built message and what it was built for.
+class _BuiltDocument {
+  _BuiltDocument({
+    required this.widget,
+    required this.generation,
+    required this.width,
+    required this.element,
+    required this.media,
+    required this.widthDependent,
+  });
+
+  final Widget widget;
+  final int generation;
+  double width;
+  BuildContext element;
+  final (int, int) media;
+
+  /// Whether the build read the exact width (beyond `@media` rules).
+  final bool widthDependent;
+}
+
+/// The reason a message cannot be rendered at all.
+sealed class _Failure {
+  const _Failure();
+}
+
+class _LimitFailure extends _Failure {
+  const _LimitFailure(this.exception);
+  final HtmlContentLimitException exception;
+}
+
+class _ErrorFailure extends _Failure {
+  const _ErrorFailure(this.error, this.plainText);
+  final Object error;
+  final String plainText;
 }
 
 class _HtmlEmailViewState extends State<HtmlEmailView> {
   ParsedEmail? _parsed;
   String? _parsedSource;
-  HtmlTreeBuilder? _builder;
-  Widget? _rendered;
-  double? _renderedWidth;
-  HtmlRenderConfig? _renderedConfig;
-  Brightness? _renderedBrightness;
-  String? _renderedFontFamily;
-  TextDirection? _renderedDirection;
-  bool _contentRejected = false;
+  _Failure? _parseFailure;
+
+  _ViewInputs? _inputs;
+  int _generation = 0;
+  _BuiltDocument? _document;
+
+  /// The only state kept from a build: the link recognizers it created.
+  List<GestureRecognizer> _recognizers = const [];
+
+  final _canvasColor = ValueNotifier<Color?>(null);
+  HtmlInsetsEstimator? _estimator;
+
   HtmlZoomController? _ownZoom;
 
   HtmlZoomController get _zoomController =>
       widget.zoomController ?? (_ownZoom ??= HtmlZoomController());
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    // Custom handlers can depend on any inherited widget through buildContext,
-    // even when the resolved root text colour and config remain unchanged.
-    _disposeBuilder();
-  }
 
   @override
   void didUpdateWidget(covariant HtmlEmailView oldWidget) {
@@ -97,7 +179,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
         oldWidget.config.maxDataUriCharacters !=
             widget.config.maxDataUriCharacters) {
       _parsed = null; // re-parse on next build
-      _disposeBuilder();
+      _parseFailure = null;
     }
     // A new message starts unzoomed (a host controller is the host's call).
     if (oldWidget.html != widget.html ||
@@ -108,149 +190,516 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
 
   @override
   void dispose() {
-    _disposeBuilder();
+    _disposeRecognizers();
+    _canvasColor.dispose();
     _ownZoom?.dispose();
     super.dispose();
   }
 
-  void _disposeBuilder() {
-    final builder = _builder;
-    if (builder != null) {
-      for (final recognizer in builder.recognizers) {
-        recognizer.dispose();
-      }
-      _builder = null;
+  void _disposeRecognizers() {
+    for (final recognizer in _recognizers) {
+      recognizer.dispose();
     }
-    _rendered = null;
-    _renderedWidth = null;
-    _renderedConfig = null;
+    _recognizers = const [];
   }
 
-  ParsedEmail _ensureParsed() {
+  // --- Errors ---
+
+  void _report(Object error, StackTrace stack, {bool flutterError = true}) {
+    if (flutterError) {
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          stack: stack,
+          library: 'flutter_native_html',
+          context: ErrorDescription('while rendering an HTML email'),
+        ),
+      );
+    }
+    final onError = widget.config.onError;
+    if (onError == null) return;
+    try {
+      onError(error, stack);
+    } catch (callbackError, callbackStack) {
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: callbackError,
+          stack: callbackStack,
+          library: 'flutter_native_html',
+          context: ErrorDescription('in HtmlRenderConfig.onError'),
+        ),
+      );
+    }
+  }
+
+  Widget _failureWidget(BuildContext context, _Failure failure) {
+    final config = widget.config;
+    switch (failure) {
+      case _LimitFailure(:final exception):
+        final builder = config.contentLimitBuilder;
+        if (builder != null) {
+          try {
+            return builder(context, exception);
+          } catch (error, stack) {
+            _report(error, stack);
+          }
+        }
+        return Semantics(
+          liveRegion: true,
+          child: Text(config.contentLimitMessage),
+        );
+      case _ErrorFailure(:final error, :final plainText):
+        final builder = config.errorBuilder;
+        if (builder != null) {
+          try {
+            return builder(context, error, plainText);
+          } catch (builderError, stack) {
+            _report(builderError, stack);
+          }
+        }
+        return Text(plainText);
+    }
+  }
+
+  // --- Parsing ---
+
+  ParsedEmail? _ensureParsed() {
     final prepared = widget.document;
     if (prepared != null) {
-      _contentRejected = false;
+      _parseFailure = null;
       return prepared;
     }
-    if (_parsed == null || _parsedSource != widget.html) {
-      // Inline data: images have their own allowance; the parser applies
-      // the exact split.
-      _contentRejected =
-          widget.html.length >
-          widget.config.maxHtmlCharacters + widget.config.maxDataUriCharacters;
-      final parser = HtmlEmailParser(
-        sanitizer: widget.config.sanitizer,
-        maxHtmlCharacters: widget.config.maxHtmlCharacters,
-        maxDomNodes: widget.config.maxDomNodes,
-        maxDomDepth: widget.config.maxDomDepth,
-        maxCssCharacters: widget.config.maxCssCharacters,
-        maxCssRules: widget.config.maxCssRules,
-        maxDataUriCharacters: widget.config.maxDataUriCharacters,
-      );
-      try {
-        _parsed = parser.parse(_contentRejected ? '' : widget.html);
-      } on HtmlContentLimitException {
-        _contentRejected = true;
-        _parsed = HtmlEmailParser(
-          sanitizer: widget.config.sanitizer,
-          maxDomNodes: 100,
-        ).parse('');
-      }
-      _parsedSource = widget.html;
+    if ((_parsed != null || _parseFailure != null) &&
+        _parsedSource == widget.html) {
+      return _parsed;
     }
-    return _parsed!;
+    final config = widget.config;
+    _parsed = null;
+    _parseFailure = null;
+    _parsedSource = widget.html;
+    // Inline data: images have their own allowance; the parser applies the
+    // exact split once it has scanned the markup.
+    final length = widget.html.length;
+    if (length > config.maxHtmlCharacters + config.maxDataUriCharacters) {
+      _parseFailure = _LimitFailure(
+        HtmlContentLimitException(
+          HtmlContentLimit.htmlCharacters,
+          observed: length - config.maxDataUriCharacters,
+          allowed: config.maxHtmlCharacters,
+        ),
+      );
+      return null;
+    }
+    try {
+      _parsed = HtmlEmailParser(
+        sanitizer: config.sanitizer,
+        maxHtmlCharacters: config.maxHtmlCharacters,
+        maxDomNodes: config.maxDomNodes,
+        maxDomDepth: config.maxDomDepth,
+        maxCssCharacters: config.maxCssCharacters,
+        maxCssRules: config.maxCssRules,
+        maxDataUriCharacters: config.maxDataUriCharacters,
+      ).parse(widget.html);
+    } on HtmlContentLimitException catch (exception) {
+      _parseFailure = _LimitFailure(exception);
+    } catch (error, stack) {
+      _report(error, stack);
+      _parseFailure = _ErrorFailure(error, _plainTextOfSource(widget.html));
+    }
+    return _parsed;
   }
+
+  // --- Inputs ---
+
+  _ViewInputs _readInputs(ParsedEmail document) {
+    final config = widget.config;
+    // Aspect-specific lookups: only these values (not, say, the keyboard
+    // inset or every frame of a theme animation) can start a new build.
+    final followsHost =
+        config.colorMode == HtmlEmailColorMode.auto &&
+        config.brightness == null;
+    return (
+      document: document,
+      config: config,
+      brightness: followsHost
+          ? CupertinoTheme.maybeBrightnessOf(context) ?? Brightness.light
+          : null,
+      fontFamily:
+          config.defaultFontFamily ??
+          DefaultTextStyle.of(context).style.fontFamily,
+      textScaler: MediaQuery.maybeTextScalerOf(context),
+      locale: Localizations.maybeLocaleOf(context),
+    );
+  }
+
+  // --- Build ---
 
   @override
   Widget build(BuildContext context) {
-    final parsed = _ensureParsed();
-    final config = widget.config;
-
-    if (_contentRejected) {
-      return _contentLimitNotice;
+    final document = _ensureParsed();
+    final failure = _parseFailure;
+    if (document == null || failure != null) {
+      _invalidate();
+      return _failureWidget(context, failure!);
     }
+    final inputs = _readInputs(document);
+    if (inputs != _inputs) {
+      _inputs = inputs;
+      _invalidate();
+    }
+    final config = inputs.config;
 
-    final ambient = DefaultTextStyle.of(context).style;
-    final rootFontFamily = config.defaultFontFamily ?? ambient.fontFamily;
-    final brightness = Theme.of(context).brightness;
-    final textDirection = Directionality.of(context);
-
-    // Resolve against the actual available width so responsive emails adapt:
-    // `@media (max-width: N)` rules apply when the layout is narrower than N.
-    final layout = LayoutBuilder(
-      builder: (_, constraints) {
-        final width = constraints.maxWidth.isFinite
-            ? constraints.maxWidth
-            : double.infinity;
-        if (_rendered != null &&
-            _renderedWidth == width &&
-            identical(_renderedConfig, config) &&
-            _renderedBrightness == brightness &&
-            _renderedFontFamily == rootFontFamily &&
-            _renderedDirection == textDirection) {
-          return _rendered!;
-        }
-        try {
-          return _buildDocument(
-            parsed,
-            config,
-            width,
-            brightness,
-            textDirection,
-            rootFontFamily,
-          );
-        } on CssMatchLimitException {
-          _disposeBuilder();
-          return _contentLimitNotice;
-        }
-      },
+    Widget body = _DocumentLayout(
+      generation: _generation,
+      view: View.maybeOf(context),
+      builder: _layoutDocument,
     );
-    final Widget body =
-        config.fallbackHorizontalPadding == 0 || config.handlers.isNotEmpty
-        ? layout
-        : HtmlFallbackHorizontalPadding(
-            padding: config.fallbackHorizontalPadding,
-            estimateInsets: (width) => estimateHtmlDocumentInsets(
-              parsed,
-              availableWidth: width,
-              config: config,
-              textDirection: textDirection,
-              brightness: brightness,
-            ),
-            child: layout,
-          );
+    if (config.fallbackHorizontalPadding > 0 && config.handlers.isEmpty) {
+      final estimator = _estimator ??= HtmlInsetsEstimator(
+        document,
+        config: config,
+        textDirection: config.effectiveDocumentDirection,
+        brightness: inputs.brightness ?? Brightness.light,
+      );
+      body = HtmlFallbackHorizontalPadding(
+        padding: config.fallbackHorizontalPadding,
+        estimateInsets: estimator.estimate,
+        decisionKey: estimator,
+        canvasColor: _canvasColor,
+        child: body,
+      );
+    }
+    body = _withSelection(context, config.effectiveSelection, body);
     final zoom = config.zoom;
-    if (zoom == null) return body;
-    return HtmlEmailZoom(
-      config: zoom,
-      controller: _zoomController,
+    if (zoom != null) {
+      body = HtmlEmailZoom(
+        config: zoom,
+        controller: _zoomController,
+        child: body,
+      );
+    }
+    // Like a browser, the message's base direction is its own (LTR unless
+    // configured), not the host app's.
+    return Directionality(
+      textDirection: config.effectiveDocumentDirection,
       child: body,
     );
   }
 
-  static final _contentLimitNotice = Semantics(
-    liveRegion: true,
-    child: const Text('Email content is too large to render.'),
+  void _invalidate() {
+    _generation++;
+    _estimator = null;
+  }
+
+  Widget _withSelection(
+    BuildContext context,
+    HtmlSelectionConfig selection,
+    Widget child,
+  ) {
+    // Selection handles and toolbars live in an overlay; a host without one
+    // (a bare `WidgetsApp.builder`) gets a non-selectable message.
+    if (!selection.enabled || Overlay.maybeOf(context) == null) return child;
+    final onChanged = selection.onSelectionChanged == null
+        ? null
+        : _selectionChanged;
+    final customMenu = selection.contextMenuBuilder == null
+        ? null
+        : _contextMenu;
+    Widget result;
+    if (Localizations.of<MaterialLocalizations>(
+          context,
+          MaterialLocalizations,
+        ) !=
+        null) {
+      result = SelectionArea(
+        contextMenuBuilder: customMenu ?? _materialContextMenu,
+        onSelectionChanged: onChanged,
+        child: child,
+      );
+    } else {
+      // No Material localizations (CupertinoApp, WidgetsApp): a selection
+      // region with Cupertino controls when those localizations exist,
+      // otherwise keyboard/mouse selection without a toolbar.
+      final cupertino =
+          Localizations.of<CupertinoLocalizations>(
+            context,
+            CupertinoLocalizations,
+          ) !=
+          null;
+      result = SelectableRegion(
+        selectionControls: cupertino
+            ? cupertinoTextSelectionHandleControls
+            : emptyTextSelectionControls,
+        contextMenuBuilder:
+            customMenu ?? (cupertino ? _cupertinoContextMenu : null),
+        onSelectionChanged: onChanged,
+        child: child,
+      );
+    }
+    final color = selection.selectionColor;
+    if (color != null) {
+      result = DefaultSelectionStyle.merge(
+        selectionColor: color,
+        child: result,
+      );
+    }
+    return result;
+  }
+
+  void _selectionChanged(SelectedContent? content) =>
+      widget.config.effectiveSelection.onSelectionChanged?.call(content);
+
+  Widget _contextMenu(BuildContext context, SelectableRegionState state) {
+    final builder = widget.config.effectiveSelection.contextMenuBuilder;
+    return builder == null ? const SizedBox.shrink() : builder(context, state);
+  }
+
+  static Widget _materialContextMenu(
+    BuildContext context,
+    SelectableRegionState state,
+  ) => AdaptiveTextSelectionToolbar.selectableRegion(
+    selectableRegionState: state,
   );
 
-  Widget _buildDocument(
-    ParsedEmail parsed,
-    HtmlRenderConfig config,
-    double width,
-    Brightness brightness,
-    TextDirection textDirection,
-    String? rootFontFamily,
+  static Widget _cupertinoContextMenu(
+    BuildContext context,
+    SelectableRegionState state,
+  ) => CupertinoAdaptiveTextSelectionToolbar.buttonItems(
+    anchors: state.contextMenuAnchors,
+    buttonItems: state.contextMenuButtonItems,
+  );
+
+  // --- Callbacks read at event time ---
+
+  /// The config handed to the tree builder: its callbacks forward to the
+  /// current widget's, so a host closure recreated on every build takes
+  /// effect without rebuilding the message.
+  ///
+  /// Each forwarder is installed only when the host's callback is set:
+  /// whether a callback exists decides what is built (recognizers, hover
+  /// regions, tap targets), and [HtmlRenderConfig] equality compares
+  /// callbacks by presence, so a change in presence rebuilds the message.
+  HtmlRenderConfig _builderConfig(HtmlRenderConfig config) {
+    final links = config.links;
+    return config.copyWith(
+      links: links == null
+          ? null
+          : HtmlLinkCallbacks(
+              onTap: links.onTap == null ? null : _linkCallbackTap,
+              onLongPress: links.onLongPress == null
+                  ? null
+                  : _linkCallbackLongPress,
+              onSecondaryTap: links.onSecondaryTap == null
+                  ? null
+                  : _linkCallbackSecondaryTap,
+              onHover: links.onHover == null ? null : _linkCallbackHover,
+            ),
+      // ignore: deprecated_member_use_from_same_package
+      onLinkTap: config.onLinkTap == null ? null : _linkTap,
+      onImageInfoTap: config.onImageInfoTap == null ? null : _imageInfoTap,
+      // ignore: deprecated_member_use_from_same_package
+      onImageTap: config.onImageTap == null ? null : _imageTap,
+      blockedImageInfoBuilder: config.blockedImageInfoBuilder == null
+          ? null
+          : _blockedImageInfo,
+      // ignore: deprecated_member_use_from_same_package
+      blockedImageBuilder: config.blockedImageBuilder == null
+          ? null
+          : _blockedImage,
+      imageErrorBuilder: config.imageErrorBuilder == null ? null : _imageError,
+    );
+  }
+
+  void _linkCallbackTap(HtmlLinkInfo link) =>
+      widget.config.links?.onTap?.call(link);
+
+  void _linkCallbackLongPress(HtmlLinkInfo link) =>
+      widget.config.links?.onLongPress?.call(link);
+
+  void _linkCallbackSecondaryTap(HtmlLinkInfo link) =>
+      widget.config.links?.onSecondaryTap?.call(link);
+
+  void _linkCallbackHover(HtmlLinkInfo? link) =>
+      widget.config.links?.onHover?.call(link);
+
+  void _linkTap(String url, Map<String, String> attributes) =>
+      // ignore: deprecated_member_use_from_same_package
+      widget.config.onLinkTap?.call(url, attributes);
+
+  void _imageInfoTap(HtmlImageInfo info) =>
+      widget.config.onImageInfoTap?.call(info);
+
+  void _imageTap(String src, Map<String, String> attributes) =>
+      // ignore: deprecated_member_use_from_same_package
+      widget.config.onImageTap?.call(src, attributes);
+
+  /// Invokes the host's placeholder builder inside its own [Builder], so its
+  /// inherited lookups (for example `MediaQuery.of`) rebuild only the
+  /// placeholder.
+  Widget _blockedImageInfo(BuildContext _, HtmlImageInfo info) => Builder(
+    builder: (context) {
+      final builder = widget.config.blockedImageInfoBuilder;
+      if (builder == null) return const SizedBox.shrink();
+      try {
+        return builder(context, info);
+      } catch (error, stack) {
+        _report(error, stack);
+        return const SizedBox.shrink();
+      }
+    },
+  );
+
+  /// Like [_blockedImageInfo], for the deprecated
+  /// [HtmlRenderConfig.blockedImageBuilder].
+  Widget _blockedImage(
+    BuildContext _,
+    String src,
+    Map<String, String> attributes,
+  ) => Builder(
+    builder: (context) {
+      // ignore: deprecated_member_use_from_same_package
+      final builder = widget.config.blockedImageBuilder;
+      if (builder == null) return const SizedBox.shrink();
+      try {
+        return builder(context, src, attributes);
+      } catch (error, stack) {
+        _report(error, stack);
+        return const SizedBox.shrink();
+      }
+    },
+  );
+
+  /// Calls the host's current [HtmlRenderConfig.imageErrorBuilder] when an
+  /// image fails, guarding the message against a throwing builder.
+  Widget _imageError(BuildContext context, HtmlImageInfo info, Object error) {
+    final builder = widget.config.imageErrorBuilder;
+    if (builder == null) return const SizedBox.shrink();
+    try {
+      return builder(context, info, error);
+    } catch (builderError, stack) {
+      _report(builderError, stack);
+      return const SizedBox.shrink();
+    }
+  }
+
+  // --- Message build (during layout) ---
+
+  Widget _layoutDocument(BuildContext layoutContext, double width) {
+    final inputs = _inputs!;
+    final cached = _document;
+    if (cached != null && cached.generation == _generation) {
+      if (cached.width == width) {
+        // The same element asked again at the same width: something the
+        // build depends on through [layoutContext] (a custom handler's
+        // inherited lookup) changed. A new element can adopt the build.
+        if (!identical(cached.element, layoutContext)) {
+          cached.element = layoutContext;
+          return cached.widget;
+        }
+      } else if (!cached.widthDependent &&
+          width.isFinite &&
+          cached.width.isFinite &&
+          HtmlMediaBreakpoints.of(
+                inputs.document.stylesheet,
+              ).signature(width) ==
+              cached.media) {
+        // Same `@media` interval and no width-dependent decision: the built
+        // tree lays itself out at the new width.
+        cached
+          ..width = width
+          ..element = layoutContext;
+        return cached.widget;
+      }
+    }
+
+    _disposeRecognizers();
+    _document = null;
+    Widget built;
+    var widthDependent = true;
+    try {
+      final result = _buildDocument(layoutContext, inputs, width);
+      built = result.widget;
+      widthDependent = result.widthDependent;
+    } on CssMatchLimitException catch (error, stack) {
+      // A pathological stylesheet exhausted the selector budget: render the
+      // message with its inline styles only instead of refusing it.
+      _report(error, stack, flutterError: false);
+      _disposeRecognizers();
+      try {
+        final result = _buildDocument(
+          layoutContext,
+          inputs,
+          width,
+          withoutAuthorCss: true,
+        );
+        built = result.widget;
+        widthDependent = result.widthDependent;
+      } catch (error, stack) {
+        built = _buildFailure(layoutContext, inputs.document, error, stack);
+      }
+    } catch (error, stack) {
+      built = _buildFailure(layoutContext, inputs.document, error, stack);
+    }
+    _document = _BuiltDocument(
+      widget: built,
+      generation: _generation,
+      width: width,
+      element: layoutContext,
+      media: width.isFinite
+          ? HtmlMediaBreakpoints.of(inputs.document.stylesheet).signature(width)
+          : (-1, -1),
+      widthDependent: widthDependent,
+    );
+    return built;
+  }
+
+  Widget _buildFailure(
+    BuildContext context,
+    ParsedEmail document,
+    Object error,
+    StackTrace stack,
   ) {
-    final matches = CssMatchContext();
+    _disposeRecognizers();
+    _report(error, stack);
+    _canvasColor.value = null;
+    String plainText;
+    try {
+      plainText = _plainTextOf(document.root);
+    } catch (_) {
+      plainText = '';
+    }
+    return _failureWidget(context, _ErrorFailure(error, plainText));
+  }
+
+  ({Widget widget, bool widthDependent}) _buildDocument(
+    BuildContext layoutContext,
+    _ViewInputs inputs,
+    double width, {
+    bool withoutAuthorCss = false,
+  }) {
+    HtmlEmailView._documentBuildCount++;
+    final config = inputs.config;
+    var parsed = inputs.document;
+    if (withoutAuthorCss) {
+      parsed = ParsedEmail(
+        root: parsed.root,
+        stylesheet: CssStylesheet(const []),
+        colorScheme: parsed.colorScheme,
+        lineHeightQuirk: parsed.lineHeightQuirk,
+        allowDataUriImages: parsed.allowDataUriImages,
+      );
+    }
+    // The colour policy has a selector budget of its own (and degrades to
+    // the light presentation), so dark mode never rejects a message.
     final colors = resolveEmailColorPolicy(
       parsed,
       width: width,
       config: config,
-      brightness: brightness,
-      matchContext: matches,
+      brightness: inputs.brightness ?? Brightness.light,
     );
+    final rootFontFamily = inputs.fontFamily;
     final rootStyle = HtmlStyle(
-      textDirection: textDirection,
+      textDirection: config.effectiveDocumentDirection,
       fontSize: config.baseFontSize,
       color: config.defaultColor ?? colors.text,
       fontFamilies: rootFontFamily != null ? [rootFontFamily] : null,
@@ -262,40 +711,55 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       rootStyle: rootStyle,
       availableWidth: width,
       brightness: colors.brightness,
-      matchContext: matches,
+      matchContext: CssMatchContext(maxVisits: config.maxCssMatchVisits),
       canvasColor: colors.canvas,
       colorTransform: colors.adapt
           ? EmailColorTransform(darkBackgroundColor: colors.canvas)
           : null,
     );
 
-    // Rebuild the tree; release recognizers from the previous build first.
-    _disposeBuilder();
     final builder = HtmlTreeBuilder(
-      config: config,
-      buildContext: context,
+      config: _builderConfig(config),
+      buildContext: layoutContext,
       rootStyle: rootStyle,
       resolver: resolver,
       lineHeightQuirk: parsed.lineHeightQuirk,
       allowDataUriImages: parsed.allowDataUriImages,
     );
-    _builder = builder;
-
-    final root = builder.buildRoot(parsed.root);
-    // On a narrow viewport, present an oversized (non-responsive) email
-    // whole by scaling it to fit, like a mobile mail client. Responsive
-    // emails resolve their widths to percentages and normally stay at
-    // scale 1; genuinely oversized minimum layouts are shrunk.
-    Widget rendered = !config.fitToWidth
-        ? root
-        : FitToWidth(
-            declaredWidthHint: builder.maxDeclaredFixedWidth,
-            minScale: config.fitToWidthMinScale,
-            child: root,
-          );
-    if (config.enableTextSelection) {
-      rendered = SelectionArea(child: rendered);
+    final Widget root;
+    try {
+      root = builder.buildRoot(parsed.root);
+    } finally {
+      // Keep only the link registry; the builder and its style caches are
+      // released with this frame.
+      _recognizers = List.of(builder.recognizers);
     }
+    Widget rendered = switch (config.overflow) {
+      // On a narrow viewport, present an oversized (non-responsive) email
+      // whole by scaling it to fit, like a mobile mail client. Responsive
+      // emails resolve their widths to percentages and normally stay at
+      // scale 1; genuinely oversized minimum layouts are shrunk.
+      HtmlOverflowStrategy.fitToWidth => ClipRect(
+        child: FitToWidth(
+          declaredWidthHint: builder.maxDeclaredFixedWidth,
+          minScale: config.fitToWidthMinScale,
+          child: root,
+        ),
+      ),
+      HtmlOverflowStrategy.horizontalScroll => SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        primary: false,
+        child: FitToWidth(
+          declaredWidthHint: builder.maxDeclaredFixedWidth,
+          scaleDown: false,
+          viewportWidth: width,
+          child: root,
+        ),
+      ),
+      // Like a WebView frame, the message never paints over the host UI
+      // around the view (a negative margin, a fixed 600px table).
+      HtmlOverflowStrategy.clip => ClipRect(child: root),
+    };
     var canvas = colors.canvas;
     final html = parsed.root.parent;
     if (html != null) {
@@ -304,13 +768,281 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
           .backgroundColor;
       if (background != null) canvas = Color.alphaBlend(background, canvas);
     }
-    rendered = ColoredBox(color: canvas, child: rendered);
-    _rendered = rendered;
-    _renderedWidth = width;
-    _renderedConfig = config;
-    _renderedBrightness = brightness;
-    _renderedFontFamily = rootFontFamily;
-    _renderedDirection = textDirection;
-    return rendered;
+    _canvasColor.value = canvas;
+    rendered = RepaintBoundary(
+      child: ColoredBox(color: canvas, child: rendered),
+    );
+    return (widget: rendered, widthDependent: builder.readsAvailableWidth);
   }
+}
+
+// --- Plain text extraction for the error fallback ---
+
+const _blockTags = {
+  'address',
+  'article',
+  'aside',
+  'blockquote',
+  'br',
+  'dd',
+  'div',
+  'dl',
+  'dt',
+  'figcaption',
+  'figure',
+  'footer',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'header',
+  'hr',
+  'li',
+  'main',
+  'nav',
+  'ol',
+  'p',
+  'pre',
+  'section',
+  'table',
+  'tr',
+  'ul',
+};
+
+final _spaces = RegExp(r'[ \t\r\f ]+');
+final _blankLines = RegExp(r'\n\s*\n\s*(\n\s*)+');
+
+String _normalizePlainText(String text) => text
+    .split('\n')
+    .map((line) => line.replaceAll(_spaces, ' ').trim())
+    .join('\n')
+    .replaceAll(_blankLines, '\n\n')
+    .trim();
+
+/// A best-effort plain text of [root]: text content with line breaks at
+/// block boundaries.
+String _plainTextOf(dom.Element root) {
+  final buffer = StringBuffer();
+  void visit(dom.Node node) {
+    if (node is dom.Text) {
+      buffer.write(node.data.replaceAll('\n', ' '));
+      return;
+    }
+    if (node is! dom.Element) return;
+    final tag = node.localName;
+    if (tag == 'script' || tag == 'style' || tag == 'head') return;
+    final block = _blockTags.contains(tag);
+    if (block) buffer.write('\n');
+    for (final child in node.nodes) {
+      visit(child);
+    }
+    if (tag == 'td' || tag == 'th') buffer.write(' ');
+    if (block) buffer.write('\n');
+  }
+
+  visit(root);
+  return _normalizePlainText(buffer.toString());
+}
+
+final _tag = RegExp(r'<[^>]*>');
+final _hidden = RegExp(
+  r'<(script|style|head)\b[^>]*>.*?</\1\s*>',
+  caseSensitive: false,
+  dotAll: true,
+);
+final _breakTag = RegExp(
+  r'<(br|/p|/div|/tr|/li|/h[1-6])\b[^>]*>',
+  caseSensitive: false,
+);
+
+/// Plain text of raw [html] that could not be parsed.
+String _plainTextOfSource(String html) {
+  final text = html
+      .replaceAll(_hidden, ' ')
+      .replaceAll(_breakTag, '\n')
+      .replaceAll(_tag, ' ')
+      .replaceAll('&nbsp;', ' ')
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&quot;', '"')
+      .replaceAll('&#39;', "'")
+      .replaceAll('&amp;', '&');
+  return _normalizePlainText(text);
+}
+
+// --- Layout builder that answers intrinsics ---
+
+/// Builds the message for the layout width, like a [LayoutBuilder], but
+/// keyed by the width alone, with a fallback for unbounded widths, and with
+/// intrinsic dimensions answered from the last built message.
+class _DocumentLayout extends AbstractLayoutBuilder<double> {
+  const _DocumentLayout({
+    required this.generation,
+    required this.view,
+    required this.builder,
+  });
+
+  /// Changes whenever the message must be rebuilt for the same width.
+  final int generation;
+
+  /// Supplies the fallback width for unbounded constraints.
+  final FlutterView? view;
+
+  @override
+  final Widget Function(BuildContext context, double width) builder;
+
+  @override
+  bool updateShouldRebuild(_DocumentLayout oldWidget) =>
+      oldWidget.generation != generation;
+
+  @override
+  _RenderDocumentLayout createRenderObject(BuildContext context) =>
+      _RenderDocumentLayout(view);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderDocumentLayout renderObject,
+  ) {
+    renderObject.view = view;
+  }
+}
+
+class _RenderDocumentLayout extends RenderBox
+    with
+        RenderObjectWithChildMixin<RenderBox>,
+        RenderObjectWithLayoutCallbackMixin,
+        RenderAbstractLayoutBuilderMixin<double, RenderBox> {
+  _RenderDocumentLayout(this.view);
+
+  FlutterView? view;
+
+  /// The widest layout used for an unbounded width.
+  static const _maxFallbackWidth = 600.0;
+
+  bool _relayoutScheduled = false;
+  bool _answeredWithoutChild = false;
+
+  double _widthFor(BoxConstraints constraints) {
+    if (constraints.hasBoundedWidth) return constraints.maxWidth;
+    var fallback = _maxFallbackWidth;
+    final view = this.view;
+    if (view != null && view.devicePixelRatio > 0) {
+      final screen = view.physicalSize.width / view.devicePixelRatio;
+      if (screen.isFinite && screen > 0) {
+        fallback = math.min(fallback, screen);
+      }
+    }
+    return math.max(constraints.minWidth, fallback);
+  }
+
+  @override
+  double get layoutInfo => _widthFor(constraints);
+
+  BoxConstraints _childConstraints(BoxConstraints constraints) {
+    final width = _widthFor(constraints);
+    var result = constraints.hasBoundedWidth
+        ? constraints
+        : constraints.copyWith(maxWidth: width);
+    if (_answeredWithoutChild) {
+      // The parent sized this box from intrinsics before the message
+      // existed; let the message take its own height for this frame.
+      result = result.copyWith(minHeight: 0, maxHeight: double.infinity);
+    }
+    return result;
+  }
+
+  double _fromChild(double Function(RenderBox child) query) {
+    final child = this.child;
+    if (child != null) return query(child);
+    // Nothing is built before the first layout. Answer zero now and ask
+    // the parent to measure again once the message exists.
+    _answeredWithoutChild = true;
+    if (!_relayoutScheduled) {
+      _relayoutScheduled = true;
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        _relayoutScheduled = false;
+        _answeredWithoutChild = false;
+        if (!attached) return;
+        markNeedsLayout();
+        // The parent cached the zero answer; make it measure again even when
+        // this box is a relayout boundary.
+        parent?.markNeedsLayout();
+      });
+    }
+    return 0;
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) =>
+      _fromChild((child) => child.getMinIntrinsicWidth(height));
+
+  @override
+  double computeMaxIntrinsicWidth(double height) =>
+      _fromChild((child) => child.getMaxIntrinsicWidth(height));
+
+  @override
+  double computeMinIntrinsicHeight(double width) =>
+      _fromChild((child) => child.getMinIntrinsicHeight(width));
+
+  @override
+  double computeMaxIntrinsicHeight(double width) =>
+      _fromChild((child) => child.getMaxIntrinsicHeight(width));
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) {
+    final child = this.child;
+    if (child == null) return constraints.smallest;
+    return constraints.constrain(
+      child.getDryLayout(_childConstraints(constraints)),
+    );
+  }
+
+  @override
+  void performLayout() {
+    final constraints = this.constraints;
+    runLayoutCallback();
+    final child = this.child;
+    if (child == null) {
+      size = constraints.smallest;
+      return;
+    }
+    child.layout(_childConstraints(constraints), parentUsesSize: true);
+    size = constraints.constrain(child.size);
+  }
+
+  bool get _overflows =>
+      child != null &&
+      (child!.size.width > size.width + 0.5 ||
+          child!.size.height > size.height + 0.5);
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final child = this.child;
+    if (child == null) return;
+    if (!_overflows) {
+      layer = null;
+      context.paintChild(child, offset);
+      return;
+    }
+    // Never paint outside the view, even while the parent's sizing catches
+    // up with the message.
+    layer = context.pushClipRect(
+      needsCompositing,
+      offset,
+      Offset.zero & size,
+      (context, offset) => context.paintChild(child, offset),
+      oldLayer: layer is ClipRectLayer ? layer as ClipRectLayer : null,
+    );
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      child?.hitTest(result, position: position) ?? false;
+
+  @override
+  double? computeDistanceToActualBaseline(TextBaseline baseline) =>
+      child?.getDistanceToActualBaseline(baseline);
 }

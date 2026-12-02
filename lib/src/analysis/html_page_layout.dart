@@ -33,11 +33,13 @@ import 'email_color_policy.dart';
 /// for rendering, and recompute when the document, width or config changes.
 /// The host owns padding policy; this function does not change rendering.
 /// Pass the host's brightness for auto mode; config overrides take precedence.
+/// [textDirection] defaults to [HtmlRenderConfig.documentDirection] (LTR when
+/// unset), the same base direction [HtmlEmailView] renders with.
 bool hasNoHtmlPageLayout(
   ParsedEmail document, {
   required double availableWidth,
   HtmlRenderConfig config = const HtmlRenderConfig(),
-  TextDirection textDirection = TextDirection.ltr,
+  TextDirection? textDirection,
   Brightness brightness = Brightness.light,
 }) {
   if (!availableWidth.isFinite || availableWidth <= 0) {
@@ -49,23 +51,23 @@ bool hasNoHtmlPageLayout(
   }
   final rootStyle = HtmlStyle(
     fontSize: config.baseFontSize,
-    textDirection: textDirection,
+    textDirection: textDirection ?? config.effectiveDocumentDirection,
     color: config.defaultColor,
   );
   try {
-    final matches = CssMatchContext();
     final resolver = StyleResolver(
       stylesheet: document.stylesheet,
       rootStyle: rootStyle,
       availableWidth: availableWidth,
+      // The colour policy has a selector budget of its own, so a dark host
+      // never exhausts the budget this analysis needs.
       brightness: resolveEmailColorPolicy(
         document,
         width: availableWidth,
         config: config,
         brightness: brightness,
-        matchContext: matches,
       ).brightness,
-      matchContext: matches,
+      matchContext: CssMatchContext(maxVisits: config.maxCssMatchVisits),
     );
     final parent = resolver.documentParentStyle(document.root);
     if (parent.display == CssDisplay.none) return false;

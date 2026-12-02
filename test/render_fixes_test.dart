@@ -15,7 +15,11 @@ Widget _host(String html, {double? width, HtmlRenderConfig? config}) =>
             child: SingleChildScrollView(
               child: HtmlEmailView(
                 html: html,
-                config: config ?? const HtmlRenderConfig(),
+                config:
+                    config ??
+                    const HtmlRenderConfig(
+                      pauseOffscreenImageAnimations: false,
+                    ),
               ),
             ),
           ),
@@ -110,7 +114,10 @@ void main() {
           </table>
           ''',
             width: width,
-            config: HtmlRenderConfig(onLinkTap: (url, _) => taps.add(url)),
+            config: HtmlRenderConfig(
+              pauseOffscreenImageAnimations: false,
+              onLinkTap: (url, _) => taps.add(url),
+            ),
           ),
         );
 
@@ -1023,7 +1030,10 @@ void main() {
   testWidgets('block link inside <a> shows a click cursor on hover', (
     tester,
   ) async {
-    final config = HtmlRenderConfig(onLinkTap: (url, _) {});
+    final config = HtmlRenderConfig(
+      pauseOffscreenImageAnimations: false,
+      onLinkTap: (url, _) {},
+    );
     await tester.pumpWidget(
       _host(
         '<a href="https://x.test"><p>News and Updates</p></a>',
@@ -1052,7 +1062,10 @@ void main() {
         '<a href="https://x.test" style="line-height:12px">View App Store Connect</a>'
         '</p>',
         width: 400,
-        config: HtmlRenderConfig(onLinkTap: (url, _) {}),
+        config: HtmlRenderConfig(
+          pauseOffscreenImageAnimations: false,
+          onLinkTap: (url, _) {},
+        ),
       ),
     );
     final rt = _richContaining(tester, 'View App Store Connect')!;
@@ -1069,7 +1082,10 @@ void main() {
       _host(
         '<a href="https://x.test"><img src="$png" width="12" height="12" alt="ic"></a>',
         width: 400,
-        config: HtmlRenderConfig(onLinkTap: (url, _) {}),
+        config: HtmlRenderConfig(
+          pauseOffscreenImageAnimations: false,
+          onLinkTap: (url, _) {},
+        ),
       ),
     );
     await tester.pump(const Duration(milliseconds: 50));
@@ -1336,7 +1352,10 @@ void main() {
         '<a href="https://x.test/social"><img src="$png" width="12" height="12" '
         'alt=""></a></td></tr></tbody></table>',
         width: 400,
-        config: HtmlRenderConfig(onLinkTap: (url, _) => tapped = url),
+        config: HtmlRenderConfig(
+          pauseOffscreenImageAnimations: false,
+          onLinkTap: (url, _) => tapped = url,
+        ),
       ),
     );
     await tester.pump(const Duration(milliseconds: 50));
@@ -1354,7 +1373,10 @@ void main() {
   });
 
   testWidgets('inline text link carries a click cursor', (tester) async {
-    final config = HtmlRenderConfig(onLinkTap: (url, _) {});
+    final config = HtmlRenderConfig(
+      pauseOffscreenImageAnimations: false,
+      onLinkTap: (url, _) {},
+    );
     await tester.pumpWidget(
       _host(
         '<p><a href="https://x.test">View your account</a></p>',
@@ -1414,7 +1436,10 @@ void main() {
     await tester.pumpWidget(
       _host(
         '<span style="color:#888888">DEMO.READER@EXAMPLE.COM</span>',
-        config: HtmlRenderConfig(onLinkTap: (url, _) => tapped = url),
+        config: HtmlRenderConfig(
+          pauseOffscreenImageAnimations: false,
+          onLinkTap: (url, _) => tapped = url,
+        ),
       ),
     );
     final span = _spanWithText(tester, 'DEMO.READER@EXAMPLE.COM');
@@ -1432,7 +1457,10 @@ void main() {
     await tester.pumpWidget(
       _host(
         '<span>Read more at example.com. Please wait</span>',
-        config: HtmlRenderConfig(onLinkTap: (url, _) => tapped = url),
+        config: HtmlRenderConfig(
+          pauseOffscreenImageAnimations: false,
+          onLinkTap: (url, _) => tapped = url,
+        ),
       ),
     );
     final span = _spanWithText(tester, 'example.com');
@@ -1450,7 +1478,10 @@ void main() {
     await tester.pumpWidget(
       _host(
         '<span style="color:#888888">DEMO.READER@EXAMPLE.COM</span>',
-        config: const HtmlRenderConfig(autoLinkColor: Color(0xFF1155CC)),
+        config: const HtmlRenderConfig(
+          pauseOffscreenImageAnimations: false,
+          autoLinkColor: Color(0xFF1155CC),
+        ),
       ),
     );
     final span = _spanWithText(tester, 'DEMO.READER@EXAMPLE.COM');
@@ -1466,7 +1497,10 @@ void main() {
       _host(
         '<span style="pointer-events:none;text-decoration:none;color:#888888">'
         'DEMO.READER@EXAMPLE.COM</span>',
-        config: HtmlRenderConfig(onLinkTap: (url, _) => tapped = url),
+        config: HtmlRenderConfig(
+          pauseOffscreenImageAnimations: false,
+          onLinkTap: (url, _) => tapped = url,
+        ),
       ),
     );
     final span = _spanWithText(tester, 'DEMO.READER@EXAMPLE.COM');
@@ -1488,7 +1522,10 @@ void main() {
           '<html><head><style>a {color: #1a73e8;}</style></head><body>'
           '<p style="color:#424242">inviter@example.com invited you</p>'
           '</body></html>',
-          config: HtmlRenderConfig(onLinkTap: (url, _) => tapped = url),
+          config: HtmlRenderConfig(
+            pauseOffscreenImageAnimations: false,
+            onLinkTap: (url, _) => tapped = url,
+          ),
         ),
       );
       final span = _spanWithText(tester, 'inviter@example.com');
@@ -1524,7 +1561,10 @@ void main() {
     await tester.pumpWidget(
       _host(
         '<span style="color:#888888">a@example.com</span>',
-        config: const HtmlRenderConfig(autoLinkify: false),
+        config: const HtmlRenderConfig(
+          pauseOffscreenImageAnimations: false,
+          autoLinkify: false,
+        ),
       ),
     );
     final span = _spanWithText(tester, 'a@example.com');
@@ -1537,7 +1577,10 @@ void main() {
     await tester.pumpWidget(
       _host(
         '<a href="https://x.test">write to a@example.com now</a>',
-        config: HtmlRenderConfig(onLinkTap: (url, _) => tapped = url),
+        config: HtmlRenderConfig(
+          pauseOffscreenImageAnimations: false,
+          onLinkTap: (url, _) => tapped = url,
+        ),
       ),
     );
     // The email stays part of the anchor's single run and taps go to the
@@ -1646,7 +1689,10 @@ void main() {
         '<a href="https://x.test" style="display:inline-block;padding:24px 12px;'
         'background-color:#a0d4b4;border-radius:8px">Check activity</a>',
         width: 1000,
-        config: HtmlRenderConfig(onLinkTap: (url, _) => tapped = url),
+        config: HtmlRenderConfig(
+          pauseOffscreenImageAnimations: false,
+          onLinkTap: (url, _) => tapped = url,
+        ),
       ),
     );
     final box = tester
@@ -3597,6 +3643,7 @@ void main() {
         'background-repeat:repeat;width:200px;height:80px">tile</div>',
         width: 400,
         config: HtmlRenderConfig(
+          pauseOffscreenImageAnimations: false,
           imageResolver: _SingleImageResolver('manual:animated', provider),
         ),
       ),
@@ -3790,6 +3837,7 @@ void main() {
     // A Row-based blocked placeholder dropped into a 12px inline icon slot must
     // not throw a RenderFlex overflow (it scales down to fit).
     final config = HtmlRenderConfig(
+      pauseOffscreenImageAnimations: false,
       imageResolver: const DefaultHtmlImageResolver(allowRemoteImages: false),
       blockedImageBuilder: (context, src, attrs) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -4542,6 +4590,7 @@ void main() {
         '</td></tr></table>',
         width: 600,
         config: HtmlRenderConfig(
+          pauseOffscreenImageAnimations: false,
           imageResolver: _SingleImageResolver(src, provider),
         ),
       ),
@@ -4581,6 +4630,7 @@ void main() {
         '<a href="https://example.test"><img src="$png" width="24" height="24"></a>',
         width: 120,
         config: HtmlRenderConfig(
+          pauseOffscreenImageAnimations: false,
           onLinkTap: (url, _) => linkTap = url,
           onImageTap: (src, _) => imageTap = src,
         ),
@@ -4759,7 +4809,10 @@ void main() {
                   '<tr><td><table width="640" align="center">$rows'
                   '<tr><td>FOOTER-MARKER</td></tr>'
                   '</table></td></tr></table>',
-              config: const HtmlRenderConfig(fitToWidth: false),
+              config: const HtmlRenderConfig(
+                pauseOffscreenImageAnimations: false,
+                fitToWidth: false,
+              ),
             ),
           ),
         ),

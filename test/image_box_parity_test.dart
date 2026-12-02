@@ -37,7 +37,12 @@ Future<void> _settleImages(WidgetTester tester) async {
 Future<void> _pump(
   WidgetTester tester,
   String html, {
-  HtmlRenderConfig config = const HtmlRenderConfig(enableTextSelection: false),
+  // The tests inspect the Image widget, which pausing offscreen animations
+  // replaces with a RawImage.
+  HtmlRenderConfig config = const HtmlRenderConfig(
+    enableTextSelection: false,
+    pauseOffscreenImageAnimations: false,
+  ),
   bool settle = true,
 }) async {
   await tester.pumpWidget(
@@ -175,6 +180,7 @@ void main() {
         config: const HtmlRenderConfig(
           linkColor: Color(0xFF123456),
           enableTextSelection: false,
+          pauseOffscreenImageAnimations: false,
         ),
       );
       final decorated = _ancestorOfImage(

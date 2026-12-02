@@ -68,7 +68,19 @@ class HtmlTreeBuilder {
 
   /// The logical px width the email is being laid out at (the media-query width).
   /// Used by table layout to clamp cell widths that exceed their container.
-  double get availableWidth => _resolver.availableWidth;
+  ///
+  /// Reading it marks the build as width-dependent ([readsAvailableWidth]).
+  double get availableWidth {
+    _readsAvailableWidth = true;
+    return _resolver.availableWidth;
+  }
+
+  bool _readsAvailableWidth = false;
+
+  /// Whether this build made a decision from [availableWidth]. A build that
+  /// did not depends on the width only through `@media` rules, so the view
+  /// can reuse it at any width inside the same media interval.
+  bool get readsAvailableWidth => _readsAvailableWidth;
 
   /// Authored display keyword after the cascade. Table layout uses this to
   /// distinguish header and footer ordering within [CssDisplay.tableRowGroup].
@@ -1663,7 +1675,9 @@ class HtmlTreeBuilder {
         final source = breakCount > 0
             ? tail!.content
             : TextSpan(children: spans);
-        final wrapping = containerStyle.preventsWrapping || config.fitToWidth
+        // Authored `word-break`/`overflow-wrap` breaks also count for
+        // fit-to-width: one long breakable URL must not shrink the message.
+        final wrapping = containerStyle.preventsWrapping
             ? null
             : ParagraphWrap(source);
         Widget paragraph = Text.rich(
@@ -1704,7 +1718,16 @@ class HtmlTreeBuilder {
                 .contains(softBreak)) {
           paragraph = SoftBreakSelection(child: paragraph);
         }
-        final minContentBreaks = wrapping?.minContentBreaks ?? const <int>[];
+        var minContentBreaks = wrapping?.minContentBreaks ?? const <int>[];
+        if (config.fitToWidth && wrapping != null) {
+          // Measure long link-like tokens as `overflow-wrap: break-word`
+          // (Apple Mail's default) for the fit decision; the engine already
+          // breaks an overlong word when it paints.
+          minContentBreaks = mergeBreaks(
+            minContentBreaks,
+            longTokenBreaks(wrapping.text),
+          );
+        }
         if (containerStyle.preventsWrapping || minContentBreaks.isNotEmpty) {
           paragraph = ParagraphMinWidth(
             breaks: minContentBreaks,

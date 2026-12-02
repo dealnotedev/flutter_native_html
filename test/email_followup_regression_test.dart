@@ -25,6 +25,7 @@ Future<void> _pump(WidgetTester tester, String html) async {
             child: HtmlEmailView(
               html: html,
               config: const HtmlRenderConfig(
+                pauseOffscreenImageAnimations: false,
                 imageResolver: _Images(),
                 enableTextSelection: false,
               ),

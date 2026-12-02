@@ -80,3 +80,44 @@ class _RenderParagraphMinWidth extends RenderProxyBox {
     }
   }
 }
+
+/// Tokens at least this long that look like links are breakable for the
+/// fit-to-width measurement (see [longTokenBreaks]).
+const longTokenMinLength = 20;
+
+final _token = RegExp('[^\\s\\u00a0]{$longTokenMinLength,}');
+final _linkLike = RegExp(r'://|^www\.|[/?=&#%]');
+
+/// Min-content break offsets inside long link-like tokens of [text] (URLs,
+/// tracking links, long query strings): every cluster boundary of such a
+/// token, as `overflow-wrap: break-word` measures it.
+///
+/// Offsets count code units with one unit per [WidgetSpan], the scheme of
+/// [ParagraphWrap.minContentBreaks].
+List<int> longTokenBreaks(TextSpan text) {
+  final plain = text.toPlainText(
+    includeSemanticsLabels: false,
+    includePlaceholders: true,
+  );
+  if (plain.length < longTokenMinLength) return const [];
+  final breaks = <int>[];
+  for (final match in _token.allMatches(plain)) {
+    final token = match.group(0)!;
+    if (!_linkLike.hasMatch(token)) continue;
+    var offset = match.start;
+    var first = true;
+    for (final cluster in token.characters) {
+      if (!first) breaks.add(offset);
+      first = false;
+      offset += cluster.length;
+    }
+  }
+  return breaks;
+}
+
+/// The sorted union of two sorted break lists.
+List<int> mergeBreaks(List<int> a, List<int> b) {
+  if (b.isEmpty) return a;
+  if (a.isEmpty) return b;
+  return {...a, ...b}.toList()..sort();
+}

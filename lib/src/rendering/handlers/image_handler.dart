@@ -9,6 +9,7 @@ import '../../config/html_image_providers.dart';
 import '../../config/html_image_resolver.dart';
 import '../../css/css_length.dart';
 import '../../css/html_style.dart';
+import '../../widget/fit_to_width.dart';
 import '../../widget/html_image.dart';
 import '../../widget/html_image_placeholder.dart';
 import '../css_border_radius.dart';
@@ -160,6 +161,9 @@ class ImageHandler extends HtmlElementHandler {
         fixedRatio = null;
         pendingRatio = null;
       }
+      // A scale-down placeholder can shrink to any width, so its alt text
+      // must not make fit-to-width shrink the whole message.
+      if (config.fitToWidth) child = FitToWidthMinContentExempt(child: child);
     } else {
       child = _fallback(context, alt);
     }
@@ -247,7 +251,7 @@ class ImageHandler extends HtmlElementHandler {
       _dimension(context, style.maxWidth),
     );
     final maxHeight = smaller(
-      config.imageMaxHeight,
+      config.maxImageHeight,
       _dimension(context, style.maxHeight),
     );
     if (maxWidth != null || maxHeight != null) {

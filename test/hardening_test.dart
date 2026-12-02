@@ -142,7 +142,9 @@ void main() {
 
   test('copyWith can explicitly clear callbacks', () {
     final config = HtmlRenderConfig(onLinkTap: (_, _) {});
-    expect(config.copyWith(onLinkTap: null).onLinkTap, isNull);
+    // copyWith is typed: null keeps a callback, the clear flag removes it.
+    expect(config.copyWith(clearOnLinkTap: true).onLinkTap, isNull);
+    expect(config.copyWith(onLinkTap: null).onLinkTap, isNotNull);
   });
 
   test('large data URI and CID images are rejected', () {

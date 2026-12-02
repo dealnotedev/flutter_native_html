@@ -344,6 +344,7 @@ void main() {
         config: const HtmlRenderConfig(
           imageResolver: DefaultHtmlImageResolver(allowRemoteImages: true),
           enableTextSelection: false,
+          pauseOffscreenImageAnimations: false,
         ),
       );
       expect(find.byType(Image), findsOneWidget);

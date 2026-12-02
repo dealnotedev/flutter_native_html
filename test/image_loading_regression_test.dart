@@ -61,6 +61,7 @@ void main() {
                         '</td></tr><tr><td style="font-size:14px;line-height:20px">Footer</td><td></td></tr></table>'
                         '</td><td></td></tr><tr></tr></table>',
                     config: HtmlRenderConfig(
+                      pauseOffscreenImageAnimations: false,
                       imageResolver: _Images(image),
                       enableTextSelection: false,
                       fitToWidth: false,

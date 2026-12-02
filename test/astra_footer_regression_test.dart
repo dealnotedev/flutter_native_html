@@ -46,6 +46,7 @@ void main() {
                 child: HtmlEmailView(
                   html: html,
                   config: const HtmlRenderConfig(
+                    pauseOffscreenImageAnimations: false,
                     imageResolver: _Images(),
                     enableTextSelection: false,
                   ),

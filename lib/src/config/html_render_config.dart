@@ -1,5 +1,8 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart' show SelectedContent;
 import 'package:flutter/widgets.dart';
 
+import '../parsing/html_content_limit.dart';
 import '../parsing/html_sanitizer.dart';
 import '../rendering/element_handler.dart';
 import '../rendering/html_link_info.dart';
@@ -25,6 +28,9 @@ typedef HtmlImageTapCallback =
 /// Builds the placeholder shown in place of a remote image that was blocked for
 /// privacy. Return your own "tap to load images" affordance here.
 ///
+/// The [context] belongs to the placeholder itself, so inherited lookups such
+/// as `MediaQuery.of(context)` rebuild only the placeholder, not the message.
+///
 /// Superseded by [HtmlBlockedImageInfoBuilder] (see
 /// [HtmlRenderConfig.blockedImageInfoBuilder]), which also receives the
 /// image's resolved size and link.
@@ -35,7 +41,37 @@ typedef HtmlBlockedImageBuilder =
       Map<String, String> attributes,
     );
 
-const Object _unsetConfigValue = Object();
+/// Receives an exception that the view caught while parsing, styling or
+/// building a message (including exceptions thrown by custom handlers and host
+/// builders). The view also reports it through [FlutterError.reportError].
+///
+/// It is additionally called with an [HtmlContentLimitException] whose
+/// [HtmlContentLimitException.limit] is [HtmlContentLimit.selectorBudget] when
+/// the CSS selector budget ([HtmlRenderConfig.maxCssMatchVisits]) is
+/// exhausted; the message is then rendered without its `<style>` rules
+/// instead of failing.
+///
+/// The view builds the message during layout, so the callback can run inside
+/// a build or layout phase: log or record the error, and defer any
+/// `setState` (for example with a post-frame callback).
+typedef HtmlRenderErrorCallback =
+    void Function(Object error, StackTrace stackTrace);
+
+/// Builds the widget shown instead of a message that failed to render.
+///
+/// [plainText] is a best-effort text extraction of the message (empty when
+/// nothing could be extracted), suitable for a "view as plain text" fallback.
+typedef HtmlErrorWidgetBuilder =
+    Widget Function(BuildContext context, Object error, String plainText);
+
+/// Builds the widget shown instead of a message that exceeds a parsing limit
+/// ([HtmlRenderConfig.maxHtmlCharacters] together with
+/// [HtmlRenderConfig.maxDataUriCharacters], [HtmlRenderConfig.maxDomNodes],
+/// [HtmlRenderConfig.maxCssCharacters] or [HtmlRenderConfig.maxCssRules]).
+/// [HtmlContentLimitException.limit] says which one, with the observed and
+/// allowed amounts.
+typedef HtmlContentLimitBuilder =
+    Widget Function(BuildContext context, HtmlContentLimitException exception);
 
 /// How the message body responds to the application's appearance.
 enum HtmlEmailColorMode {
@@ -50,6 +86,25 @@ enum HtmlEmailColorMode {
   dark,
 }
 
+/// What the view does with content wider than its own width (see
+/// [HtmlRenderConfig.overflow]).
+///
+/// Whatever the strategy, the message never paints outside the view's bounds,
+/// the way a WebView keeps a page inside its frame.
+enum HtmlOverflowStrategy {
+  /// Lay the message out at the view's width and clip anything that overflows
+  /// it (for example a fixed 600px table on a phone, or a negative margin).
+  clip,
+
+  /// Scale an oversized message down to fit the view's width, like a mobile
+  /// mail client. Equivalent to [HtmlRenderConfig.fitToWidth].
+  fitToWidth,
+
+  /// Lay the message out at the view's width and let the user pan
+  /// horizontally across content that overflows it.
+  horizontalScroll,
+}
+
 /// Pinch-to-zoom of the message body (see [HtmlRenderConfig.zoom]).
 ///
 /// The zoom is visual: the email keeps its layout and is scaled around the
@@ -57,6 +112,8 @@ enum HtmlEmailColorMode {
 /// host's vertical scroll view keeps scrolling it with one finger.
 @immutable
 class HtmlZoomConfig {
+  /// Creates a zoom configuration. [minScale] must be positive and at most
+  /// [maxScale]; [doubleTapScale], when set, must lie within those bounds.
   const HtmlZoomConfig({
     this.minScale = 1.0,
     this.maxScale = 3.0,
@@ -68,12 +125,16 @@ class HtmlZoomConfig {
              (doubleTapScale >= minScale && doubleTapScale <= maxScale),
        );
 
+  /// The smallest zoom factor (and the initial one).
   final double minScale;
+
+  /// The largest zoom factor a pinch can reach.
   final double maxScale;
 
   /// The scale a double tap zooms to (and back to [minScale] from a zoomed
   /// state). Null disables double tap; with it, a single tap on a link waits
-  /// for the double-tap timeout before it fires.
+  /// for the double-tap timeout before it fires. Double tap responds to touch
+  /// and stylus input only, so a mouse double-click keeps selecting words.
   final double? doubleTapScale;
 
   @override
@@ -87,29 +148,98 @@ class HtmlZoomConfig {
   int get hashCode => Object.hash(minScale, maxScale, doubleTapScale);
 }
 
+/// Text selection of the message body (see [HtmlRenderConfig.selection]).
+///
+/// Selection works under `MaterialApp`, `CupertinoApp` and a plain
+/// `WidgetsApp`: without Material localizations the view falls back to a
+/// platform selection region (Cupertino controls when Cupertino localizations
+/// exist, otherwise keyboard/mouse selection without a toolbar).
+@immutable
+class HtmlSelectionConfig {
+  /// Creates a selection configuration.
+  const HtmlSelectionConfig({
+    this.enabled = true,
+    this.contextMenuBuilder,
+    this.onSelectionChanged,
+    this.selectionColor,
+  });
+
+  /// Whether the message text can be selected and copied.
+  final bool enabled;
+
+  /// Builds the selection toolbar. Null uses the platform's adaptive toolbar
+  /// when the host provides the localizations it needs, and no toolbar
+  /// otherwise. Read when the toolbar is shown, so a new closure takes effect
+  /// without rebuilding the message.
+  final SelectableRegionContextMenuBuilder? contextMenuBuilder;
+
+  /// Called when the selected content changes (null when cleared). Read when
+  /// the selection changes, so a new closure does not rebuild the message.
+  final ValueChanged<SelectedContent?>? onSelectionChanged;
+
+  /// Highlight colour for selected text. Null keeps the ambient
+  /// [DefaultSelectionStyle].
+  final Color? selectionColor;
+
+  /// Callbacks are compared by presence only: they are always read at event
+  /// time, so replacing a closure never needs a rebuild.
+  @override
+  bool operator ==(Object other) =>
+      other is HtmlSelectionConfig &&
+      other.enabled == enabled &&
+      (other.contextMenuBuilder == null) == (contextMenuBuilder == null) &&
+      (other.onSelectionChanged == null) == (onSelectionChanged == null) &&
+      other.selectionColor == selectionColor;
+
+  @override
+  int get hashCode => Object.hash(
+    enabled,
+    contextMenuBuilder == null,
+    onSelectionChanged == null,
+    selectionColor,
+  );
+}
+
 /// Immutable configuration for [HtmlEmailView].
 ///
 /// Holds the rendering policy (image loading, link handling), styling defaults,
-/// the sanitizer, and any custom element handlers. Construct once and reuse.
+/// the sanitizer, resource limits, and any custom element handlers.
+///
+/// Configs have value equality over every field that affects rendering, so a
+/// host may create one inline in `build`: an equal config never rebuilds the
+/// message. Callbacks and builders ([links], [onImageInfoTap],
+/// [blockedImageInfoBuilder], [imageErrorBuilder], [onError], [errorBuilder],
+/// [contentLimitBuilder], the selection callbacks and the deprecated
+/// [onLinkTap], [onImageTap] and [blockedImageBuilder]) are compared by
+/// presence only — the view reads the current ones when an event happens, so
+/// a new closure takes effect without a rebuild. [imageResolver], [sanitizer],
+/// [linkDetector] and [handlers] are compared with `==`.
 @immutable
 class HtmlRenderConfig {
+  /// Creates a rendering configuration. The defaults are the privacy-first
+  /// policy: remote images blocked, links reported through [links].
   const HtmlRenderConfig({
     this.imageResolver = const DefaultHtmlImageResolver(),
-    this.pauseOffscreenImageAnimations = false,
+    this.pauseOffscreenImageAnimations = true,
     this.sanitizer = const HtmlSanitizer(),
     this.handlers = const [],
+    this.links,
     @Deprecated('Use links: HtmlLinkCallbacks(onTap: ...) instead.')
     this.onLinkTap,
+    this.onImageInfoTap,
     @Deprecated(
       'Use onImageInfoTap, which also reports the size, link and bounds. '
       'Deprecated in flutter_native_html 0.2.0.',
     )
     this.onImageTap,
+    this.blockedImagePlaceholder = HtmlBlockedImagePlaceholder.declaredBox,
+    this.blockedImageInfoBuilder,
     @Deprecated(
       'Use blockedImageInfoBuilder, which also receives the resolved size. '
       'Deprecated in flutter_native_html 0.2.0.',
     )
     this.blockedImageBuilder,
+    this.imageErrorBuilder,
     this.baseFontSize = 14.0,
     this.defaultColor,
     this.defaultFontFamily,
@@ -120,37 +250,35 @@ class HtmlRenderConfig {
     this.darkBackgroundColor = const Color(0xff181818),
     this.autoLinkify = true,
     this.autoLinkColor,
+    this.linkDetector,
     this.maxImageWidth,
-    this.imageMaxHeight,
+    double? maxImageHeight,
+    @Deprecated('Use maxImageHeight instead.') double? imageMaxHeight,
     this.defaultTableCellSpacing = 0,
-    this.fitToWidth = false,
+    HtmlOverflowStrategy overflow = HtmlOverflowStrategy.clip,
+    bool fitToWidth = false,
     this.fitToWidthMinScale = 0.5,
     this.fallbackHorizontalPadding = 0,
+    this.documentDirection,
     this.maxHtmlCharacters = 2 * 1024 * 1024,
+    this.maxDataUriCharacters = 8 * 1024 * 1024,
     this.maxDomNodes = 50000,
+    this.maxDomDepth = 512,
     this.maxCssCharacters = 512 * 1024,
     this.maxCssRules = 10000,
-    this.enableTextSelection = true,
-    this.zoom,
-    // --- tables lane ---
+    this.maxCssMatchVisits = 2000000,
     this.maxLayoutNesting = 32,
-    // --- end tables lane ---
-    // --- links lane ---
-    this.linkDetector,
-    this.links,
-    // --- end links lane ---
-    // --- parse-depth lane ---
-    this.maxDomDepth = 512,
     this.maxBoxNesting = 64,
-    this.maxDataUriCharacters = 8 * 1024 * 1024,
-    // --- end parse-depth lane ---
-    // --- images lane ---
-    this.blockedImagePlaceholder = HtmlBlockedImagePlaceholder.declaredBox,
-    this.blockedImageInfoBuilder,
-    this.onImageInfoTap,
-    this.imageErrorBuilder,
-    // --- end images lane ---
-  }) : assert(
+    this.enableTextSelection = true,
+    this.selection,
+    this.zoom,
+    this.onError,
+    this.errorBuilder,
+    this.contentLimitBuilder,
+    this.contentLimitMessage = 'Email content is too large to render.',
+  }) : maxImageHeight = maxImageHeight ?? imageMaxHeight,
+       overflow = fitToWidth ? HtmlOverflowStrategy.fitToWidth : overflow,
+       assert(
          fitToWidthMinScale > 0 && fitToWidthMinScale <= 1,
          'fitToWidthMinScale must be greater than 0 and at most 1',
        ),
@@ -169,19 +297,30 @@ class HtmlRenderConfig {
              (maxImageWidth > 0 && maxImageWidth < double.infinity),
        ),
        assert(
+         maxImageHeight == null ||
+             (maxImageHeight > 0 && maxImageHeight < double.infinity),
+       ),
+       assert(
          imageMaxHeight == null ||
              (imageMaxHeight > 0 && imageMaxHeight < double.infinity),
        ),
+       assert(
+         maxImageHeight == null || imageMaxHeight == null,
+         'Pass maxImageHeight only; imageMaxHeight is its deprecated alias',
+       ),
+       assert(
+         !fitToWidth || overflow != HtmlOverflowStrategy.horizontalScroll,
+         'fitToWidth selects HtmlOverflowStrategy.fitToWidth',
+       ),
        assert(maxHtmlCharacters > 0),
+       assert(maxDataUriCharacters >= 0),
        assert(maxDomNodes > 0),
+       assert(maxDomDepth > 0),
        assert(maxCssCharacters > 0),
        assert(maxCssRules > 0),
-       // --- tables lane ---
+       assert(maxCssMatchVisits > 0),
        assert(maxLayoutNesting > 0, 'maxLayoutNesting must be positive'),
-       // --- parse-depth lane ---
-       assert(maxDomDepth > 0),
-       assert(maxBoxNesting >= 0),
-       assert(maxDataUriCharacters >= 0);
+       assert(maxBoxNesting >= 0);
 
   /// Resolves `<img src>` to an image (or blocks it). Defaults to the
   /// privacy-first resolver that suppresses remote images.
@@ -189,6 +328,9 @@ class HtmlRenderConfig {
 
   /// In native scroll views, pause images outside the viewport and isolate
   /// visible animation frames from the rest of the document's paint work.
+  ///
+  /// On by default, so an animated GIF neither repaints the whole message on
+  /// every frame nor keeps running while it is scrolled away.
   final bool pauseOffscreenImageAnimations;
 
   /// Strips unsafe/unsupported markup before rendering.
@@ -197,9 +339,20 @@ class HtmlRenderConfig {
   /// Custom handlers; take precedence over built-ins for the same tag.
   final List<HtmlElementHandler> handlers;
 
+  // --- Links ---
+
+  /// Handlers for taps, long presses, secondary clicks and hovering on links
+  /// (authored `<a href>` and auto-detected ones). The widget never navigates
+  /// by itself. Read when an event happens, so a new closure takes effect
+  /// without rebuilding the message.
+  ///
+  /// Supersedes [onLinkTap]: when [links] has an `onTap`, [onLinkTap] is not
+  /// called; otherwise taps still reach [onLinkTap].
+  final HtmlLinkCallbacks? links;
+
   /// Called when the user taps a link, with the normalized target (see
   /// [HtmlLinkInfo.url]; `Uri.parse` accepts it) and the anchor's
-  /// attributes.
+  /// attributes. Read at tap time.
   ///
   /// Superseded by [links], whose callbacks also report the link text,
   /// whether the link was auto-detected or looks deceptive, and its position.
@@ -210,21 +363,54 @@ class HtmlRenderConfig {
   )
   final HtmlLinkTapCallback? onLinkTap;
 
-  /// Called when the user taps an `<img>` that is not inside a link.
-  /// Ignored when [onImageInfoTap] is set.
+  // --- Images ---
+
+  /// Called when the user taps an `<img>` that is not inside a link (taps on
+  /// linked images follow the link), with the image's bounds in
+  /// [HtmlImageInfo.globalRect]. Read at tap time.
+  final HtmlImageInfoTapCallback? onImageInfoTap;
+
+  /// Called when the user taps an `<img>` that is not inside a link. Read at
+  /// tap time. Ignored when [onImageInfoTap] is set.
   @Deprecated(
     'Use onImageInfoTap, which also reports the size, link and bounds. '
     'Deprecated in flutter_native_html 0.2.0.',
   )
   final HtmlImageTapCallback? onImageTap;
 
+  /// How the default placeholder presents remote images blocked for privacy
+  /// (see [HtmlBlockedImagePlaceholder]). Defaults to
+  /// [HtmlBlockedImagePlaceholder.declaredBox], which keeps the layout the
+  /// same as with images loaded. Custom builders ([blockedImageInfoBuilder])
+  /// take precedence.
+  final HtmlBlockedImagePlaceholder blockedImagePlaceholder;
+
+  /// Builds the placeholder for a remote image blocked for privacy, given its
+  /// [HtmlImageInfo] (source, alt, declared size, link). Return your own "tap
+  /// to load images" affordance here. Gmail emoji images are still shown as
+  /// their emoji text, and tracking pixels never reach the builder (see
+  /// [HtmlBlockedImagePlaceholder]). Null uses the default placeholder.
+  ///
+  /// Invoked inside the placeholder's own build, so its inherited
+  /// dependencies stay local and a new closure does not rebuild the message.
+  final HtmlBlockedImageInfoBuilder? blockedImageInfoBuilder;
+
   /// Builds the placeholder for a blocked remote image from its `src` and
-  /// attributes. Ignored when [blockedImageInfoBuilder] is set.
+  /// attributes. Invoked inside the placeholder's own build, so its inherited
+  /// dependencies stay local. Ignored when [blockedImageInfoBuilder] is set.
   @Deprecated(
     'Use blockedImageInfoBuilder, which also receives the resolved size. '
     'Deprecated in flutter_native_html 0.2.0.',
   )
   final HtmlBlockedImageBuilder? blockedImageBuilder;
+
+  /// Builds what is shown when an image fails to load or decode. The widget
+  /// is laid out inside the image's declared box. Null shows the alt text.
+  /// Read when the image fails, so a new closure does not rebuild the
+  /// message.
+  final HtmlImageErrorBuilder? imageErrorBuilder;
+
+  // --- Styling ---
 
   /// Root font size (logical px) used as the basis for `em`/`%` and headings.
   final double baseFontSize;
@@ -247,8 +433,10 @@ class HtmlRenderConfig {
   /// Body appearance, independent of the Flutter application's theme.
   final HtmlEmailColorMode colorMode;
 
-  /// Preferred appearance in auto mode. Null follows Theme.of(context).
-  /// Original and dark modes explicitly select light and dark respectively.
+  /// Preferred appearance in auto mode. Null follows the host: the Material
+  /// or Cupertino theme when one is present, otherwise the platform
+  /// brightness. Original and dark modes explicitly select light and dark
+  /// respectively.
   final Brightness? brightness;
 
   /// Canvas and target for adapted light neutral backgrounds in dark mode.
@@ -274,16 +462,34 @@ class HtmlRenderConfig {
   /// email's stylesheet says.
   final Color? autoLinkColor;
 
+  /// Finds links in plain text when [autoLinkify] is true. Null uses
+  /// `const DefaultHtmlLinkDetector()`. Ignored when [autoLinkify] is false.
+  ///
+  /// Detected targets whose scheme the [sanitizer] does not allow on links
+  /// are dropped.
+  final HtmlLinkDetector? linkDetector;
+
+  // --- Layout ---
+
   /// Hard cap on rendered image width in logical px (in addition to the
   /// available container width). Null = only bounded by the container.
   final double? maxImageWidth;
 
   /// Optional cap on rendered image height in logical px.
-  final double? imageMaxHeight;
+  final double? maxImageHeight;
+
+  /// Deprecated alias of [maxImageHeight].
+  @Deprecated('Use maxImageHeight instead.')
+  double? get imageMaxHeight => maxImageHeight;
 
   /// Spacing for tables without CSS border-spacing or a cellspacing hint.
   /// The email reset is zero; use 2 for a browser/Gmail host's default.
   final double defaultTableCellSpacing;
+
+  /// What happens to content wider than the view. Defaults to
+  /// [HtmlOverflowStrategy.clip]; `fitToWidth: true` selects
+  /// [HtmlOverflowStrategy.fitToWidth].
+  final HtmlOverflowStrategy overflow;
 
   /// Scales the whole email down to fit a narrow viewport, the way a mobile mail
   /// client (or a mobile browser's viewport) presents an oversized email: the
@@ -293,8 +499,10 @@ class HtmlRenderConfig {
   /// the viewport width on their own and are left at scale 1; only content that
   /// stays wider than the viewport (fixed-width/legacy layouts) is scaled down,
   /// so it's shown whole instead of clipped on the right. Off by default
-  /// (default rendering overflows like a desktop browser).
-  final bool fitToWidth;
+  /// (overflow is clipped, see [overflow]).
+  ///
+  /// The same as `overflow: HtmlOverflowStrategy.fitToWidth`.
+  bool get fitToWidth => overflow == HtmlOverflowStrategy.fitToWidth;
 
   /// Lower bound for the [fitToWidth] scale. Wider content is re-laid out at a
   /// narrower logical width once this floor is reached, keeping the painted
@@ -311,25 +519,49 @@ class HtmlRenderConfig {
   /// The viewport is rechecked before accepting padding so responsive author
   /// spacing is not duplicated. Image-only/empty content, rejected documents
   /// and custom handlers retain their existing layout. With [fitToWidth], the
-  /// content fits into the width remaining after the fallback padding.
+  /// content fits into the width remaining after the fallback padding. The
+  /// gutters are painted with the message's canvas colour.
   /// Hosts that already supply outer gutters should leave this at zero.
   final double fallbackHorizontalPadding;
 
+  /// Base direction of the message when its HTML does not set `dir`.
+  ///
+  /// Null renders left-to-right, as browsers and WebViews do, regardless of
+  /// the host's [Directionality]. Pass `Directionality.of(context)` to follow
+  /// the app instead.
+  final TextDirection? documentDirection;
+
+  // --- Resource limits ---
+
   /// Hard limit applied before parsing untrusted HTML on the UI isolate.
+  /// `data:` URL payloads first use [maxDataUriCharacters].
   final int maxHtmlCharacters;
+
+  /// A separate allowance for `data:` URLs in `src`, `href`, `background` and
+  /// `poster` attributes (inline images), so they do not count against
+  /// [maxHtmlCharacters]. Payload beyond it counts as ordinary HTML.
+  final int maxDataUriCharacters;
+
+  /// Maximum number of DOM nodes a message may contain.
   final int maxDomNodes;
+
+  /// Maximum element nesting depth, counted from the document (`<html>` is
+  /// 1, `<body>` 2). Deeper elements are flattened, as Blink does at 512,
+  /// rather than rejected: their text and images still render. Lower it to
+  /// bound parsing and layout work further. See `HtmlEmailParser.maxDomDepth`.
+  final int maxDomDepth;
+
+  /// Maximum total length of the message's `<style>` blocks.
   final int maxCssCharacters;
+
+  /// Maximum number of CSS rules in the message's `<style>` blocks.
   final int maxCssRules;
 
-  /// Enables native text selection/copy across the rendered message.
-  final bool enableTextSelection;
-
-  /// Enables pinch-to-zoom (and double-tap zoom) of the message body. Null,
-  /// the default, leaves the view unzoomable. Read or reset the zoom with
-  /// [HtmlEmailView.zoomController].
-  final HtmlZoomConfig? zoom;
-
-  // --- tables lane ---
+  /// Work budget for matching `<style>` selectors in one render pass. When a
+  /// pathological stylesheet exhausts it, the message is rendered with its
+  /// inline styles only (and [onError] is told) instead of being refused. The
+  /// dark-mode colour analysis has a budget of its own.
+  final int maxCssMatchVisits;
 
   /// How many layout containers (tables, `display:table` boxes and
   /// `display:flex` rows) may nest inside each other before deeper ones are
@@ -343,33 +575,6 @@ class HtmlRenderConfig {
   /// renders at linear cost. Must be positive.
   final int maxLayoutNesting;
 
-  // --- end tables lane ---
-  // --- links lane ---
-
-  /// Finds links in plain text when [autoLinkify] is true. Null uses
-  /// `const DefaultHtmlLinkDetector()`. Ignored when [autoLinkify] is false.
-  ///
-  /// Detected targets whose scheme the [sanitizer] does not allow on links
-  /// are dropped.
-  final HtmlLinkDetector? linkDetector;
-
-  /// Handlers for taps, long presses, secondary clicks and hovering on links
-  /// (authored `<a href>` and auto-detected ones). The widget never navigates
-  /// by itself.
-  ///
-  /// Supersedes [onLinkTap]: when [links] has an `onTap`, [onLinkTap] is not
-  /// called; otherwise taps still reach [onLinkTap].
-  final HtmlLinkCallbacks? links;
-
-  // --- end links lane ---
-  // --- parse-depth lane ---
-
-  /// Maximum element nesting depth, counted from the document (`<html>` is
-  /// 1, `<body>` 2). Deeper elements are flattened, as Blink does at 512,
-  /// rather than rejected: their text and images still render. Lower it to
-  /// bound parsing and layout work further. See `HtmlEmailParser.maxDomDepth`.
-  final int maxDomDepth;
-
   /// Maximum nesting of widget-producing boxes: inline-blocks, decorated or
   /// `nowrap` inline spans, `<sub>`/`<sup>`, decorated blocks, floats and
   /// flex containers. Each such level expands into several widget and render
@@ -379,176 +584,353 @@ class HtmlRenderConfig {
   /// every box flat.
   final int maxBoxNesting;
 
-  /// A separate allowance for `data:` URLs in `src`, `href`, `background` and
-  /// `poster` attributes (inline images), so they do not count against
-  /// [maxHtmlCharacters]. Payload beyond it counts as ordinary HTML.
-  final int maxDataUriCharacters;
+  // --- Interaction ---
 
-  // --- end parse-depth lane ---
-  // --- images lane ---
+  /// Enables native text selection/copy across the rendered message.
+  /// Ignored when [selection] is set.
+  final bool enableTextSelection;
 
-  /// How the default placeholder presents remote images blocked for privacy
-  /// (see [HtmlBlockedImagePlaceholder]). Defaults to
-  /// [HtmlBlockedImagePlaceholder.declaredBox], which keeps the layout the
-  /// same as with images loaded. Custom builders ([blockedImageInfoBuilder])
-  /// take precedence.
-  final HtmlBlockedImagePlaceholder blockedImagePlaceholder;
+  /// Text selection settings. Null follows [enableTextSelection] with the
+  /// platform's default toolbar.
+  final HtmlSelectionConfig? selection;
 
-  /// Builds the placeholder for a remote image blocked for privacy, given its
-  /// [HtmlImageInfo] (source, alt, declared size, link). Return your own "tap
-  /// to load images" affordance here. Gmail emoji images are still shown as
-  /// their emoji text, and tracking pixels never reach the builder (see
-  /// [HtmlBlockedImagePlaceholder]). Null uses the default placeholder.
-  final HtmlBlockedImageInfoBuilder? blockedImageInfoBuilder;
+  /// Enables pinch-to-zoom (and double-tap zoom) of the message body. Null,
+  /// the default, leaves the view unzoomable. Read or reset the zoom with
+  /// [HtmlEmailView.zoomController].
+  final HtmlZoomConfig? zoom;
 
-  /// Called when the user taps an `<img>` that is not inside a link (taps on
-  /// linked images follow the link), with the image's bounds in
-  /// [HtmlImageInfo.globalRect].
-  final HtmlImageInfoTapCallback? onImageInfoTap;
+  // --- Errors ---
 
-  /// Builds what is shown when an image fails to load or decode. The widget
-  /// is laid out inside the image's declared box. Null shows the alt text.
-  final HtmlImageErrorBuilder? imageErrorBuilder;
+  /// Receives exceptions caught while rendering (see [HtmlRenderErrorCallback]).
+  final HtmlRenderErrorCallback? onError;
 
-  // --- end images lane ---
+  /// Builds the replacement for a message that failed to render. Null shows
+  /// the message's plain text.
+  final HtmlErrorWidgetBuilder? errorBuilder;
 
+  /// Builds the replacement for a message rejected by a parsing limit (see
+  /// [HtmlContentLimitException]). Null shows [contentLimitMessage].
+  final HtmlContentLimitBuilder? contentLimitBuilder;
+
+  /// The default notice for a message rejected by a parsing limit. Localize
+  /// it, or supply [contentLimitBuilder] for a custom widget.
+  final String contentLimitMessage;
+
+  /// The text selection settings in effect: [selection], or one derived from
+  /// [enableTextSelection].
+  HtmlSelectionConfig get effectiveSelection =>
+      selection ?? HtmlSelectionConfig(enabled: enableTextSelection);
+
+  /// The document base direction in effect ([documentDirection] or LTR).
+  TextDirection get effectiveDocumentDirection =>
+      documentDirection ?? TextDirection.ltr;
+
+  /// Returns a copy with the given fields replaced.
+  ///
+  /// A nullable field keeps its value when its argument is omitted or null;
+  /// set the matching `clear…` flag to reset it to null.
   HtmlRenderConfig copyWith({
     HtmlImageResolver? imageResolver,
     bool? pauseOffscreenImageAnimations,
     HtmlSanitizer? sanitizer,
     List<HtmlElementHandler>? handlers,
+    HtmlLinkCallbacks? links,
+    bool clearLinks = false,
     @Deprecated('Use links: HtmlLinkCallbacks(onTap: ...) instead.')
-    Object? onLinkTap = _unsetConfigValue,
-    Object? onImageTap = _unsetConfigValue,
-    Object? blockedImageBuilder = _unsetConfigValue,
+    HtmlLinkTapCallback? onLinkTap,
+    bool clearOnLinkTap = false,
+    HtmlImageInfoTapCallback? onImageInfoTap,
+    bool clearOnImageInfoTap = false,
+    @Deprecated('Use onImageInfoTap instead.') HtmlImageTapCallback? onImageTap,
+    bool clearOnImageTap = false,
+    HtmlBlockedImagePlaceholder? blockedImagePlaceholder,
+    HtmlBlockedImageInfoBuilder? blockedImageInfoBuilder,
+    bool clearBlockedImageInfoBuilder = false,
+    @Deprecated('Use blockedImageInfoBuilder instead.')
+    HtmlBlockedImageBuilder? blockedImageBuilder,
+    bool clearBlockedImageBuilder = false,
+    HtmlImageErrorBuilder? imageErrorBuilder,
+    bool clearImageErrorBuilder = false,
     double? baseFontSize,
-    Object? defaultColor = _unsetConfigValue,
-    Object? defaultFontFamily = _unsetConfigValue,
+    Color? defaultColor,
+    bool clearDefaultColor = false,
+    String? defaultFontFamily,
+    bool clearDefaultFontFamily = false,
     String? fallbackFontFamily,
-    Object? linkColor = _unsetConfigValue,
+    Color? linkColor,
+    bool clearLinkColor = false,
     HtmlEmailColorMode? colorMode,
-    Object? brightness = _unsetConfigValue,
+    Brightness? brightness,
+    bool clearBrightness = false,
     Color? darkBackgroundColor,
     bool? autoLinkify,
-    Object? autoLinkColor = _unsetConfigValue,
-    Object? maxImageWidth = _unsetConfigValue,
-    Object? imageMaxHeight = _unsetConfigValue,
+    Color? autoLinkColor,
+    bool clearAutoLinkColor = false,
+    HtmlLinkDetector? linkDetector,
+    bool clearLinkDetector = false,
+    double? maxImageWidth,
+    bool clearMaxImageWidth = false,
+    double? maxImageHeight,
+    @Deprecated('Use maxImageHeight instead.') double? imageMaxHeight,
+    bool clearMaxImageHeight = false,
     double? defaultTableCellSpacing,
+    HtmlOverflowStrategy? overflow,
     bool? fitToWidth,
     double? fitToWidthMinScale,
     double? fallbackHorizontalPadding,
+    TextDirection? documentDirection,
+    bool clearDocumentDirection = false,
     int? maxHtmlCharacters,
+    int? maxDataUriCharacters,
     int? maxDomNodes,
+    int? maxDomDepth,
     int? maxCssCharacters,
     int? maxCssRules,
-    bool? enableTextSelection,
-    Object? zoom = _unsetConfigValue,
-    // --- tables lane ---
+    int? maxCssMatchVisits,
     int? maxLayoutNesting,
-    // --- end tables lane ---
-    // --- links lane ---
-    Object? linkDetector = _unsetConfigValue,
-    Object? links = _unsetConfigValue,
-    // --- end links lane ---
-    // --- parse-depth lane ---
-    int? maxDomDepth,
     int? maxBoxNesting,
-    int? maxDataUriCharacters,
-    // --- images lane ---
-    HtmlBlockedImagePlaceholder? blockedImagePlaceholder,
-    Object? blockedImageInfoBuilder = _unsetConfigValue,
-    Object? onImageInfoTap = _unsetConfigValue,
-    Object? imageErrorBuilder = _unsetConfigValue,
-    // --- end images lane ---
+    bool? enableTextSelection,
+    HtmlSelectionConfig? selection,
+    bool clearSelection = false,
+    HtmlZoomConfig? zoom,
+    bool clearZoom = false,
+    HtmlRenderErrorCallback? onError,
+    bool clearOnError = false,
+    HtmlErrorWidgetBuilder? errorBuilder,
+    bool clearErrorBuilder = false,
+    HtmlContentLimitBuilder? contentLimitBuilder,
+    bool clearContentLimitBuilder = false,
+    String? contentLimitMessage,
   }) {
+    T? pick<T>(T? value, T? current, bool clear) =>
+        clear ? null : (value ?? current);
+    var resolvedOverflow = overflow ?? this.overflow;
+    if (overflow == null && fitToWidth != null) {
+      if (fitToWidth) {
+        resolvedOverflow = HtmlOverflowStrategy.fitToWidth;
+      } else if (resolvedOverflow == HtmlOverflowStrategy.fitToWidth) {
+        resolvedOverflow = HtmlOverflowStrategy.clip;
+      }
+    }
     return HtmlRenderConfig(
       imageResolver: imageResolver ?? this.imageResolver,
       pauseOffscreenImageAnimations:
           pauseOffscreenImageAnimations ?? this.pauseOffscreenImageAnimations,
       sanitizer: sanitizer ?? this.sanitizer,
       handlers: handlers ?? this.handlers,
-      onLinkTap: identical(onLinkTap, _unsetConfigValue)
-          ? this.onLinkTap
-          : onLinkTap as HtmlLinkTapCallback?,
+      links: pick(links, this.links, clearLinks),
       // ignore: deprecated_member_use_from_same_package
-      onImageTap: identical(onImageTap, _unsetConfigValue)
-          // ignore: deprecated_member_use_from_same_package
-          ? this.onImageTap
-          : onImageTap as HtmlImageTapCallback?,
+      onLinkTap: pick(onLinkTap, this.onLinkTap, clearOnLinkTap),
+      onImageInfoTap: pick(
+        onImageInfoTap,
+        this.onImageInfoTap,
+        clearOnImageInfoTap,
+      ),
       // ignore: deprecated_member_use_from_same_package
-      blockedImageBuilder: identical(blockedImageBuilder, _unsetConfigValue)
-          // ignore: deprecated_member_use_from_same_package
-          ? this.blockedImageBuilder
-          : blockedImageBuilder as HtmlBlockedImageBuilder?,
+      onImageTap: pick(onImageTap, this.onImageTap, clearOnImageTap),
+      blockedImagePlaceholder:
+          blockedImagePlaceholder ?? this.blockedImagePlaceholder,
+      blockedImageInfoBuilder: pick(
+        blockedImageInfoBuilder,
+        this.blockedImageInfoBuilder,
+        clearBlockedImageInfoBuilder,
+      ),
+      // ignore: deprecated_member_use_from_same_package
+      blockedImageBuilder: pick(
+        blockedImageBuilder,
+        // ignore: deprecated_member_use_from_same_package
+        this.blockedImageBuilder,
+        clearBlockedImageBuilder,
+      ),
+      imageErrorBuilder: pick(
+        imageErrorBuilder,
+        this.imageErrorBuilder,
+        clearImageErrorBuilder,
+      ),
       baseFontSize: baseFontSize ?? this.baseFontSize,
-      defaultColor: identical(defaultColor, _unsetConfigValue)
-          ? this.defaultColor
-          : defaultColor as Color?,
-      defaultFontFamily: identical(defaultFontFamily, _unsetConfigValue)
-          ? this.defaultFontFamily
-          : defaultFontFamily as String?,
+      defaultColor: pick(defaultColor, this.defaultColor, clearDefaultColor),
+      defaultFontFamily: pick(
+        defaultFontFamily,
+        this.defaultFontFamily,
+        clearDefaultFontFamily,
+      ),
       fallbackFontFamily: fallbackFontFamily ?? this.fallbackFontFamily,
-      linkColor: identical(linkColor, _unsetConfigValue)
-          ? this.linkColor
-          : linkColor as Color?,
+      linkColor: pick(linkColor, this.linkColor, clearLinkColor),
       colorMode: colorMode ?? this.colorMode,
-      brightness: identical(brightness, _unsetConfigValue)
-          ? this.brightness
-          : brightness as Brightness?,
+      brightness: pick(brightness, this.brightness, clearBrightness),
       darkBackgroundColor: darkBackgroundColor ?? this.darkBackgroundColor,
       autoLinkify: autoLinkify ?? this.autoLinkify,
-      autoLinkColor: identical(autoLinkColor, _unsetConfigValue)
-          ? this.autoLinkColor
-          : autoLinkColor as Color?,
-      maxImageWidth: identical(maxImageWidth, _unsetConfigValue)
-          ? this.maxImageWidth
-          : maxImageWidth as double?,
-      imageMaxHeight: identical(imageMaxHeight, _unsetConfigValue)
-          ? this.imageMaxHeight
-          : imageMaxHeight as double?,
+      autoLinkColor: pick(
+        autoLinkColor,
+        this.autoLinkColor,
+        clearAutoLinkColor,
+      ),
+      linkDetector: pick(linkDetector, this.linkDetector, clearLinkDetector),
+      maxImageWidth: pick(
+        maxImageWidth,
+        this.maxImageWidth,
+        clearMaxImageWidth,
+      ),
+      maxImageHeight: pick(
+        maxImageHeight ?? imageMaxHeight,
+        this.maxImageHeight,
+        clearMaxImageHeight,
+      ),
       defaultTableCellSpacing:
           defaultTableCellSpacing ?? this.defaultTableCellSpacing,
-      fitToWidth: fitToWidth ?? this.fitToWidth,
+      overflow: resolvedOverflow,
       fitToWidthMinScale: fitToWidthMinScale ?? this.fitToWidthMinScale,
       fallbackHorizontalPadding:
           fallbackHorizontalPadding ?? this.fallbackHorizontalPadding,
+      documentDirection: pick(
+        documentDirection,
+        this.documentDirection,
+        clearDocumentDirection,
+      ),
       maxHtmlCharacters: maxHtmlCharacters ?? this.maxHtmlCharacters,
+      maxDataUriCharacters: maxDataUriCharacters ?? this.maxDataUriCharacters,
       maxDomNodes: maxDomNodes ?? this.maxDomNodes,
+      maxDomDepth: maxDomDepth ?? this.maxDomDepth,
       maxCssCharacters: maxCssCharacters ?? this.maxCssCharacters,
       maxCssRules: maxCssRules ?? this.maxCssRules,
-      enableTextSelection: enableTextSelection ?? this.enableTextSelection,
-      zoom: identical(zoom, _unsetConfigValue)
-          ? this.zoom
-          : zoom as HtmlZoomConfig?,
-      // --- tables lane ---
+      maxCssMatchVisits: maxCssMatchVisits ?? this.maxCssMatchVisits,
       maxLayoutNesting: maxLayoutNesting ?? this.maxLayoutNesting,
-      // --- end tables lane ---
-      // --- links lane ---
-      linkDetector: identical(linkDetector, _unsetConfigValue)
-          ? this.linkDetector
-          : linkDetector as HtmlLinkDetector?,
-      links: identical(links, _unsetConfigValue)
-          ? this.links
-          : links as HtmlLinkCallbacks?,
-      // --- end links lane ---
-      // --- parse-depth lane ---
-      maxDomDepth: maxDomDepth ?? this.maxDomDepth,
       maxBoxNesting: maxBoxNesting ?? this.maxBoxNesting,
-      maxDataUriCharacters: maxDataUriCharacters ?? this.maxDataUriCharacters,
-      // --- images lane ---
-      blockedImagePlaceholder:
-          blockedImagePlaceholder ?? this.blockedImagePlaceholder,
-      blockedImageInfoBuilder:
-          identical(blockedImageInfoBuilder, _unsetConfigValue)
-          ? this.blockedImageInfoBuilder
-          : blockedImageInfoBuilder as HtmlBlockedImageInfoBuilder?,
-      onImageInfoTap: identical(onImageInfoTap, _unsetConfigValue)
-          ? this.onImageInfoTap
-          : onImageInfoTap as HtmlImageInfoTapCallback?,
-      imageErrorBuilder: identical(imageErrorBuilder, _unsetConfigValue)
-          ? this.imageErrorBuilder
-          : imageErrorBuilder as HtmlImageErrorBuilder?,
-      // --- end images lane ---
+      enableTextSelection: enableTextSelection ?? this.enableTextSelection,
+      selection: pick(selection, this.selection, clearSelection),
+      zoom: pick(zoom, this.zoom, clearZoom),
+      onError: pick(onError, this.onError, clearOnError),
+      errorBuilder: pick(errorBuilder, this.errorBuilder, clearErrorBuilder),
+      contentLimitBuilder: pick(
+        contentLimitBuilder,
+        this.contentLimitBuilder,
+        clearContentLimitBuilder,
+      ),
+      contentLimitMessage: contentLimitMessage ?? this.contentLimitMessage,
     );
   }
+
+  /// Which of [links]' handlers are set. The view decides at build time
+  /// whether links get gesture recognizers and hover tracking, so presence is
+  /// what affects rendering; the handlers themselves are read at event time.
+  static (bool, bool, bool, bool)? _linkHandlers(HtmlLinkCallbacks? links) =>
+      links == null
+      ? null
+      : (
+          links.onTap != null,
+          links.onLongPress != null,
+          links.onSecondaryTap != null,
+          links.onHover != null,
+        );
+
+  /// Value equality over every field that affects rendering. Callbacks and
+  /// builders are compared by presence only (see the class documentation).
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is HtmlRenderConfig &&
+        other.imageResolver == imageResolver &&
+        other.pauseOffscreenImageAnimations == pauseOffscreenImageAnimations &&
+        other.sanitizer == sanitizer &&
+        listEquals(other.handlers, handlers) &&
+        _linkHandlers(other.links) == _linkHandlers(links) &&
+        // ignore: deprecated_member_use_from_same_package
+        (other.onLinkTap == null) == (onLinkTap == null) &&
+        (other.onImageInfoTap == null) == (onImageInfoTap == null) &&
+        // ignore: deprecated_member_use_from_same_package
+        (other.onImageTap == null) == (onImageTap == null) &&
+        other.blockedImagePlaceholder == blockedImagePlaceholder &&
+        (other.blockedImageInfoBuilder == null) ==
+            (blockedImageInfoBuilder == null) &&
+        // ignore: deprecated_member_use_from_same_package
+        (other.blockedImageBuilder == null) == (blockedImageBuilder == null) &&
+        (other.imageErrorBuilder == null) == (imageErrorBuilder == null) &&
+        other.baseFontSize == baseFontSize &&
+        other.defaultColor == defaultColor &&
+        other.defaultFontFamily == defaultFontFamily &&
+        other.fallbackFontFamily == fallbackFontFamily &&
+        other.linkColor == linkColor &&
+        other.colorMode == colorMode &&
+        other.brightness == brightness &&
+        other.darkBackgroundColor == darkBackgroundColor &&
+        other.autoLinkify == autoLinkify &&
+        other.autoLinkColor == autoLinkColor &&
+        other.linkDetector == linkDetector &&
+        other.maxImageWidth == maxImageWidth &&
+        other.maxImageHeight == maxImageHeight &&
+        other.defaultTableCellSpacing == defaultTableCellSpacing &&
+        other.overflow == overflow &&
+        other.fitToWidthMinScale == fitToWidthMinScale &&
+        other.fallbackHorizontalPadding == fallbackHorizontalPadding &&
+        other.documentDirection == documentDirection &&
+        other.maxHtmlCharacters == maxHtmlCharacters &&
+        other.maxDataUriCharacters == maxDataUriCharacters &&
+        other.maxDomNodes == maxDomNodes &&
+        other.maxDomDepth == maxDomDepth &&
+        other.maxCssCharacters == maxCssCharacters &&
+        other.maxCssRules == maxCssRules &&
+        other.maxCssMatchVisits == maxCssMatchVisits &&
+        other.maxLayoutNesting == maxLayoutNesting &&
+        other.maxBoxNesting == maxBoxNesting &&
+        other.enableTextSelection == enableTextSelection &&
+        other.selection == selection &&
+        other.zoom == zoom &&
+        (other.onError == null) == (onError == null) &&
+        (other.errorBuilder == null) == (errorBuilder == null) &&
+        (other.contentLimitBuilder == null) == (contentLimitBuilder == null) &&
+        other.contentLimitMessage == contentLimitMessage;
+  }
+
+  @override
+  int get hashCode => Object.hashAll([
+    imageResolver,
+    pauseOffscreenImageAnimations,
+    sanitizer,
+    Object.hashAll(handlers),
+    _linkHandlers(links),
+    // ignore: deprecated_member_use_from_same_package
+    onLinkTap == null,
+    onImageInfoTap == null,
+    // ignore: deprecated_member_use_from_same_package
+    onImageTap == null,
+    blockedImagePlaceholder,
+    blockedImageInfoBuilder == null,
+    // ignore: deprecated_member_use_from_same_package
+    blockedImageBuilder == null,
+    imageErrorBuilder == null,
+    baseFontSize,
+    defaultColor,
+    defaultFontFamily,
+    fallbackFontFamily,
+    linkColor,
+    colorMode,
+    brightness,
+    darkBackgroundColor,
+    autoLinkify,
+    autoLinkColor,
+    linkDetector,
+    maxImageWidth,
+    maxImageHeight,
+    defaultTableCellSpacing,
+    overflow,
+    fitToWidthMinScale,
+    fallbackHorizontalPadding,
+    documentDirection,
+    maxHtmlCharacters,
+    maxDataUriCharacters,
+    maxDomNodes,
+    maxDomDepth,
+    maxCssCharacters,
+    maxCssRules,
+    maxCssMatchVisits,
+    maxLayoutNesting,
+    maxBoxNesting,
+    enableTextSelection,
+    selection,
+    zoom,
+    onError == null,
+    errorBuilder == null,
+    contentLimitBuilder == null,
+    contentLimitMessage,
+  ]);
 }

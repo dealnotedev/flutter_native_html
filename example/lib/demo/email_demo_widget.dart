@@ -214,19 +214,40 @@ class _EmailDemoWidgetState extends State<EmailDemoWidget> {
     });
   }
 
-  HtmlRenderConfig _buildConfig() => HtmlRenderConfig(
-    imageResolver: DefaultHtmlImageResolver(
-      allowRemoteImages: _allowRemoteImages,
-      inlineAttachments: _inlineImages,
-    ),
-    fitToWidth: _fitToWidth,
-    colorMode: _colorMode,
-    links: HtmlLinkCallbacks(
-      onTap: (link) => _toast('Link tapped: ${link.url}'),
-    ),
-    onImageTap: (src, _) => _toast('Image tapped: $src'),
-    blockedImageBuilder: _buildBlockedImage,
-  );
+  /// The view's config lives in state and is rebuilt only when one of its
+  /// inputs changes, so unrelated `setState` calls (the drag overlay, the
+  /// sample picker's hover) reuse the rendered message. The callbacks are
+  /// methods, which the view reads when an event happens.
+  HtmlRenderConfig? _config;
+  Object? _configInputs;
+
+  HtmlRenderConfig get _renderConfig {
+    final inputs = (_allowRemoteImages, _inlineImages, _fitToWidth, _colorMode);
+    final config = _config;
+    if (config != null && inputs == _configInputs) return config;
+    _configInputs = inputs;
+    return _config = HtmlRenderConfig(
+      imageResolver: DefaultHtmlImageResolver(
+        allowRemoteImages: _allowRemoteImages,
+        inlineAttachments: _inlineImages,
+      ),
+      overflow: _fitToWidth
+          ? HtmlOverflowStrategy.fitToWidth
+          : HtmlOverflowStrategy.clip,
+      colorMode: _colorMode,
+      links: HtmlLinkCallbacks(onTap: _onLinkTap),
+      onImageInfoTap: _onImageTap,
+      blockedImageInfoBuilder: _buildBlockedImage,
+      onError: _onRenderError,
+    );
+  }
+
+  void _onLinkTap(HtmlLinkInfo link) => _toast('Link tapped: ${link.url}');
+
+  void _onImageTap(HtmlImageInfo image) => _toast('Image tapped: ${image.src}');
+
+  void _onRenderError(Object error, StackTrace _) =>
+      debugPrint('HtmlEmailView rendering problem: $error');
 
   void _toast(String message) {
     if (!mounted) return;
@@ -237,11 +258,7 @@ class _EmailDemoWidgetState extends State<EmailDemoWidget> {
       );
   }
 
-  Widget _buildBlockedImage(
-    BuildContext context,
-    String src,
-    Map<String, String> attrs,
-  ) {
+  Widget _buildBlockedImage(BuildContext context, HtmlImageInfo image) {
     return GestureDetector(
       onTap: () => setState(() => _allowRemoteImages = true),
       child: Container(
@@ -262,8 +279,8 @@ class _EmailDemoWidgetState extends State<EmailDemoWidget> {
             const SizedBox(width: 6),
             Flexible(
               child: Text(
-                attrs['alt']?.isNotEmpty == true
-                    ? 'Load image: ${attrs['alt']}'
+                image.alt?.isNotEmpty == true
+                    ? 'Load image: ${image.alt}'
                     : 'Tap to load image',
                 style: const TextStyle(fontSize: 12, color: Color(0xFFE65100)),
                 overflow: TextOverflow.ellipsis,
@@ -371,7 +388,7 @@ class _EmailDemoWidgetState extends State<EmailDemoWidget> {
                   // Re-create when source or image policy changes.
                   key: ValueKey(_currentKey),
                   html: _currentHtml,
-                  config: _buildConfig(),
+                  config: _renderConfig,
                 ),
               ),
             ),

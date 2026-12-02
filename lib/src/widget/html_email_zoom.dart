@@ -318,7 +318,16 @@ class _HtmlEmailZoomState extends State<HtmlEmailZoom>
       if (widget.config.doubleTapScale != null)
         DoubleTapGestureRecognizer:
             GestureRecognizerFactoryWithHandlers<DoubleTapGestureRecognizer>(
-              () => DoubleTapGestureRecognizer(debugOwner: this),
+              // Touch and stylus only: a mouse double-click keeps selecting
+              // a word instead of competing with selection for the zoom.
+              () => DoubleTapGestureRecognizer(
+                debugOwner: this,
+                supportedDevices: const {
+                  PointerDeviceKind.touch,
+                  PointerDeviceKind.stylus,
+                  PointerDeviceKind.invertedStylus,
+                },
+              ),
               (recognizer) => recognizer
                 ..onDoubleTapDown = (details) {
                   _doubleTapAt = details.globalPosition;
@@ -347,7 +356,9 @@ class _HtmlEmailZoomState extends State<HtmlEmailZoom>
         scale: _controller.scale,
         offsetX: _controller.offsetX,
         onViewportChanged: _reconcileViewport,
-        child: widget.child,
+        // Zoom and pan frames only change the transform: the message's own
+        // display list is recorded once and reused.
+        child: RepaintBoundary(child: widget.child),
       ),
     );
   }
@@ -463,6 +474,9 @@ class _RenderEmailZoom extends RenderProxyBox {
   set scale(double value) {
     if (value == _scale) return;
     _scale = value;
+    // The reported height follows the scale, so this box lays out again; its
+    // child keeps its constraints (no relayout) and, behind a repaint
+    // boundary, its recorded picture.
     markNeedsLayout();
   }
 
@@ -533,6 +547,8 @@ class _RenderEmailZoom extends RenderProxyBox {
     final child = this.child;
     if (child == null) return;
     if (_identity) {
+      // Release the clip and transform layers of a previous zoomed paint.
+      layer = null;
       context.paintChild(child, offset);
       return;
     }

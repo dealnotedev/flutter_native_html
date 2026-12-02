@@ -39,7 +39,7 @@ export 'src/rendering/link_detector.dart'
         HtmlDetectedLinkKind,
         HtmlLinkDetector;
 export 'src/parsing/html_content_limit.dart';
-export 'src/analysis/html_document_insets.dart';
+export 'src/analysis/html_document_insets.dart' hide HtmlInsetsEstimator;
 export 'src/analysis/html_page_layout.dart';
 
 // Extension points (custom rendering)

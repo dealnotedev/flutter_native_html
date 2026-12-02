@@ -115,7 +115,15 @@ void main() {
     testWidgets('a wide bitmap shown 200 px wide decodes 256 px wide', (
       tester,
     ) async {
-      final image = await _decoded(tester, '<img src="$wide" width="200">');
+      final image = await _decoded(
+        tester,
+        '<img src="$wide" width="200">',
+        // Keeps the Image widget, whose provider is inspected below.
+        config: const HtmlRenderConfig(
+          enableTextSelection: false,
+          pauseOffscreenImageAnimations: false,
+        ),
+      );
       expect((image.width, image.height), (256, 16));
       final provider =
           tester.widget<Image>(find.byType(Image)).image as HtmlBoundedImage;
