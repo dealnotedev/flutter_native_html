@@ -386,6 +386,20 @@ void main() {
       '|',
       '=',
       'é',
+      ':is(',
+      ':where(.a, ',
+      ':has(> p)',
+      ':has(+ .b)',
+      ':nth-child(2n of .a)',
+      ':nth-last-of-type(-n+2)',
+      '[x="y" i]',
+      '[x|="y" s]',
+      ':lang(en)',
+      ':dir(rtl)',
+      ':empty',
+      '::marker',
+      '*|',
+      r'\31 ',
     ];
     const properties = [
       'color',
@@ -491,10 +505,16 @@ void main() {
       for (var i = random.nextInt(30); i > 0; i--) {
         final rule =
             '${pick(random, selectorParts, 5)}{${declarations(random)}}';
-        css.write(switch (random.nextInt(6)) {
+        css.write(switch (random.nextInt(10)) {
           0 => '@media (max-width:${random.nextInt(900)}px){$rule}',
           1 => '@media (prefers-color-scheme:dark){$rule}',
           2 => '${pick(random, valueParts, 3)}$rule',
+          3 => '@media (${random.nextInt(900)}px < width){$rule}',
+          4 =>
+            '@supports (${properties[random.nextInt(properties.length)]}'
+                ':${pick(random, valueParts, 2)}){$rule}',
+          5 => '@layer l${random.nextInt(3)}{$rule}',
+          6 => '@layer l2, l1;@container (min-width:1px){$rule}$rule',
           _ => rule,
         });
       }
