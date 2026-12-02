@@ -1,10 +1,12 @@
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/parsing/html_nesting_limiter.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:html/dom.dart' as dom;
+import 'package:html/parser.dart' as html_parser;
 
 /// The deepest node below [root] (root itself is 0), walked iteratively.
 int _depthBelow(dom.Node root) {
@@ -144,6 +146,59 @@ void main() {
         expect(scan.flattenedTags, 0, reason: html.substring(0, 60));
         expect(identical(scan.html, html), isTrue);
       }
+    });
+
+    test('the depth model stays close to the parser on random markup', () {
+      // The pre-scan approximates the parser's open-element stack. Where it
+      // is inexact it must not drift: the parser may exceed the scan limit
+      // only by the bounded re-opened formatting elements plus a few
+      // levels, however long the input.
+      const vocabulary = [
+        '<div>', '</div>', '<p>', '</p>', '<b>', '</b>', '<i>', '</i>', //
+        '<font color=#C>', '</font>', '<span>', '</span>', '<a href=x>',
+        '</a>', '<table>', '</table>', '<tr>', '</tr>', '<td>', '</td>',
+        '<th>', '<tbody>', '<ul>', '</ul>', '<li>', '</li>', '<dl>', '<dt>',
+        '<dd>', '<svg>', '</svg>', '<g>', '<foreignObject>', '<math>', '<mi>',
+        '<style>', '</style>', '<blockquote>', '</blockquote>', '<h1>',
+        '<h2>', '</h1>', '<select>', '<option>', '</select>', '<button>',
+        '</button>', '<form>', '</form>', '<center>', '<nobr>', '<caption>',
+        '<colgroup>', '<br>', '<img src=x>', 'text ', '<object>',
+        '</object>', '<noscript>', '</noscript>', '<!-- c -->', '<s>', '</s>',
+      ];
+      final random = Random(7);
+      const limit = 40;
+      var checked = 0;
+      for (var round = 0; round < 300; round++) {
+        final source = StringBuffer();
+        final length = 50 + random.nextInt(1500);
+        for (var i = 0; i < length; i++) {
+          source.write(
+            vocabulary[random.nextInt(vocabulary.length)].replaceFirst(
+              'C',
+              '${random.nextInt(100)}',
+            ),
+          );
+        }
+        final scan = limitHtmlNesting(source.toString(), maxDepth: limit);
+        final dom.Document document;
+        try {
+          document = html_parser.HtmlParser(
+            scan.html,
+            generateSpans: false,
+          ).parse();
+        } on AssertionError {
+          // package:html trips its own debug assertions on some random
+          // table markup, with or without the pre-scan.
+          continue;
+        }
+        checked++;
+        expect(
+          _depthBelow(document),
+          lessThanOrEqualTo(limit + 16 + 24),
+          reason: source.toString(),
+        );
+      }
+      expect(checked, greaterThan(250));
     });
 
     test('a tight limit flattens only what is too deep', () {

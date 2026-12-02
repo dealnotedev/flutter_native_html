@@ -604,7 +604,7 @@ class _NestingScanner {
       _withImpliedEnd(
         name,
         () => -1,
-        after: (popped) {
+        after: () {
           if (_headings.contains(_names[_top])) _popTo(_top);
         },
       );
@@ -652,7 +652,7 @@ class _NestingScanner {
     int Function() findOpen, {
     bool closesP = true,
     bool reconstruct = false,
-    void Function(bool popped)? after,
+    void Function()? after,
   }) {
     // Decide on the depth after the implied pops, which the parser applies
     // only when it sees the tag. A reconstruction after them may overshoot
@@ -670,7 +670,7 @@ class _NestingScanner {
     }
     if (open >= 2) _popTo(open);
     if (closesP) _closeP();
-    after?.call(open >= 2);
+    after?.call();
     if (reconstruct) _reconstruct();
     _push(name, 0);
   }
@@ -689,7 +689,7 @@ class _NestingScanner {
           _last('caption'),
         ].fold(-1, (a, b) => a > b ? a : b);
         if (cell < table) {
-          if (_fits(1)) {
+          if (table + 1 <= maxDepth) {
             _popTo(table);
             _push(name, 0);
           } else {
