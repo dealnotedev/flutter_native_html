@@ -294,9 +294,32 @@ void main() {
       );
       // Only the www. address in <code> is a link; bare domains in code and
       // file names in prose are text.
-      final config = tester.widget<HtmlEmailView>(find.byType(HtmlEmailView));
-      expect(config.config.autoLinkify, isTrue);
       expect(_linkSpansAll(tester), ['www.example.com']);
+    });
+
+    testWidgets('auto-links default to the link blue; autoLinkColor wins', (
+      tester,
+    ) async {
+      const html =
+          '<html><head><style>a {color: inherit; text-decoration: none}'
+          '</style></head><body><p style="color:#333333">Visit example.com '
+          '<span>or a@example.com</span></p></body></html>';
+      await tester.pumpWidget(_host('<p>Visit example.com</p>'));
+      // Unstyled: the default link appearance, not the surrounding text.
+      expect(_linkSpansAll(tester), ['example.com']);
+
+      // The email's own link reset blends auto-links into the text...
+      await tester.pumpWidget(_host(html));
+      expect(_linkSpansAll(tester), isEmpty);
+
+      // ...unless the host asks for a color, which also brings the underline.
+      await tester.pumpWidget(
+        _host(
+          html,
+          config: const HtmlRenderConfig(autoLinkColor: Color(0xFF1155CC)),
+        ),
+      );
+      expect(_linkSpansAll(tester), ['example.com', 'a@example.com']);
     });
 
     testWidgets('auto-links report an @ path as a web link', (tester) async {

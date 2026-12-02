@@ -142,8 +142,12 @@ class HtmlLinkRecognizer extends TapGestureRecognizer {
   /// Points the recognizer at [target] (used when a widget rebuilds).
   void configure(HtmlLinkTarget target) {
     _target = target;
-    onTapDown = (details) => _downPosition = details.globalPosition;
-    onTapCancel = () => _downPosition = null;
+    // Without a tap handler the recognizer stays out of primary-button
+    // arenas, so taps on the link still reach an enclosing selection area.
+    onTapDown = target.hasTap
+        ? (details) => _downPosition = details.globalPosition
+        : null;
+    onTapCancel = target.hasTap ? () => _downPosition = null : null;
     onTap = target.hasTap
         ? () {
             final position = _downPosition;
