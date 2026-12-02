@@ -39,6 +39,7 @@ Future<void> _pump(
                   html:
                       '<html style="background:#206040"><body style="margin:0">$html</body></html>',
                   config: const HtmlRenderConfig(
+                    pauseOffscreenImageAnimations: false,
                     enableTextSelection: false,
                     imageResolver: _Images(),
                   ),

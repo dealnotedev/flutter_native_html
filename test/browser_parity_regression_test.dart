@@ -22,7 +22,10 @@ Future<void> _pump(
   WidgetTester tester,
   String html, {
   double width = 375,
-  HtmlRenderConfig config = const HtmlRenderConfig(enableTextSelection: false),
+  HtmlRenderConfig config = const HtmlRenderConfig(
+    pauseOffscreenImageAnimations: false,
+    enableTextSelection: false,
+  ),
 }) async {
   tester.view.physicalSize = Size(width, 1200);
   tester.view.devicePixelRatio = 1;
@@ -93,6 +96,7 @@ void main() {
         '<img src="https://example.com/b.png" alt="B"></a></td>'
         '</tr></table>',
         config: HtmlRenderConfig(
+          pauseOffscreenImageAnimations: false,
           enableTextSelection: false,
           imageResolver: _Images(MemoryImage(png)),
         ),
@@ -148,6 +152,7 @@ void main() {
           'src="https://example.com/logo.png"></a></td></tr></table>',
           width: 680,
           config: HtmlRenderConfig(
+            pauseOffscreenImageAnimations: false,
             enableTextSelection: false,
             imageResolver: _Images(MemoryImage(png)),
           ),
@@ -524,6 +529,7 @@ void main() {
       '<table width="100%" style="border-collapse:collapse"><tr>'
       '${cell('a')}${cell('b')}${cell('c')}</tr></table>',
       config: HtmlRenderConfig(
+        pauseOffscreenImageAnimations: false,
         enableTextSelection: false,
         imageResolver: _Images(MemoryImage(png)),
       ),
@@ -551,6 +557,7 @@ void main() {
       '<div><div><b>Ofer Elhanani</b> is the recipient of a fellowship.</div>'
       '</div></td></tr></table>',
       config: HtmlRenderConfig(
+        pauseOffscreenImageAnimations: false,
         enableTextSelection: false,
         imageResolver: _Images(MemoryImage(png)),
       ),
@@ -577,6 +584,7 @@ void main() {
       '<p style="margin:0">Third beside</p>'
       '<p style="margin:0">Fourth below</p></div>',
       config: HtmlRenderConfig(
+        pauseOffscreenImageAnimations: false,
         enableTextSelection: false,
         imageResolver: _Images(MemoryImage(png)),
       ),
@@ -602,6 +610,7 @@ void main() {
       'cellspacing="0"><tr><td><img src="https://example.com/p.png" '
       'width="100" height="40"></td></tr></table></div><p>Text after</p>',
       config: HtmlRenderConfig(
+        pauseOffscreenImageAnimations: false,
         enableTextSelection: false,
         imageResolver: _Images(MemoryImage(png)),
       ),
@@ -628,6 +637,7 @@ void main() {
       'world record for the fastest time to limbo skate under twenty cars.'
       '</div>',
       config: HtmlRenderConfig(
+        pauseOffscreenImageAnimations: false,
         enableTextSelection: false,
         imageResolver: _Images(MemoryImage(png)),
       ),
@@ -647,6 +657,7 @@ void main() {
       '<div><div style="float:left"><img src="https://example.com/p.png" '
       'width="80" height="60"></div>Short caption beside a small icon.</div>',
       config: HtmlRenderConfig(
+        pauseOffscreenImageAnimations: false,
         enableTextSelection: false,
         imageResolver: _Images(MemoryImage(png)),
       ),
@@ -773,7 +784,10 @@ void main() {
         tester,
         '<div style="width:128px;word-break:break-all;font-size:16px">'
         'aaaaa <a href="https://example.com">bbbbb</a></div>',
-        config: HtmlRenderConfig(onLinkTap: (url, _) => tapped = url),
+        config: HtmlRenderConfig(
+          pauseOffscreenImageAnimations: false,
+          onLinkTap: (url, _) => tapped = url,
+        ),
       );
       final paragraph = tester.renderObject<RenderParagraph>(
         find.byType(RichText).last,
@@ -921,6 +935,7 @@ void main() {
       tester,
       '<div>${float('a')}</div><div style="clear:both">${float('b')}</div>',
       config: HtmlRenderConfig(
+        pauseOffscreenImageAnimations: false,
         enableTextSelection: false,
         imageResolver: _Images(MemoryImage(png)),
       ),
@@ -942,6 +957,7 @@ void main() {
       '</tr></table></div>'
       '<div style="clear:both">Below the float</div>',
       config: HtmlRenderConfig(
+        pauseOffscreenImageAnimations: false,
         enableTextSelection: false,
         imageResolver: _Images(MemoryImage(png)),
       ),
@@ -1013,6 +1029,7 @@ void main() {
         '</td></tr></table>',
         // A browser-like host (the library default is the email reset, 0).
         config: const HtmlRenderConfig(
+          pauseOffscreenImageAnimations: false,
           enableTextSelection: false,
           defaultTableCellSpacing: 2,
         ),
@@ -1099,6 +1116,7 @@ void main() {
           layout(paragraph),
           width: width,
           config: HtmlRenderConfig(
+            pauseOffscreenImageAnimations: false,
             enableTextSelection: false,
             fitToWidth: fitToWidth,
           ),
@@ -1137,6 +1155,7 @@ void main() {
   </div>
 </td></tr></table>''';
     final config = HtmlRenderConfig(
+      pauseOffscreenImageAnimations: false,
       imageResolver: _Images(image),
       enableTextSelection: false,
       fitToWidth: true,
@@ -1280,6 +1299,7 @@ void main() {
   </tr>
 </table>''',
                   config: HtmlRenderConfig(
+                    pauseOffscreenImageAnimations: false,
                     imageResolver: _Images(sprite),
                     enableTextSelection: false,
                   ),

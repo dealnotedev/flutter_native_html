@@ -61,6 +61,7 @@ Future<void> _pump(
             child: HtmlEmailView(
               html: html,
               config: HtmlRenderConfig(
+                pauseOffscreenImageAnimations: false,
                 imageResolver: const _Images(),
                 defaultTableCellSpacing: tableSpacing,
                 enableTextSelection: enableTextSelection,
@@ -376,7 +377,10 @@ void main() {
                 child: HtmlEmailView(
                   html:
                       '<div style="width:24px;height:24px;border:1px solid black;border-bottom-color:red;border-radius:6px;background-color:blue;background-image:linear-gradient(to bottom,#00ff00,#0000ff)"></div>',
-                  config: HtmlRenderConfig(enableTextSelection: false),
+                  config: HtmlRenderConfig(
+                    pauseOffscreenImageAnimations: false,
+                    enableTextSelection: false,
+                  ),
                 ),
               ),
             ),
@@ -591,6 +595,7 @@ void main() {
                   html:
                       '<div style="text-align:center"><div style="display:inline-block;padding:0 20px;max-width:100%"><a href="https://example.test" style="display:inline-block">\n<img src="https://example.test/icon" style="width:100%;height:auto;min-width:200px;border-radius:50%;object-fit:cover;border:1px solid rgba(0,0,0,0.1)">\n</a></div></div>',
                   config: HtmlRenderConfig(
+                    pauseOffscreenImageAnimations: false,
                     imageResolver: _Images(),
                     defaultFontFamily: 'UnderlineRegressionFont',
                     enableTextSelection: false,
@@ -884,7 +889,10 @@ void main() {
             child: HtmlEmailView(
               html:
                   '<div style="font-family:Ahem;font-size:14px;line-height:normal">First<br>Second</div>',
-              config: HtmlRenderConfig(enableTextSelection: false),
+              config: HtmlRenderConfig(
+                pauseOffscreenImageAnimations: false,
+                enableTextSelection: false,
+              ),
             ),
           ),
         ),
@@ -940,7 +948,10 @@ void main() {
             child: HtmlEmailView(
               html:
                   '<div style="font-size:14px;line-height:20px">First<br>Second</div>',
-              config: HtmlRenderConfig(enableTextSelection: false),
+              config: HtmlRenderConfig(
+                pauseOffscreenImageAnimations: false,
+                enableTextSelection: false,
+              ),
             ),
           ),
         ),

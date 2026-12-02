@@ -196,7 +196,7 @@ class HtmlRenderConfig {
   /// policy: remote images blocked, links reported through [onLinkTap].
   const HtmlRenderConfig({
     this.imageResolver = const DefaultHtmlImageResolver(),
-    this.pauseOffscreenImageAnimations = false,
+    this.pauseOffscreenImageAnimations = true,
     this.sanitizer = const HtmlSanitizer(),
     this.handlers = const [],
     this.onLinkTap,

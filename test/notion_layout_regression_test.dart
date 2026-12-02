@@ -30,6 +30,7 @@ Future<void> _pump(
             child: HtmlEmailView(
               html: html,
               config: HtmlRenderConfig(
+                pauseOffscreenImageAnimations: false,
                 imageResolver: const _Images(),
                 enableTextSelection: false,
                 fitToWidth: fitToWidth,

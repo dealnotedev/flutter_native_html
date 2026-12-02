@@ -21,7 +21,10 @@ void main() {
               width: 430,
               child: HtmlEmailView(
                 html: html,
-                config: const HtmlRenderConfig(enableTextSelection: false),
+                config: const HtmlRenderConfig(
+                  pauseOffscreenImageAnimations: false,
+                  enableTextSelection: false,
+                ),
               ),
             ),
           ),
