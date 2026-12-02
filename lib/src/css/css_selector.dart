@@ -1238,8 +1238,9 @@ final class _SelectorParser {
         final lower = cssAsciiLowerCase(value);
         if (s + 1 == e && lower == 'odd') return (2, 1);
         if (s + 1 == e && lower == 'even') return (2, 0);
-        if (lower.startsWith('-'))
+        if (lower.startsWith('-')) {
           return _nForm(-1, lower.substring(1), s + 1, e);
+        }
         return _nForm(1, lower, s + 1, e);
       case CssNumberToken(:final value, :final isInteger):
         if (s + 1 != e || !isInteger) return null;

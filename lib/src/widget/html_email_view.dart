@@ -329,7 +329,11 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
         config.brightness == null;
     return (
       document: document,
-      config: config,
+      // Media feature overrides start a new build only when they change a
+      // media query result (see build), not by changing the config.
+      config: config.mediaFeatures == null
+          ? config
+          : config.copyWith(clearMediaFeatures: true),
       brightness: followsHost
           ? CupertinoTheme.maybeBrightnessOf(context) ?? Brightness.light
           : null,
@@ -345,7 +349,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
   /// with [HtmlRenderConfig.mediaFeatures] applied. Only those aspects of
   /// [MediaQuery] are looked up, so other changes never rebuild the view.
   CssMediaEnvironment _readMedia(_ViewInputs inputs) {
-    final overrides = inputs.config.mediaFeatures;
+    final overrides = widget.config.mediaFeatures;
     final breakpoints = HtmlMediaBreakpoints.of(inputs.document.stylesheet);
     bool reads(int bits) => breakpoints.dependsOn(bits);
     return CssMediaEnvironment.resolve(
