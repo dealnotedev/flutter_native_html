@@ -9,10 +9,12 @@ import '../../widget/fit_to_width.dart';
 import '../css_border_radius.dart';
 import '../element_handler.dart';
 import '../html_build_result.dart';
+import '../html_link_info.dart';
 import '../html_render_context.dart';
 import '../layout/spanning_table.dart';
 import '../layout/percent_height.dart';
 import '../layout/proportional_row.dart';
+import '../link_gestures.dart';
 import 'handler_utils.dart';
 
 /// Renders tables.
@@ -2369,8 +2371,7 @@ class TableHandler extends HtmlElementHandler {
   /// but the link itself only wraps a small icon/label in the middle. Without
   /// this the dead padding ring around the icon swallows taps.
   Widget _wrapCellLink(Widget child, dom.Element cell, HtmlRenderContext ctx) {
-    final onTap = ctx.config.onLinkTap;
-    if (onTap == null ||
+    if (!HtmlLinkTarget.hasHandlers(ctx.config) ||
         ctx.style.visibilityHidden == true ||
         ctx.style.pointerEventsNone == true) {
       return child;
@@ -2397,15 +2398,19 @@ class TableHandler extends HtmlElementHandler {
     // none; a text button's label matches) — otherwise the cell mixes the link
     // with other content and the whole box shouldn't navigate.
     if (cell.text.trim() != link.text.trim()) return child;
-    final href = link.attributes['href']!.trim();
-    final attrs = attributesOf(link);
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () => onTap(href, attrs),
-        child: child,
+    final target = HtmlLinkTarget.maybeCreate(
+      ctx.config,
+      () => HtmlLinkInfo.fromHref(
+        link.attributes['href']!,
+        text: link.text,
+        attributes: attributesOf(link),
       ),
+    );
+    if (target == null) return child;
+    return HtmlLinkBox(
+      target: target,
+      behavior: HitTestBehavior.opaque,
+      child: child,
     );
   }
 
