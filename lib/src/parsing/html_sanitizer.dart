@@ -1,51 +1,130 @@
+import 'package:flutter/foundation.dart';
 import 'package:html/dom.dart' as dom;
 
 /// Removes anything unsafe or unsupported from a parsed email DOM before it is
 /// rendered.
 ///
 /// Email bodies must not execute script or load active content, so this strips:
-/// dangerous elements (`<script>`, `<iframe>`, forms, plugins, …), every
-/// `on*` event-handler attribute, and `javascript:`/`vbscript:` URLs.
+/// dangerous elements (`<script>`, `<iframe>`, form controls, plugins, …),
+/// every `on*` event-handler attribute, and `javascript:`/`vbscript:` URLs.
+/// Unsupported elements that carry readable fallback content keep it, as a
+/// browser with scripting and plugins disabled shows it: the text and links of
+/// a `<form>` (its controls are removed), a `<button>`'s label, `<noscript>`
+/// content, the fallback children of `<object>`, and a `<video>`'s `poster`
+/// as an image (under the image policy). `<details>` is kept for the renderer,
+/// which shows only its `<summary>` unless it has the `open` attribute.
+///
+/// URL policy:
+/// - image URLs (`<img src>`, the legacy `background` attribute and
+///   `<video poster>`) keep `http`, `https`, `cid` and, with
+///   [allowDataUriImages], `data:` — the same policy as CSS `url()`
+///   backgrounds;
+/// - link URLs (`href`, `action`, `cite`, `formaction`) keep the schemes in
+///   [allowedLinkSchemes], or with [allowUnknownLinkSchemes] any scheme not in
+///   [blockedLinkSchemes]. The widget never navigates on its own: the host
+///   decides in `HtmlRenderConfig.onLinkTap`;
+/// - relative URLs are kept; an unparseable scheme is removed.
+///
+/// **Render-safe, not serialize-safe.** The guarantee is that rendering the
+/// sanitized DOM with this package runs no script and loads nothing except
+/// through the attributes above, `style` `url()` values (which the image
+/// resolver also gates) and `<img>`. Attributes the renderer ignores are left
+/// in the DOM: `srcset`, `ping`, `xlink:href`, `style` `url(...)` trackers,
+/// `<template>` content and unknown attributes survive. A host that
+/// re-serializes `ParsedEmail.root` (`outerHtml`) for reply quoting, a WebView
+/// fallback or storage must run its own allow-list sanitizer on that markup.
 ///
 /// The default tag/attribute policy is exposed through constructor parameters
 /// so callers can tighten or relax it and pass the sanitizer via
-/// `HtmlRenderConfig.sanitizer`.
+/// `HtmlRenderConfig.sanitizer`. Sanitizers compare by value, so an equal
+/// policy built on every widget rebuild does not re-parse the message.
+@immutable
 class HtmlSanitizer {
   const HtmlSanitizer({
     this.forbiddenTags = defaultForbiddenTags,
     this.allowDataUriImages = true,
-    this.allowedLinkSchemes = const {'http', 'https', 'mailto', 'tel', 'sms'},
+    this.allowedLinkSchemes = defaultAllowedLinkSchemes,
+    this.allowUnknownLinkSchemes = false,
+    this.blockedLinkSchemes = defaultBlockedLinkSchemes,
   });
 
   /// Tags removed entirely (element + subtree).
   final Set<String> forbiddenTags;
 
-  /// Whether `data:` URLs are permitted on `<img src>` (inline images). They
-  /// are always blocked on links/other attributes.
+  /// Whether `data:` URLs are permitted on image URLs (`<img src>`, the
+  /// `background` attribute, `<video poster>`). They are always blocked on
+  /// links.
   final bool allowDataUriImages;
+
+  /// Link schemes that are kept (lower case, without the colon).
   final Set<String> allowedLinkSchemes;
+
+  /// Keeps link URLs with any scheme that is not in [blockedLinkSchemes],
+  /// for hosts that route custom app links themselves.
+  final bool allowUnknownLinkSchemes;
+
+  /// Link schemes removed even with [allowUnknownLinkSchemes]. `javascript:`,
+  /// `vbscript:` and `data:` links are removed regardless of any setting.
+  final Set<String> blockedLinkSchemes;
+
+  /// The default link schemes: web, mail, phone and messaging, calendar
+  /// subscriptions, maps, and the common meeting and calling apps.
+  static const Set<String> defaultAllowedLinkSchemes = {
+    'http',
+    'https',
+    'mailto',
+    'tel',
+    'sms',
+    'mms',
+    'webcal',
+    'geo',
+    'maps',
+    'sip',
+    'sips',
+    'callto',
+    'facetime',
+    'facetime-audio',
+    'skype',
+    'msteams',
+    'zoommtg',
+    'zoomus',
+  };
+
+  /// Schemes that reach local files, browser internals or operating-system
+  /// handlers with a history of abuse. Used with [allowUnknownLinkSchemes].
+  static const Set<String> defaultBlockedLinkSchemes = {
+    'javascript',
+    'vbscript',
+    'data',
+    'file',
+    'blob',
+    'filesystem',
+    'about',
+    'intent',
+    'content',
+    'jar',
+    'view-source',
+    'chrome',
+    'chrome-extension',
+    'ms-msdt',
+    'search-ms',
+    'ms-officecmd',
+  };
 
   static const Set<String> defaultForbiddenTags = {
     'script',
-    'noscript',
     'iframe',
     'frame',
     'frameset',
-    'object',
     'embed',
     'applet',
     'param',
-    'form',
     'input',
-    'button',
     'select',
     'option',
     'optgroup',
     'textarea',
-    'fieldset',
-    'legend',
     'audio',
-    'video',
     'source',
     'track',
     'canvas',
@@ -62,10 +141,6 @@ class HtmlSanitizer {
   };
 
   static final RegExp _eventAttr = RegExp(r'^on', caseSensitive: false);
-  static final RegExp _dangerousScheme = RegExp(
-    r'^\s*(javascript|vbscript|data)\s*:',
-    caseSensitive: false,
-  );
   static final RegExp _scheme = RegExp(
     r'^\s*([a-z][a-z0-9+.-]*)\s*:',
     caseSensitive: false,
@@ -78,6 +153,21 @@ class HtmlSanitizer {
     'cite',
     'poster',
     'formaction',
+  };
+
+  /// Attributes whose URL loads an image.
+  static const Set<String> _imageAttributes = {'background', 'poster'};
+
+  /// `<video>` attributes carried over to the poster image.
+  static const Set<String> _posterAttributes = {
+    'width',
+    'height',
+    'style',
+    'class',
+    'id',
+    'title',
+    'dir',
+    'lang',
   };
 
   /// Sanitizes [root] in place and returns it for chaining.
@@ -94,16 +184,57 @@ class HtmlSanitizer {
   void _walk(dom.Element element) {
     // Iterate over a copy because we mutate the children list.
     for (final child in List<dom.Node>.of(element.nodes)) {
-      if (child is dom.Element) {
-        final tag = (child.localName ?? '').toLowerCase();
-        if (forbiddenTags.contains(tag)) {
-          child.remove();
-          continue;
-        }
-        _cleanAttributes(child, tag);
-        _walk(child);
-      }
+      if (child is dom.Element) _visit(child);
     }
+  }
+
+  void _visit(dom.Element child) {
+    final tag = (child.localName ?? '').toLowerCase();
+    if (forbiddenTags.contains(tag)) {
+      child.remove();
+      return;
+    }
+    switch (tag) {
+      case 'video':
+        _replaceVideo(child);
+        return;
+      case 'object':
+        // Show the fallback content, as a browser without the plugin does.
+        final parent = child.parent;
+        if (parent == null) return;
+        final fallback = List<dom.Node>.of(child.nodes);
+        for (final node in fallback) {
+          parent.insertBefore(node, child);
+        }
+        child.remove();
+        for (final node in fallback) {
+          if (node is dom.Element) _visit(node);
+        }
+        return;
+    }
+    _cleanAttributes(child, tag);
+    _walk(child);
+  }
+
+  /// Replaces a `<video>` with its poster image, or removes it.
+  void _replaceVideo(dom.Element video) {
+    final poster = video.attributes['poster'];
+    if (poster == null ||
+        poster.trim().isEmpty ||
+        _isDangerousUrl('src', poster, 'img')) {
+      video.remove();
+      return;
+    }
+    final image = dom.Element.tag('img');
+    image.attributes['src'] = poster;
+    for (final MapEntry(:key, :value) in video.attributes.entries) {
+      final name = key.toString().toLowerCase();
+      if (_posterAttributes.contains(name)) image.attributes[name] = value;
+    }
+    final label = video.attributes['aria-label'] ?? video.attributes['title'];
+    if (label != null) image.attributes['alt'] = label;
+    video.replaceWith(image);
+    _cleanAttributes(image, 'img');
   }
 
   void _cleanAttributes(dom.Element element, String tag) {
@@ -139,17 +270,40 @@ class HtmlSanitizer {
       final sep = normalized.indexOf(RegExp(r'[/?#]'));
       return sep < 0 || colon < sep;
     }
-    // Allow inline data: images on <img src> when configured.
-    if (scheme == 'data' &&
-        allowDataUriImages &&
-        tag == 'img' &&
-        attr == 'src') {
-      return false;
+    final image =
+        (tag == 'img' && attr == 'src') || _imageAttributes.contains(attr);
+    if (image) {
+      // The image policy, shared with CSS url() backgrounds.
+      return switch (scheme) {
+        'http' || 'https' || 'cid' => false,
+        'data' => !allowDataUriImages,
+        _ => true,
+      };
     }
-    if (_dangerousScheme.hasMatch(normalized)) return true;
-    if (tag == 'img' && attr == 'src') {
-      return scheme != 'http' && scheme != 'https' && scheme != 'cid';
+    if (scheme == 'javascript' || scheme == 'vbscript' || scheme == 'data') {
+      return true;
     }
-    return !allowedLinkSchemes.contains(scheme);
+    if (allowedLinkSchemes.contains(scheme)) return false;
+    return !allowUnknownLinkSchemes || blockedLinkSchemes.contains(scheme);
   }
+
+  @override
+  bool operator ==(Object other) =>
+      other is HtmlSanitizer &&
+      other.runtimeType == runtimeType &&
+      other.allowDataUriImages == allowDataUriImages &&
+      other.allowUnknownLinkSchemes == allowUnknownLinkSchemes &&
+      setEquals(other.forbiddenTags, forbiddenTags) &&
+      setEquals(other.allowedLinkSchemes, allowedLinkSchemes) &&
+      setEquals(other.blockedLinkSchemes, blockedLinkSchemes);
+
+  @override
+  int get hashCode => Object.hash(
+    runtimeType,
+    allowDataUriImages,
+    allowUnknownLinkSchemes,
+    Object.hashAllUnordered(forbiddenTags),
+    Object.hashAllUnordered(allowedLinkSchemes),
+    Object.hashAllUnordered(blockedLinkSchemes),
+  );
 }

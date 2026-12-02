@@ -35,6 +35,7 @@ export 'src/rendering/link_detector.dart'
         HtmlDetectedLink,
         HtmlDetectedLinkKind,
         HtmlLinkDetector;
+export 'src/parsing/html_content_limit.dart';
 export 'src/analysis/html_document_insets.dart';
 export 'src/analysis/html_page_layout.dart';
 

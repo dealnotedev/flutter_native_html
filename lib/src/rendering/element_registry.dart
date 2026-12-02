@@ -1,6 +1,7 @@
 import 'element_handler.dart';
 import 'handlers/anchor_handler.dart';
 import 'handlers/break_handler.dart';
+import 'handlers/details_handler.dart';
 import 'handlers/image_handler.dart';
 import 'handlers/list_handler.dart';
 import 'handlers/rule_handler.dart';
@@ -38,6 +39,7 @@ class ElementRegistry {
     const TableHandler(),
     const RuleHandler(),
     const SubSupHandler(),
+    const DetailsHandler(),
   ];
 
   HtmlElementHandler? customHandlerFor(String tag) =>

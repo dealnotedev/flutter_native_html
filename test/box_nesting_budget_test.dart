@@ -1,0 +1,189 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_native_html/flutter_native_html.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+Widget _host(String html, {HtmlRenderConfig? config, double width = 320}) =>
+    MaterialApp(
+      home: Align(
+        alignment: Alignment.topLeft,
+        child: SizedBox(
+          width: width,
+          child: SingleChildScrollView(
+            child: HtmlEmailView(
+              html: html,
+              config: config ?? const HtmlRenderConfig(),
+            ),
+          ),
+        ),
+      ),
+    );
+
+String _nest(String open, String close, int levels, String inner) =>
+    '${open * levels}$inner${close * levels}';
+
+/// Containers that paint a border, i.e. boxes that kept their decoration.
+int _borderedBoxes(WidgetTester tester) => tester
+    .widgetList<Container>(find.byType(Container))
+    .where(
+      (container) =>
+          container.decoration is BoxDecoration &&
+          (container.decoration! as BoxDecoration).border != null,
+    )
+    .length;
+
+void main() {
+  // Each level of these used to add a WidgetSpan, RichText and decoration
+  // stack; Flutter's recursive build and layout overflowed the stack at
+  // 120-150 levels, far below maxDomDepth (512).
+  final deepBoxes = <String, String>{
+    'inline-blocks': _nest(
+      '<div style="display:inline-block;border:1px solid #f00;padding:1px">',
+      '</div>',
+      300,
+      'deep text',
+    ),
+    'bordered spans': _nest(
+      '<span style="border:1px solid #f00">',
+      '</span>',
+      300,
+      'deep text',
+    ),
+    'padded background spans': _nest(
+      '<span style="padding:2px;background:#eeeeee">',
+      '</span>',
+      300,
+      'deep text',
+    ),
+    'nowrap spans': _nest(
+      '<span style="white-space:nowrap">',
+      '</span>',
+      300,
+      'deep text',
+    ),
+    'flex rows': _nest(
+      '<div style="display:flex">',
+      '</div>',
+      300,
+      'deep text',
+    ),
+    'css tables': _nest(
+      '<div style="display:table"><div style="display:table-cell">',
+      '</div></div>',
+      300,
+      'deep text',
+    ),
+    'floats': _nest('<div style="float:left">', '</div>', 300, 'deep text'),
+    'decorated blocks': _nest(
+      '<div style="border-left:2px solid #00f;padding-left:2px">',
+      '</div>',
+      300,
+      'deep text',
+    ),
+    'mixed boxes': _nest(
+      '<span style="border:1px solid #f00">'
+          '<div style="display:inline-block;border:1px solid #0f0">'
+          '<div style="display:flex"><blockquote><sup>',
+      '</sup></blockquote></div></div></span>',
+      60,
+      'deep text',
+    ),
+  };
+
+  for (final MapEntry(key: name, value: html) in deepBoxes.entries) {
+    for (final fit in [false, true]) {
+      testWidgets('300 nested $name render flat past the budget '
+          '(fitToWidth: $fit)', (tester) async {
+        await tester.pumpWidget(
+          _host(html, config: HtmlRenderConfig(fitToWidth: fit)),
+        );
+        expect(tester.takeException(), isNull);
+        expect(find.textContaining('deep text'), findsOneWidget);
+      });
+    }
+  }
+
+  testWidgets('boxes keep their decoration up to maxBoxNesting', (
+    tester,
+  ) async {
+    const box = '<div style="display:inline-block;border:1px solid #f00">';
+    await tester.pumpWidget(
+      _host(
+        _nest(box, '</div>', 10, 'x'),
+        config: const HtmlRenderConfig(maxBoxNesting: 4),
+      ),
+    );
+    expect(_borderedBoxes(tester), 4);
+    expect(find.textContaining('x'), findsOneWidget);
+
+    // The default budget leaves ordinary nesting untouched.
+    await tester.pumpWidget(_host(_nest(box, '</div>', 10, 'x')));
+    expect(_borderedBoxes(tester), 10);
+
+    // 300 levels: decorated up to the default budget, flat below it.
+    await tester.pumpWidget(_host(_nest(box, '</div>', 300, 'x')));
+    expect(tester.takeException(), isNull);
+    expect(_borderedBoxes(tester), const HtmlRenderConfig().maxBoxNesting);
+  });
+
+  testWidgets('a zero budget renders every box flat', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        '<p style="border:1px solid #000">a '
+        '<span style="border:1px solid #f00">b</span> '
+        '<span style="display:inline-block;border:1px solid #0f0">c</span></p>',
+        config: const HtmlRenderConfig(maxBoxNesting: 0),
+      ),
+    );
+    expect(_borderedBoxes(tester), 0);
+    expect(find.textContaining('a'), findsOneWidget);
+    expect(find.textContaining('b'), findsOneWidget);
+    expect(find.textContaining('c'), findsOneWidget);
+  });
+
+  testWidgets('a custom handler can use the box budget', (tester) async {
+    final depths = <int>[];
+    await tester.pumpWidget(
+      _host(
+        _nest('<x-box>', '</x-box>', 6, 'inner'),
+        config: HtmlRenderConfig(
+          maxBoxNesting: 3,
+          handlers: [_BoxHandler(depths)],
+        ),
+      ),
+    );
+    expect(depths, [0, 1, 2, 3, 3, 3]);
+    expect(find.textContaining('inner'), findsOneWidget);
+  });
+
+  test('maxBoxNesting is part of the config and copyWith', () {
+    expect(const HtmlRenderConfig().maxBoxNesting, 64);
+    expect(
+      const HtmlRenderConfig().copyWith(maxBoxNesting: 8).maxBoxNesting,
+      8,
+    );
+    expect(
+      const HtmlRenderConfig(maxBoxNesting: 8).copyWith().maxBoxNesting,
+      8,
+    );
+  });
+}
+
+/// Records the box depth at each `<x-box>` and nests only while the budget
+/// allows, like the built-in handlers.
+class _BoxHandler extends HtmlElementHandler {
+  const _BoxHandler(this.depths);
+
+  final List<int> depths;
+
+  @override
+  Set<String> get tags => const {'x-box'};
+
+  @override
+  List<HtmlBuildResult> build(element, context) {
+    final builder = context.builder;
+    depths.add(builder.boxDepth);
+    if (!builder.canNestBox) return context.buildChildren(element);
+    final children = builder.nestBox(() => context.buildChildren(element));
+    return [BlockResult(builder.flow(children, context.style))];
+  }
+}

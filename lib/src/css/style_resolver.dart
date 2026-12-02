@@ -30,6 +30,12 @@ class StyleResolver {
   }) : rootFontSize = rootStyle.resolvedFontSize,
        _matches = matchContext ?? CssMatchContext();
 
+  /// The smallest positive computed font size, in logical px.
+  static const double minFontSize = 1;
+
+  /// The largest computed font size, in logical px.
+  static const double maxFontSize = 2000;
+
   final CssStylesheet stylesheet;
   final HtmlStyle rootStyle;
   final double rootFontSize;
@@ -296,6 +302,18 @@ class StyleResolver {
         baseBorders: base.borders,
       ),
     );
+    // Keep font sizes where text layout works: Flutter cannot lay out a
+    // paragraph with a placeholder below ~0.4px (nested <sup>, compounding
+    // percentages) and huge sizes only waste layout. Zero stays zero: it
+    // collapses lines on purpose.
+    final fontSize = result.fontSize;
+    if (fontSize != null &&
+        fontSize > 0 &&
+        (fontSize < minFontSize || fontSize > maxFontSize)) {
+      result = result.merge(
+        HtmlStyle(fontSize: fontSize.clamp(minFontSize, maxFontSize)),
+      );
+    }
     // Table padding has no used value in the collapsing border model. A
     // table element styled as a block still has ordinary box padding.
     if (result.borderCollapse == true &&
@@ -434,7 +452,16 @@ class StyleResolver {
       case 'aside':
       case 'figure':
       case 'dl':
+      // Containers the sanitizer keeps for their fallback content.
+      case 'form':
+      case 'fieldset':
+      case 'legend':
+      case 'details':
+      case 'summary':
+      case 'figcaption':
         return const HtmlStyle(display: CssDisplay.block);
+      case 'button':
+        return const HtmlStyle(display: CssDisplay.inlineBlock);
       case 'dt':
         return const HtmlStyle(
           display: CssDisplay.block,
