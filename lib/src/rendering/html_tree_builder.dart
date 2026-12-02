@@ -15,6 +15,7 @@ import 'element_registry.dart';
 import 'html_build_result.dart';
 import 'html_render_context.dart';
 import 'layout/css_flex_row.dart';
+import 'layout/layout_nesting.dart';
 import 'layout/equal_height_row.dart';
 import 'layout/float_flow.dart';
 import 'layout/negative_margin.dart';
@@ -745,6 +746,15 @@ class HtmlTreeBuilder {
   }
 
   Widget _buildFlex(dom.Element element, HtmlRenderContext ctx) {
+    // Past HtmlRenderConfig.maxLayoutNesting a flex container is plain block
+    // flow, so hostile nesting stays linear (tables lane).
+    if (!canNestLayout(this, config.maxLayoutNesting)) {
+      return buildBlock(element, ctx);
+    }
+    return nestLayout(this, () => _buildFlexLayout(element, ctx));
+  }
+
+  Widget _buildFlexLayout(dom.Element element, HtmlRenderContext ctx) {
     final column = ctx.style.flexDirection == Axis.vertical;
     final wraps = !column && ctx.style.flexWrap == true;
     final main = ctx.style.justifyContent ?? MainAxisAlignment.start;
@@ -898,6 +908,36 @@ class HtmlTreeBuilder {
   /// takes its px, and an auto cell sizes to content — so e.g. five `width:20%`
   /// social icons spread across a `width:100%` footer instead of clumping left.
   Widget _buildAnonymousCssTable(
+    dom.Element element,
+    HtmlRenderContext ctx, {
+    Iterable<dom.Element>? cellElements,
+    bool decorateTable = true,
+  }) {
+    // Past HtmlRenderConfig.maxLayoutNesting the cells stack as plain blocks
+    // instead of forming a row, so hostile nesting stays linear (tables lane).
+    if (!canNestLayout(this, config.maxLayoutNesting)) {
+      if (cellElements == null) return buildBlock(element, ctx);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final cell in cellElements)
+            buildBlock(cell, contextFor(cell, ctx.childInherited)),
+        ],
+      );
+    }
+    return nestLayout(
+      this,
+      () => _buildCssTableLayout(
+        element,
+        ctx,
+        cellElements: cellElements,
+        decorateTable: decorateTable,
+      ),
+    );
+  }
+
+  Widget _buildCssTableLayout(
     dom.Element element,
     HtmlRenderContext ctx, {
     Iterable<dom.Element>? cellElements,

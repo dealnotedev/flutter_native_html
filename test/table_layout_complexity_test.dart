@@ -125,10 +125,7 @@ Widget _host(String html, {HtmlRenderConfig? config}) => MaterialApp(
 
 /// Pumps [html] and returns how many times each render object type was laid
 /// out during that frame.
-Future<Map<String, int>> _countLayouts(
-  WidgetTester tester,
-  String html,
-) async {
+Future<Map<String, int>> _countLayouts(WidgetTester tester, String html) async {
   await tester.pumpWidget(const SizedBox());
   debugProfileLayoutsEnabled = true;
   FlutterTimeline.debugCollectionEnabled = true;

@@ -10,6 +10,7 @@ import '../css_border_radius.dart';
 import '../element_handler.dart';
 import '../html_build_result.dart';
 import '../html_render_context.dart';
+import '../layout/layout_nesting.dart';
 import '../layout/spanning_table.dart';
 import '../layout/percent_height.dart';
 import '../layout/proportional_row.dart';
@@ -43,7 +44,62 @@ class TableHandler extends HtmlElementHandler {
 
   @override
   List<HtmlBuildResult> build(dom.Element element, HtmlRenderContext context) {
-    switch ((element.localName ?? '').toLowerCase()) {
+    final tag = (element.localName ?? '').toLowerCase();
+    final builder = context.builder;
+    final nestingAvailable = canNestLayout(
+      builder,
+      context.config.maxLayoutNesting,
+    );
+    switch (tag) {
+      case 'table' || 'tr':
+        // Past the nesting budget a table is plain block flow: its rows and
+        // cells stack, and every node in it (stray text included) renders.
+        if (!nestingAvailable) return [_buildFlattened(element, context, tag)];
+        return nestLayout(builder, () => _build(element, context, tag));
+      case 'td' || 'th':
+        if (!nestingAvailable) return [_buildFlattened(element, context, tag)];
+    }
+    return _build(element, context, tag);
+  }
+
+  /// Renders a table element without table layout: a table or row becomes a
+  /// block of its children, a cell a block with the cell's box (padding,
+  /// background, borders) but without its column width.
+  BlockResult _buildFlattened(
+    dom.Element element,
+    HtmlRenderContext context,
+    String tag,
+  ) {
+    final style = context.style;
+    if (tag == 'td' || tag == 'th') {
+      var table = element.parent;
+      while (table != null && table.localName != 'table') {
+        table = table.parent;
+      }
+      return BlockResult(
+        context.builder.decorate(
+          _cellContent(element, context),
+          _cellBoxStyle(style, _cellPaddingFor(table)),
+        ),
+      );
+    }
+    final content = context.builder.flow(context.buildChildren(element), style);
+    final box = tag == 'table'
+        ? _boxOnly(style, includeBorders: true)
+        : HtmlStyle(
+            backgroundColor: style.visibilityHidden == true
+                ? null
+                : style.backgroundColor,
+          );
+    return BlockResult(context.builder.decorate(content, box));
+  }
+
+  List<HtmlBuildResult> _build(
+    dom.Element element,
+    HtmlRenderContext context,
+    String tag,
+  ) {
+    switch (tag) {
       case 'table':
         // An inline-level table (`display:inline-table`/`inline-block`) flows
         // in line with its siblings — e.g. a row of social-icon tables that
