@@ -47,6 +47,10 @@ import 'html_email_zoom.dart';
 /// The built message is cached: a parent rebuild with an equal
 /// [HtmlRenderConfig] (see its `==`) reuses it, and so does a width change that
 /// crosses no `@media` breakpoint when nothing else depends on the width.
+/// The message's `@media` queries also see the host's [MediaQuery] (height,
+/// pixel ratio, reduced motion, high contrast) and the platform's pointer,
+/// overridable through [HtmlRenderConfig.mediaFeatures]; a change to one of
+/// those rebuilds the message only when a query result changes.
 /// Exceptions thrown while rendering are reported through
 /// [FlutterError.reportError] and [HtmlRenderConfig.onError], and the view
 /// shows [HtmlRenderConfig.errorBuilder] or the message's plain text instead.
@@ -123,7 +127,9 @@ class _BuiltDocument {
   final int generation;
   double width;
   BuildContext element;
-  final (int, int) media;
+
+  /// The `@media` results the build was made with.
+  final HtmlMediaSignature media;
 
   /// Whether the build read the exact width (beyond `@media` rules).
   final bool widthDependent;
@@ -153,6 +159,9 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
   _ViewInputs? _inputs;
   int _generation = 0;
   _BuiltDocument? _document;
+
+  /// The host's media features, without the layout width.
+  CssMediaEnvironment? _media;
 
   /// The only state kept from a build: the link recognizers it created.
   List<GestureRecognizer> _recognizers = const [];
@@ -332,6 +341,39 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     );
   }
 
+  /// The host's media features that the message's `@media` queries read,
+  /// with [HtmlRenderConfig.mediaFeatures] applied. Only those aspects of
+  /// [MediaQuery] are looked up, so other changes never rebuild the view.
+  CssMediaEnvironment _readMedia(_ViewInputs inputs) {
+    final overrides = inputs.config.mediaFeatures;
+    final breakpoints = HtmlMediaBreakpoints.of(inputs.document.stylesheet);
+    bool reads(int bits) => breakpoints.dependsOn(bits);
+    return CssMediaEnvironment.resolve(
+      width: 0,
+      height:
+          overrides?.viewportHeight == null &&
+              reads(CssMediaDependency.height | CssMediaDependency.deviceHeight)
+          ? MediaQuery.maybeSizeOf(context)?.height
+          : null,
+      devicePixelRatio:
+          overrides?.devicePixelRatio == null &&
+              reads(CssMediaDependency.resolution)
+          ? MediaQuery.maybeDevicePixelRatioOf(context)
+          : null,
+      disableAnimations:
+          overrides?.prefersReducedMotion == null &&
+              reads(CssMediaDependency.reducedMotion)
+          ? MediaQuery.maybeDisableAnimationsOf(context)
+          : null,
+      highContrast:
+          overrides?.prefersHighContrast == null &&
+              reads(CssMediaDependency.contrast)
+          ? MediaQuery.maybeHighContrastOf(context)
+          : null,
+      overrides: overrides,
+    );
+  }
+
   // --- Build ---
 
   @override
@@ -346,6 +388,22 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     if (inputs != _inputs) {
       _inputs = inputs;
       _invalidate();
+    }
+    final media = _readMedia(inputs);
+    if (media != _media) {
+      _media = media;
+      _estimator = null;
+      // Rebuild only when a media query result changes at the built width.
+      final cached = _document;
+      if (cached != null &&
+          cached.generation == _generation &&
+          (!cached.width.isFinite ||
+              HtmlMediaBreakpoints.of(
+                    document.stylesheet,
+                  ).signature(media.copyWith(width: cached.width)) !=
+                  cached.media)) {
+        _invalidate();
+      }
     }
     final config = inputs.config;
 
@@ -363,6 +421,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
         config: config,
         textDirection: config.effectiveDocumentDirection,
         brightness: inputs.brightness ?? Brightness.light,
+        media: media,
       );
       body = HtmlFallbackHorizontalPadding(
         padding: config.fallbackHorizontalPadding,
@@ -602,6 +661,10 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
 
   Widget _layoutDocument(BuildContext layoutContext, double width) {
     final inputs = _inputs!;
+    final breakpoints = HtmlMediaBreakpoints.of(inputs.document.stylesheet);
+    final media = width.isFinite
+        ? breakpoints.signature(_media!.copyWith(width: width))
+        : HtmlMediaSignature.none;
     final cached = _document;
     if (cached != null && cached.generation == _generation) {
       if (cached.width == width) {
@@ -615,10 +678,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       } else if (!cached.widthDependent &&
           width.isFinite &&
           cached.width.isFinite &&
-          HtmlMediaBreakpoints.of(
-                inputs.document.stylesheet,
-              ).signature(width) ==
-              cached.media) {
+          media == cached.media) {
         // Same `@media` interval and no width-dependent decision: the built
         // tree lays itself out at the new width.
         cached
@@ -661,9 +721,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       generation: _generation,
       width: width,
       element: layoutContext,
-      media: width.isFinite
-          ? HtmlMediaBreakpoints.of(inputs.document.stylesheet).signature(width)
-          : (-1, -1),
+      media: media,
       widthDependent: widthDependent,
     );
     return built;
@@ -695,6 +753,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
   }) {
     HtmlEmailView._documentBuildCount++;
     final config = inputs.config;
+    final media = _media!.copyWith(width: width);
     var parsed = inputs.document;
     if (withoutAuthorCss) {
       parsed = ParsedEmail(
@@ -712,6 +771,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       width: width,
       config: config,
       brightness: inputs.brightness ?? Brightness.light,
+      media: media,
     );
     final rootFontFamily = inputs.fontFamily;
     final rootStyle = HtmlStyle(
@@ -728,6 +788,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       availableWidth: width,
       brightness: colors.brightness,
       matchContext: CssMatchContext(maxVisits: config.maxCssMatchVisits),
+      media: media,
       canvasColor: colors.canvas,
       colorTransform: colors.adapt
           ? EmailColorTransform(darkBackgroundColor: colors.canvas)

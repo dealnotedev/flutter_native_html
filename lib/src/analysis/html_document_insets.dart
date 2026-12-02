@@ -5,6 +5,7 @@ import 'package:html/dom.dart' as dom;
 
 import '../config/html_render_config.dart';
 import '../css/css_selector.dart';
+import '../css/css_stylesheet.dart';
 import '../css/css_length.dart';
 import '../css/html_style.dart';
 import '../css/style_resolver.dart';
@@ -98,12 +99,15 @@ HtmlDocumentInsetsEstimate estimateHtmlDocumentInsets(
 /// does not re-run the cascade on every layout.
 class HtmlInsetsEstimator {
   /// Creates an estimator. [brightness] is the host's preferred appearance in
-  /// auto mode (see [resolveEmailColorPolicy]).
+  /// auto mode (see [resolveEmailColorPolicy]); [media] the host's media
+  /// features (the width is replaced by the estimated width). Without
+  /// [media], only [HtmlRenderConfig.mediaFeatures] is known.
   HtmlInsetsEstimator(
     this.document, {
     required this.config,
     required this.textDirection,
     this.brightness = Brightness.light,
+    this.media,
   });
 
   /// The analysed document.
@@ -118,16 +122,26 @@ class HtmlInsetsEstimator {
   /// The host's preferred appearance in auto mode.
   final Brightness brightness;
 
+  /// The host's media features, or null.
+  final CssMediaEnvironment? media;
+
   late final _breakpoints = HtmlMediaBreakpoints.of(document.stylesheet);
   StyleResolver? _resolver;
-  (int, int)? _resolverMedia;
+  HtmlMediaSignature? _resolverMedia;
   double? _lastWidth;
   HtmlDocumentInsetsEstimate? _lastEstimate;
 
   /// Estimates the insets at [width] (finite and positive).
   HtmlDocumentInsetsEstimate estimate(double width) {
     if (width == _lastWidth) return _lastEstimate!;
-    final media = _breakpoints.signature(width);
+    final environment =
+        (this.media ??
+                CssMediaEnvironment.resolve(
+                  width: width,
+                  overrides: config.mediaFeatures,
+                ))
+            .copyWith(width: width);
+    final media = _breakpoints.signature(environment);
     var resolver = _resolver;
     if (resolver == null || media != _resolverMedia) {
       // Within one media interval the cascade is identical; only the
@@ -146,8 +160,10 @@ class HtmlInsetsEstimator {
           width: width,
           config: config,
           brightness: brightness,
+          media: environment,
         ).brightness,
         matchContext: CssMatchContext(maxVisits: config.maxCssMatchVisits),
+        media: environment,
       );
       _resolverMedia = media;
     }

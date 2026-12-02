@@ -3,6 +3,7 @@ import 'package:html/dom.dart' as dom;
 
 import '../config/html_render_config.dart';
 import '../css/css_selector.dart';
+import '../css/css_stylesheet.dart';
 import '../css/css_length.dart';
 import '../css/html_style.dart';
 import '../css/style_resolver.dart';
@@ -54,6 +55,10 @@ bool hasNoHtmlPageLayout(
     textDirection: textDirection ?? config.effectiveDocumentDirection,
     color: config.defaultColor,
   );
+  final media = CssMediaEnvironment.resolve(
+    width: availableWidth,
+    overrides: config.mediaFeatures,
+  );
   try {
     final resolver = StyleResolver(
       stylesheet: document.stylesheet,
@@ -66,8 +71,10 @@ bool hasNoHtmlPageLayout(
         width: availableWidth,
         config: config,
         brightness: brightness,
+        media: media,
       ).brightness,
       matchContext: CssMatchContext(maxVisits: config.maxCssMatchVisits),
+      media: media,
     );
     final parent = resolver.documentParentStyle(document.root);
     if (parent.display == CssDisplay.none) return false;

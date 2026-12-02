@@ -1,8 +1,20 @@
+import 'dart:collection';
 import 'dart:ui' show Brightness;
 
 import 'package:html/dom.dart' as dom;
 
+import '../config/html_media_features.dart';
+
+import 'css_media_query.dart';
 import 'css_selector.dart';
+
+export 'css_media_query.dart'
+    show
+        CssMediaConjunction,
+        CssMediaDependency,
+        CssMediaEnvironment,
+        CssMediaQuery,
+        CssMediaQueryList;
 
 /// A parsed declaration block: property -> value, plus the set of properties
 /// that were marked `!important`.
@@ -27,81 +39,21 @@ class CssDecls {
   bool get isEmpty => values.isEmpty;
 }
 
-/// A parsed `@media` condition — a comma-separated list of alternatives that
-/// matches when ANY alternative matches (CSS treats the comma as OR). Each
-/// alternative is an AND of width and color-scheme features ([CssMediaClause]).
-/// An alternative using a feature we don't recognise is
-/// marked non-applicable (it never matches), but its siblings in the list still
-/// can — so the very common `(max-device-width: 480px), (max-width: 480px)`
-/// Gmail/Outlook query still activates on the `max-width` branch.
-class CssMediaQuery {
-  const CssMediaQuery(this.clauses);
+/// An `@font-face` rule, collected for a font loader: its descriptors
+/// (`font-family`, `src`, `font-weight`, …) as written, keyed by lower-case
+/// name.
+final class CssFontFaceRule {
+  /// Creates a rule with [descriptors].
+  const CssFontFaceRule(this.descriptors);
 
-  final List<CssMediaClause> clauses;
+  /// Descriptor name -> value text.
+  final Map<String, String> descriptors;
 
-  /// Whether any alternative matches a render [width] (logical px). An empty
-  /// list never matches.
-  bool matches(double width, {Brightness brightness = Brightness.light}) =>
-      clauses.any((c) => c.matches(width, brightness: brightness));
+  /// The `font-family` descriptor, if any.
+  String? get family => descriptors['font-family'];
 
-  /// Conjoin nested media queries without losing comma-separated alternatives.
-  CssMediaQuery and(CssMediaQuery other) {
-    if (clauses.length * other.clauses.length > 64) {
-      return const CssMediaQuery([]);
-    }
-    return CssMediaQuery([
-      for (final a in clauses)
-        for (final b in other.clauses)
-          CssMediaClause(
-            minWidth: _max(a.minWidth, b.minWidth),
-            maxWidth: _min(a.maxWidth, b.maxWidth),
-            brightness: a.brightness ?? b.brightness,
-            applicable:
-                a.applicable &&
-                b.applicable &&
-                (a.brightness == null ||
-                    b.brightness == null ||
-                    a.brightness == b.brightness),
-          ),
-    ]);
-  }
-
-  static double? _min(double? a, double? b) => a == null
-      ? b
-      : b == null
-      ? a
-      : (a < b ? a : b);
-  static double? _max(double? a, double? b) => a == null
-      ? b
-      : b == null
-      ? a
-      : (a > b ? a : b);
-}
-
-/// One alternative: an AND of width and color-scheme features.
-class CssMediaClause {
-  const CssMediaClause({
-    this.minWidth,
-    this.maxWidth,
-    this.brightness,
-    this.applicable = true,
-  });
-
-  final double? minWidth;
-  final double? maxWidth;
-  final Brightness? brightness;
-
-  /// False when the alternative uses a media feature we don't understand, so it
-  /// can never match (the safe default for a static render).
-  final bool applicable;
-
-  bool matches(double width, {Brightness brightness = Brightness.light}) {
-    if (!applicable) return false;
-    if (this.brightness != null && this.brightness != brightness) return false;
-    if (maxWidth != null && width > maxWidth!) return false;
-    if (minWidth != null && width < minWidth!) return false;
-    return true;
-  }
+  /// The `src` descriptor, if any.
+  String? get source => descriptors['src'];
 }
 
 /// A single style rule: one selector and its declaration block. A source rule
@@ -113,7 +65,11 @@ class CssRule {
     required this.declarations,
     required this.order,
     this.media,
+    this.layer = unlayered,
   });
+
+  /// The [layer] of rules outside every `@layer`; it is above every layer.
+  static const int unlayered = 1 << 30;
 
   final CssSelector selector;
 
@@ -126,85 +82,181 @@ class CssRule {
   /// The `@media` condition guarding this rule, or null for an unconditional
   /// rule.
   final CssMediaQuery? media;
+
+  /// The rank of the rule's cascade layer: normal declarations of a higher
+  /// rank win, `!important` ones of a lower rank win (CSS Cascade 5).
+  final int layer;
 }
 
-/// An author stylesheet (collected from all `<style>` blocks). Resolves the
-/// winning declarations for an element by cascade (specificity, then order),
-/// honoring width/color-scheme media conditions and `!important` declarations.
-class CssStylesheet {
-  CssStylesheet(this.rules) {
-    for (final rule in rules) {
-      final selector = rule.selector;
-      final id = selector.targetId;
-      if (id != null) {
-        (_byId[id] ??= []).add(rule);
-      } else if (selector.targetClasses.isNotEmpty) {
-        for (final className in selector.targetClasses) {
-          (_byClass[className] ??= []).add(rule);
-        }
-      } else {
-        final tag = selector.targetTag;
-        if (tag != null && tag != '*') {
-          (_byTag[tag] ??= []).add(rule);
-        } else {
-          _universal.add(rule);
-        }
-      }
+/// The rules active in one media environment, indexed by the rightmost
+/// compound selector: its id, else one of its classes, else its type, else
+/// universal. Each rule sits in exactly one bucket, in source order.
+final class _RuleIndex {
+  final byId = <String, List<CssRule>>{};
+  final byClass = <String, List<CssRule>>{};
+  final byTag = <String, List<CssRule>>{};
+  final universal = <CssRule>[];
+  var length = 0;
+
+  bool get isEmpty => length == 0;
+
+  void add(CssRule rule) {
+    length++;
+    final selector = rule.selector;
+    final id = selector.targetId;
+    if (id != null) {
+      (byId[id] ??= []).add(rule);
+      return;
+    }
+    final className = selector.targetClass;
+    if (className != null) {
+      (byClass[className] ??= []).add(rule);
+      return;
+    }
+    final tag = selector.targetTag;
+    if (tag != null) {
+      (byTag[tag] ??= []).add(rule);
+    } else {
+      universal.add(rule);
     }
   }
 
+  /// Adds every rule of the buckets [element] can match that it does match
+  /// to [out]. Each candidate costs one match step.
+  void collect(
+    CssElementData element,
+    CssMatchContext context,
+    List<CssRule> out,
+  ) {
+    void consider(List<CssRule>? bucket) {
+      if (bucket == null) return;
+      for (var k = 0; k < bucket.length; k++) {
+        final rule = bucket[k];
+        context.visit();
+        if (rule.selector.matchesElement(element, context)) out.add(rule);
+      }
+    }
+
+    if (element.id.isNotEmpty) consider(byId[element.id]);
+    for (final name in element.classes) {
+      consider(byClass[name]);
+    }
+    consider(byTag[element.tag]);
+    consider(universal);
+  }
+}
+
+/// An author stylesheet (collected from all `<style>` blocks). Resolves the
+/// winning declarations for an element by cascade (layer, specificity, then
+/// order), honouring media conditions and `!important` declarations.
+class CssStylesheet {
+  CssStylesheet(this.rules, {this.fontFaces = const []})
+    : hasLayers = rules.any((rule) => rule.layer != CssRule.unlayered);
+
   final List<CssRule> rules;
-  final Map<String, List<CssRule>> _byId = {};
-  final Map<String, List<CssRule>> _byClass = {};
-  final Map<String, List<CssRule>> _byTag = {};
-  final List<CssRule> _universal = [];
+
+  /// The `@font-face` rules, in source order.
+  final List<CssFontFaceRule> fontFaces;
+
+  /// Whether any rule is inside an `@layer`.
+  final bool hasLayers;
 
   static final CssStylesheet empty = CssStylesheet(const []);
 
   bool get isEmpty => rules.isEmpty;
 
+  /// The distinct media conditions of [rules].
+  late final List<CssMediaQuery> mediaQueries = () {
+    final seen = HashSet<CssMediaQuery>.identity();
+    return [
+      for (final rule in rules)
+        if (rule.media case final media? when seen.add(media)) media,
+    ];
+  }();
+
+  /// The [CssMediaDependency] bits every media condition together reads.
+  late final int mediaDependencies = mediaQueries.fold(
+    0,
+    (bits, query) => bits | query.dependencies,
+  );
+
+  late final _RuleIndex _allRules = () {
+    final index = _RuleIndex();
+    rules.forEach(index.add);
+    return index;
+  }();
+
+  final _indexes = <(CssMediaEnvironment, _RuleIndex)>[];
+  final _darkIndexes = <(CssMediaEnvironment, _RuleIndex)>[];
+
   /// Returns the cascaded declarations matching [element] at render [width].
-  /// Rules behind a `@media` query are included only when it matches [width].
+  /// Rules behind a `@media` query are included only when it matches.
   /// `!important` declarations override normal ones regardless of source.
   CssDecls declarationsFor(
     dom.Element element,
     double width, {
     Brightness brightness = Brightness.light,
     CssMatchContext? matchContext,
-  }) {
-    final matched = <_Matched>[];
-    for (final rule in _candidatesFor(element)) {
-      matchContext?.visit();
-      final media = rule.media;
-      if (media != null && !media.matches(width, brightness: brightness)) {
-        continue;
-      }
-      if (rule.selector.matches(element, matchContext)) {
-        matched.add(_Matched(rule));
-      }
-    }
-    if (matched.isEmpty) return CssDecls.empty;
-    matched.sort(_compare);
+  }) => declarationsIn(
+    element,
+    CssMediaEnvironment.fallback(width, colorScheme: brightness),
+    matchContext: matchContext,
+  );
 
+  /// The cascaded declarations matching [element] in [environment].
+  CssDecls declarationsIn(
+    dom.Element element,
+    CssMediaEnvironment environment, {
+    CssMatchContext? matchContext,
+  }) {
+    final index = _activeRules(environment);
+    if (index.isEmpty) return CssDecls.empty;
+    final context = matchContext ?? CssMatchContext();
+    final matched = <CssRule>[];
+    index.collect(context.dataOf(element), context, matched);
+    if (matched.isEmpty) return CssDecls.empty;
+    return _cascade(matched);
+  }
+
+  CssDecls _cascade(List<CssRule> matched) {
+    matched.sort(_compareNormal);
     final normal = <String, String>{};
     final important = <String, String>{};
     final normalPending = <String, String>{};
     final importantPending = <String, String>{};
-    for (final m in matched) {
-      m.rule.declarations.values.forEach((prop, value) {
-        if (m.rule.declarations.important.contains(prop)) {
-          important.remove(prop);
-          important[prop] = value;
-          _replacePending(importantPending, prop, m.rule.declarations);
-        } else {
-          normal.remove(prop);
-          normal[prop] = value;
-          _replacePending(normalPending, prop, m.rule.declarations);
-        }
+    var anyImportant = false;
+    for (final rule in matched) {
+      final declarations = rule.declarations;
+      final flagged = declarations.important;
+      if (flagged.isNotEmpty) anyImportant = true;
+      declarations.values.forEach((property, value) {
+        if (flagged.contains(property)) return;
+        normal.remove(property);
+        normal[property] = value;
+        _replacePending(normalPending, property, declarations);
       });
     }
-    normal.removeWhere((property, _) => important.containsKey(property));
-    normalPending.removeWhere((property, _) => important.containsKey(property));
+    if (anyImportant) {
+      // Important declarations of earlier layers win (CSS Cascade 5).
+      final order = hasLayers
+          ? (List.of(matched)..sort(_compareImportant))
+          : matched;
+      for (final rule in order) {
+        final declarations = rule.declarations;
+        final flagged = declarations.important;
+        if (flagged.isEmpty) continue;
+        declarations.values.forEach((property, value) {
+          if (!flagged.contains(property)) return;
+          important.remove(property);
+          important[property] = value;
+          _replacePending(importantPending, property, declarations);
+        });
+      }
+      normal.removeWhere((property, _) => important.containsKey(property));
+      normalPending.removeWhere(
+        (property, _) => important.containsKey(property),
+      );
+    }
     return CssDecls(
       {...normal, ...important},
       important.keys.toSet(),
@@ -224,57 +276,148 @@ class CssStylesheet {
     }
   }
 
-  /// A dark-only rule must match real content and affect a supported theme
-  /// property. An unused selector or an empty marker is not a dark theme.
+  /// Whether a rule that applies only in a dark color scheme (in
+  /// [environment], or at [width] when it is null) matches [element] and
+  /// sets a theme property. An unused selector or an empty marker is not a
+  /// dark theme. Constant time when the stylesheet has no such rule.
   bool hasDarkStylesFor(
     dom.Element element,
     double width, {
     CssMatchContext? matchContext,
-  }) => _candidatesFor(element).any((rule) {
-    matchContext?.visit();
-    final media = rule.media;
-    return media != null &&
-        media.matches(width, brightness: Brightness.dark) &&
-        !media.matches(width, brightness: Brightness.light) &&
-        rule.selector.matches(element, matchContext) &&
-        rule.declarations.values.keys.any(
-          (p) =>
-              p.startsWith('--') ||
-              p == 'color' ||
-              p.startsWith('background') ||
-              p == 'display' ||
-              p == 'visibility' ||
-              p.startsWith('border'),
-        );
-  });
-
-  Set<CssRule> _candidatesFor(dom.Element element) {
-    final candidates = <CssRule>{..._universal};
-    final id = element.id;
-    if (id.isNotEmpty) candidates.addAll(_byId[id] ?? const []);
-    candidates.addAll(
-      _byTag[(element.localName ?? '').toLowerCase()] ?? const [],
+    CssMediaEnvironment? environment,
+  }) {
+    if (mediaDependencies & CssMediaDependency.colorScheme == 0) return false;
+    final index = _darkOnlyRules(
+      (environment ?? CssMediaEnvironment.fallback(width)).copyWith(
+        width: width,
+      ),
     );
-    for (final className in element.classes) {
-      candidates.addAll(_byClass[className] ?? const []);
+    if (index.isEmpty) return false;
+    final context = matchContext ?? CssMatchContext();
+    final matched = <CssRule>[];
+    index.collect(context.dataOf(element), context, matched);
+    return matched.any(
+      (rule) => rule.declarations.values.keys.any(_isThemeProperty),
+    );
+  }
+
+  /// Whether any rule applies only in a dark color scheme in [environment].
+  bool hasDarkOnlyRules(CssMediaEnvironment environment) =>
+      mediaDependencies & CssMediaDependency.colorScheme != 0 &&
+      !_darkOnlyRules(environment).isEmpty;
+
+  static bool _isThemeProperty(String p) =>
+      p.startsWith('--') ||
+      p == 'color' ||
+      p.startsWith('background') ||
+      p == 'display' ||
+      p == 'visibility' ||
+      p.startsWith('border');
+
+  /// The rules whose media matches [environment].
+  _RuleIndex _activeRules(CssMediaEnvironment environment) {
+    if (mediaQueries.isEmpty) return _allRules;
+    final key = _normalize(environment);
+    return _cached(_indexes, key, () {
+      final results = HashMap<CssMediaQuery, bool>.identity();
+      final index = _RuleIndex();
+      for (final rule in rules) {
+        final media = rule.media;
+        if (media == null || (results[media] ??= media.matches(key))) {
+          index.add(rule);
+        }
+      }
+      return index;
+    });
+  }
+
+  /// The rules whose media matches [environment] in a dark color scheme
+  /// but not in a light one.
+  _RuleIndex _darkOnlyRules(CssMediaEnvironment environment) {
+    final key = _normalize(environment.copyWith(colorScheme: Brightness.dark));
+    return _cached(_darkIndexes, key, () {
+      final light = key.copyWith(colorScheme: Brightness.light);
+      final results = HashMap<CssMediaQuery, bool>.identity();
+      final index = _RuleIndex();
+      for (final rule in rules) {
+        final media = rule.media;
+        if (media == null) continue;
+        final darkOnly = results[media] ??=
+            media.matches(key) && !media.matches(light);
+        if (darkOnly) index.add(rule);
+      }
+      return index;
+    });
+  }
+
+  static _RuleIndex _cached(
+    List<(CssMediaEnvironment, _RuleIndex)> cache,
+    CssMediaEnvironment key,
+    _RuleIndex Function() build,
+  ) {
+    for (var k = 0; k < cache.length; k++) {
+      final (environment, index) = cache[k];
+      if (environment == key) {
+        if (k > 0) {
+          cache
+            ..removeAt(k)
+            ..insert(0, (environment, index));
+        }
+        return index;
+      }
     }
-    return candidates;
+    final index = build();
+    cache.insert(0, (key, index));
+    if (cache.length > 4) cache.removeLast();
+    return index;
   }
 
-  static int _compare(_Matched a, _Matched b) {
-    final sa = a.rule.selector.specificity;
-    final sb = b.rule.selector.specificity;
-    final byId = sa.$1.compareTo(sb.$1);
-    if (byId != 0) return byId;
-    final byClass = sa.$2.compareTo(sb.$2);
-    if (byClass != 0) return byClass;
-    final byType = sa.$3.compareTo(sb.$3);
-    if (byType != 0) return byType;
-    return a.rule.order.compareTo(b.rule.order);
+  /// [environment] with the values no media condition reads reset, so
+  /// environments that select the same rules share one index.
+  CssMediaEnvironment _normalize(CssMediaEnvironment environment) {
+    final bits = mediaDependencies;
+    bool reads(int bit) => bits & bit != 0;
+    return CssMediaEnvironment(
+      width: reads(CssMediaDependency.width) ? environment.width : 0,
+      height: reads(CssMediaDependency.height) ? environment.height : null,
+      deviceWidth: reads(CssMediaDependency.deviceWidth)
+          ? environment.deviceWidth
+          : null,
+      deviceHeight: reads(CssMediaDependency.deviceHeight)
+          ? environment.deviceHeight
+          : null,
+      devicePixelRatio: reads(CssMediaDependency.resolution)
+          ? environment.devicePixelRatio
+          : 1,
+      colorScheme: reads(CssMediaDependency.colorScheme)
+          ? environment.colorScheme
+          : Brightness.light,
+      reducedMotion:
+          reads(CssMediaDependency.reducedMotion) && environment.reducedMotion,
+      highContrast:
+          reads(CssMediaDependency.contrast) && environment.highContrast,
+      pointer: reads(CssMediaDependency.pointer)
+          ? environment.pointer
+          : HtmlPointerAccuracy.coarse,
+      hover: reads(CssMediaDependency.hover) && environment.hover,
+    );
   }
-}
 
-class _Matched {
-  _Matched(this.rule);
-  final CssRule rule;
+  static int _compareNormal(CssRule a, CssRule b) {
+    if (a.layer != b.layer) return a.layer.compareTo(b.layer);
+    final bySpecificity = a.selector.specificityKey.compareTo(
+      b.selector.specificityKey,
+    );
+    if (bySpecificity != 0) return bySpecificity;
+    return a.order.compareTo(b.order);
+  }
+
+  static int _compareImportant(CssRule a, CssRule b) {
+    if (a.layer != b.layer) return b.layer.compareTo(a.layer);
+    final bySpecificity = a.selector.specificityKey.compareTo(
+      b.selector.specificityKey,
+    );
+    if (bySpecificity != 0) return bySpecificity;
+    return a.order.compareTo(b.order);
+  }
 }

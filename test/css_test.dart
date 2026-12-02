@@ -103,8 +103,10 @@ void main() {
         CssSelector.tryParse(':link')!.matches(document.querySelector('div')!),
         isFalse,
       );
-      expect(CssSelector.tryParse('a:hover'), isNull);
-      expect(CssSelector.tryParse('a:visited'), isNull);
+      // Chrome accepts :hover and :visited; a static message never matches
+      // them (and never exposes visited history).
+      expect(CssSelector.tryParse('a:hover')!.neverMatches, isTrue);
+      expect(CssSelector.tryParse('a:visited')!.neverMatches, isTrue);
     },
   );
   for (final value in ['inherit', 'unset', 'currentColor']) {
@@ -352,9 +354,11 @@ void main() {
       expect(CssSelector.tryParse('span')!.matches(a), isFalse);
     });
 
-    test('skips pseudo-class/element selectors', () {
-      expect(CssSelector.tryParse('a:hover'), isNull);
-      expect(CssSelector.tryParse('p::first-line'), isNull);
+    test('dynamic pseudo-classes and pseudo-elements never match', () {
+      // Valid in Chrome (they do not invalidate their selector list), but a
+      // static message has no hover state and no generated boxes.
+      expect(CssSelector.tryParse('a:hover')!.neverMatches, isTrue);
+      expect(CssSelector.tryParse('p::first-line')!.neverMatches, isTrue);
     });
 
     test('matches attribute selectors (responsive email pattern)', () {

@@ -9,6 +9,7 @@ import '../rendering/html_link_info.dart';
 import '../rendering/link_detector.dart';
 import 'html_image_info.dart';
 import 'html_image_resolver.dart';
+import 'html_media_features.dart';
 
 /// Called when the user taps an `<a href>` or an auto-detected link. The
 /// widget never navigates on its own — the host app decides what to do with
@@ -250,6 +251,7 @@ class HtmlRenderConfig {
     this.colorMode = HtmlEmailColorMode.auto,
     this.brightness,
     this.darkBackgroundColor = const Color(0xff181818),
+    this.mediaFeatures,
     this.autoLinkify = true,
     this.autoLinkColor,
     this.linkDetector,
@@ -447,6 +449,15 @@ class HtmlRenderConfig {
   /// Use an opaque dark surface from the host theme. Author dark-theme colors,
   /// bitmap backdrops and Original mode retain their own backgrounds.
   final Color darkBackgroundColor;
+
+  /// Overrides for the media features the message's `@media` queries see,
+  /// such as the viewport height, the pixel ratio, reduced motion or the
+  /// pointer (see [HtmlMediaFeatures]). Null, or a null field, follows the
+  /// host's [MediaQuery] and platform.
+  ///
+  /// The view rebuilds the message only when a change alters the result of
+  /// one of its media queries.
+  final HtmlMediaFeatures? mediaFeatures;
 
   /// Auto-detects web addresses and email addresses in plain text and turns
   /// them into links (like Gmail). Detection uses [linkDetector]; taps and
@@ -667,6 +678,8 @@ class HtmlRenderConfig {
     Brightness? brightness,
     bool clearBrightness = false,
     Color? darkBackgroundColor,
+    HtmlMediaFeatures? mediaFeatures,
+    bool clearMediaFeatures = false,
     bool? autoLinkify,
     Color? autoLinkColor,
     bool clearAutoLinkColor = false,
@@ -763,6 +776,11 @@ class HtmlRenderConfig {
       colorMode: colorMode ?? this.colorMode,
       brightness: pick(brightness, this.brightness, clearBrightness),
       darkBackgroundColor: darkBackgroundColor ?? this.darkBackgroundColor,
+      mediaFeatures: pick(
+        mediaFeatures,
+        this.mediaFeatures,
+        clearMediaFeatures,
+      ),
       autoLinkify: autoLinkify ?? this.autoLinkify,
       autoLinkColor: pick(
         autoLinkColor,
@@ -858,6 +876,7 @@ class HtmlRenderConfig {
         other.colorMode == colorMode &&
         other.brightness == brightness &&
         other.darkBackgroundColor == darkBackgroundColor &&
+        other.mediaFeatures == mediaFeatures &&
         other.autoLinkify == autoLinkify &&
         other.autoLinkColor == autoLinkColor &&
         other.linkDetector == linkDetector &&
@@ -911,6 +930,7 @@ class HtmlRenderConfig {
     colorMode,
     brightness,
     darkBackgroundColor,
+    mediaFeatures,
     autoLinkify,
     autoLinkColor,
     linkDetector,

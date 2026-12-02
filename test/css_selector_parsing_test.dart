@@ -78,27 +78,18 @@ void main() {
       'a[',
       'a[x=',
       'a[x="y]',
-      'a[x="y" i]',
       'a[1x]',
-      'a[-x]',
-      '::before',
-      'a::after',
-      'a:hover',
       'a:',
       'a:not(',
       'a:not()',
-      'a:not(.b .c)',
       'a:first-child(1)',
       'a:nth-child',
-      '#a#b',
       'a..b',
       '.',
       '#',
       'a(b)',
       'a*b',
       '[x]div',
-      r'a\:b',
-      '*|a',
       '${'[' * 1000}a',
       '[a${' ' * 1000}!]',
       ':not(:not(:not(:not(:not(.a)))))',
@@ -110,6 +101,27 @@ void main() {
           expect(CssSelector.tryParse(selector), isNull);
         },
       );
+    }
+  });
+
+  group('selectors Chrome accepts parse (some never match)', () {
+    // Each of these was rejected by the former parser; Chrome accepts them.
+    for (final (selector, expected) in <(String, List<String>)>[
+      // The `i` flag compares ASCII case-insensitively.
+      ('td[data-x="ONE-TWO" i]', ['td#first.cell.a']),
+      // `-x` is a valid identifier.
+      ('a[-x]', []),
+      ('a:not(.b .c)', ['a.btn']),
+      // An escaped colon is part of the type name `a:b`.
+      (r'a\:b', []),
+      ('*|a', ['a.btn']),
+      // Valid, but no element has two ids, hovers or generates boxes.
+      ('#a#b', []),
+      ('a:hover', []),
+      ('::before', []),
+      ('a::after', []),
+    ]) {
+      test(selector, () => expect(_matching(selector), expected));
     }
   });
 
@@ -141,11 +153,14 @@ void main() {
   });
 
   test('a stylesheet keeps its valid rules around dropped selectors', () {
+    // The unclosed `[` run comes last: like Chrome (CSS Syntax), it
+    // swallows the rest of the stylesheet. `td:hover` is valid but never
+    // matches, and the over-long selector is left out of its list.
     final sheet = CssParser.parseStylesheet('''
-      ${'[' * 5000} { color: red }
       td:hover, td.c, ${'.x' * 600} { color: blue }
       [a${' ' * 3000}x] { color: green }
       p.lead { color: black }
+      ${'[' * 5000} { color: red }
     ''');
     expect(sheet.rules.length, 2);
     final cell = _document.querySelector('td.c')!;
