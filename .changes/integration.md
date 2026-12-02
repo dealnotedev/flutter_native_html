@@ -1,0 +1,27 @@
+### Cross-cutting
+
+- `HtmlRenderConfig` equality and the typed `copyWith` cover every new field:
+  `links`, `linkDetector`, `onImageInfoTap`, `blockedImagePlaceholder`,
+  `blockedImageInfoBuilder`, `imageErrorBuilder`, `maxLayoutNesting`,
+  `maxDomDepth`, `maxBoxNesting` and `maxDataUriCharacters`. New `clear…`
+  flags (`clearLinks`, `clearLinkDetector`, `clearOnImageInfoTap`,
+  `clearBlockedImageInfoBuilder`, `clearImageErrorBuilder`) reset the
+  nullable ones; passing `null` keeps the current value.
+- Link and image callbacks follow the same rule as the other callbacks: they
+  are compared by presence only (for `links`, which of its handlers are set)
+  and read when the event happens, so a new closure takes effect without
+  rebuilding the message. `linkDetector`, `sanitizer` and `imageResolver` are
+  compared with `==`.
+- Image sources and the `linkHref` reported in `HtmlImageInfo` are normalized
+  with the same browser-style URL normalizer as link targets
+  (`HtmlNormalizedUrl`): besides `//host` resolving to `https:`, line breaks
+  inside the URL, backslashes and Unicode host names are repaired. `data:`
+  URLs are passed through as authored.
+- A message over `maxHtmlCharacters` plus `maxDataUriCharacters` reaches
+  `contentLimitBuilder` as an `HtmlContentLimitException` with
+  `limit: HtmlContentLimit.htmlCharacters` and the observed and allowed
+  sizes. An exhausted selector budget is reported to `onError` as an
+  `HtmlContentLimitException` with `limit: HtmlContentLimit.selectorBudget`
+  (a `CssMatchLimitException`) and still renders with inline styles only.
+- `HtmlTreeBuilder.linkRecognizer` is marked `@internal`: the link target type
+  it takes is not part of the public API.

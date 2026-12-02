@@ -9,6 +9,7 @@ import '../../config/html_image_providers.dart';
 import '../../config/html_image_resolver.dart';
 import '../../css/css_length.dart';
 import '../../css/html_style.dart';
+import '../../parsing/url_normalizer.dart';
 import '../../widget/fit_to_width.dart';
 import '../../widget/html_image.dart';
 import '../../widget/html_image_placeholder.dart';
@@ -586,7 +587,8 @@ class ImageHandler extends HtmlElementHandler {
     for (var parent = element.parent; parent != null; parent = parent.parent) {
       if ((parent.localName ?? '').toLowerCase() == 'a') {
         final href = parent.attributes['href'];
-        if (href != null) return href.trim();
+        // Normalized like the link's own HtmlLinkInfo.url.
+        if (href != null) return HtmlNormalizedUrl.parse(href).value;
       }
     }
     return null;

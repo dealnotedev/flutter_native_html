@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show internal;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
@@ -463,6 +464,10 @@ class HtmlTreeBuilder {
   }
 
   /// Creates (and keeps for disposal) the recognizer of a link drawn as text.
+  ///
+  /// Internal to the renderer: [HtmlLinkTarget] is not part of the public
+  /// API.
+  @internal
   HtmlLinkRecognizer linkRecognizer(HtmlLinkTarget link) {
     final recognizer = HtmlLinkRecognizer(link);
     recognizers.add(recognizer);

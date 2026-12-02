@@ -50,9 +50,11 @@ class HtmlImageInfo {
     this.globalRect,
   });
 
-  /// The image source. Protocol-relative sources (`//host/path`) are reported
-  /// with an `https:` scheme; every other source is reported as authored
-  /// (trimmed).
+  /// The image source, normalized like a link target (see
+  /// `HtmlNormalizedUrl`): protocol-relative sources (`//host/path`) are
+  /// reported with an `https:` scheme, and line breaks inside the URL,
+  /// backslashes and Unicode host names are repaired. `data:` URLs are
+  /// reported as authored (trimmed).
   final String src;
 
   /// The `alt` attribute, or null when it is missing. An empty string means
@@ -68,7 +70,8 @@ class HtmlImageInfo {
   /// The declared content-box height in logical pixels, if known.
   final double? height;
 
-  /// The `href` of the enclosing `<a>`, when the image is a link.
+  /// The `href` of the enclosing `<a>`, when the image is a link, normalized
+  /// the same way as the link's `HtmlLinkInfo.url`.
   final String? linkHref;
 
   /// The image's on-screen bounds in global coordinates. Only set for tap

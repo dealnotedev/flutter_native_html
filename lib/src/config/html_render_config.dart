@@ -810,11 +810,12 @@ class HtmlRenderConfig {
     );
   }
 
-  /// Which of [links]' handlers are set. The view decides at build time
-  /// whether links get gesture recognizers and hover tracking, so presence is
-  /// what affects rendering; the handlers themselves are read at event time.
+  /// Which of [links]' handlers are set (null when none is). The view decides
+  /// at build time whether links get gesture recognizers and hover tracking,
+  /// so presence is what affects rendering; the handlers themselves are read
+  /// at event time.
   static (bool, bool, bool, bool)? _linkHandlers(HtmlLinkCallbacks? links) =>
-      links == null
+      links == null || links.isEmpty
       ? null
       : (
           links.onTap != null,

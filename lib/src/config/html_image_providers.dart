@@ -6,6 +6,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 
+import '../parsing/url_normalizer.dart';
+
 /// Granularity (device pixels) of layout-size decode targets. Rounding the
 /// target up keeps the image cache key stable across small width changes
 /// (fallback-padding passes, a few pixels of resize) so a rebuild never starts
@@ -18,12 +20,18 @@ int htmlDecodeWidthBucket(double devicePixels) {
   return math.max(1, steps) * htmlDecodeWidthStep;
 }
 
-/// Resolves a protocol-relative source (`//host/path`) to `https:`, the scheme
-/// a mail client renders the message under. Other sources are returned as is
-/// (trimmed).
+/// The source an `<img>` loads, normalized like a browser's URL parser (see
+/// [HtmlNormalizedUrl], which links use too): a protocol-relative source
+/// (`//host/path`) resolves to `https:`, the scheme a mail client renders the
+/// message under, and stray whitespace, backslashes and Unicode host names
+/// are repaired. A `data:` URL is only trimmed: its payload can be megabytes
+/// long, and the data URL decoder skips whitespace itself.
 String htmlImageSourceForLoading(String src) {
   final value = src.trim();
-  return value.startsWith('//') ? 'https:$value' : value;
+  if (value.length >= 5 && value.substring(0, 5).toLowerCase() == 'data:') {
+    return value;
+  }
+  return HtmlNormalizedUrl.parse(value).value;
 }
 
 /// The decoded size for an image of the given intrinsic size.
