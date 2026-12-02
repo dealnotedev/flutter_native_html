@@ -91,6 +91,9 @@ class ParagraphAssembler {
       collapseAdjacentSpaces(spans);
       spans[0] = trimSpanWhitespace(spans.first, start: true);
     }
+    // Preserved tabs advance to the next tab stop; Flutter would draw each
+    // as one space.
+    if (plain.contains('\t')) expandTabs(spans);
     // Flutter can reuse the preceding line's metrics for an empty last
     // line, doubling the height of a tall inline image. Lay out the blank
     // lines independently. The first break terminates the content line.

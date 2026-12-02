@@ -42,7 +42,11 @@ class InlineFlow {
       raw,
       preserveNewlines: preserveNewlines,
     );
-    if (isCollapsibleWhitespaceOnly(collapsed)) {
+    // Under `pre-line` a segment break survives collapsing: a text node of
+    // only a newline (between two inline elements) is a line break, not a
+    // space.
+    if (isCollapsibleWhitespaceOnly(collapsed) &&
+        !(preserveNewlines && collapsed.contains('\n'))) {
       // Only collapsible whitespace: keep a single space the flow step can drop
       // at edges. (A non-breaking space is NOT collapsible — it falls through to
       // a real span below so e.g. a coloured `<div>&nbsp;</div>` spacer keeps
@@ -371,7 +375,7 @@ class InlineFlow {
         ? null
         : TextStyle(backgroundColor: background);
     if (ctx.style.preservesWhitespace) {
-      return PreservedWhitespaceSpan(children: spans, style: spanStyle);
+      return preservedWhitespaceSpan(children: spans, style: spanStyle);
     }
     // An unstyled wrapper around one text span adds nothing but a level of
     // nesting, which Flutter walks recursively for every placeholder in the

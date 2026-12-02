@@ -8,6 +8,7 @@ import '../html_render_context.dart';
 import '../layout/css_flex_row.dart';
 import '../layout/layout_nesting.dart';
 import 'build_session.dart';
+import 'predicates.dart';
 
 /// `display:flex` containers.
 class FlexLayout {
@@ -51,7 +52,8 @@ class FlexLayout {
     final cross = ctx.style.alignItems ?? CrossAxisAlignment.stretch;
     final items = <({dom.Node node, HtmlStyle style})>[];
     for (final node in element.nodes) {
-      if (node is dom.Comment || node is dom.Text && node.text.trim().isEmpty) {
+      if (node is dom.Comment ||
+          node is dom.Text && isCollapsibleWhitespaceOnly(node.text)) {
         continue;
       }
       final style = node is dom.Element

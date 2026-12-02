@@ -11,6 +11,7 @@ enum TextWrapping { breakAll, anywhere }
 class WrappingTextSpan extends TextSpan {
   const WrappingTextSpan({
     required this.wrapping,
+    this.preserveWhitespace = false,
     super.text,
     super.children,
     super.style,
@@ -24,8 +25,20 @@ class WrappingTextSpan extends TextSpan {
   });
 
   final TextWrapping? wrapping;
+
+  /// Whether this span and its children keep their white space
+  /// (`white-space:pre`/`pre-wrap` inside text that collapses it): edge
+  /// trimming and space collapsing across span boundaries skip it.
+  final bool preserveWhitespace;
 }
 
+/// Whether [span] keeps its white space (see
+/// [WrappingTextSpan.preserveWhitespace]).
+bool preservesWhitespace(InlineSpan span) =>
+    span is WrappingTextSpan && span.preserveWhitespace;
+
+/// A copy of [span] with the given fields replaced. The copy keeps the
+/// span's wrapping policy and white-space preservation.
 TextSpan copyTextSpan(
   TextSpan span, {
   String? text,
@@ -45,6 +58,7 @@ TextSpan copyTextSpan(
   }
   return WrappingTextSpan(
     wrapping: span is WrappingTextSpan ? span.wrapping : null,
+    preserveWhitespace: preservesWhitespace(span),
     text: text ?? span.text,
     children: children ?? span.children,
     style: span.style,

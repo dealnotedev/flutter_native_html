@@ -28,13 +28,24 @@ bool isNormalFlowBlock(
         element.localName == 'ul' ||
         element.localName == 'ol');
 
-// Collapsible whitespace = any whitespace EXCEPT a non-breaking space
-// (U+00A0), which CSS keeps as significant content.
-final RegExp _collapsibleWhitespace = RegExp(r'[^\S\u00A0]');
+/// Whether the UTF-16 code unit [unit] is collapsible white space: space,
+/// tab, line feed or carriage return (CSS Text 3 \u00A74.1), plus form feed and
+/// vertical tab (see `whitespace.dart`). No other Unicode space collapses.
+bool isCollapsibleSpace(int unit) =>
+    unit == 0x20 ||
+    unit == 0x09 ||
+    unit == 0x0a ||
+    unit == 0x0d ||
+    unit == 0x0c ||
+    unit == 0x0b;
 
 /// Whether [text] consists only of collapsible white space (or is empty).
-bool isCollapsibleWhitespaceOnly(String text) =>
-    text.replaceAll(_collapsibleWhitespace, '').isEmpty;
+bool isCollapsibleWhitespaceOnly(String text) {
+  for (var i = 0; i < text.length; i++) {
+    if (!isCollapsibleSpace(text.codeUnitAt(i))) return false;
+  }
+  return true;
+}
 
 /// A box that only groups its children: nothing of its own to draw or size.
 bool isBareBox(HtmlStyle style) {

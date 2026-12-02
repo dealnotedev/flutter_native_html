@@ -407,6 +407,7 @@ class AnchorHandler extends HtmlElementHandler {
           : null;
       return WrappingTextSpan(
         wrapping: span is WrappingTextSpan ? span.wrapping : null,
+        preserveWhitespace: preservesWhitespace(span),
         text: span.text,
         children: children,
         style: span.style,
