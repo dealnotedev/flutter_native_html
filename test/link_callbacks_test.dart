@@ -380,6 +380,67 @@ void main() {
       expect(hovers, hasLength(3));
     });
 
+    testWidgets('hovering a button cell and its text is one hover', (
+      tester,
+    ) async {
+      final hovers = <HtmlLinkInfo?>[];
+      await tester.pumpWidget(
+        _host(
+          '<p>Above</p><table><tr><td style="padding:30px;background:#cccccc">'
+          '<a href="https://example.com/cta">Go</a></td></tr></table>',
+          HtmlRenderConfig(links: HtmlLinkCallbacks(onHover: hovers.add)),
+        ),
+      );
+      final go = _textRect(tester, 'Go');
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer(location: _textRect(tester, 'Above').center);
+      await tester.pump();
+
+      await mouse.moveTo(go.centerLeft - const Offset(15, 0)); // padding
+      await tester.pump();
+      await mouse.moveTo(go.center); // the link text
+      await tester.pump();
+      await mouse.moveTo(go.centerRight + const Offset(15, 0)); // padding
+      await tester.pump();
+      expect(hovers.map((h) => h?.url), ['https://example.com/cta']);
+
+      await mouse.moveTo(_textRect(tester, 'Above').center);
+      await tester.pump();
+      expect(hovers.map((h) => h?.url), ['https://example.com/cta', null]);
+    });
+
+    testWidgets('a message replaced under the pointer does not pin a hover', (
+      tester,
+    ) async {
+      final hovers = <HtmlLinkInfo?>[];
+      final config = HtmlRenderConfig(
+        links: HtmlLinkCallbacks(onHover: hovers.add),
+      );
+      await tester.pumpWidget(
+        _host('<p><a href="https://example.com/old">old link</a></p>', config),
+      );
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer(location: _textRect(tester, 'old link').center);
+      await tester.pump();
+      expect(hovers.single?.url, 'https://example.com/old');
+
+      await tester.pumpWidget(
+        _host(
+          '<p>Plain words here</p><p><a href="https://example.com/new">'
+          'new link</a></p>',
+          config,
+        ),
+      );
+      await mouse.moveTo(_textRect(tester, 'new link').center);
+      await tester.pump();
+      expect(hovers.last?.url, 'https://example.com/new');
+      await mouse.moveTo(_textRect(tester, 'Plain').center);
+      await tester.pump();
+      expect(hovers.last, isNull);
+    });
+
     testWidgets('block and cell links report taps with their box', (
       tester,
     ) async {

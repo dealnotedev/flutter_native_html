@@ -34,6 +34,11 @@ class HtmlLinkTarget {
   /// The link, without a [HtmlLinkInfo.globalRect].
   late final HtmlLinkInfo info = _describe();
 
+  /// Live recognizers reporting this link. A link whose recognizers were all
+  /// disposed is no longer on screen, even if it never saw a pointer exit.
+  int _recognizers = 0;
+  bool get _isLive => _recognizers > 0;
+
   HtmlLinkCallback? get _onTap {
     final tap = _config.links?.onTap;
     if (tap != null) return tap;
@@ -78,34 +83,57 @@ class HtmlLinkTarget {
   void exit() => _LinkHover.exit(this);
 }
 
-/// Tracks the hovered link so moving between the pieces of one link (or
-/// straight from one link to the next) does not report a null in between.
+/// Tracks the hovered links so that moving between the pieces of one link,
+/// between nested regions of one link (a button cell around its link text),
+/// or straight from one link to the next reports no null in between.
 abstract final class _LinkHover {
-  static HtmlLinkTarget? _current;
+  /// The regions under the pointer, innermost last.
+  static final List<(HtmlLinkTarget, Rect?)> _entered = [];
+  static HtmlLinkTarget? _reported;
   static int _epoch = 0;
 
   static void enter(HtmlLinkTarget target, Rect? rect) {
     _epoch++;
-    final previous = _current;
-    if (identical(previous, target)) return;
-    _current = target;
-    if (previous != null && previous._onHover != target._onHover) {
-      previous._onHover?.call(null);
-    }
-    target._onHover?.call(target.info.withGlobalRect(rect));
+    _entered
+      ..removeWhere((entry) => identical(entry.$1, target) || !entry.$1._isLive)
+      ..add((target, rect));
+    _report(target, rect);
   }
 
   static void exit(HtmlLinkTarget target) {
-    if (!identical(_current, target)) return;
+    _entered.removeWhere(
+      (entry) => identical(entry.$1, target) || !entry.$1._isLive,
+    );
+    if (_entered.isNotEmpty) {
+      final (outer, rect) = _entered.last;
+      _report(outer, rect);
+      return;
+    }
     final epoch = ++_epoch;
     // A pointer moving to an adjacent piece of the same link exits one span
     // and enters the next in the same event; report null only if nothing
     // was entered.
     scheduleMicrotask(() {
-      if (epoch != _epoch || !identical(_current, target)) return;
-      _current = null;
-      target._onHover?.call(null);
+      if (epoch != _epoch || _entered.isNotEmpty) return;
+      final reported = _reported;
+      _reported = null;
+      reported?._onHover?.call(null);
     });
+  }
+
+  static void _report(HtmlLinkTarget target, Rect? rect) {
+    final previous = _reported;
+    if (identical(previous, target)) return;
+    _reported = target;
+    if (previous != null) {
+      if (previous._onHover != target._onHover) {
+        previous._onHover?.call(null);
+      } else if (previous.info.url == target.info.url) {
+        // Regions of one link (same handler and target) are one hover.
+        return;
+      }
+    }
+    target._onHover?.call(target.info.withGlobalRect(rect));
   }
 }
 
@@ -136,12 +164,16 @@ class HtmlLinkRecognizer extends TapGestureRecognizer {
       rectAt != null ? rectAt!(position) : textLinkRectAt(position, this);
 
   late HtmlLinkTarget _target;
+  var _hasTarget = false;
   LongPressGestureRecognizer? _longPress;
   Offset? _downPosition;
 
   /// Points the recognizer at [target] (used when a widget rebuilds).
   void configure(HtmlLinkTarget target) {
+    if (_hasTarget) _target._recognizers--;
+    _hasTarget = true;
     _target = target;
+    target._recognizers++;
     // Without a tap handler the recognizer stays out of primary-button
     // arenas, so taps on the link still reach an enclosing selection area.
     onTapDown = target.hasTap
@@ -192,6 +224,7 @@ class HtmlLinkRecognizer extends TapGestureRecognizer {
 
   @override
   void dispose() {
+    _target._recognizers--;
     _longPress?.dispose();
     super.dispose();
   }
