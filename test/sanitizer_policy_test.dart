@@ -1,0 +1,455 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_native_html/flutter_native_html.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+Widget _host(String html, {HtmlRenderConfig? config}) => MaterialApp(
+  home: Align(
+    alignment: Alignment.topLeft,
+    child: SizedBox(
+      width: 320,
+      child: SingleChildScrollView(
+        child: HtmlEmailView(
+          html: html,
+          config: config ?? const HtmlRenderConfig(),
+        ),
+      ),
+    ),
+  ),
+);
+
+ParsedEmail _parse(String html, {HtmlSanitizer? sanitizer}) =>
+    HtmlEmailParser(sanitizer: sanitizer).parse(html);
+
+void main() {
+  group('link schemes', () {
+    const appLinks = [
+      'webcal://example.com/calendar.ics',
+      'msteams:/l/meetup-join/example',
+      'zoommtg://example.com/join?confno=1',
+      'geo:37.78,-122.4',
+      'sip:someone@example.com',
+      'facetime:someone@example.com',
+    ];
+
+    test('the default keeps calendar, maps and meeting links', () {
+      final parsed = _parse(
+        [for (final url in appLinks) '<a href="$url">join</a>'].join(),
+      );
+      expect([
+        for (final link in parsed.root.querySelectorAll('a'))
+          link.attributes['href'],
+      ], appLinks);
+    });
+
+    test('unknown schemes need an explicit opt-in', () {
+      const html = '<a href="exampleapp://open/item/1">open in app</a>';
+      expect(_parse(html).root.querySelector('a')!.attributes['href'], isNull);
+      final relaxed = _parse(
+        html,
+        sanitizer: const HtmlSanitizer(allowUnknownLinkSchemes: true),
+      );
+      expect(
+        relaxed.root.querySelector('a')!.attributes['href'],
+        'exampleapp://open/item/1',
+      );
+      // A narrower allow-list is still honored.
+      final strict = _parse(
+        '<a href="webcal://example.com/c.ics">x</a>',
+        sanitizer: const HtmlSanitizer(allowedLinkSchemes: {'https'}),
+      );
+      expect(strict.root.querySelector('a')!.attributes['href'], isNull);
+    });
+
+    test('dangerous schemes stay blocked when unknown schemes are allowed', () {
+      final parsed = _parse(
+        '<a href="javascript:alert(1)">a</a>'
+        '<a href="java&#9;script:alert(1)">b</a>'
+        '<a href="vbscript:x">c</a>'
+        '<a href="data:text/html,x">d</a>'
+        '<a href="file:///etc/passwd">e</a>'
+        '<a href="intent://scan/#Intent;scheme=x;end">f</a>'
+        '<a href="ms-msdt:/id x">g</a>',
+        sanitizer: const HtmlSanitizer(allowUnknownLinkSchemes: true),
+      );
+      for (final link in parsed.root.querySelectorAll('a')) {
+        expect(link.attributes['href'], isNull, reason: link.text);
+      }
+      // Even when a host lists them, script and data links are removed.
+      final listed = _parse(
+        '<a href="javascript:alert(1)">a</a><a href="data:text/html,x">b</a>',
+        sanitizer: const HtmlSanitizer(
+          allowedLinkSchemes: {'javascript', 'data'},
+        ),
+      );
+      for (final link in listed.root.querySelectorAll('a')) {
+        expect(link.attributes['href'], isNull);
+      }
+    });
+  });
+
+  group('image URL policy', () {
+    test('legacy background attribute follows the image policy', () {
+      final parsed = _parse(
+        '<table background="cid:pattern"><tr>'
+        '<td background="data:image/png;base64,AAAA">a</td>'
+        '<td background="https://example.com/bg.png">b</td>'
+        '<td background="javascript:alert(1)">c</td>'
+        '<td background="ftp://example.com/bg.png">d</td>'
+        '</tr></table>',
+      );
+      expect(
+        parsed.root.querySelector('table')!.attributes['background'],
+        'cid:pattern',
+      );
+      final cells = parsed.root.querySelectorAll('td');
+      expect(cells[0].attributes['background'], startsWith('data:image/png'));
+      expect(cells[1].attributes['background'], 'https://example.com/bg.png');
+      expect(cells[2].attributes['background'], isNull);
+      expect(cells[3].attributes['background'], isNull);
+    });
+
+    test('data: backgrounds are removed when data images are not allowed', () {
+      final parsed = _parse(
+        '<td background="data:image/png;base64,AAAA">a</td>',
+        sanitizer: const HtmlSanitizer(allowDataUriImages: false),
+      );
+      expect(parsed.root.querySelector('td')?.attributes['background'], isNull);
+    });
+
+    testWidgets('a cid: cell background reaches the image resolver', (
+      tester,
+    ) async {
+      final requested = <String>[];
+      await tester.pumpWidget(
+        _host(
+          '<table><tr><td background="cid:pattern" width="100" height="40">'
+          'text</td></tr></table>',
+          config: HtmlRenderConfig(
+            imageResolver: _RecordingResolver(requested),
+          ),
+        ),
+      );
+      expect(requested, contains('cid:pattern'));
+    });
+  });
+
+  group('value equality', () {
+    test('equal policies compare equal', () {
+      expect(
+        const HtmlSanitizer(),
+        HtmlSanitizer(forbiddenTags: {...HtmlSanitizer.defaultForbiddenTags}),
+      );
+      expect(
+        const HtmlSanitizer().hashCode,
+        HtmlSanitizer(
+          forbiddenTags: {...HtmlSanitizer.defaultForbiddenTags},
+        ).hashCode,
+      );
+      expect(
+        HtmlSanitizer(allowedLinkSchemes: {'https', 'mailto'}),
+        HtmlSanitizer(allowedLinkSchemes: {'mailto', 'https'}),
+      );
+      expect(
+        const HtmlSanitizer(),
+        isNot(const HtmlSanitizer(allowDataUriImages: false)),
+      );
+      expect(
+        const HtmlSanitizer(),
+        isNot(const HtmlSanitizer(allowUnknownLinkSchemes: true)),
+      );
+      expect(
+        const HtmlSanitizer(),
+        isNot(const HtmlSanitizer(blockedLinkSchemes: {'file'})),
+      );
+    });
+
+    testWidgets('an equal sanitizer does not re-parse the message', (
+      tester,
+    ) async {
+      final seen = <Object>[];
+      Widget view(HtmlSanitizer sanitizer) => MaterialApp(
+        home: HtmlEmailView(
+          html: '<x-probe>Hello</x-probe>',
+          config: HtmlRenderConfig(
+            sanitizer: sanitizer,
+            handlers: [_ElementProbe(seen)],
+          ),
+        ),
+      );
+      await tester.pumpWidget(
+        view(HtmlSanitizer(allowedLinkSchemes: {'https'})),
+      );
+      await tester.pumpWidget(
+        view(HtmlSanitizer(allowedLinkSchemes: {'https'})),
+      );
+      // Rebuilt for the new config, from the same parsed DOM element.
+      expect(seen, hasLength(2));
+      expect(identical(seen[0], seen[1]), isTrue);
+      await tester.pumpWidget(
+        view(HtmlSanitizer(allowedLinkSchemes: {'http'})),
+      );
+      expect(seen, hasLength(3));
+      expect(identical(seen[1], seen[2]), isFalse);
+    });
+  });
+
+  group('fallback content of unsupported elements', () {
+    test('a form keeps its text and links but loses its controls', () {
+      final parsed = _parse(
+        '<form action="https://example.com/subscribe" method="post">'
+        '<p>Update your <a href="https://example.com/prefs">preferences</a></p>'
+        '<fieldset><legend>Topics</legend>Weekly digest</fieldset>'
+        '<input type="email" value="someone@example.com">'
+        '<select><option>Daily</option></select>'
+        '<textarea>secret</textarea>'
+        '<button type="submit">Save choices</button>'
+        '</form>',
+      );
+      final text = parsed.root.text;
+      expect(text, contains('Update your preferences'));
+      expect(text, contains('Topics'));
+      expect(text, contains('Weekly digest'));
+      expect(text, contains('Save choices'));
+      expect(text, isNot(contains('Daily')));
+      expect(text, isNot(contains('secret')));
+      expect(parsed.root.querySelector('input'), isNull);
+      expect(
+        parsed.root.querySelector('a')!.attributes['href'],
+        'https://example.com/prefs',
+      );
+    });
+
+    testWidgets('form text, links and button labels render', (tester) async {
+      final taps = <String>[];
+      await tester.pumpWidget(
+        _host(
+          '<form><p>Read the <a href="https://example.com/terms">terms</a></p>'
+          '<button>Confirm</button> after</form>',
+          config: HtmlRenderConfig(onLinkTap: (url, _) => taps.add(url)),
+        ),
+      );
+      expect(find.textContaining('Read the terms'), findsOneWidget);
+      expect(find.textContaining('Confirm'), findsOneWidget);
+    });
+
+    test('noscript content is parsed as HTML', () {
+      final parsed = _parse(
+        '<p>before</p><noscript><p>Enable images to see '
+        '<a href="https://example.com/web">the web version</a></p>'
+        '<img src="https://example.com/pixel.png" alt="pixel"></noscript>',
+      );
+      final noscript = parsed.root.querySelector('noscript')!;
+      expect(noscript.querySelector('p'), isNotNull);
+      expect(
+        noscript.querySelector('a')!.attributes['href'],
+        'https://example.com/web',
+      );
+      expect(noscript.querySelector('img')!.attributes['alt'], 'pixel');
+      expect(
+        parsed.root.text,
+        contains('Enable images to see the web version'),
+      );
+    });
+
+    test('a leading noscript breaks out of the head like a script-less '
+        'browser', () {
+      final parsed = _parse(
+        '<noscript><style>.x{color:red}</style><p class="x">first</p>'
+        '</noscript><p>second</p>',
+      );
+      // <style> stays in the head (and applies); the rest starts the body.
+      expect(parsed.stylesheet.rules, isNotEmpty);
+      expect(parsed.root.querySelectorAll('p').map((p) => p.text), [
+        'first',
+        'second',
+      ]);
+    });
+
+    test('noscript content is sanitized and depth-limited', () {
+      final parsed = HtmlEmailParser(maxDomDepth: 30).parse(
+        '<noscript><a href="javascript:alert(1)" onclick="x()">x</a>'
+        '<script>alert(1)</script>${'<div>' * 200}deep</noscript>',
+      );
+      final link = parsed.root.querySelector('a')!;
+      expect(link.attributes, isEmpty);
+      expect(parsed.root.querySelector('script'), isNull);
+      expect(parsed.root.text, contains('deep'));
+      expect(parsed.limits.flattenedDepth, isTrue);
+    });
+
+    test('a host can still forbid noscript content', () {
+      final parsed = _parse(
+        '<p>a</p><noscript><p>fallback</p></noscript>',
+        sanitizer: HtmlSanitizer(
+          forbiddenTags: {...HtmlSanitizer.defaultForbiddenTags, 'noscript'},
+        ),
+      );
+      expect(parsed.root.text, 'a');
+    });
+
+    testWidgets('noscript content renders', (tester) async {
+      await tester.pumpWidget(
+        _host('<noscript><p>Shown without scripts</p></noscript>'),
+      );
+      expect(find.textContaining('Shown without scripts'), findsOneWidget);
+    });
+
+    test('object shows its fallback children', () {
+      final parsed = _parse(
+        '<object data="https://example.com/movie.swf">'
+        '<param name="movie" value="movie.swf">'
+        '<embed src="https://example.com/movie.swf">'
+        '<p>Watch <a href="https://example.com/watch">online</a></p>'
+        '</object>',
+      );
+      expect(parsed.root.querySelector('object'), isNull);
+      expect(parsed.root.querySelector('param'), isNull);
+      expect(parsed.root.querySelector('embed'), isNull);
+      expect(parsed.root.querySelector('p')?.text, 'Watch online');
+    });
+
+    test('video becomes its poster image under the image policy', () {
+      final parsed = _parse(
+        '<a href="https://example.com/play">'
+        '<video poster="https://example.com/poster.jpg" width="320" '
+        'height="180" title="Product tour" style="border:0" controls>'
+        '<source src="https://example.com/tour.mp4">'
+        'Your client does not support video.</video></a>'
+        '<video poster="javascript:alert(1)"></video>'
+        '<video><source src="https://example.com/a.mp4">no poster</video>',
+      );
+      final images = parsed.root.querySelectorAll('img');
+      expect(images, hasLength(1));
+      final poster = images.single;
+      expect(poster.attributes['src'], 'https://example.com/poster.jpg');
+      expect(poster.attributes['width'], '320');
+      expect(poster.attributes['height'], '180');
+      expect(poster.attributes['alt'], 'Product tour');
+      expect(poster.attributes.containsKey('controls'), isFalse);
+      expect(poster.parent?.localName, 'a');
+      expect(parsed.root.querySelector('video'), isNull);
+      expect(parsed.root.text, isNot(contains('does not support')));
+
+      final noData = _parse(
+        '<video poster="data:image/png;base64,AAAA"></video>',
+        sanitizer: const HtmlSanitizer(allowDataUriImages: false),
+      );
+      expect(noData.root.querySelector('img'), isNull);
+    });
+
+    testWidgets('a video poster goes through the image resolver', (
+      tester,
+    ) async {
+      final requested = <String>[];
+      await tester.pumpWidget(
+        _host(
+          '<video poster="cid:poster" width="100" height="50"></video>',
+          config: HtmlRenderConfig(
+            imageResolver: _RecordingResolver(requested),
+          ),
+        ),
+      );
+      expect(requested, ['cid:poster']);
+    });
+  });
+
+  group('details', () {
+    testWidgets('a closed details shows only its summary', (tester) async {
+      await tester.pumpWidget(
+        _host(
+          '<details><summary>Order summary</summary>'
+          '<p>Hidden line items</p></details><p>after</p>',
+        ),
+      );
+      expect(find.textContaining('Order summary'), findsOneWidget);
+      expect(find.textContaining('▸'), findsOneWidget);
+      expect(find.textContaining('Hidden line items'), findsNothing);
+      expect(find.textContaining('after'), findsOneWidget);
+    });
+
+    testWidgets('an open details shows summary and content', (tester) async {
+      await tester.pumpWidget(
+        _host(
+          '<details open><summary>Order summary</summary>'
+          '<p>Visible line items</p></details>',
+        ),
+      );
+      expect(find.textContaining('Order summary'), findsOneWidget);
+      expect(find.textContaining('▾'), findsOneWidget);
+      expect(find.textContaining('Visible line items'), findsOneWidget);
+      // The summary comes first.
+      expect(
+        tester.getTopLeft(find.textContaining('Order summary')).dy,
+        lessThan(tester.getTopLeft(find.textContaining('Visible')).dy),
+      );
+    });
+
+    testWidgets('details without a summary gets the browser label', (
+      tester,
+    ) async {
+      await tester.pumpWidget(_host('<details><p>Hidden</p></details>'));
+      expect(find.textContaining('Details'), findsOneWidget);
+      expect(find.textContaining('Hidden'), findsNothing);
+    });
+
+    testWidgets('a summary styled without a marker has none', (tester) async {
+      await tester.pumpWidget(
+        _host(
+          '<style>summary{list-style:none}</style>'
+          '<details><summary>Plain</summary>x</details>',
+        ),
+      );
+      expect(find.textContaining('Plain'), findsOneWidget);
+      expect(find.textContaining('▸'), findsNothing);
+    });
+
+    testWidgets('a host handler can take over details', (tester) async {
+      await tester.pumpWidget(
+        _host(
+          '<details><summary>S</summary><p>body</p></details>',
+          config: const HtmlRenderConfig(handlers: [_ExpandedDetails()]),
+        ),
+      );
+      expect(find.textContaining('body'), findsOneWidget);
+    });
+  });
+}
+
+class _RecordingResolver extends HtmlImageResolver {
+  _RecordingResolver(this.requested);
+
+  final List<String> requested;
+
+  @override
+  HtmlImageResolution resolve(String src, Map<String, String> attributes) {
+    requested.add(src);
+    return const HtmlImageResolution.unavailable();
+  }
+}
+
+class _ElementProbe extends HtmlElementHandler {
+  const _ElementProbe(this.seen);
+
+  final List<Object> seen;
+
+  @override
+  Set<String> get tags => const {'x-probe'};
+
+  @override
+  List<HtmlBuildResult> build(element, context) {
+    seen.add(element);
+    return context.buildChildren(element);
+  }
+}
+
+class _ExpandedDetails extends HtmlElementHandler {
+  const _ExpandedDetails();
+
+  @override
+  Set<String> get tags => const {'details'};
+
+  @override
+  List<HtmlBuildResult> build(element, context) => [
+    BlockResult(context.builder.buildBlock(element, context)),
+  ];
+}

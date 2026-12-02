@@ -434,7 +434,16 @@ class StyleResolver {
       case 'aside':
       case 'figure':
       case 'dl':
+      // Containers the sanitizer keeps for their fallback content.
+      case 'form':
+      case 'fieldset':
+      case 'legend':
+      case 'details':
+      case 'summary':
+      case 'figcaption':
         return const HtmlStyle(display: CssDisplay.block);
+      case 'button':
+        return const HtmlStyle(display: CssDisplay.inlineBlock);
       case 'dt':
         return const HtmlStyle(
           display: CssDisplay.block,

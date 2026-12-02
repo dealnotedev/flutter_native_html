@@ -143,7 +143,7 @@ class HtmlEmailParser {
         document.nodes.any((node) => node is dom.DocumentType) &&
         parser.compatMode != 'no quirks';
     if (!sanitizer.forbiddenTags.contains('noscript')) {
-      flattened += _expandNoscript(document.body);
+      flattened += _expandNoscript(document);
     }
     // Flattened elements still count: flattening must not make an oversized
     // document acceptable.
@@ -208,13 +208,46 @@ class HtmlEmailParser {
     );
   }
 
-  /// Parses the content of each `<noscript>` in [body] as HTML, as a mail
-  /// view with scripting disabled renders it. `package:html` tokenizes
-  /// `<noscript>` like a scripting browser, so its content arrives as one raw
-  /// text node. Returns the number of flattened start tags.
-  int _expandNoscript(dom.Element? body) {
-    if (body == null) return 0;
+  /// Parses the content of each `<noscript>` as HTML, as a mail view with
+  /// scripting disabled renders it. `package:html` tokenizes `<noscript>`
+  /// like a scripting browser, so its content arrives as one raw text node.
+  /// In the head, `<link>`, `<meta>` and `<style>` stay there and the rest
+  /// starts the body, as the scripting-disabled head parser breaks out.
+  /// Returns the number of flattened start tags.
+  int _expandNoscript(dom.Document document) {
     var flattened = 0;
+    List<dom.Node> parse(dom.Element noscript) {
+      final source = noscript.nodes.whereType<dom.Text>().map((t) => t.text);
+      final scan = limitHtmlNesting(source.join(), maxDepth: maxDomDepth - 1);
+      flattened += scan.flattenedTags;
+      noscript.nodes.clear();
+      return html_parser
+          .parseFragment(scan.html, container: 'div')
+          .nodes
+          .toList();
+    }
+
+    final body = document.body;
+    if (body == null) return 0;
+    final head = document.head;
+    if (head != null) {
+      final breakout = <dom.Node>[];
+      for (final noscript
+          in head.children
+              .where((child) => child.localName == 'noscript')
+              .toList()) {
+        final nodes = parse(noscript);
+        var keep = 0;
+        while (keep < nodes.length && _staysInHead(nodes[keep])) {
+          keep++;
+        }
+        noscript.nodes.addAll(nodes.take(keep));
+        breakout.addAll(nodes.skip(keep));
+      }
+      for (final node in breakout.reversed) {
+        body.nodes.insert(0, node);
+      }
+    }
     final pending = <(dom.Node, int)>[(body, 0)];
     while (pending.isNotEmpty) {
       final (node, level) = pending.removeLast();
@@ -223,12 +256,7 @@ class HtmlEmailParser {
           node.remove();
           continue;
         }
-        final source = node.nodes.whereType<dom.Text>().map((t) => t.text);
-        final scan = limitHtmlNesting(source.join(), maxDepth: maxDomDepth - 1);
-        flattened += scan.flattenedTags;
-        final fragment = html_parser.parseFragment(scan.html, container: 'div');
-        node.nodes.clear();
-        node.nodes.addAll(fragment.nodes.toList());
+        node.nodes.addAll(parse(node));
         for (final child in node.nodes) {
           pending.add((child, level + 1));
         }
@@ -240,6 +268,14 @@ class HtmlEmailParser {
     }
     return flattened;
   }
+
+  static bool _staysInHead(dom.Node node) => switch (node) {
+    dom.Comment() => true,
+    dom.Text(:final text) => text.trim().isEmpty,
+    dom.Element(:final localName) =>
+      localName == 'link' || localName == 'meta' || localName == 'style',
+    _ => false,
+  };
 
   /// Moves every descendant of [node] (in document order, each emptied of its
   /// own children) to follow [node] as siblings, as Blink inserts elements

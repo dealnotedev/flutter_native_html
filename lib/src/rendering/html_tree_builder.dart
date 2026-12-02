@@ -71,6 +71,13 @@ class HtmlTreeBuilder {
       ?.trim()
       .toLowerCase();
 
+  /// The value the author's CSS (stylesheet or inline) gives [property] on
+  /// [element] after the cascade, trimmed and lower-cased; null when unset.
+  String? authoredValueFor(dom.Element element, String property) => _resolver
+      .computedDeclarationsFor(element)[property]
+      ?.trim()
+      .toLowerCase();
+
   late final ElementRegistry _registry = ElementRegistry(
     custom: config.handlers,
   );
