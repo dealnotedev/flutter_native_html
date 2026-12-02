@@ -6,22 +6,28 @@ import 'package:flutter/widgets.dart';
 
 import 'vertical_align_box.dart';
 
-/// One row of `display:table-cell` boxes: every cell stretches to the tallest
-/// cell, as in a CSS table row.
+/// One row of `display:table-cell` boxes, as in a CSS table row.
 ///
 /// Column widths follow the CSS auto table layout closely enough for email:
-/// a percentage cell takes its share of the row first, then the auto cells
-/// share what is left, each between its min-content and max-content width.
-/// Only a row whose min-content widths cannot fit is scaled down as a whole,
-/// so it never overflows.
+/// a percentage cell takes its share of the row first; the remaining width
+/// goes to fixed-width cells (their px width, a preference) and auto cells
+/// (between their min-content and max-content widths). When that does not fit,
+/// fixed cells narrow toward their min-content widths, as browsers narrow px
+/// columns on a small screen. Only a row whose min-content widths cannot fit
+/// is scaled down as a whole, so it never overflows.
+///
+/// With [crossAxisAlignment] `stretch` (the default) every cell stretches to
+/// the tallest cell; otherwise cells keep their heights and are aligned.
 class EqualHeightRow extends MultiChildRenderObjectWidget {
-  /// Creates a row of equal-height cells. [widthPercents] holds each cell's
-  /// percentage width, or null for an auto-width cell.
+  /// Creates a row of cells. [widthPercents] holds each cell's percentage
+  /// width, and [fixedWidths] its px width; a cell with neither is auto.
   const EqualHeightRow({
     super.key,
     required this.mainAxisAlignment,
     required this.textDirection,
     required this.widthPercents,
+    this.fixedWidths = const [],
+    this.crossAxisAlignment = CrossAxisAlignment.stretch,
     required super.children,
   });
 
@@ -31,8 +37,15 @@ class EqualHeightRow extends MultiChildRenderObjectWidget {
   /// The direction the cells are placed in; the ambient one when null.
   final TextDirection? textDirection;
 
-  /// Each cell's percentage width, or null for an auto-width cell.
+  /// Each cell's percentage width, or null.
   final List<double?> widthPercents;
+
+  /// Each cell's preferred px width (its border box), or null.
+  final List<double?> fixedWidths;
+
+  /// How cells of different heights are placed: `stretch` makes every cell
+  /// as tall as the row; `start`, `center` and `end` keep their heights.
+  final CrossAxisAlignment crossAxisAlignment;
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
@@ -40,6 +53,8 @@ class EqualHeightRow extends MultiChildRenderObjectWidget {
         mainAxisAlignment: mainAxisAlignment,
         textDirection: textDirection ?? Directionality.of(context),
         widthPercents: widthPercents,
+        fixedWidths: fixedWidths,
+        crossAxisAlignment: crossAxisAlignment,
       );
 
   @override
@@ -47,7 +62,9 @@ class EqualHeightRow extends MultiChildRenderObjectWidget {
     (renderObject as _RenderEqualHeightRow)
       ..mainAxisAlignment = mainAxisAlignment
       ..textDirection = textDirection ?? Directionality.of(context)
-      ..widthPercents = widthPercents;
+      ..widthPercents = widthPercents
+      ..fixedWidths = fixedWidths
+      ..crossAxisAlignment = crossAxisAlignment;
   }
 
   @override
@@ -55,8 +72,10 @@ class EqualHeightRow extends MultiChildRenderObjectWidget {
     super.debugFillProperties(properties);
     properties
       ..add(EnumProperty('mainAxisAlignment', mainAxisAlignment))
+      ..add(EnumProperty('crossAxisAlignment', crossAxisAlignment))
       ..add(EnumProperty('textDirection', textDirection, defaultValue: null))
-      ..add(IterableProperty('widthPercents', widthPercents));
+      ..add(IterableProperty('widthPercents', widthPercents))
+      ..add(IterableProperty('fixedWidths', fixedWidths));
   }
 }
 
@@ -75,6 +94,8 @@ class _RenderEqualHeightRow extends RenderBox
     required this._mainAxisAlignment,
     required this._textDirection,
     required this._widthPercents,
+    required this._fixedWidths,
+    required this._crossAxisAlignment,
   });
 
   MainAxisAlignment _mainAxisAlignment;
@@ -101,6 +122,24 @@ class _RenderEqualHeightRow extends RenderBox
     markNeedsLayout();
   }
 
+  List<double?> _fixedWidths;
+
+  set fixedWidths(List<double?> value) {
+    if (listEquals(_fixedWidths, value)) return;
+    _fixedWidths = value;
+    markNeedsLayout();
+  }
+
+  CrossAxisAlignment _crossAxisAlignment;
+
+  set crossAxisAlignment(CrossAxisAlignment value) {
+    if (_crossAxisAlignment == value) return;
+    _crossAxisAlignment = value;
+    markNeedsLayout();
+  }
+
+  bool get _stretch => _crossAxisAlignment == CrossAxisAlignment.stretch;
+
   /// Whether a child (or a property) may have changed since the last layout.
   /// While false, a child's measurement for unchanged constraints is reused
   /// instead of laying the child out again; see [performLayout].
@@ -119,12 +158,10 @@ class _RenderEqualHeightRow extends RenderBox
     }
   }
 
-  double? _percentAt(int index) {
-    if (index >= _widthPercents.length) return null;
-    final percent = _widthPercents[index];
-    return percent == null || percent <= 0 || !percent.isFinite
-        ? null
-        : percent;
+  static double? _positive(List<double?> values, int index) {
+    if (index >= values.length) return null;
+    final value = values[index];
+    return value == null || value <= 0 || !value.isFinite ? null : value;
   }
 
   List<RenderBox> get _children {
@@ -137,67 +174,97 @@ class _RenderEqualHeightRow extends RenderBox
     return children;
   }
 
+  static double _sum(Iterable<double> values) =>
+      values.fold(0.0, (sum, value) => sum + value);
+
   /// Each cell's width in a row at most [available] wide (infinite when the
   /// row is unbounded).
   List<double> _columnWidths(List<RenderBox> children, double available) {
     final bounded = available.isFinite;
-    final widths = List<double>.filled(children.length, 0);
-    final minimums = List<double>.filled(children.length, 0);
-    final maximums = List<double>.filled(children.length, 0);
+    final count = children.length;
+    final widths = List<double>.filled(count, 0);
+    final minimums = List<double>.filled(count, 0);
+    final preferred = List<double>.filled(count, 0);
     final auto = <int>[];
+    final fixed = <int>[];
     var percentTotal = 0.0;
-    for (var i = 0; i < children.length; i++) {
-      final percent = bounded ? _percentAt(i) : null;
+    for (var i = 0; i < count; i++) {
+      final child = children[i];
+      minimums[i] = child.getMinIntrinsicWidth(double.infinity);
+      final percent = bounded ? _positive(_widthPercents, i) : null;
+      final px = _positive(_fixedWidths, i);
       if (percent != null) {
         widths[i] = available * percent / 100;
         percentTotal += widths[i];
-        minimums[i] = children[i].getMinIntrinsicWidth(double.infinity);
+      } else if (px != null) {
+        fixed.add(i);
+        preferred[i] = math.max(px, minimums[i]);
       } else {
         auto.add(i);
-        minimums[i] = children[i].getMinIntrinsicWidth(double.infinity);
-        maximums[i] = math.max(
+        preferred[i] = math.max(
           minimums[i],
-          children[i].getMaxIntrinsicWidth(double.infinity),
+          child.getMaxIntrinsicWidth(double.infinity),
         );
       }
     }
     if (!bounded) {
-      for (final i in auto) {
-        widths[i] = maximums[i];
+      for (final i in [...fixed, ...auto]) {
+        widths[i] = preferred[i];
       }
       return widths;
     }
     // Percentages over 100% are reduced to fit, as in a CSS table.
     if (percentTotal > available && percentTotal > 0) {
       final scale = available / percentTotal;
-      for (var i = 0; i < widths.length; i++) {
+      for (var i = 0; i < count; i++) {
         widths[i] *= scale;
       }
       percentTotal = available;
     }
     final remaining = available - percentTotal;
-    var minTotal = 0.0;
-    var maxTotal = 0.0;
-    for (final i in auto) {
-      minTotal += minimums[i];
-      maxTotal += maximums[i];
-    }
-    for (final i in auto) {
-      if (maxTotal <= remaining) {
-        widths[i] = maximums[i];
-      } else if (minTotal < remaining && maxTotal > minTotal) {
-        final fraction = (remaining - minTotal) / (maxTotal - minTotal);
-        widths[i] = minimums[i] + (maximums[i] - minimums[i]) * fraction;
-      } else {
+    final fixedPreferred = _sum(fixed.map((i) => preferred[i]));
+    final fixedMinimum = _sum(fixed.map((i) => minimums[i]));
+    final autoPreferred = _sum(auto.map((i) => preferred[i]));
+    final autoMinimum = _sum(auto.map((i) => minimums[i]));
+    double share(double minimum, double maximum, double fraction) =>
+        minimum + (maximum - minimum) * fraction.clamp(0.0, 1.0);
+    if (fixedPreferred + autoPreferred <= remaining) {
+      for (final i in [...fixed, ...auto]) {
+        widths[i] = preferred[i];
+      }
+    } else if (fixedPreferred + autoMinimum <= remaining) {
+      // Fixed cells keep their widths; auto cells share the rest between
+      // their min-content and max-content widths.
+      final fraction = autoPreferred > autoMinimum
+          ? (remaining - fixedPreferred - autoMinimum) /
+                (autoPreferred - autoMinimum)
+          : 0.0;
+      for (final i in fixed) {
+        widths[i] = preferred[i];
+      }
+      for (final i in auto) {
+        widths[i] = share(minimums[i], preferred[i], fraction);
+      }
+    } else {
+      // Auto cells are at their min-content widths; fixed cells narrow from
+      // their widths toward theirs.
+      final fraction = fixedPreferred > fixedMinimum
+          ? (remaining - autoMinimum - fixedMinimum) /
+                (fixedPreferred - fixedMinimum)
+          : 0.0;
+      for (final i in fixed) {
+        widths[i] = share(minimums[i], preferred[i], fraction);
+      }
+      for (final i in auto) {
         widths[i] = minimums[i];
       }
     }
     // A row whose minimum widths overflow is scaled to fit rather than
     // painted past its container.
-    final total = widths.fold<double>(0, (sum, width) => sum + width);
+    final total = _sum(widths);
     if (total > available && total > 0) {
       final scale = available / total;
-      for (var i = 0; i < widths.length; i++) {
+      for (var i = 0; i < count; i++) {
         widths[i] *= scale;
       }
     }
@@ -210,21 +277,21 @@ class _RenderEqualHeightRow extends RenderBox
       BoxConstraints.tightFor(width: width);
 
   @override
-  double computeMinIntrinsicWidth(double height) {
-    var width = 0.0;
-    for (final child in _children) {
-      width += child.getMinIntrinsicWidth(double.infinity);
-    }
-    return width;
-  }
+  double computeMinIntrinsicWidth(double height) => _sum(
+    _children.map((child) => child.getMinIntrinsicWidth(double.infinity)),
+  );
 
   @override
   double computeMaxIntrinsicWidth(double height) {
+    final children = _children;
     var width = 0.0;
-    for (final child in _children) {
+    for (var i = 0; i < children.length; i++) {
+      final child = children[i];
+      final minimum = child.getMinIntrinsicWidth(double.infinity);
+      final px = _positive(_fixedWidths, i);
       width += math.max(
-        child.getMinIntrinsicWidth(double.infinity),
-        child.getMaxIntrinsicWidth(double.infinity),
+        minimum,
+        px ?? child.getMaxIntrinsicWidth(double.infinity),
       );
     }
     return width;
@@ -262,15 +329,12 @@ class _RenderEqualHeightRow extends RenderBox
     BoxConstraints constraints,
     List<double> widths,
     double contentHeight,
-  ) {
-    final total = widths.fold<double>(0, (sum, width) => sum + width);
-    return constraints.constrain(
-      Size(
-        constraints.hasBoundedWidth ? constraints.maxWidth : total,
-        contentHeight,
-      ),
-    );
-  }
+  ) => constraints.constrain(
+    Size(
+      constraints.hasBoundedWidth ? constraints.maxWidth : _sum(widths),
+      contentHeight,
+    ),
+  );
 
   @override
   Size computeDryLayout(covariant BoxConstraints constraints) {
@@ -334,13 +398,14 @@ class _RenderEqualHeightRow extends RenderBox
 
     var totalWidth = 0.0;
     for (var i = 0; i < children.length; i++) {
-      final child = children[i];
-      // Every cell is stretched to the row, so its backgrounds fill it and
+      // A stretched cell fills the row, so its backgrounds fill it and
       // percentage heights inside resolve against it, as in a browser. The
       // constraints are not tight, so a later change inside the cell (an image
       // decoding) still reaches this row; see [stretchedCellConstraints].
-      child.layout(
-        stretchedCellConstraints(widths[i], rowHeight),
+      children[i].layout(
+        _stretch
+            ? stretchedCellConstraints(widths[i], rowHeight)
+            : _measureConstraints(widths[i]),
         parentUsesSize: true,
       );
       totalWidth += widths[i];
@@ -357,11 +422,17 @@ class _RenderEqualHeightRow extends RenderBox
     var x = rtl ? size.width - startOffset : startOffset;
     for (var i = 0; i < children.length; i++) {
       final data = children[i].parentData! as _EqualHeightParentData;
+      final crossFree = math.max(0.0, rowHeight - heights[i]);
+      final y = switch (_crossAxisAlignment) {
+        CrossAxisAlignment.center => crossFree / 2,
+        CrossAxisAlignment.end => crossFree,
+        _ => 0.0,
+      };
       if (rtl) {
         x -= widths[i];
-        data.offset = Offset(x, 0);
+        data.offset = Offset(x, y);
       } else {
-        data.offset = Offset(x, 0);
+        data.offset = Offset(x, y);
         x += widths[i];
       }
     }
@@ -381,7 +452,9 @@ class _RenderEqualHeightRow extends RenderBox
     super.debugFillProperties(properties);
     properties
       ..add(EnumProperty('mainAxisAlignment', _mainAxisAlignment))
+      ..add(EnumProperty('crossAxisAlignment', _crossAxisAlignment))
       ..add(EnumProperty('textDirection', _textDirection))
-      ..add(IterableProperty('widthPercents', _widthPercents));
+      ..add(IterableProperty('widthPercents', _widthPercents))
+      ..add(IterableProperty('fixedWidths', _fixedWidths));
   }
 }

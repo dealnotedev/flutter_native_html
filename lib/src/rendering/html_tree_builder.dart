@@ -779,6 +779,9 @@ class HtmlTreeBuilder {
           return style.flexBasis != null ||
               style.flexGrow != null ||
               style.flexShrink != null ||
+              // A fixed width is a flex basis that shrinks (flex-shrink:1)
+              // down to min-content; a plain Row would overflow instead.
+              (style.width != null && !style.width!.isAuto && !wraps) ||
               style.width?.unit == CssLengthUnit.percent ||
               style.minWidth?.unit == CssLengthUnit.percent ||
               style.maxWidth?.unit == CssLengthUnit.percent;
@@ -1030,15 +1033,30 @@ class HtmlTreeBuilder {
     }
 
     Widget row;
-    if (anyFlex) {
+    final allFixed = cells.every((cell) => cell.fixedPx != null);
+    final anyFixed = cells.any((cell) => cell.fixedPx != null);
+    if (anyFlex || (anyFixed && !allFixed)) {
+      // Percentage rows, and fixed cells beside auto ones, share the line
+      // like a CSS table row: a fixed cell narrows toward its min-content
+      // width instead of overflowing (tables lane).
       row = EqualHeightRow(
         mainAxisAlignment: mainAxisAlignment,
         textDirection: ctx.style.textDirection,
         widthPercents: [for (final cell in cells) cell.percent],
-        children: [for (final cell in cells) cell.child],
+        fixedWidths: [for (final cell in cells) cell.fixedPx],
+        crossAxisAlignment: anyFlex
+            ? CrossAxisAlignment.stretch
+            : allMiddle
+            ? CrossAxisAlignment.center
+            : CrossAxisAlignment.start,
+        children: [
+          for (final cell in cells)
+            cell.fixedPx != null && cell.child is SizedBox
+                ? (cell.child as SizedBox).child!
+                : cell.child,
+        ],
       );
     } else {
-      final allFixed = cells.every((cell) => cell.fixedPx != null);
       row = Row(
         mainAxisSize: MainAxisSize.min,
         mainAxisAlignment: mainAxisAlignment,

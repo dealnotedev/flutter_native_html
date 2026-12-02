@@ -140,6 +140,14 @@ class TableHandler extends HtmlElementHandler {
             !fillsWidth &&
             (context.style.display == CssDisplay.inlineBlock ||
                 context.style.display == CssDisplay.inline);
+        // Content a table cannot place in its grid (text or elements that are
+        // direct children of the table, a row group or a row, which parser
+        // depth hoisting can create) is shown before the table, as an HTML
+        // parser foster-parents it, instead of being dropped.
+        final stray = _strayNodes(element, context);
+        final fostered = stray.isEmpty
+            ? const <HtmlBuildResult>[]
+            : context.builder.buildNodes(stray, context.childInherited);
         final built = _buildTable(
           element,
           context,
@@ -154,6 +162,7 @@ class TableHandler extends HtmlElementHandler {
         // row; responsive CSS can set float:none to stack them on mobile.
         if (floatSide != null) {
           return [
+            ...fostered,
             ColumnResult(
               table,
               legacyPercentColumn
@@ -168,6 +177,7 @@ class TableHandler extends HtmlElementHandler {
         }
         return inline
             ? [
+                ...fostered,
                 InlineResult(
                   WidgetSpan(
                     alignment: context.style.resolvedFontSize <= 0
@@ -177,7 +187,7 @@ class TableHandler extends HtmlElementHandler {
                   ),
                 ),
               ]
-            : [built];
+            : [...fostered, built];
       case 'tr':
         final parent = element.parent;
         return [
@@ -2671,6 +2681,48 @@ class TableHandler extends HtmlElementHandler {
     return resolved != null && resolved.isFinite && resolved >= 0
         ? resolved
         : null;
+  }
+
+  /// Text and elements directly inside [table], its row groups or its rows
+  /// that are not part of the table structure. An HTML parser never leaves
+  /// such content there, but a DOM edited afterwards can (for example the
+  /// parser's depth limit hoists deeply nested content up as siblings).
+  /// Whitespace, empty elements and hidden row groups/rows are skipped.
+  List<dom.Node> _strayNodes(dom.Element table, HtmlRenderContext context) {
+    final stray = <dom.Node>[];
+    void visit(dom.Element parent, {required bool row}) {
+      for (final node in parent.nodes) {
+        if (node is dom.Text) {
+          if (node.text.trim().isNotEmpty) stray.add(node);
+          continue;
+        }
+        if (node is! dom.Element) continue;
+        final tag = (node.localName ?? '').toLowerCase();
+        if (row) {
+          if (tag == 'td' || tag == 'th') continue;
+        } else if (tag == 'tr' ||
+            tag == 'thead' ||
+            tag == 'tbody' ||
+            tag == 'tfoot') {
+          final ctx = context.builder.contextForDescendant(node, context);
+          if (ctx.style.display != CssDisplay.none) {
+            visit(node, row: tag == 'tr');
+          }
+          continue;
+        } else if (tag == 'caption' || tag == 'colgroup' || tag == 'col') {
+          continue;
+        }
+        if (tag == 'script' || tag == 'style' || tag == 'template') continue;
+        final hasContent =
+            tag == 'img' ||
+            node.text.trim().isNotEmpty ||
+            node.querySelector('img') != null;
+        if (hasContent) stray.add(node);
+      }
+    }
+
+    visit(table, row: false);
+    return stray;
   }
 
   List<dom.Element> _rowsOf(dom.Element table, HtmlRenderContext context) {
