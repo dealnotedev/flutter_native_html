@@ -15,6 +15,7 @@ import 'element_registry.dart';
 import 'html_build_result.dart';
 import 'html_render_context.dart';
 import 'layout/css_flex_row.dart';
+import 'layout/layout_nesting.dart';
 import 'layout/equal_height_row.dart';
 import 'layout/float_flow.dart';
 import 'layout/negative_margin.dart';
@@ -745,6 +746,15 @@ class HtmlTreeBuilder {
   }
 
   Widget _buildFlex(dom.Element element, HtmlRenderContext ctx) {
+    // Past HtmlRenderConfig.maxLayoutNesting a flex container is plain block
+    // flow, so hostile nesting stays linear (tables lane).
+    if (!canNestLayout(this, config.maxLayoutNesting)) {
+      return buildBlock(element, ctx);
+    }
+    return nestLayout(this, () => _buildFlexLayout(element, ctx));
+  }
+
+  Widget _buildFlexLayout(dom.Element element, HtmlRenderContext ctx) {
     final column = ctx.style.flexDirection == Axis.vertical;
     final wraps = !column && ctx.style.flexWrap == true;
     final main = ctx.style.justifyContent ?? MainAxisAlignment.start;
@@ -769,6 +779,9 @@ class HtmlTreeBuilder {
           return style.flexBasis != null ||
               style.flexGrow != null ||
               style.flexShrink != null ||
+              // A fixed width is a flex basis that shrinks (flex-shrink:1)
+              // down to min-content; a plain Row would overflow instead.
+              (style.width != null && !style.width!.isAuto && !wraps) ||
               style.width?.unit == CssLengthUnit.percent ||
               style.minWidth?.unit == CssLengthUnit.percent ||
               style.maxWidth?.unit == CssLengthUnit.percent;
@@ -903,6 +916,36 @@ class HtmlTreeBuilder {
     Iterable<dom.Element>? cellElements,
     bool decorateTable = true,
   }) {
+    // Past HtmlRenderConfig.maxLayoutNesting the cells stack as plain blocks
+    // instead of forming a row, so hostile nesting stays linear (tables lane).
+    if (!canNestLayout(this, config.maxLayoutNesting)) {
+      if (cellElements == null) return buildBlock(element, ctx);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final cell in cellElements)
+            buildBlock(cell, contextFor(cell, ctx.childInherited)),
+        ],
+      );
+    }
+    return nestLayout(
+      this,
+      () => _buildCssTableLayout(
+        element,
+        ctx,
+        cellElements: cellElements,
+        decorateTable: decorateTable,
+      ),
+    );
+  }
+
+  Widget _buildCssTableLayout(
+    dom.Element element,
+    HtmlRenderContext ctx, {
+    Iterable<dom.Element>? cellElements,
+    bool decorateTable = true,
+  }) {
     if (cellElements == null) {
       final childDisplays = [
         for (final child in element.children)
@@ -990,15 +1033,30 @@ class HtmlTreeBuilder {
     }
 
     Widget row;
-    if (anyFlex) {
+    final allFixed = cells.every((cell) => cell.fixedPx != null);
+    final anyFixed = cells.any((cell) => cell.fixedPx != null);
+    if (anyFlex || (anyFixed && !allFixed)) {
+      // Percentage rows, and fixed cells beside auto ones, share the line
+      // like a CSS table row: a fixed cell narrows toward its min-content
+      // width instead of overflowing (tables lane).
       row = EqualHeightRow(
         mainAxisAlignment: mainAxisAlignment,
         textDirection: ctx.style.textDirection,
         widthPercents: [for (final cell in cells) cell.percent],
-        children: [for (final cell in cells) cell.child],
+        fixedWidths: [for (final cell in cells) cell.fixedPx],
+        crossAxisAlignment: anyFlex
+            ? CrossAxisAlignment.stretch
+            : allMiddle
+            ? CrossAxisAlignment.center
+            : CrossAxisAlignment.start,
+        children: [
+          for (final cell in cells)
+            cell.fixedPx != null && cell.child is SizedBox
+                ? (cell.child as SizedBox).child!
+                : cell.child,
+        ],
       );
     } else {
-      final allFixed = cells.every((cell) => cell.fixedPx != null);
       row = Row(
         mainAxisSize: MainAxisSize.min,
         mainAxisAlignment: mainAxisAlignment,
@@ -2237,7 +2295,9 @@ class HtmlTreeBuilder {
 
     if (percentWidth != null && percentWidth >= 0) {
       result = maxWidth == null && !percentagePlaceholder
-          ? FractionallySizedBox(
+          // Like FractionallySizedBox, but safe without a width bound
+          // (a horizontal scroll host); tables lane.
+          ? FractionalWidthBox(
               widthFactor: percentWidth,
               // HTML cell align positions this box even when its own CSS
               // text-align is left. Ordinary inherited CSS text-align must

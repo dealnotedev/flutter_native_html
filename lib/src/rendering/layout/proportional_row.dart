@@ -1,7 +1,10 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
+
+import 'vertical_align_box.dart';
 
 /// A table row of px-wide cells, laid out like a browser's auto table on a
 /// narrow screen: each cell keeps its width while the row fits, and the
@@ -9,6 +12,7 @@ import 'package:flutter/widgets.dart';
 /// (fixed gutters/spacing keep theirs). Every cell then stretches to the
 /// tallest cell's height, measured by a real layout rather than intrinsics.
 class ProportionalRow extends MultiChildRenderObjectWidget {
+  /// Creates a row of cells with the preferred [widths].
   const ProportionalRow({
     super.key,
     required this.widths,
@@ -16,7 +20,10 @@ class ProportionalRow extends MultiChildRenderObjectWidget {
     required super.children,
   });
 
+  /// Each cell's preferred width in px.
   final List<double> widths;
+
+  /// Whether each cell may narrow toward its min-content width.
   final List<bool> shrinkable;
 
   @override
@@ -29,14 +36,24 @@ class ProportionalRow extends MultiChildRenderObjectWidget {
       ..widths = widths
       ..shrinkable = shrinkable;
   }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(IterableProperty('widths', widths))
+      ..add(IterableProperty('shrinkable', shrinkable));
+  }
 }
 
 class _RowParentData extends ContainerBoxParentData<RenderBox> {}
 
+/// The render object behind [ProportionalRow].
 class RenderProportionalRow extends RenderBox
     with
         ContainerRenderObjectMixin<RenderBox, _RowParentData>,
         RenderBoxContainerDefaultsMixin<RenderBox, _RowParentData> {
+  /// Creates the render object; see [ProportionalRow].
   RenderProportionalRow({
     required List<double> widths,
     required List<bool> shrinkable,
@@ -44,13 +61,19 @@ class RenderProportionalRow extends RenderBox
        _shrinkable = shrinkable; // ignore: prefer_initializing_formals
 
   List<double> _widths;
+
+  /// See [ProportionalRow.widths].
   set widths(List<double> value) {
+    if (listEquals(_widths, value)) return;
     _widths = value;
     markNeedsLayout();
   }
 
   List<bool> _shrinkable;
+
+  /// See [ProportionalRow.shrinkable].
   set shrinkable(List<bool> value) {
+    if (listEquals(_shrinkable, value)) return;
     _shrinkable = value;
     markNeedsLayout();
   }
@@ -72,12 +95,10 @@ class RenderProportionalRow extends RenderBox
       final i = widths.length;
       var minimum = _widths[i];
       if (_shrinkable[i]) {
-        try {
-          minimum = child.getMinIntrinsicWidth(double.infinity);
-        } on FlutterError {
-          // Custom widgets can require real layout to determine their size.
-          minimum = _widths[i];
-        }
+        // No FlutterError is caught here: those are debug-only assertions,
+        // and catching them made debug and release builds lay out
+        // differently. The cells' render objects support intrinsics.
+        minimum = child.getMinIntrinsicWidth(double.infinity);
         if (!minimum.isFinite || minimum < 0) minimum = _widths[i];
       }
       widths.add(minimum);
@@ -126,12 +147,14 @@ class RenderProportionalRow extends RenderBox
     i = 0;
     while (child != null) {
       // Stretch: backgrounds and borders fill the row, as table cells do.
-      if (child.size.height != height) {
-        child.layout(
-          BoxConstraints.tightFor(width: widths[i], height: height),
-          parentUsesSize: true,
-        );
-      }
+      // Every cell gets this final layout, even one as tall as the row:
+      // cells measured with an unbounded height expect it (see
+      // [VerticalAlignBox]). The constraints are not tight, so a later change
+      // inside the cell (an image decoding) still reaches this row.
+      child.layout(
+        stretchedCellConstraints(widths[i], height),
+        parentUsesSize: true,
+      );
       (child.parentData! as _RowParentData).offset = Offset(x, 0);
       x += widths[i];
       child = childAfter(child);
@@ -140,10 +163,51 @@ class RenderProportionalRow extends RenderBox
     size = constraints.constrain(Size(x, height));
   }
 
+  /// The row height a layout at [widths] produces, from dry layouts.
+  double _dryHeight(List<double> widths, BoxConstraints constraints) {
+    var height = 0.0;
+    var child = firstChild;
+    var i = 0;
+    while (child != null) {
+      height = math.max(
+        height,
+        child.getDryLayout(BoxConstraints.tightFor(width: widths[i])).height,
+      );
+      child = childAfter(child);
+      i++;
+    }
+    return constraints.constrainHeight(height);
+  }
+
   @override
   Size computeDryLayout(covariant BoxConstraints constraints) {
     final widths = _resolve(constraints.maxWidth);
-    return constraints.constrain(Size(_sum(widths), _intrinsicHeight(widths)));
+    return constraints.constrain(
+      Size(_sum(widths), _dryHeight(widths, constraints)),
+    );
+  }
+
+  @override
+  double? computeDryBaseline(
+    covariant BoxConstraints constraints,
+    TextBaseline baseline,
+  ) {
+    // Mirrors defaultComputeDistanceToFirstActualBaseline: every cell sits at
+    // y = 0, so the first cell with a baseline decides.
+    final widths = _resolve(constraints.maxWidth);
+    final height = _dryHeight(widths, constraints);
+    var child = firstChild;
+    var i = 0;
+    while (child != null) {
+      final result = child.getDryBaseline(
+        stretchedCellConstraints(widths[i], height),
+        baseline,
+      );
+      if (result != null) return result;
+      child = childAfter(child);
+      i++;
+    }
+    return null;
   }
 
   @override
@@ -184,4 +248,12 @@ class RenderProportionalRow extends RenderBox
   @override
   bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
       defaultHitTestChildren(result, position: position);
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(IterableProperty('widths', _widths))
+      ..add(IterableProperty('shrinkable', _shrinkable));
+  }
 }

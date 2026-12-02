@@ -1,13 +1,18 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
+/// A box [percent] of its container's bounded height tall; without a bound
+/// the child keeps its own height.
 class PercentHeightBox extends SingleChildRenderObjectWidget {
+  /// Creates a box [percent] (0..1) of the container's height.
   const PercentHeightBox({
     super.key,
     required this.percent,
     required super.child,
   });
 
+  /// The fraction of the container's height (1.0 for `100%`).
   final double percent;
 
   @override
@@ -17,6 +22,12 @@ class PercentHeightBox extends SingleChildRenderObjectWidget {
   @override
   void updateRenderObject(BuildContext context, RenderObject renderObject) {
     (renderObject as _RenderPercentHeightBox).percent = percent;
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(DoubleProperty('percent', percent));
   }
 }
 
@@ -56,12 +67,18 @@ class _RenderPercentHeightBox extends RenderProxyBox {
       child?.getMaxIntrinsicHeight(width) ?? 0;
 
   @override
-  Size computeDryLayout(BoxConstraints constraints) {
+  Size computeDryLayout(covariant BoxConstraints constraints) {
     final child = this.child;
     if (child == null) return constraints.smallest;
     final childSize = child.getDryLayout(_childConstraints(constraints));
     return constraints.constrain(childSize);
   }
+
+  @override
+  double? computeDryBaseline(
+    covariant BoxConstraints constraints,
+    TextBaseline baseline,
+  ) => child?.getDryBaseline(_childConstraints(constraints), baseline);
 
   @override
   void performLayout() {
@@ -73,15 +90,25 @@ class _RenderPercentHeightBox extends RenderProxyBox {
     child.layout(_childConstraints(constraints), parentUsesSize: true);
     size = constraints.constrain(child.size);
   }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(DoubleProperty('percent', _percent));
+  }
 }
 
+/// A column whose [spacers] (empty `height:100%` rows) share the height its
+/// container leaves after the other rows.
 class PercentSpacerColumn extends MultiChildRenderObjectWidget {
+  /// Creates a column; [spacers] marks the children that are spacer rows.
   const PercentSpacerColumn({
     super.key,
     required this.spacers,
     required super.children,
   });
 
+  /// Whether each child is a spacer row.
   final List<bool> spacers;
 
   @override
@@ -91,6 +118,12 @@ class PercentSpacerColumn extends MultiChildRenderObjectWidget {
   @override
   void updateRenderObject(BuildContext context, RenderObject renderObject) {
     (renderObject as _RenderPercentSpacerColumn).spacers = spacers;
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(IterableProperty('spacers', spacers));
   }
 }
 
@@ -109,7 +142,7 @@ class _RenderPercentSpacerColumn extends RenderBox
   List<bool> _spacers;
 
   set spacers(List<bool> value) {
-    if (_spacers == value) return;
+    if (listEquals(_spacers, value)) return;
     _spacers = value;
     markNeedsLayout();
   }
@@ -168,36 +201,107 @@ class _RenderPercentSpacerColumn extends RenderBox
     return height;
   }
 
-  @override
-  Size computeDryLayout(BoxConstraints constraints) {
-    final childConstraints = BoxConstraints(
+  /// Each child's final constraints and the size a layout under
+  /// [constraints] produces, from dry layouts. Mirrors [performLayout].
+  ({List<BoxConstraints> children, Size size}) _dryColumn(
+    BoxConstraints constraints,
+  ) {
+    final looseChildConstraints = BoxConstraints(
       minWidth: constraints.hasBoundedWidth ? constraints.maxWidth : 0,
       maxWidth: constraints.maxWidth,
     );
     var width = constraints.hasBoundedWidth ? constraints.maxWidth : 0.0;
-    var height = 0.0;
+    var nonSpacerHeight = 0.0;
     var spacerCount = 0;
+    final firstSizes = <Size?>[];
     var index = 0;
     var child = firstChild;
     while (child != null) {
       if (_isSpacer(index)) {
         spacerCount++;
+        firstSizes.add(null);
       } else {
-        final childSize = child.getDryLayout(childConstraints);
-        height += childSize.height;
-        if (!constraints.hasBoundedWidth && childSize.width > width) {
-          width = childSize.width;
+        final size = child.getDryLayout(looseChildConstraints);
+        firstSizes.add(size);
+        nonSpacerHeight += size.height;
+        if (!constraints.hasBoundedWidth && size.width > width) {
+          width = size.width;
         }
       }
       final data = child.parentData! as _PercentSpacerColumnParentData;
       child = data.nextSibling;
       index++;
     }
-    if (constraints.hasBoundedHeight && spacerCount > 0) {
-      height = constraints.maxHeight;
+    final remaining = constraints.hasBoundedHeight
+        ? (constraints.maxHeight - nonSpacerHeight).clamp(0.0, double.infinity)
+        : 0.0;
+    final spacerHeight = spacerCount == 0 ? 0.0 : remaining / spacerCount;
+    final laidOutWidth = constraints.constrainWidth(width);
+    final finalConstraints = <BoxConstraints>[];
+    var y = 0.0;
+    index = 0;
+    child = firstChild;
+    while (child != null) {
+      final first = firstSizes[index];
+      final BoxConstraints childConstraints;
+      if (first == null) {
+        childConstraints = BoxConstraints.tightFor(
+          width: laidOutWidth,
+          height: spacerHeight,
+        );
+      } else if (first.width != laidOutWidth) {
+        childConstraints = BoxConstraints(
+          minWidth: laidOutWidth,
+          maxWidth: laidOutWidth,
+        );
+      } else {
+        childConstraints = looseChildConstraints;
+      }
+      finalConstraints.add(childConstraints);
+      y += first == null || first.width != laidOutWidth
+          ? child.getDryLayout(childConstraints).height
+          : first.height;
+      final data = child.parentData! as _PercentSpacerColumnParentData;
+      child = data.nextSibling;
+      index++;
     }
-    return constraints.constrain(Size(width, height));
+    final height = constraints.hasBoundedHeight ? constraints.maxHeight : y;
+    return (
+      children: finalConstraints,
+      size: constraints.constrain(Size(laidOutWidth, height)),
+    );
   }
+
+  @override
+  Size computeDryLayout(covariant BoxConstraints constraints) =>
+      _dryColumn(constraints).size;
+
+  // The first child with a baseline gives the column's, as for a Column.
+  // Mirrors computeDistanceToActualBaseline.
+  @override
+  double? computeDryBaseline(
+    covariant BoxConstraints constraints,
+    TextBaseline baseline,
+  ) {
+    final column = _dryColumn(constraints);
+    var y = 0.0;
+    var index = 0;
+    var child = firstChild;
+    while (child != null) {
+      final childConstraints = column.children[index];
+      final result = child.getDryBaseline(childConstraints, baseline);
+      if (result != null) return result + y;
+      y += child.getDryLayout(childConstraints).height;
+      final data = child.parentData! as _PercentSpacerColumnParentData;
+      child = data.nextSibling;
+      index++;
+    }
+    return null;
+  }
+
+  @override
+  double? computeDistanceToActualBaseline(TextBaseline baseline) =>
+      defaultComputeDistanceToFirstActualBaseline(baseline);
 
   @override
   void performLayout() {
@@ -271,4 +375,10 @@ class _RenderPercentSpacerColumn extends RenderBox
   @override
   bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
       defaultHitTestChildren(result, position: position);
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(IterableProperty('spacers', _spacers));
+  }
 }
