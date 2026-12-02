@@ -28,12 +28,11 @@ class _BoundedNetworkImage extends ImageProvider<_BoundedNetworkImage> {
 
   Future<ui.Codec> _load(ImageDecoderCallback decode) async {
     final client = HttpClient()..connectionTimeout = _timeout;
+    // Failures are evicted by the HtmlBoundedImage wrapper, whose (outer) key
+    // is the one the image cache stores; this provider's own key never is.
     try {
       final bytes = await _read(client).timeout(_timeout);
       return await decode(await ui.ImmutableBuffer.fromUint8List(bytes));
-    } catch (_) {
-      scheduleMicrotask(() => PaintingBinding.instance.imageCache.evict(this));
-      rethrow;
     } finally {
       client.close(force: true);
     }

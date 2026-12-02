@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 
 import '../parsing/html_sanitizer.dart';
 import '../rendering/element_handler.dart';
+import 'html_image_info.dart';
 import 'html_image_resolver.dart';
 
 /// Called when the user taps an `<a href>`. The widget never navigates on its
@@ -10,11 +11,19 @@ typedef HtmlLinkTapCallback =
     void Function(String url, Map<String, String> attributes);
 
 /// Called when the user taps an `<img>`.
+///
+/// Superseded by [HtmlImageInfoTapCallback] (see
+/// [HtmlRenderConfig.onImageInfoTap]), which also reports the image's size,
+/// link and on-screen bounds.
 typedef HtmlImageTapCallback =
     void Function(String src, Map<String, String> attributes);
 
 /// Builds the placeholder shown in place of a remote image that was blocked for
 /// privacy. Return your own "tap to load images" affordance here.
+///
+/// Superseded by [HtmlBlockedImageInfoBuilder] (see
+/// [HtmlRenderConfig.blockedImageInfoBuilder]), which also receives the
+/// image's resolved size and link.
 typedef HtmlBlockedImageBuilder =
     Widget Function(
       BuildContext context,
@@ -86,7 +95,15 @@ class HtmlRenderConfig {
     this.sanitizer = const HtmlSanitizer(),
     this.handlers = const [],
     this.onLinkTap,
+    @Deprecated(
+      'Use onImageInfoTap, which also reports the size, link and bounds. '
+      'Deprecated in flutter_native_html 0.2.0.',
+    )
     this.onImageTap,
+    @Deprecated(
+      'Use blockedImageInfoBuilder, which also receives the resolved size. '
+      'Deprecated in flutter_native_html 0.2.0.',
+    )
     this.blockedImageBuilder,
     this.baseFontSize = 14.0,
     this.defaultColor,
@@ -110,6 +127,12 @@ class HtmlRenderConfig {
     this.maxCssRules = 10000,
     this.enableTextSelection = true,
     this.zoom,
+    // --- images lane ---
+    this.blockedImagePlaceholder = HtmlBlockedImagePlaceholder.declaredBox,
+    this.blockedImageInfoBuilder,
+    this.onImageInfoTap,
+    this.imageErrorBuilder,
+    // --- end images lane ---
   }) : assert(
          fitToWidthMinScale > 0 && fitToWidthMinScale <= 1,
          'fitToWidthMinScale must be greater than 0 and at most 1',
@@ -152,7 +175,21 @@ class HtmlRenderConfig {
   final List<HtmlElementHandler> handlers;
 
   final HtmlLinkTapCallback? onLinkTap;
+
+  /// Called when the user taps an `<img>` that is not inside a link.
+  /// Ignored when [onImageInfoTap] is set.
+  @Deprecated(
+    'Use onImageInfoTap, which also reports the size, link and bounds. '
+    'Deprecated in flutter_native_html 0.2.0.',
+  )
   final HtmlImageTapCallback? onImageTap;
+
+  /// Builds the placeholder for a blocked remote image from its `src` and
+  /// attributes. Ignored when [blockedImageInfoBuilder] is set.
+  @Deprecated(
+    'Use blockedImageInfoBuilder, which also receives the resolved size. '
+    'Deprecated in flutter_native_html 0.2.0.',
+  )
   final HtmlBlockedImageBuilder? blockedImageBuilder;
 
   /// Root font size (logical px) used as the basis for `em`/`%` and headings.
@@ -250,6 +287,33 @@ class HtmlRenderConfig {
   /// [HtmlEmailView.zoomController].
   final HtmlZoomConfig? zoom;
 
+  // --- images lane ---
+
+  /// How the default placeholder presents remote images blocked for privacy
+  /// (see [HtmlBlockedImagePlaceholder]). Defaults to
+  /// [HtmlBlockedImagePlaceholder.declaredBox], which keeps the layout the
+  /// same as with images loaded. Custom builders ([blockedImageInfoBuilder])
+  /// take precedence.
+  final HtmlBlockedImagePlaceholder blockedImagePlaceholder;
+
+  /// Builds the placeholder for a remote image blocked for privacy, given its
+  /// [HtmlImageInfo] (source, alt, declared size, link). Return your own "tap
+  /// to load images" affordance here. Gmail emoji images are still shown as
+  /// their emoji text, and tracking pixels never reach the builder (see
+  /// [HtmlBlockedImagePlaceholder]). Null uses the default placeholder.
+  final HtmlBlockedImageInfoBuilder? blockedImageInfoBuilder;
+
+  /// Called when the user taps an `<img>` that is not inside a link (taps on
+  /// linked images follow the link), with the image's bounds in
+  /// [HtmlImageInfo.globalRect].
+  final HtmlImageInfoTapCallback? onImageInfoTap;
+
+  /// Builds what is shown when an image fails to load or decode. The widget
+  /// is laid out inside the image's declared box. Null shows the alt text.
+  final HtmlImageErrorBuilder? imageErrorBuilder;
+
+  // --- end images lane ---
+
   HtmlRenderConfig copyWith({
     HtmlImageResolver? imageResolver,
     bool? pauseOffscreenImageAnimations,
@@ -280,6 +344,12 @@ class HtmlRenderConfig {
     int? maxCssRules,
     bool? enableTextSelection,
     Object? zoom = _unsetConfigValue,
+    // --- images lane ---
+    HtmlBlockedImagePlaceholder? blockedImagePlaceholder,
+    Object? blockedImageInfoBuilder = _unsetConfigValue,
+    Object? onImageInfoTap = _unsetConfigValue,
+    Object? imageErrorBuilder = _unsetConfigValue,
+    // --- end images lane ---
   }) {
     return HtmlRenderConfig(
       imageResolver: imageResolver ?? this.imageResolver,
@@ -290,10 +360,14 @@ class HtmlRenderConfig {
       onLinkTap: identical(onLinkTap, _unsetConfigValue)
           ? this.onLinkTap
           : onLinkTap as HtmlLinkTapCallback?,
+      // ignore: deprecated_member_use_from_same_package
       onImageTap: identical(onImageTap, _unsetConfigValue)
+          // ignore: deprecated_member_use_from_same_package
           ? this.onImageTap
           : onImageTap as HtmlImageTapCallback?,
+      // ignore: deprecated_member_use_from_same_package
       blockedImageBuilder: identical(blockedImageBuilder, _unsetConfigValue)
+          // ignore: deprecated_member_use_from_same_package
           ? this.blockedImageBuilder
           : blockedImageBuilder as HtmlBlockedImageBuilder?,
       baseFontSize: baseFontSize ?? this.baseFontSize,
@@ -336,6 +410,20 @@ class HtmlRenderConfig {
       zoom: identical(zoom, _unsetConfigValue)
           ? this.zoom
           : zoom as HtmlZoomConfig?,
+      // --- images lane ---
+      blockedImagePlaceholder:
+          blockedImagePlaceholder ?? this.blockedImagePlaceholder,
+      blockedImageInfoBuilder:
+          identical(blockedImageInfoBuilder, _unsetConfigValue)
+          ? this.blockedImageInfoBuilder
+          : blockedImageInfoBuilder as HtmlBlockedImageInfoBuilder?,
+      onImageInfoTap: identical(onImageInfoTap, _unsetConfigValue)
+          ? this.onImageInfoTap
+          : onImageInfoTap as HtmlImageInfoTapCallback?,
+      imageErrorBuilder: identical(imageErrorBuilder, _unsetConfigValue)
+          ? this.imageErrorBuilder
+          : imageErrorBuilder as HtmlImageErrorBuilder?,
+      // --- end images lane ---
     );
   }
 }

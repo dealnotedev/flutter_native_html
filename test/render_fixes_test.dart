@@ -4549,8 +4549,9 @@ void main() {
     await tester.pump();
 
     // Keep the row non-zero before decoding, then replace that provisional
-    // square with the bitmap's real 400:153 aspect ratio.
-    expect(tester.getSize(find.byType(Image)), const Size(570, 0));
+    // square with the bitmap's real 400:153 aspect ratio. The pending image
+    // is laid out in the box it reserves.
+    expect(tester.getSize(find.byType(Image)), const Size(570, 570));
     expect(
       tester.getSize(find.byType(HtmlEmailView)).height,
       greaterThanOrEqualTo(570),
