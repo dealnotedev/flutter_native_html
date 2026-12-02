@@ -12,6 +12,8 @@ import '../html_render_context.dart';
 class ListHandler extends HtmlElementHandler {
   const ListHandler();
 
+  static final _blank = RegExp(r'^[\t\n\f\r ]*$');
+
   @override
   Set<String> get tags => const {'ul', 'ol', 'li'};
 
@@ -78,7 +80,7 @@ class ListHandler extends HtmlElementHandler {
     var index = start;
     for (final node in element.nodes) {
       if (node is dom.Text) {
-        if (RegExp(r'^[\t\n\f\r ]*$').hasMatch(node.text)) continue;
+        if (_blank.hasMatch(node.text)) continue;
         flushInlineItems();
         flushFloated();
         rows.add(

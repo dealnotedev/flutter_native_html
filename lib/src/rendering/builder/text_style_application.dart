@@ -99,6 +99,8 @@ bool hasUniformTextMetrics(
       true;
 }
 
+final RegExp _wordStart = RegExp(r'\b\w');
+
 /// Applies CSS `text-transform` to [text].
 String transformText(String text, CssTextTransform? transform) {
   switch (transform) {
@@ -108,7 +110,7 @@ String transformText(String text, CssTextTransform? transform) {
       return text.toLowerCase();
     case CssTextTransform.capitalize:
       return text.replaceAllMapped(
-        RegExp(r'\b\w'),
+        _wordStart,
         (m) => m.group(0)!.toUpperCase(),
       );
     case CssTextTransform.none:

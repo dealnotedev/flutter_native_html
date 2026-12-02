@@ -1,11 +1,12 @@
-import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../../config/html_render_config.dart';
 import '../../css/css_length.dart';
 import '../../css/html_style.dart';
 import '../html_build_result.dart';
 import '../html_link_info.dart';
+import '../handlers/handler_utils.dart';
 import '../html_render_context.dart';
 import '../link_detector.dart';
 import '../link_gestures.dart';
@@ -76,42 +77,14 @@ class InlineFlow {
             _ => null,
           };
     final links = session.links;
-    InlineResult run(String value, TextStyle style, [HtmlLinkTarget? link]) {
-      final recognizer = link == null ? null : links.linkRecognizer(link);
-      final cursor = link == null ? null : SystemMouseCursors.click;
-      final onEnter = link != null && link.hasHover
-          ? (PointerEnterEvent event) =>
-                link.enter(textLinkRectAt(event.position, recognizer!))
-          : null;
-      final onExit = link != null && link.hasHover
-          ? (PointerExitEvent _) => link.exit()
-          : null;
-      // `<wbr>` and soft hyphens stay in the text but not in the spoken label.
-      final label = link == null ? null : stripInvisibleBreaks(value);
-      final semanticsLabel = label == value ? null : label;
-      return InlineResult(
-        wrapping == null
-            ? TextSpan(
-                text: value,
-                style: style,
-                recognizer: recognizer,
-                mouseCursor: cursor,
-                onEnter: onEnter,
-                onExit: onExit,
-                semanticsLabel: semanticsLabel,
-              )
-            : WrappingTextSpan(
-                wrapping: wrapping,
-                text: value,
-                style: style,
-                recognizer: recognizer,
-                mouseCursor: cursor,
-                onEnter: onEnter,
-                onExit: onExit,
-                semanticsLabel: semanticsLabel,
-              ),
-      );
-    }
+    InlineResult run(String value, TextStyle style, [HtmlLinkTarget? link]) =>
+        _textRun(
+          value,
+          style,
+          wrapping,
+          link,
+          link == null ? null : links.linkRecognizer(link),
+        );
 
     if (!linkify || inherited.visibilityHidden == true) {
       return [run(transformText(text, transform), style)];
@@ -135,15 +108,7 @@ class InlineFlow {
         );
       }
       final visible = text.substring(link.start, link.end);
-      final target = HtmlLinkTarget.maybeCreate(
-        config,
-        () => HtmlLinkInfo.fromHref(
-          url,
-          text: visible,
-          isAutoDetected: true,
-          attributes: {'href': url, 'data-auto-link': link.kind.name},
-        ),
-      );
+      final target = _autoLinkTarget(config, url, visible, link.kind);
       results.add(run(transformText(visible, transform), linkStyle, target));
       last = link.end;
     }
@@ -152,6 +117,64 @@ class InlineFlow {
     }
     return results;
   }
+
+  /// One run of text, a link's text when [link] is set. Static, so the
+  /// gesture callbacks kept on the span capture only the link, not the
+  /// builder.
+  static InlineResult _textRun(
+    String value,
+    TextStyle style,
+    TextWrapping? wrapping,
+    HtmlLinkTarget? link,
+    HtmlLinkRecognizer? recognizer,
+  ) {
+    final cursor = link == null ? null : SystemMouseCursors.click;
+    final hover = link != null && link.hasHover
+        ? linkHoverCallbacks(link, recognizer!)
+        : null;
+    // `<wbr>` and soft hyphens stay in the text but not in the spoken label.
+    final label = link == null ? null : stripInvisibleBreaks(value);
+    final semanticsLabel = label == value ? null : label;
+    return InlineResult(
+      wrapping == null
+          ? TextSpan(
+              text: value,
+              style: style,
+              recognizer: recognizer,
+              mouseCursor: cursor,
+              onEnter: hover?.onEnter,
+              onExit: hover?.onExit,
+              semanticsLabel: semanticsLabel,
+            )
+          : WrappingTextSpan(
+              wrapping: wrapping,
+              text: value,
+              style: style,
+              recognizer: recognizer,
+              mouseCursor: cursor,
+              onEnter: hover?.onEnter,
+              onExit: hover?.onExit,
+              semanticsLabel: semanticsLabel,
+            ),
+    );
+  }
+
+  /// The target of an auto-detected link. Static, so the description closure
+  /// captures only the link's own data.
+  static HtmlLinkTarget? _autoLinkTarget(
+    HtmlRenderConfig config,
+    String url,
+    String visible,
+    HtmlDetectedLinkKind kind,
+  ) => HtmlLinkTarget.maybeCreate(
+    config,
+    () => HtmlLinkInfo.fromHref(
+      url,
+      text: visible,
+      isAutoDetected: true,
+      attributes: {'href': url, 'data-auto-link': kind.name},
+    ),
+  );
 
   /// A `display:inline` element without a handler.
   List<HtmlBuildResult> buildInlineElement(

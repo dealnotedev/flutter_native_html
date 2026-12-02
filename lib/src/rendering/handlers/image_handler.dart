@@ -563,18 +563,20 @@ class ImageHandler extends HtmlElementHandler {
   }
 
   static final _asciiLetter = RegExp('[A-Za-z]');
+  static final _autoKeyword = RegExp(r'(^|\s)auto(\s|$)');
+  static final _aspectRatioValue = RegExp(
+    r'^(\d*\.?\d+)\s*(?:/\s*(\d*\.?\d+))?$',
+  );
+  static final _pxSuffix = RegExp(r'px$', caseSensitive: false);
 
   /// Parses CSS `aspect-ratio` (`16/9`, `1.5`, `auto 4/3`). Null for `auto`,
   /// degenerate ratios and invalid values.
   static ({double ratio, bool auto})? _aspectRatio(String? raw) {
     if (raw == null) return null;
     final value = raw.trim().toLowerCase();
-    final autoKeyword = RegExp(r'(^|\s)auto(\s|$)');
-    final auto = autoKeyword.hasMatch(value);
-    final rest = value.replaceAll(autoKeyword, ' ').trim();
-    final match = RegExp(
-      r'^(\d*\.?\d+)\s*(?:/\s*(\d*\.?\d+))?$',
-    ).firstMatch(rest);
+    final auto = _autoKeyword.hasMatch(value);
+    final rest = value.replaceAll(_autoKeyword, ' ').trim();
+    final match = _aspectRatioValue.firstMatch(rest);
     if (match == null) return null;
     final width = double.parse(match.group(1)!);
     final height = match.group(2) == null ? 1.0 : double.parse(match.group(2)!);
@@ -717,9 +719,7 @@ class ImageHandler extends HtmlElementHandler {
   double? _attrDimension(dom.Element element, String attr) {
     final raw = element.attributes[attr]?.trim();
     if (raw == null || raw.isEmpty || raw.endsWith('%')) return null;
-    final value = double.tryParse(
-      raw.replaceAll(RegExp(r'px$', caseSensitive: false), ''),
-    );
+    final value = double.tryParse(raw.replaceAll(_pxSuffix, ''));
     return value == null || !value.isFinite || value < 0 || value > 1000000
         ? null
         : value;

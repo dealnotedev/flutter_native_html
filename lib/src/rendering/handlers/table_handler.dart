@@ -31,6 +31,10 @@ import 'handler_utils.dart';
 class TableHandler extends HtmlElementHandler {
   const TableHandler();
 
+  static final _borderSpacing = RegExp(
+    r'border-spacing\s*:\s*([0-9.]+)(?:px)?(?:\s+([0-9.]+)(?:px)?)?',
+  );
+
   @override
   Set<String> get tags => const {
     'table',
@@ -2822,9 +2826,7 @@ class TableHandler extends HtmlElementHandler {
     }
     final style = table.attributes['style'];
     if (style != null) {
-      final m = RegExp(
-        r'border-spacing\s*:\s*([0-9.]+)(?:px)?(?:\s+([0-9.]+)(?:px)?)?',
-      ).firstMatch(style);
+      final m = _borderSpacing.firstMatch(style);
       if (m != null) {
         final h = double.tryParse(m.group(1)!) ?? 0;
         final v = m.group(2) != null ? (double.tryParse(m.group(2)!) ?? h) : h;

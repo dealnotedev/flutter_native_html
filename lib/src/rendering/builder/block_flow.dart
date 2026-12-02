@@ -18,6 +18,8 @@ class BlockFlow {
 
   final BuildSession session;
 
+  static const _headings = {'h1', 'h2', 'h3', 'h4', 'h5', 'h6'};
+
   /// A `display:block` element without a handler.
   List<HtmlBuildResult> buildBlockElement(
     dom.Element element,
@@ -73,7 +75,7 @@ class BlockFlow {
     final content = flow(results, ctx.style);
     var result = session.boxes.decorate(content, ctx.style);
     final tag = (element.localName ?? '').toLowerCase();
-    if (RegExp(r'^h[1-6]$').hasMatch(tag)) {
+    if (_headings.contains(tag)) {
       result = Semantics(header: true, child: result);
     }
     return result;

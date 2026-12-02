@@ -17,15 +17,15 @@ class PreservedWhitespaceSpan extends TextSpan {
 // Collapsible whitespace = any whitespace EXCEPT a non-breaking space
 // (U+00A0), which CSS keeps as significant content.
 final RegExp _whitespaceRun = RegExp(r'[^\S\u00A0]+');
+final RegExp _spaceRun = RegExp(r'[\t\f\v ]+');
+final RegExp _spacedLineFeed = RegExp(r' *\r?\n *');
 
 /// Collapses [raw]'s white space for a text node whose `white-space` does not
 /// preserve spaces. With [preserveNewlines] (`pre-line`) a line feed and the
 /// spaces around it become one line feed.
 String collapseWhiteSpace(String raw, {required bool preserveNewlines}) =>
     preserveNewlines
-    ? raw
-          .replaceAll(RegExp(r'[\t\f\v ]+'), ' ')
-          .replaceAll(RegExp(r' *\r?\n *'), '\n')
+    ? raw.replaceAll(_spaceRun, ' ').replaceAll(_spacedLineFeed, '\n')
     : raw.replaceAll(_whitespaceRun, ' ');
 
 /// [spans] without the white-space-only results at either end.
