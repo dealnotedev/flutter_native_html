@@ -19,6 +19,8 @@ import 'handlers/table_handler.dart';
 /// fall back to the builder's generic display-based rendering (which already
 /// covers `div`, `p`, `span`, headings, `b/i/u`, `blockquote`, `pre`, …).
 class ElementRegistry {
+  /// A registry of the [custom] handlers (in priority order) and the
+  /// built-ins. Prefer [forHandlers], which shares one per handlers list.
   ElementRegistry({List<HtmlElementHandler> custom = const []})
     : _customHandlers = List.unmodifiable(custom) {
     for (final handler in _customHandlers) {
