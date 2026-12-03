@@ -10,7 +10,6 @@ import '../html_build_result.dart';
 import '../html_render_context.dart';
 import '../layout/css_table/column_widths.dart';
 import '../layout/layout_nesting.dart';
-import '../layout/vertical_align_box.dart';
 
 /// Renders tables.
 ///
@@ -228,6 +227,7 @@ class TableHandler extends HtmlElementHandler {
       html: true,
       // A percentage column float already allots the table its share.
       width: legacyPercentColumn ? const CssTableWidth.percent(100) : null,
+      shrinkToFit: inline || floatSide != null,
       percentHeightPx: _structuralPercentHeight(element, context),
     );
     final box = tables.tableBoxStyle(style, includeBorders: !grid.collapsed);
@@ -308,11 +308,14 @@ class TableHandler extends HtmlElementHandler {
     } else {
       alignment = AlignmentDirectional.topStart;
     }
-    // Fill the available width before aligning: a parent table cell gives
-    // loose constraints, where a bare Align shrinks to its child and cannot
-    // position it.
-    return FillWidth(
-      child: Align(alignment: alignment, heightFactor: 1, child: table),
+    // In block flow the box is as wide as its container and positions the
+    // table in it. Offered a loose width (inside an auto-width inline-block,
+    // which shrinks to fit its content) it is as wide as the table.
+    return Align(
+      alignment: alignment,
+      widthFactor: 1,
+      heightFactor: 1,
+      child: table,
     );
   }
 

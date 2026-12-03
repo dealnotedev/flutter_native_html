@@ -56,6 +56,7 @@ class CssTableCellWidth {
     required this.column,
     this.span = 1,
     this.minContent = 0,
+    this.softMinContent = 0,
     this.maxContent = 0,
     this.fixed,
     this.percent,
@@ -70,6 +71,12 @@ class CssTableCellWidth {
   /// The cell's min-content width (its widest unbreakable content plus its
   /// padding and borders).
   final double minContent;
+
+  /// A minimum width the cell keeps while its table fits its container, but
+  /// gives up before the table overflows: the width of fixed-size images,
+  /// which a mail view shrinks to fit (like `max-width:100%`) rather than
+  /// letting them push the message off screen.
+  final double softMinContent;
 
   /// The cell's max-content width (its content without any line breaks,
   /// plus its padding and borders).
@@ -93,6 +100,7 @@ class CssTableColumnMeasure {
   /// Creates a measure; usually computed by [measureCssTableColumns].
   CssTableColumnMeasure({
     this.min = 0,
+    this.softMin = 0,
     this.max = 0,
     this.percent,
     this.constrained = false,
@@ -101,6 +109,14 @@ class CssTableColumnMeasure {
   /// The column's min-content width: it is never laid out narrower unless
   /// the table cannot fit at all.
   double min;
+
+  /// The width the column keeps while the table fits (see
+  /// [CssTableCellWidth.softMinContent]); at least [min] in effect.
+  double softMin;
+
+  /// The column's minimum while the table fits: the larger of [min] and
+  /// [softMin].
+  double get fittingMin => math.max(min, softMin);
 
   /// The column's max-content width: what the column asks for.
   double max;
@@ -164,16 +180,21 @@ List<CssTableColumnMeasure> measureCssTableColumns({
     }
     final column = columns[cell.column];
     final min = _finite(cell.minContent);
-    final max = math.max(min, _finite(cell.fixed ?? cell.maxContent));
+    final soft = _finite(cell.softMinContent);
+    final max = math.max(
+      math.max(min, soft),
+      _finite(cell.fixed ?? cell.maxContent),
+    );
     column
       ..min = math.max(column.min, min)
+      ..softMin = math.max(column.softMin, soft)
       ..max = math.max(column.max, max);
     if (cell.fixed != null) column.constrained = true;
     final percent = cell.percent ?? 0;
     if (percent > 0) column.percent = math.max(column.percent ?? 0, percent);
   }
   for (final column in columns) {
-    column.max = math.max(column.max, column.min);
+    column.max = math.max(column.max, column.fittingMin);
   }
   // Narrower spans first, so a wider span sees the columns its narrower
   // neighbours already widened (a stable sort keeps source order).
@@ -334,13 +355,19 @@ List<double> distributeCssTableWidth(
 }
 
 /// The min-content width of a table grid with [columns] and horizontal
-/// border [spacing] (spacing included on both outer edges).
+/// border [spacing] (spacing included on both outer edges). With [soft],
+/// the columns' soft minimums count too (the narrowest the grid keeps while
+/// it fits).
 double cssTableMinContent(
   List<CssTableColumnMeasure> columns, {
   double spacing = 0,
+  bool soft = false,
 }) {
   if (columns.isEmpty) return 0;
-  return columns.fold<double>(0, (sum, column) => sum + column.min) +
+  return columns.fold<double>(
+        0,
+        (sum, column) => sum + (soft ? column.fittingMin : column.min),
+      ) +
       spacing * (columns.length + 1);
 }
 
@@ -477,11 +504,13 @@ class CssTableColumnLayout {
 /// columns come from [hints] and the [firstRow] cells only, and content
 /// does not change them.
 ///
-/// When even the min-content width does not fit [available], the border
-/// spacing shrinks (down to nothing) before the grid overflows its
-/// container: the columns never get narrower than their min-content widths,
-/// so a long word is not broken (as in browsers), but spacing alone does not
-/// push content out of a narrow mail view.
+/// When even the minimum widths do not fit [available], the border spacing
+/// shrinks (down to nothing) first, then the columns' soft minimums
+/// (fixed-size images shrink), and then the grid overflows its container
+/// with every column at its min-content width, so a long word is not broken
+/// (as in browsers). With [squeeze] (a table whose author width is wider
+/// than its container) the columns instead narrow below their min-content
+/// widths, in proportion to them, so the table fits.
 CssTableColumnLayout layoutCssTableColumns({
   required List<CssTableColumnMeasure> columns,
   required double available,
@@ -491,6 +520,7 @@ CssTableColumnLayout layoutCssTableColumns({
   double? minWidth,
   double? maxWidth,
   double spacing = 0,
+  bool squeeze = false,
 }) {
   final count = columns.length;
   if (count == 0) {
@@ -502,7 +532,7 @@ CssTableColumnLayout layoutCssTableColumns({
     );
   }
   final bounded = available.isFinite;
-  final minContent = cssTableMinContent(columns, spacing: spacing);
+  final minContent = cssTableMinContent(columns, spacing: spacing, soft: true);
   double? specified = width.fixed;
   if (width.percent != null) {
     final basis = percentBasis ?? available;
@@ -530,21 +560,55 @@ CssTableColumnLayout layoutCssTableColumns({
   if (used < minContent) used = minContent;
   final outerSpacing = spacing * (count + 1);
   if (bounded && used > available && minContent > available) {
-    // Too narrow even for the min-content widths: give up spacing first,
-    // then overflow with every column at its minimum.
-    final minSum = minContent - outerSpacing;
-    final fitted = math.max(0.0, (available - minSum) / (count + 1));
+    // Too narrow even for the minimum widths: give up spacing first, then
+    // the soft minimums (shrinking fixed-size images), and only then
+    // overflow with every column at its min-content width.
+    final hardSum = columns.fold<double>(0, (sum, column) => sum + column.min);
+    final softExtra = minContent - outerSpacing - hardSum;
+    final fittedSpacing = math.max(
+      0.0,
+      (available - hardSum - softExtra) / (count + 1),
+    );
+    final usedSpacing = math.min(spacing, fittedSpacing);
+    final room = available - usedSpacing * (count + 1) - hardSum;
+    final factor = softExtra > 0 ? (room / softExtra).clamp(0.0, 1.0) : 0.0;
+    final mins = [
+      for (final column in columns)
+        column.min + (column.fittingMin - column.min) * factor,
+    ];
+    final sum = mins.fold<double>(0, (total, min) => total + min);
+    final fitted = available - usedSpacing * (count + 1);
+    if (squeeze && sum > fitted && sum > 0) {
+      // A table designed wider than its container (a fixed-width desktop
+      // layout on a phone) narrows every column in proportion to its
+      // minimum, breaking words, instead of running off screen.
+      final scale = math.max(0.0, fitted) / sum;
+      return CssTableColumnLayout(
+        width: available,
+        columns: [for (final min in mins) min * scale],
+        minContent: minContent,
+        spacing: usedSpacing,
+      );
+    }
     return CssTableColumnLayout(
-      width: math.max(available, minSum),
-      columns: [for (final column in columns) column.min],
+      width: math.max(available, sum + usedSpacing * (count + 1)),
+      columns: mins,
       minContent: minContent,
-      spacing: math.min(spacing, fitted),
+      spacing: usedSpacing,
     );
   }
   final target = math.max(0.0, used - outerSpacing);
   return CssTableColumnLayout(
     width: used,
-    columns: distributeCssTableWidth(columns, target),
+    columns: distributeCssTableWidth([
+      for (final column in columns)
+        CssTableColumnMeasure(
+          min: column.fittingMin,
+          max: math.max(column.max, column.fittingMin),
+          percent: column.percent,
+          constrained: column.constrained,
+        ),
+    ], target),
     minContent: minContent,
     spacing: spacing,
   );

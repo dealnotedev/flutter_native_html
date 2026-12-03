@@ -19,10 +19,10 @@ import '../layout/css_table/row_heights.dart';
 import '../layout/css_table/table_grid.dart';
 import '../layout/css_table/table_kind.dart';
 import '../layout/layout_nesting.dart';
-import '../layout/vertical_align_box.dart';
 import '../link_gestures.dart';
 import 'build_session.dart';
 import 'margin_collapse.dart';
+import 'subtree_facts.dart';
 
 /// What [CssTableLayout.buildTableGrid] built.
 class CssTableGridResult {
@@ -71,6 +71,11 @@ class CssTableLayout {
   };
 
   double get _rootFontSize => session.rootStyle.resolvedFontSize;
+
+  /// Images up to this size (icons, avatars, bullets) keep their width in a
+  /// table like in a browser; larger ones shrink before the table overflows
+  /// a narrow view.
+  static const double _iconSize = 64;
 
   /// The anonymous table row around a run of `display:table-cell` siblings
   /// whose parent's children inherit [inherited].
@@ -147,7 +152,11 @@ class CssTableLayout {
         cellRun: cellElements?.toList(),
       );
       if (!decorateTable) return alignTable(grid.widget, ctx, element);
-      final box = tableBoxStyle(ctx.style, includeBorders: !grid.collapsed);
+      final box = tableBoxStyle(
+        ctx.style,
+        includeBorders: !grid.collapsed,
+        html: false,
+      );
       return alignTable(session.boxes.decorate(grid.widget, box), ctx, element);
     });
   }
@@ -168,34 +177,47 @@ class CssTableLayout {
         : align == 'left'
         ? Alignment.topLeft
         : AlignmentDirectional.topStart;
-    return FillWidth(
-      child: Align(alignment: alignment, heightFactor: 1, child: table),
+    // As wide as the container in block flow; as wide as the table when
+    // offered a loose width (inside a shrink-to-fit inline-block).
+    return Align(
+      alignment: alignment,
+      widthFactor: 1,
+      heightFactor: 1,
+      child: table,
     );
   }
 
   /// The table's own box (margins, padding, background, borders, radius)
-  /// without the sizes the table engine applies itself.
-  HtmlStyle tableBoxStyle(HtmlStyle style, {required bool includeBorders}) =>
-      HtmlStyle(
-        margin: style.margin,
-        padding: style.padding,
-        backgroundColor: style.backgroundColor,
-        backgroundImage: style.backgroundImage,
-        backgroundPositionX: style.backgroundPositionX,
-        backgroundPositionY: style.backgroundPositionY,
-        backgroundSize: style.backgroundSize,
-        backgroundPosition: style.backgroundPosition,
-        backgroundRepeat: style.backgroundRepeat,
-        borderRadius: style.borderRadius,
-        borderRadiusPercent: style.borderRadiusPercent,
-        borderRadiusGeometry: style.borderRadiusGeometry,
-        overflowHidden: style.overflowHidden,
-        visibilityHidden: style.visibilityHidden,
-        opacity: style.opacity,
-        borders: includeBorders ? _thinTableBorders(style) : null,
-        maxWidth: style.maxWidth,
-        textAlign: style.textAlign,
-      );
+  /// without the sizes the table engine applies itself. An HTML table
+  /// ([html]) draws a 1px solid border as a hairline.
+  HtmlStyle tableBoxStyle(
+    HtmlStyle style, {
+    required bool includeBorders,
+    bool html = true,
+  }) => HtmlStyle(
+    margin: style.margin,
+    padding: style.padding,
+    backgroundColor: style.backgroundColor,
+    backgroundImage: style.backgroundImage,
+    backgroundPositionX: style.backgroundPositionX,
+    backgroundPositionY: style.backgroundPositionY,
+    backgroundSize: style.backgroundSize,
+    backgroundPosition: style.backgroundPosition,
+    backgroundRepeat: style.backgroundRepeat,
+    borderRadius: style.borderRadius,
+    borderRadiusPercent: style.borderRadiusPercent,
+    borderRadiusGeometry: style.borderRadiusGeometry,
+    overflowHidden: style.overflowHidden,
+    visibilityHidden: style.visibilityHidden,
+    opacity: style.opacity,
+    borders: !includeBorders
+        ? null
+        : html
+        ? _thinTableBorders(style)
+        : style.borders,
+    maxWidth: style.maxWidth,
+    textAlign: style.textAlign,
+  );
 
   /// A one-CSS-pixel email rule otherwise looks heavy on high-density
   /// Flutter displays. A native zero-width BorderSide is a one-device-pixel
@@ -235,7 +257,9 @@ class CssTableLayout {
   ///
   /// In an HTML table, text and non-table elements directly inside the
   /// table, its row groups or rows are left out: the caller shows them
-  /// before the table, as an HTML parser foster-parents them.
+  /// before the table, as an HTML parser foster-parents them. A
+  /// [shrinkToFit] table (inline-level or floated) always measures its
+  /// cells to size itself.
   CssTableGridResult buildTableGrid(
     dom.Element table,
     HtmlRenderContext ctx, {
@@ -243,6 +267,7 @@ class CssTableLayout {
     List<dom.Element>? cellRun,
     CssTableWidth? width,
     double? percentHeightPx,
+    bool shrinkToFit = false,
   }) {
     final model = _TableModel(html: html);
     if (cellRun != null) {
@@ -401,10 +426,22 @@ class CssTableLayout {
               )
               .hasTable,
         );
+    final sizing = _sizing(
+      ctx,
+      html: html,
+      width: width,
+      percentHeightPx: percentHeightPx,
+    );
     final children = <Widget>[
       for (final placed in slots)
         _cellWidget(
           placed,
+          // Under fit-to-width a fixed-width column reports its width as
+          // its minimum, so the whole message scales to the designed width;
+          // the text of a percentage-width table still reflows.
+          fixedIsMinimum: (facts) =>
+              session.config.fitToWidth &&
+              (sizing.width.percent == null || !facts.hasVisibleText),
           columns: columns,
           rtl: rtl,
           cellPadding: cellPadding,
@@ -422,12 +459,6 @@ class CssTableLayout {
         ),
     ];
 
-    final sizing = _sizing(
-      ctx,
-      html: html,
-      width: width,
-      percentHeightPx: percentHeightPx,
-    );
     final grid = CssTable(
       rowCount: rows.length,
       columnCount: columns,
@@ -442,6 +473,7 @@ class CssTableLayout {
       percentBasisExtra: sizing.percentBasisExtra,
       percentInset: sizing.percentInset,
       minWidth: sizing.minWidth,
+      minWidthPercent: sizing.minWidthPercent,
       maxWidth: sizing.maxWidth,
       height: sizing.height,
       heightPercent: sizing.heightPercent,
@@ -451,15 +483,18 @@ class CssTableLayout {
       textDirection: direction,
       collapsedBorders: borderGrid,
       semantics: dataTable ? CssTableSemantics.data : CssTableSemantics.layout,
-      fixedWidthsAreMinimums: session.config.fitToWidth,
       // An HTML table whose cells a stylesheet all turned into blocks or
       // inline-blocks is one column of anonymous cells: it fills its width
       // (where the inline-blocks wrap) without asking their content for
       // intrinsic sizes, as responsive templates expect.
       measureCells:
           !html ||
+          shrinkToFit ||
           columns > 1 ||
           slots.any((placed) => placed.cell.element != null),
+      // A view that scales messages to fit has already chosen the widest
+      // width it lays out at; what still does not fit narrows.
+      squeezeToFit: session.config.fitToWidth,
       children: children,
     );
     return CssTableGridResult(
@@ -696,6 +731,7 @@ class CssTableLayout {
     double percentBasisExtra,
     double percentInset,
     double? minWidth,
+    double? minWidthPercent,
     double? maxWidth,
     double? height,
     double? heightPercent,
@@ -721,7 +757,8 @@ class CssTableLayout {
             border.width <= 0
         ? 0
         : border.width;
-    final borders = style.borders;
+    // The borders the table's box draws (a hairline takes no space).
+    final borders = html ? _thinTableBorders(style) : style.borders;
     final horizontalInset =
         math.max(0.0, padding?.horizontal ?? 0) +
         side(borders?.left) +
@@ -765,6 +802,9 @@ class CssTableLayout {
       percentBasisExtra: margins + horizontalInset,
       percentInset: inset,
       minWidth: grid(_px(style.minWidth, style)),
+      minWidthPercent: style.minWidth?.unit == CssLengthUnit.percent
+          ? style.minWidth!.value
+          : null,
       maxWidth: null,
       height: height == null
           ? null
@@ -794,6 +834,7 @@ class CssTableLayout {
 
   Widget _cellWidget(
     _PlacedCell placed, {
+    required bool Function(ElementFacts facts) fixedIsMinimum,
     required int columns,
     required bool rtl,
     required double cellPadding,
@@ -964,6 +1005,8 @@ class CssTableLayout {
         child: decorated,
       );
     }
+    final images = _imageSizing(element, ctx);
+    final maxWidthPx = _px(style.maxWidth, style);
     final width = style.width;
     double? fixedWidth;
     double? percentWidth;
@@ -987,10 +1030,86 @@ class CssTableLayout {
       columnSpan: placed.columnSpan,
       fixedWidth: fixedWidth,
       percentWidth: percentWidth,
+      minWidth: images.hard > 0 ? images.hard + horizontalExtra : null,
+      softMinWidth: images.soft > 0 ? images.soft + horizontalExtra : null,
+      maxWidth: maxWidthPx == null
+          ? null
+          : boxSizing
+          ? maxWidthPx + collapsedInsets.horizontal
+          : maxWidthPx + horizontalExtra,
+      fillsColumn: images.fills,
+      fixedIsMinimum: fixedIsMinimum(facts),
       verticalAlign: verticalAlign,
       header: header,
       child: decorated,
     );
+  }
+
+  /// What the images of a cell need from its column, beyond what their
+  /// render boxes report (an image box reports no minimum width so a
+  /// responsive image can shrink): the widest image with a fixed px size and
+  /// no percentage width or `max-width` (browsers never shrink those below
+  /// their size) as a [hard] minimum when it is icon-sized and a [soft] one
+  /// (given up before the table overflows) when larger, and whether an image
+  /// is sized as a percentage of the cell (it asks for all the width it can
+  /// get, like a large image would).
+  ///
+  /// Nested tables are not entered: they report their own sizes. Each
+  /// element is visited for its nearest cell only, so nested tables stay
+  /// linear.
+  ({double hard, double soft, bool fills}) _imageSizing(
+    dom.Element cell,
+    HtmlRenderContext cellCtx,
+  ) {
+    final facts = session.facts;
+    if (!facts.of(cell, cellCtx.style).hasImage) {
+      return (hard: 0, soft: 0, fills: false);
+    }
+    var hard = 0.0;
+    var soft = 0.0;
+    var fills = false;
+    final stack = <(dom.Element, HtmlStyle)>[(cell, cellCtx.childInherited)];
+    while (stack.isNotEmpty) {
+      final (parent, inherited) = stack.removeLast();
+      for (final child in parent.children) {
+        final style = session.resolver.resolve(child, inherited);
+        if (style.display == CssDisplay.none) continue;
+        final tag = (child.localName ?? '').toLowerCase();
+        if (tag == 'img') {
+          final width = style.width;
+          final maxWidth = style.maxWidth;
+          if (width?.unit == CssLengthUnit.percent) {
+            if (width!.value > 0) fills = true;
+            continue;
+          }
+          if (maxWidth?.unit == CssLengthUnit.percent) continue;
+          var px =
+              _px(width, style) ??
+              double.tryParse(child.attributes['width']?.trim() ?? '') ??
+              _px(maxWidth, style);
+          if (px == null || px <= 0) continue;
+          final cap = _px(maxWidth, style);
+          if (cap != null && cap < px) px = cap;
+          final margin = style.margin?.resolve(
+            fontSize: style.resolvedFontSize,
+            rootFontSize: _rootFontSize,
+          );
+          px +=
+              math.max(0.0, margin?.left ?? 0) +
+              math.max(0.0, margin?.right ?? 0);
+          if (px <= _iconSize) {
+            if (px > hard) hard = px;
+          } else if (px > soft) {
+            soft = px;
+          }
+          continue;
+        }
+        if (tag == 'table' || style.display == CssDisplay.table) continue;
+        if (!facts.of(child, style).hasImage) continue;
+        stack.add((child, style.inheritedOnly()));
+      }
+    }
+    return (hard: hard, soft: soft, fills: fills);
   }
 
   static CssEdges _edges(EdgeInsets insets) => CssEdges(

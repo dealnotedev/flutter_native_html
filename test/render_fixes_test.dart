@@ -225,7 +225,7 @@ void main() {
       ),
     );
 
-    final cellRect = tester.getRect(find.byType(TableCell));
+    final cellRect = tester.getRect(find.byType(CssTableCell));
     final marker = tester
         .widgetList<Container>(find.byType(Container))
         .firstWhere(
@@ -2207,10 +2207,14 @@ void main() {
         tester.getSize(find.byType(CssTable)).width,
         lessThanOrEqualTo(520.5),
       );
-      // The cell fills the remaining 520-60-60=400 (minus cell padding), instead
-      // of forcing its literal 600px and overflowing the 520px table.
+      // The three fixed columns ask for 62 + 602 + 62 = 726px (cell padding
+      // included) of a 520px table, so each narrows from its specified
+      // width toward its min-content width in proportion to how far apart
+      // the two are (CSS Tables, as in Chrome): the &nbsp; gutters (16px
+      // min-content) keep 44.8px and the copy column (142px min-content)
+      // gets 430.3px, i.e. 428.3px of text width inside its padding.
       final rt = _richContaining(tester, 'Disclaimer')!;
-      expect(tester.getSize(find.byWidget(rt)).width, closeTo(396, 6));
+      expect(tester.getSize(find.byWidget(rt)).width, closeTo(428.3, 1));
     },
   );
 
@@ -4092,7 +4096,7 @@ void main() {
     }
   });
 
-  testWidgets('colspan table falls back without using Table widget', (
+  testWidgets('a colspan header spans the columns of the rows below', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -4103,8 +4107,14 @@ void main() {
         '</tbody></table>',
       ),
     );
-    expect(find.byType(CssTable), findsNothing);
-    expect(find.textContaining('wide header'), findsWidgets);
+    // One grid for every row: the header covers both columns.
+    expect(find.byType(CssTable), findsOneWidget);
+    final header = tester.getRect(find.textContaining('wide header'));
+    expect(header.left, closeTo(tester.getRect(find.text('a')).left, 0.5));
+    expect(
+      header.right,
+      greaterThanOrEqualTo(tester.getRect(find.text('b')).right),
+    );
     expect(tester.takeException(), isNull);
   });
 

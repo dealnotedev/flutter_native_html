@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_native_html/src/rendering/layout/css_table/render_css_table.dart';
 
 late MemoryImage _square;
 late MemoryImage _logo;
@@ -316,8 +317,9 @@ void main() {
         <td width="40%" style="background:#eeeeee"></td>
       </tr></table>
     ''');
-      expect(find.byType(TableCell), findsNWidgets(3));
-      for (final cell in find.byType(TableCell).evaluate()) {
+      // Chrome: the table's 1px height goes to its only row.
+      expect(find.byType(CssTableCell), findsNWidgets(3));
+      for (final cell in find.byType(CssTableCell).evaluate()) {
         expect(tester.getSize(find.byWidget(cell.widget)).height, 1);
       }
       expect(tester.takeException(), isNull);

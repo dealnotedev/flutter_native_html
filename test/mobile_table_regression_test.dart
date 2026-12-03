@@ -59,7 +59,10 @@ void main() {
             expect(media.top, greaterThanOrEqualTo(title.bottom));
           }
           expect(title.left, closeTo(20, 0.1));
-          expect(title.width, closeTo(width - 40, 0.1));
+          // The copy's own table has no width, so it shrinks to its
+          // content like in Chrome: "Card title" (10 test glyphs of 14px)
+          // in its 20px side padding, not the whole stacked row.
+          expect(title.width, closeTo(140, 0.1));
         } else {
           expect(title.left, closeTo(media.right + 20, 0.1));
           expect(title.top, lessThan(media.bottom));
@@ -100,7 +103,12 @@ void main() {
           );
           await tester.pumpAndSettle();
           final heading = tester.getRect(find.text('Thank you for your order'));
-          final expectedWidth = width < 500 ? width * 0.9 : 500.0;
+          // Chrome gives the 5% gutters 5% each at every width. Below 500px
+          // the fixed column narrows toward its min-content; above it, the
+          // width left over goes to the fixed column (CSS Tables: excess
+          // width goes to fixed columns before percentage ones), so the
+          // heading is 90% of the table wide either way.
+          final expectedWidth = width * 0.9;
           expect(heading.left, closeTo((width - expectedWidth) / 2, 0.1));
           expect(heading.width, closeTo(expectedWidth, 0.1));
           expect(heading.height, lessThan(130));

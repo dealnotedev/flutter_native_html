@@ -71,6 +71,32 @@ class CssTableCellParentData extends ContainerBoxParentData<RenderBox> {
   /// The cell's specified width as a percentage of the table.
   double? percentWidth;
 
+  /// The least border-box width the cell's content needs beyond what it
+  /// reports itself: icon-sized images, which never shrink (their render
+  /// boxes report no minimum so larger images can).
+  double? minWidth;
+
+  /// The border-box width the cell keeps while its table fits its
+  /// container, beyond what its content reports: the width of larger
+  /// fixed-size images, which give it up (shrinking) before the table
+  /// overflows. See [CssTableCellWidth.softMinContent].
+  double? softMinWidth;
+
+  /// The cell's `max-width` in px (border-box), capping its min-content and
+  /// max-content widths (the `text-overflow:ellipsis` cell idiom).
+  double? maxWidth;
+
+  /// Whether the cell's content asks for all the width it can get (an image
+  /// sized as a percentage of the cell), like an image wider than any
+  /// table.
+  bool fillsColumn = false;
+
+  /// Whether the cell's specified width counts as its minimum in the
+  /// min-content width the table reports (a view that scales the whole
+  /// message to fit measures the designed width this way); laid out, the
+  /// cell may still narrow.
+  bool fixedIsMinimum = false;
+
   /// How the cell's content is aligned vertically.
   CssTableVerticalAlign verticalAlign = CssTableVerticalAlign.middle;
 
@@ -104,6 +130,11 @@ class CssTableCell extends ParentDataWidget<CssTableCellParentData> {
     this.columnSpan = 1,
     this.fixedWidth,
     this.percentWidth,
+    this.minWidth,
+    this.softMinWidth,
+    this.maxWidth,
+    this.fillsColumn = false,
+    this.fixedIsMinimum = false,
     this.verticalAlign = CssTableVerticalAlign.middle,
     this.header = false,
     required super.child,
@@ -128,6 +159,21 @@ class CssTableCell extends ParentDataWidget<CssTableCellParentData> {
   /// The cell's specified width as a percentage of the table.
   final double? percentWidth;
 
+  /// See [CssTableCellParentData.minWidth].
+  final double? minWidth;
+
+  /// See [CssTableCellParentData.softMinWidth].
+  final double? softMinWidth;
+
+  /// See [CssTableCellParentData.maxWidth].
+  final double? maxWidth;
+
+  /// See [CssTableCellParentData.fillsColumn].
+  final bool fillsColumn;
+
+  /// See [CssTableCellParentData.fixedIsMinimum].
+  final bool fixedIsMinimum;
+
   /// How the cell's content is aligned vertically. The content must be
   /// wrapped in a [CssTableCellContent] with the same alignment.
   final CssTableVerticalAlign verticalAlign;
@@ -144,6 +190,11 @@ class CssTableCell extends ParentDataWidget<CssTableCellParentData> {
         data.columnSpan == columnSpan &&
         data.fixedWidth == fixedWidth &&
         data.percentWidth == percentWidth &&
+        data.minWidth == minWidth &&
+        data.softMinWidth == softMinWidth &&
+        data.maxWidth == maxWidth &&
+        data.fillsColumn == fillsColumn &&
+        data.fixedIsMinimum == fixedIsMinimum &&
         data.verticalAlign == verticalAlign &&
         data.header == header) {
       return;
@@ -155,6 +206,11 @@ class CssTableCell extends ParentDataWidget<CssTableCellParentData> {
       ..columnSpan = columnSpan
       ..fixedWidth = fixedWidth
       ..percentWidth = percentWidth
+      ..minWidth = minWidth
+      ..softMinWidth = softMinWidth
+      ..maxWidth = maxWidth
+      ..fillsColumn = fillsColumn
+      ..fixedIsMinimum = fixedIsMinimum
       ..verticalAlign = verticalAlign
       ..header = header;
     final parent = renderObject.parent;
@@ -174,6 +230,10 @@ class CssTableCell extends ParentDataWidget<CssTableCellParentData> {
       ..add(IntProperty('columnSpan', columnSpan, defaultValue: 1))
       ..add(DoubleProperty('fixedWidth', fixedWidth, defaultValue: null))
       ..add(DoubleProperty('percentWidth', percentWidth, defaultValue: null))
+      ..add(DoubleProperty('minWidth', minWidth, defaultValue: null))
+      ..add(DoubleProperty('softMinWidth', softMinWidth, defaultValue: null))
+      ..add(DoubleProperty('maxWidth', maxWidth, defaultValue: null))
+      ..add(FlagProperty('fillsColumn', value: fillsColumn, ifTrue: 'fills'))
       ..add(EnumProperty('verticalAlign', verticalAlign))
       ..add(FlagProperty('header', value: header, ifTrue: 'header'));
   }
@@ -199,6 +259,7 @@ class CssTable extends MultiChildRenderObjectWidget {
     this.percentBasisExtra = 0,
     this.percentInset = 0,
     this.minWidth,
+    this.minWidthPercent,
     this.maxWidth,
     this.height,
     this.heightPercent,
@@ -208,8 +269,8 @@ class CssTable extends MultiChildRenderObjectWidget {
     this.textDirection = TextDirection.ltr,
     this.collapsedBorders,
     this.semantics = CssTableSemantics.layout,
-    this.fixedWidthsAreMinimums = false,
     this.measureCells = true,
+    this.squeezeToFit = false,
     super.children,
   });
 
@@ -239,6 +300,10 @@ class CssTable extends MultiChildRenderObjectWidget {
 
   /// The grid's `min-width`, if any.
   final double? minWidth;
+
+  /// The grid's `min-width` as a percentage of its containing block, if
+  /// any (resolved like a percentage [width]).
+  final double? minWidthPercent;
 
   /// The grid's `max-width`, if any.
   final double? maxWidth;
@@ -272,16 +337,17 @@ class CssTable extends MultiChildRenderObjectWidget {
   /// How the table presents itself to accessibility services.
   final CssTableSemantics semantics;
 
-  /// Whether fixed-width columns keep their width as their minimum (for a
-  /// view that scales the whole message to fit instead of narrowing it).
-  final bool fixedWidthsAreMinimums;
-
   /// Whether a one-column table measures its cells' intrinsic widths to
   /// size itself. Without, the column fills the width the table is offered
   /// (an anonymous table around a run of inline content, which may hold
   /// widgets that cannot report intrinsic sizes). The table still reports
   /// its cells' intrinsic widths to a parent that asks.
   final bool measureCells;
+
+  /// Whether columns narrow below their min-content widths (breaking words)
+  /// when the table cannot fit otherwise, instead of overflowing. A table
+  /// whose own width is wider than its container always does.
+  final bool squeezeToFit;
 
   @override
   RenderCssTable createRenderObject(BuildContext context) => RenderCssTable(
@@ -293,6 +359,7 @@ class CssTable extends MultiChildRenderObjectWidget {
     percentBasisExtra: percentBasisExtra,
     percentInset: percentInset,
     minWidth: minWidth,
+    minWidthPercent: minWidthPercent,
     maxWidth: maxWidth,
     height: height,
     heightPercent: heightPercent,
@@ -302,8 +369,8 @@ class CssTable extends MultiChildRenderObjectWidget {
     textDirection: textDirection,
     collapsedBorders: collapsedBorders,
     semantics: semantics,
-    fixedWidthsAreMinimums: fixedWidthsAreMinimums,
     measureCells: measureCells,
+    squeezeToFit: squeezeToFit,
   );
 
   @override
@@ -326,8 +393,8 @@ class CssTable extends MultiChildRenderObjectWidget {
       ..textDirection = textDirection
       ..collapsedBorders = collapsedBorders
       ..semantics = semantics
-      ..fixedWidthsAreMinimums = fixedWidthsAreMinimums
-      ..measureCells = measureCells;
+      ..measureCells = measureCells
+      ..squeezeToFit = squeezeToFit;
   }
 
   @override
@@ -361,6 +428,7 @@ class RenderCssTable extends RenderBox
     this._percentBasisExtra = 0,
     this._percentInset = 0,
     this._minWidth,
+    this._minWidthPercent,
     this._maxWidth,
     this._height,
     this._heightPercent,
@@ -370,8 +438,8 @@ class RenderCssTable extends RenderBox
     this._textDirection = TextDirection.ltr,
     this._collapsedBorders,
     this._semantics = CssTableSemantics.layout,
-    this._fixedWidthsAreMinimums = false,
     this._measureCells = true,
+    this._squeezeToFit = false,
   });
 
   int _rowCount;
@@ -452,6 +520,29 @@ class RenderCssTable extends RenderBox
     if (value == _minWidth) return;
     _minWidth = value;
     markNeedsLayout();
+  }
+
+  double? _minWidthPercent;
+
+  /// See [CssTable.minWidthPercent].
+  double? get minWidthPercent => _minWidthPercent;
+  set minWidthPercent(double? value) {
+    if (value == _minWidthPercent) return;
+    _minWidthPercent = value;
+    markNeedsLayout();
+  }
+
+  /// The grid's minimum width when [available] px are offered.
+  double _resolvedMinWidth(double available) {
+    var minimum = _minWidth ?? 0;
+    final percent = _minWidthPercent;
+    if (percent != null && available.isFinite) {
+      minimum = math.max(
+        minimum,
+        (available + _percentBasisExtra) * percent / 100 - _percentInset,
+      );
+    }
+    return minimum;
   }
 
   double? _maxWidth;
@@ -556,16 +647,6 @@ class RenderCssTable extends RenderBox
     markNeedsSemanticsUpdate();
   }
 
-  bool _fixedWidthsAreMinimums;
-
-  /// See [CssTable.fixedWidthsAreMinimums].
-  bool get fixedWidthsAreMinimums => _fixedWidthsAreMinimums;
-  set fixedWidthsAreMinimums(bool value) {
-    if (value == _fixedWidthsAreMinimums) return;
-    _fixedWidthsAreMinimums = value;
-    markNeedsLayout();
-  }
-
   bool _measureCells;
 
   /// See [CssTable.measureCells].
@@ -573,6 +654,16 @@ class RenderCssTable extends RenderBox
   set measureCells(bool value) {
     if (value == _measureCells) return;
     _measureCells = value;
+    markNeedsLayout();
+  }
+
+  bool _squeezeToFit;
+
+  /// See [CssTable.squeezeToFit].
+  bool get squeezeToFit => _squeezeToFit;
+  set squeezeToFit(bool value) {
+    if (value == _squeezeToFit) return;
+    _squeezeToFit = value;
     markNeedsLayout();
   }
 
@@ -621,7 +712,10 @@ class RenderCssTable extends RenderBox
 
   // --- Columns ---
 
-  List<CssTableColumnMeasure> _measureColumns() {
+  /// The columns' measures. With [reporting] (the min-content width the
+  /// table reports to its parent) a cell whose fixed width is its minimum
+  /// counts that width; laying the table out, it may still narrow.
+  List<CssTableColumnMeasure> _measureColumns({bool reporting = false}) {
     final cells = <CssTableCellWidth>[];
     for (
       var child = firstChild;
@@ -630,13 +724,36 @@ class RenderCssTable extends RenderBox
     ) {
       final data = _data(child);
       if (!_inGrid(data)) continue;
+      var min = math.max(
+        child.getMinIntrinsicWidth(double.infinity),
+        data.minWidth ?? 0,
+      );
+      var soft = data.softMinWidth ?? 0;
+      var max = data.fillsColumn
+          ? cssTableMaxContentCap
+          : math.max(
+              math.max(min, soft),
+              child.getMaxIntrinsicWidth(double.infinity),
+            );
+      var fixed = data.fixedWidth;
+      if (reporting && fixed != null && data.fixedIsMinimum) {
+        min = math.max(min, fixed);
+      }
+      final cap = data.maxWidth;
+      if (cap != null) {
+        min = math.min(min, cap);
+        soft = math.min(soft, cap);
+        max = math.max(min, math.min(max, cap));
+        if (fixed != null) fixed = math.min(fixed, cap);
+      }
       cells.add(
         CssTableCellWidth(
           column: data.column,
           span: _columnSpan(data),
-          minContent: child.getMinIntrinsicWidth(double.infinity),
-          maxContent: child.getMaxIntrinsicWidth(double.infinity),
-          fixed: data.fixedWidth,
+          minContent: min,
+          softMinContent: soft,
+          maxContent: max,
+          fixed: fixed,
           percent: data.percentWidth,
         ),
       );
@@ -647,11 +764,6 @@ class RenderCssTable extends RenderBox
       cells: cells,
       spacing: _horizontalSpacing,
     );
-    if (_fixedWidthsAreMinimums) {
-      for (final column in columns) {
-        if (column.constrained && !column.isPercent) column.min = column.max;
-      }
-    }
     return columns;
   }
 
@@ -716,7 +828,7 @@ class RenderCssTable extends RenderBox
                 _percentInset,
           );
       if (_maxWidth != null && used > _maxWidth!) used = _maxWidth!;
-      used = math.max(used, math.max(fixedSum, _minWidth ?? 0));
+      used = math.max(used, math.max(fixedSum, _resolvedMinWidth(available)));
       if (available.isFinite && used > available) {
         used = math.max(available, outer);
       }
@@ -727,7 +839,9 @@ class RenderCssTable extends RenderBox
         spacing: _horizontalSpacing,
       );
     }
-    if (width.fixed != null && available.isFinite && width.fixed! > available) {
+    final tooWide =
+        width.fixed != null && available.isFinite && width.fixed! > available;
+    if (tooWide) {
       // A table is not made wider than its container by its own width.
       width = CssTableWidth.fixed(available);
     }
@@ -741,7 +855,7 @@ class RenderCssTable extends RenderBox
               : available);
       used = math.max(
         math.max(used, outer),
-        math.max(forcedMin, _minWidth ?? 0),
+        math.max(forcedMin, _resolvedMinWidth(available)),
       );
       return (
         width: used,
@@ -755,9 +869,10 @@ class RenderCssTable extends RenderBox
       width: width,
       percentBasis: available.isFinite ? available + _percentBasisExtra : null,
       inset: _percentInset,
-      minWidth: math.max(forcedMin, _minWidth ?? 0),
+      minWidth: math.max(forcedMin, _resolvedMinWidth(available)),
       maxWidth: _maxWidth,
       spacing: _horizontalSpacing,
+      squeeze: tooWide || _squeezeToFit,
     );
     return (
       width: layout.width,
@@ -792,7 +907,10 @@ class RenderCssTable extends RenderBox
       }
       return sum + insets;
     }
-    return cssTableMinContent(_measureColumns(), spacing: _horizontalSpacing) +
+    return cssTableMinContent(
+          _measureColumns(reporting: true),
+          spacing: _horizontalSpacing,
+        ) +
         insets;
   }
 
