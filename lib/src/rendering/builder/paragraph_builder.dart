@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import '../../css/html_style.dart';
 import '../html_build_result.dart';
 import '../../css/css_length.dart';
+import '../layout/inline_box_fragments.dart';
 import '../layout/inline_text_indent.dart';
 import '../layout/paragraph_min_width.dart';
 import '../layout/tab_stops.dart';
@@ -170,6 +171,10 @@ class ParagraphAssembler {
       textHeightBehavior: TextHeightBehavior(leadingDistribution: distribution),
       style: baseStyle,
     );
+    // Padded, bordered or tinted inline boxes drawn behind their fragments.
+    if (spans.any(hasInlineBoxes)) {
+      paragraph = InlineBoxDecorations(child: paragraph);
+    }
     if (indentFirstLine) {
       // A negative indent moves the first line towards the start edge;
       // `hanging` indents the other lines instead.

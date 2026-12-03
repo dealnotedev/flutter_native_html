@@ -166,12 +166,19 @@ class RenderTabStops extends RenderProxyBox {
     final space = _spaceAdvance;
     final cache = _advances;
     var x = 0.0;
-    // At the start of a line, or right after an inline box.
+    // The text offset (one unit per inline box).
+    var offset = 0;
+    // At the start of a line.
     var fresh = true;
+    // Only inline boxes since the start of the line.
+    var afterBox = false;
+    final checks = <_TabCheck>[];
     void advance(StyleAdvances advances, String text) {
       if (text.isEmpty) return;
       x = advances.advance(text, x);
+      offset += text.length;
       fresh = text.endsWith('\n');
+      afterBox = false;
     }
 
     var box = 0;
@@ -190,7 +197,9 @@ class RenderTabStops extends RenderProxyBox {
     InlineSpan visit(InlineSpan span, TextStyle inherited) {
       if (span is PlaceholderSpan) {
         x += box < boxWidths.length ? boxWidths[box] : 0;
-        fresh = true;
+        afterBox = fresh || afterBox;
+        fresh = false;
+        offset++;
         box++;
         return span;
       }
@@ -221,6 +230,9 @@ class RenderTabStops extends RenderProxyBox {
               // as the tab.
               final count = math.max(1, (width / spaceAdvance).round());
               x += count * spaceAdvance;
+              offset += count;
+              fresh = false;
+              afterBox = false;
               pieces.add(_TabFill(span, count));
             } else {
               // A tab only adds its letter spacing. At the start of a line
@@ -228,8 +240,17 @@ class RenderTabStops extends RenderProxyBox {
               // first cluster's spacing before it: the tab then takes 1.5
               // times its spacing.
               final extra = width - (tabAdvance - own);
-              final spacing = fresh ? extra * 2 / 3 : extra;
+              final corrected = _corrections[offset];
+              final spacing = corrected ?? (fresh ? extra * 2 / 3 : extra);
+              // After some inline boxes the engine adds the same shift; a
+              // layout tells (see performLayout).
+              if (afterBox && corrected == null) {
+                checks.add(_TabCheck(offset, x, extra, tabAdvance - own));
+              }
               x += width;
+              offset++;
+              fresh = false;
+              afterBox = false;
               pieces.add(
                 _piece(
                   span,
@@ -266,7 +287,53 @@ class RenderTabStops extends RenderProxyBox {
     _source = source;
     _adjusted = adjusted;
     _adjustedFor = boxWidths;
+    _checks = checks;
     return adjusted;
+  }
+
+  /// Letter spacings measured for tabs right after an inline box, by text
+  /// offset, for [_source].
+  Map<int, double> _corrections = {};
+
+  /// The tabs after an inline box in [_adjusted] whose spacing the next
+  /// layout checks.
+  List<_TabCheck> _checks = const [];
+
+  /// Measures the tabs of [_checks] in [paragraph]: when the engine moved
+  /// one (by a share of its spacing), stores the spacing that takes it to
+  /// its stop. Returns whether anything changed.
+  bool _measureChecks(RenderParagraph paragraph) {
+    var changed = false;
+    // Positions measure from the line's start only in left-aligned text.
+    final leftAligned = switch (paragraph.textAlign) {
+      TextAlign.left || TextAlign.justify => true,
+      TextAlign.start => paragraph.textDirection == TextDirection.ltr,
+      _ => false,
+    };
+    for (final check in _checks) {
+      final tab = paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: check.offset, extentOffset: check.offset + 1),
+      );
+      final before = paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: check.offset - 1, extentOffset: check.offset),
+      );
+      if (tab.isEmpty || before.isEmpty || check.spacing <= 0 || !leftAligned) {
+        _corrections[check.offset] = check.spacing;
+        continue;
+      }
+      // The engine may move a line that starts with inline boxes by a
+      // share of the first text run's letter spacing: what the tab's right
+      // edge says beyond its start, glyph and spacing.
+      final share =
+          (tab.first.right - check.x - check.glyph - check.spacing) /
+          check.spacing;
+      _corrections[check.offset] = share.abs() < 1e-3
+          ? check.spacing
+          : check.spacing / (1 + share);
+      changed |= share.abs() >= 1e-3;
+    }
+    _checks = const [];
+    return changed;
   }
 
   /// A child of [span] with [span]'s link, [text] and [style].
@@ -359,6 +426,7 @@ class RenderTabStops extends RenderProxyBox {
     final boxes = paragraph.childCount > 0
         ? _dryBoxWidths(paragraph, constraints)
         : const <double>[];
+    if (!identical(_source, source)) _corrections = {};
     final adjusted = _adjust(source, boxes);
     if (!identical(paragraph.text, adjusted)) {
       invokeLayoutCallback<BoxConstraints>((_) {
@@ -366,6 +434,14 @@ class RenderTabStops extends RenderProxyBox {
       });
     }
     child.layout(constraints, parentUsesSize: true);
+    if (_checks.isNotEmpty && _measureChecks(paragraph)) {
+      _adjusted = null;
+      final corrected = _adjust(source, boxes);
+      invokeLayoutCallback<BoxConstraints>((_) {
+        paragraph.text = corrected;
+      });
+      child.layout(constraints, parentUsesSize: true);
+    }
     size = child.size;
   }
 
@@ -495,4 +571,15 @@ class _TabFill extends CopyAsTextSpan {
         onEnter: span.onEnter,
         onExit: span.onExit,
       );
+}
+
+/// A tab after only inline boxes on its line: its text offset, where it
+/// starts, the letter spacing it was laid out with and its glyph's advance.
+class _TabCheck {
+  const _TabCheck(this.offset, this.x, this.spacing, this.glyph);
+
+  final int offset;
+  final double x;
+  final double spacing;
+  final double glyph;
 }

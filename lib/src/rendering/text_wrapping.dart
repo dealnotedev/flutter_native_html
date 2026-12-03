@@ -3,6 +3,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 import 'layout/inline_advances.dart';
+import 'layout/inline_box_fragments.dart';
 import 'link_gestures.dart';
 
 enum TextWrapping { breakAll, anywhere }
@@ -39,7 +40,9 @@ bool preservesWhitespace(InlineSpan span) =>
     span is WrappingTextSpan && span.preserveWhitespace;
 
 /// A copy of [span] with the given fields replaced. The copy keeps the
-/// span's wrapping policy and white-space preservation.
+/// span's wrapping policy and white-space preservation, and the kind of
+/// span ([CopyAsTextSpan], [InlineBoxSpan], [HtmlLinkGroupSpan]). A [style]
+/// replaces the style of a plain or copy-as span.
 TextSpan copyTextSpan(
   TextSpan span, {
   String? text,
@@ -47,7 +50,17 @@ TextSpan copyTextSpan(
   GestureRecognizer? recognizer,
   MouseCursor? cursor,
   String? semanticsLabel,
+  TextStyle? style,
 }) {
+  if (span is InlineBoxSpan) {
+    return span.copy(
+      text: text,
+      children: children,
+      recognizer: recognizer,
+      cursor: cursor,
+      semanticsLabel: semanticsLabel,
+    );
+  }
   if (span is HtmlLinkGroupSpan) {
     return span.copy(
       text: text,
@@ -73,7 +86,7 @@ TextSpan copyTextSpan(
         preserveWhitespace: span.preserveWhitespace,
         text: value,
         children: children ?? span.children,
-        style: span.style,
+        style: style ?? span.style,
         recognizer: recognizer ?? span.recognizer,
         mouseCursor: cursor ?? span.mouseCursor,
         onEnter: span.onEnter,
@@ -89,7 +102,7 @@ TextSpan copyTextSpan(
     preserveWhitespace: preservesWhitespace(span),
     text: text ?? span.text,
     children: children ?? span.children,
-    style: span.style,
+    style: style ?? span.style,
     recognizer: recognizer ?? span.recognizer,
     mouseCursor: cursor ?? span.mouseCursor,
     onEnter: span.onEnter,

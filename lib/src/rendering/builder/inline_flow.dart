@@ -11,6 +11,8 @@ import '../html_render_context.dart';
 import '../link_detector.dart';
 import '../link_gestures.dart';
 import '../text_wrapping.dart';
+import '../../css/css_values.dart';
+import '../layout/inline_box_fragments.dart';
 import '../layout/inline_typography.dart';
 import '../layout/inline_vertical_align.dart';
 import 'build_session.dart';
@@ -303,35 +305,36 @@ class InlineFlow {
     dom.Element element,
     HtmlRenderContext ctx,
   ) {
+    final style = ctx.style;
     // Keep the first traversal even when this inline wrapper contains a
     // block/column. Rebuilding on fallback doubles work at every level.
-    // A boxed span sits in a WidgetSpan; past the box budget it stays a
-    // plain (wrapping, undecorated) text span.
-    final needsBox = inlineNeedsBox(ctx.style);
-    // A span that turns wrapping off itself (`white-space:nowrap` inside
-    // wrapping text) keeps its text on one line as an atomic box. One that
-    // only inherits a non-wrapping white-space (`<b>` in a `<pre>`) is text
-    // of a line that does not wrap anyway, and stays text: a box would make
-    // it one column for tab stops and a unit for selection.
+    final needsBox = inlineNeedsBox(style);
+    // Padding, borders, margins, a background and opacity of a plain inline
+    // box stay with its text, which keeps wrapping: the box is drawn behind
+    // each line fragment (InlineBoxDecorations). A background image, a
+    // clipping overflow or percentage edges still need a real box.
+    final fragments = needsBox && _drawsAsFragments(style);
     // `vertical-align: super | sub | <length> | <percentage>` moves the
     // span's baseline, which only an atomic inline box can do in Flutter:
     // the shift then also raises the line, as in a browser.
-    final shifted = _shiftsBaseline(ctx.style.verticalAlign);
-    final boxed =
-        (needsBox ||
-            shifted ||
-            (ctx.style.preventsWrapping && _setsOwnWhiteSpace(element))) &&
-        session.canNestBox;
-    // Plain horizontal padding becomes spacer WidgetSpans around the
-    // span's text. Each padded level nests a TextSpan with placeholders,
-    // which Flutter walks recursively (and, with many levels, at a
-    // super-linear cost), so padded spans count against the box budget
-    // too; past it they keep their text and styling but not their
-    // padding.
-    final padding = boxed
+    final shifted = _shiftsBaseline(style.verticalAlign);
+    final boxed = ((needsBox && !fragments) || shifted) && session.canNestBox;
+    // Each decorated level nests a TextSpan with placeholders, which
+    // Flutter walks recursively (and, with many levels, at a super-linear
+    // cost), so decorated and padded spans count against the box budget;
+    // past it they keep their text and styling but not their box.
+    final decorated = !boxed && fragments && session.canNestBox;
+    // A span that turns wrapping off itself (`white-space:nowrap` inside
+    // wrapping text) keeps its text on one line: its spaces become no-break
+    // spaces (copied as spaces). One that only inherits a non-wrapping
+    // white-space (`<b>` in a `<pre>`) is text of a line that does not
+    // wrap anyway.
+    final nowrap = style.preventsWrapping && _setsOwnWhiteSpace(element);
+    // Plain horizontal padding becomes spacers around the span's text.
+    final padding = boxed || decorated
         ? null
-        : ctx.style.padding?.resolve(
-            fontSize: ctx.style.resolvedFontSize,
+        : style.padding?.resolve(
+            fontSize: style.resolvedFontSize,
             rootFontSize: session.rootStyle.resolvedFontSize,
           );
     final spaced =
@@ -341,21 +344,58 @@ class InlineFlow {
     final children = session.walk.buildBoxChildren(
       element,
       ctx,
-      boxed: boxed || spaced,
+      boxed: boxed || spaced || decorated,
     );
-    if (children.any((child) => child is! InlineResult)) {
-      // An inline box split around blocks (CSS 2.1 §9.2.1.1): the blocks'
-      // margins collapse with those around the inline, whose own vertical
-      // margins do not apply.
-      return [
-        session.blocks.flowBlock(
-          element,
-          ctx.style,
-          children,
-          ownMargins: false,
-          formattingRoot: ctx.formattingRoot,
-        ),
+
+    // The inline's own text, styled and decorated as one fragment.
+    InlineSpan inline(
+      List<HtmlBuildResult> results, {
+      bool start = true,
+      bool end = true,
+    }) {
+      var span = inlineFromResults(results, ctx, background: !decorated);
+      if (nowrap) span = withoutLineBreaks(span);
+      span = bidiControlled(span, style);
+      if (decorated) return _decorated(span, style, start: start, end: end);
+      if (!spaced) return span;
+      // Plain inline padding does not make its text atomic. Horizontal
+      // edges occupy inline space; vertical edges do not enlarge the line.
+      final before = [
+        if (start && padding.left > 0)
+          InlineSpacerSpan(child: SizedBox(width: padding.left, height: 0)),
       ];
+      final after = [
+        if (end && padding.right > 0)
+          InlineSpacerSpan(child: SizedBox(width: padding.right, height: 0)),
+      ];
+      // An unstyled span is only a list of children: put the spacers
+      // beside them instead of adding a TextSpan level for each padded
+      // element.
+      if (span.runtimeType == TextSpan &&
+          span is TextSpan &&
+          span.style == null &&
+          span.text == null) {
+        return TextSpan(children: [...before, ...?span.children, ...after]);
+      }
+      return TextSpan(children: [...before, span, ...after]);
+    }
+
+    if (children.any((child) => child is! InlineResult)) {
+      if (boxed || (style.opacity ?? 1) < 1) {
+        // An inline box split around blocks (CSS 2.1 §9.2.1.1): the
+        // blocks' margins collapse with those around the inline, whose own
+        // vertical margins do not apply.
+        return [
+          session.blocks.flowBlock(
+            element,
+            style,
+            children,
+            ownMargins: false,
+            formattingRoot: ctx.formattingRoot,
+          ),
+        ];
+      }
+      return _splitAroundBlocks(children, inline);
     }
     if (boxed) {
       if (!children.any(
@@ -363,43 +403,168 @@ class InlineFlow {
       )) {
         return const [];
       }
-      final content = session.blocks.flow(children, ctx.style);
-      // Flutter TextSpan cannot disable wrapping within just one inline
-      // run. Keep nowrap text atomic without applying CSS box dimensions
+      final content = session.blocks.flow(children, style);
+      // A box Flutter text cannot draw (a background image, clipping) or a
+      // shifted baseline: an atomic inline box, without CSS box dimensions
       // (which do not apply to a non-replaced inline span).
       final box = needsBox
-          ? session.boxes.decorate(content, ctx.style, inline: true)
+          ? session.boxes.decorate(content, style, inline: true)
           : content;
-      return [_inlineBlock(box, element, ctx.style)];
+      return [_inlineBlock(box, element, style)];
     }
-    final span = bidiControlled(inlineFromResults(children, ctx), ctx.style);
-    if (!spaced) return [InlineResult(span)];
-    // Plain inline padding does not make its text atomic. Horizontal
-    // edges occupy inline space; vertical edges do not enlarge the line.
-    final before = [
-      if (padding.left > 0)
-        InlineSpacerSpan(child: SizedBox(width: padding.left, height: 0)),
-    ];
-    final after = [
-      if (padding.right > 0)
-        InlineSpacerSpan(child: SizedBox(width: padding.right, height: 0)),
-    ];
-    // An unstyled span is only a list of children: put the spacers
-    // beside them instead of adding a TextSpan level for each padded
-    // element.
-    if (span.runtimeType == TextSpan &&
-        span is TextSpan &&
-        span.style == null &&
-        span.text == null) {
-      return [
-        InlineResult(
-          TextSpan(children: [...before, ...?span.children, ...after]),
-        ),
-      ];
+    return [InlineResult(inline(children))];
+  }
+
+  /// An inline element's [children] split around the blocks among them
+  /// (CSS 2.1 §9.2.1.1): each run of inline content becomes a fragment of
+  /// the inline ([inline]: its styling and box, the start edge on the
+  /// first fragment and the end edge on the last), and the blocks join
+  /// the enclosing flow, where the text before and after the inline joins
+  /// its fragments in the same anonymous blocks. White space between the
+  /// blocks stays collapsible.
+  List<HtmlBuildResult> _splitAroundBlocks(
+    List<HtmlBuildResult> children,
+    InlineSpan Function(List<HtmlBuildResult> results, {bool start, bool end})
+    inline,
+  ) {
+    final runs = <List<HtmlBuildResult>>[];
+    var run = <HtmlBuildResult>[];
+    for (final child in children) {
+      if (child is InlineResult) {
+        run.add(child);
+      } else {
+        runs
+          ..add(run)
+          ..add([child]);
+        run = [];
+      }
     }
+    runs.add(run);
+    bool meaningful(List<HtmlBuildResult> results) => results.any(
+      (result) =>
+          result is InlineResult &&
+          !result.isWhitespaceOnly &&
+          hasInlineContent(result.span),
+    );
+    final first = runs.indexWhere(meaningful);
+    final last = runs.lastIndexWhere(meaningful);
     return [
-      InlineResult(TextSpan(children: [...before, span, ...after])),
+      for (var i = 0; i < runs.length; i++)
+        if (runs[i].length == 1 && runs[i].single is! InlineResult)
+          runs[i].single
+        else if (!meaningful(runs[i]))
+          ...runs[i]
+        else
+          InlineResult(inline(runs[i], start: i == first, end: i == last)),
     ];
+  }
+
+  /// Whether the box of an inline element with [style] can be drawn behind
+  /// the fragments of its text: a background colour, borders, fixed
+  /// padding and margins and opacity can; a background image, a clipping
+  /// overflow and percentage edges need an atomic box.
+  static bool _drawsAsFragments(HtmlStyle style) {
+    bool percent(CssEdges? edges) {
+      bool side(CssLength? length) =>
+          length != null &&
+          (length.unit == CssLengthUnit.percent || length.hasPercentage) &&
+          length.value != 0;
+      return edges != null &&
+          (side(edges.left) ||
+              side(edges.right) ||
+              side(edges.top) ||
+              side(edges.bottom));
+    }
+
+    return style.backgroundImage == null &&
+        style.overflowHidden != true &&
+        !percent(style.padding) &&
+        !percent(style.margin);
+  }
+
+  /// [span] as the text of an inline box with [style]: its horizontal
+  /// borders and padding as spacers inside the box, its horizontal margins
+  /// as spacers outside, and its background, borders and vertical padding
+  /// drawn per line fragment. [start] and [end] tell whether this fragment
+  /// has the box's start and end edges.
+  InlineSpan _decorated(
+    InlineSpan span,
+    HtmlStyle style, {
+    bool start = true,
+    bool end = true,
+  }) {
+    final fontSize = style.resolvedFontSize;
+    final rootFontSize = session.rootStyle.resolvedFontSize;
+    final padding =
+        clampNonNegative(
+          style.padding?.resolve(
+            fontSize: fontSize,
+            rootFontSize: rootFontSize,
+          ),
+        ) ??
+        EdgeInsets.zero;
+    final margin =
+        clampNonNegative(
+          style.margin?.resolve(fontSize: fontSize, rootFontSize: rootFontSize),
+        ) ??
+        EdgeInsets.zero;
+    final hidden = style.visibilityHidden == true;
+    BorderSide side(CssBorderSide? side) =>
+        side == null ||
+            hidden ||
+            side.style.isNone ||
+            !side.width.isFinite ||
+            side.width <= 0
+        ? BorderSide.none
+        : BorderSide(width: side.width, color: side.color);
+    final borders = style.borders;
+    final left = start ? side(borders?.left) : BorderSide.none;
+    final right = end ? side(borders?.right) : BorderSide.none;
+    final radius = switch ((
+      style.borderRadiusGeometry,
+      style.borderRadius,
+      style.borderRadiusPercent,
+    )) {
+      (final BorderRadius geometry?, _, _) when geometry is! CssCornerRadii =>
+        geometry,
+      (_, final double px?, _) => BorderRadius.circular(px),
+      // `border-radius:50%` on a badge: a pill.
+      (_, _, final double percent?) when percent >= 50 => BorderRadius.circular(
+        1e4,
+      ),
+      _ => BorderRadius.zero,
+    };
+    final opacity = (style.opacity ?? 1).clamp(0.0, 1.0);
+    final background = hidden ? null : style.backgroundColor;
+    final box = InlineBoxStyle(
+      color: background?.withValues(alpha: background.a * opacity),
+      top: side(borders?.top),
+      bottom: side(borders?.bottom),
+      left: left,
+      right: right,
+      radius: radius,
+      paddingTop: padding.top,
+      paddingBottom: padding.bottom,
+    );
+    InlineSpan spacer(double width) =>
+        InlineSpacerSpan(child: SizedBox(width: width, height: 0));
+    final inner = start ? left.width + padding.left : 0.0;
+    final outer = end ? right.width + padding.right : 0.0;
+    final content = opacity < 1 ? fadedSpan(span, opacity) : span;
+    return TextSpan(
+      children: [
+        if (start && margin.left > 0) spacer(margin.left),
+        InlineBoxSpan(
+          box: box,
+          children: [
+            if (inner > 0) spacer(inner),
+            content,
+            if (outer > 0) spacer(outer),
+          ],
+        ),
+        if (end && margin.right > 0) spacer(margin.right),
+      ],
+    );
   }
 
   /// Whether `vertical-align` [value] moves an inline's baseline: `super`,
@@ -593,8 +758,9 @@ class InlineFlow {
   /// [InlineResult]s).
   InlineSpan inlineFromResults(
     List<HtmlBuildResult> children,
-    HtmlRenderContext ctx,
-  ) {
+    HtmlRenderContext ctx, {
+    bool background = true,
+  }) {
     final spans = <InlineSpan>[];
     for (final child in children) {
       switch (child) {
@@ -606,12 +772,12 @@ class InlineFlow {
           throw StateError('Non-inline content must be assembled by flow()');
       }
     }
-    final background = ctx.style.visibilityHidden == true
+    final backgroundColor = !background || ctx.style.visibilityHidden == true
         ? null
         : ctx.style.backgroundColor;
-    final spanStyle = background == null
+    final spanStyle = backgroundColor == null
         ? null
-        : TextStyle(backgroundColor: background);
+        : TextStyle(backgroundColor: backgroundColor);
     if (ctx.style.preservesWhitespace) {
       return preservedWhitespaceSpan(children: spans, style: spanStyle);
     }
