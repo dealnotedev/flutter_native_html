@@ -102,7 +102,8 @@
 
 - Sanitizer defaults: inline `<svg>` becomes an `<img>` with a `data:` SVG
   source (removed without `allowDataUriImages`); `<map>`, `<area>` and the
-  `<source>` children of `<picture>` (and `<video>`/`<audio>`) are kept;
+  `<source>` children of `<picture>` are kept (a `<video>` or `<audio>`
+  replaced by its fallback content or poster drops its sources);
   `srcset` is cleaned candidate by candidate. `svg`, `source`, `map` and
   `area` left `HtmlSanitizer.defaultForbiddenTags`.
 - `allowRemoteImages: true` now skips tracking pixels and refuses

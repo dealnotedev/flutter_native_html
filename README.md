@@ -47,6 +47,38 @@ link opens) and the anchor's `attributes`. The older
 `onLinkTap: (url, attrs) => ...` still works but is deprecated; it receives
 the same normalized `url`.
 
+- **Activation.** `HtmlLinkCallbacks.onActivate` replaces `onTap` for taps,
+  clicks and screen-reader activations and returns (or completes with)
+  whether the host handled the link. On `false` the link's in-message
+  default runs: a fragment link (`HtmlLinkInfo.fragment`,
+  `hasFragmentTarget`) scrolls to its target once the view can scroll.
+- **`mailto:` and `tel:`.** `HtmlLinkInfo.mailto` (`HtmlMailtoInfo`: `to`,
+  `cc`, `bcc`, `subject`, `body`) and `HtmlLinkInfo.tel` (`HtmlTelInfo`)
+  parse them for a compose screen or a dialer. Show `bcc` recipients before
+  sending.
+- **Base URL.** `HtmlRenderConfig.baseUri` is the message's own URL (its
+  MIME `Content-Location` or `Content-Base`). Relative links and images
+  resolve against the message's `<base href>` resolved against it, or
+  against it alone; only absolute `http`/`https` bases count. Nothing is
+  fetched to resolve them.
+- **Hit areas.** A link is hit in its border box, as in Chrome, not in its
+  margins or the space beside a centred box. `linkHitArea:
+  HtmlLinkHitArea.buttonCells` also makes a table cell whose only content is
+  a link tappable across the whole cell, a larger touch target than a
+  browser offers.
+
+### Message analysis and reports
+
+`analyzeHtmlEmail(html, config: config)` (or `analyzeHtmlEmailInIsolate`)
+inspects a message without rendering it: remote content and tracking
+pixels, links as the view reports them, the preview text, quoted history
+and signatures, and the plain text. `HtmlRenderConfig.onImageReport`
+reports what the image policy blocked (for a "load images" banner and a
+"trackers blocked" line) and how loading goes, and
+`HtmlRenderConfig.onRenderReport` reports how each message rendered: its
+size, the limits that changed it, its colour decision, its images and
+timings.
+
 Place it inside a width-bounded parent (e.g. `ListView`/`Padding`); it sizes its
 height to content. Run the demo with `cd example && flutter run` to browse sample
 emails, or open a real `.eml`/`.html` file from disk (📂 in the app bar) — `.eml` files are
@@ -164,9 +196,10 @@ the whole document; `fitToWidth` uses the remaining width. A second layout check
 for responsive author spacing and cancels the fallback if it would be duplicated.
 This is a layout heuristic, not a measurement of glyph ink or image transparency.
 
-Image-only and empty content, rejected documents, and configurations with custom
-handlers keep their existing layout. Hosts that already add outer gutters can
-leave this option disabled. Both raw HTML and `HtmlEmailView.document` support it;
+Image-only and empty content, rejected documents, and messages in which a
+handler with `allowsFallbackPadding: false` renders a visible element keep
+their existing layout. Hosts that already add outer gutters can leave this
+option disabled. Both raw HTML and `HtmlEmailView.document` support it;
 analysis does not mutate the prepared document or load additional resources.
 
 ### Estimate spacing already inside a document
@@ -236,8 +269,9 @@ tracking pixels and hidden content are ignored. Local buttons, small avatars,
 quotations, lists and semantic data tables do not by themselves define a page.
 
 `false` means there is evidence of page layout **or** no safe recommendation
-(empty content or custom handlers). This is not a measurement of existing
-gutters: an authored page may intentionally have zero margins. Only supported
+(empty content, or a visible element rendered by a custom handler). This is
+not a measurement of existing gutters: an authored page may intentionally
+have zero margins. Only supported
 CSS is considered, and the content-weight rule is heuristic. Recompute at the
 renderer width when the document, width or config changes. Analysis does not
 mutate the document, load images, add padding or change rendering defaults.
@@ -259,7 +293,7 @@ HTML string
   │     └─ CssDeclarationMapper    attrs → author <style> → inline style="" → HtmlStyle
   │
   └─▶ HtmlTreeBuilder            DOM → InlineSpan + widgets
-        ├─ ElementRegistry       tag → HtmlElementHandler  ← extension point
+        ├─ ElementRegistry       element → HtmlElementHandler  ← extension point
         └─ flow()                coalesce inline runs into paragraphs, stack blocks
 ```
 
@@ -275,8 +309,9 @@ HTML string
 
 ## Extending it
 
-**Add or override a tag.** Implement `HtmlElementHandler` and pass it in
-`HtmlRenderConfig.handlers` — custom handlers win over built-ins for the same tag:
+**Custom handlers.** Implement `HtmlElementHandler` and pass it in
+`HtmlRenderConfig.handlers` — custom handlers win over built-ins for the
+elements they match:
 
 ```dart
 class CalloutHandler extends HtmlElementHandler {
@@ -297,9 +332,44 @@ class CalloutHandler extends HtmlElementHandler {
 The context exposes `buildChildren`, `flow`, `decorate`, `contextFor`, the
 resolved `style`, and the `imageResolver`.
 
+A handler is chosen per element. `tags` names the tags it is offered
+(`'*'` offers every element), and `matches(element)` lets it decline one,
+which then goes to the next handler and finally to the built-in rendering.
+`HtmlSelector` matches a CSS selector list with the renderer's selector
+engine. To wrap the default rendering instead of replacing it,
+`ctx.buildDefault(element)` builds the element as it renders without the
+handler, and `BlockResult.mapBox` wraps a block's box while its margins
+keep collapsing:
+
+```dart
+class QuoteHandler extends HtmlElementHandler {
+  const QuoteHandler();
+  static final _quote = HtmlSelector('div.gmail_quote, blockquote[type=cite]');
+
+  @override
+  Set<String> get tags => const {'div', 'blockquote'};
+
+  @override
+  bool matches(dom.Element element) => _quote.matches(element);
+
+  @override
+  List<HtmlBuildResult> build(dom.Element el, HtmlRenderContext ctx) => [
+    for (final result in ctx.buildDefault(el))
+      result is BlockResult
+          ? result.mapBox((box) => CollapsedQuote(child: box))
+          : result,
+  ];
+}
+```
+
+To restyle without a handler, `HtmlRenderConfig.userStyleSheet` adds CSS in
+the cascade's user origin (below the message's own rules unless
+`!important`), and `customStylesBuilder` adds declarations to single
+elements as if appended to their `style` attribute.
+
 **Other seams:**
 - Custom image loading / caching → implement `HtmlImageResolver`.
-- Custom blocked-image UI → `HtmlRenderConfig.blockedImageBuilder`.
+- Custom blocked-image UI → `HtmlRenderConfig.blockedImageInfoBuilder`.
 - Tighter/looser sanitization → custom `HtmlSanitizer`.
 - The CSS parser is hidden behind `CssStylesheet`, so a fuller engine can replace
   `CssParser` without touching callers.

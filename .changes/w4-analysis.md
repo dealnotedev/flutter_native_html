@@ -25,16 +25,18 @@
   can mention, and `referencedContentIds` which attachments are inline.
 - **New:** `HtmlTrackerHeuristics` is the package's one tracking-pixel
   heuristic: `classify(uri, declaredWidth:, declaredHeight:, hidden:,
-  trackerHosts:)` gives `HtmlTrackerSignal`s for tiny or hidden images,
+  trackerHosts:)` gives `HtmlTrackerSignal`s for tracking-pixel-sized
+  (`isTrackerSize`: every declared side at most 2px) or hidden images,
   open-tracking URL paths (a small, documented list matched without regular
   expressions; logo-like names never match) and the host's own tracker
   domains (no list ships with the package).
 - **New:** `HtmlEmailAnalysis.links` lists the authored links and, with
   `autoLinkify`, the auto-detected ones as `HtmlEmailLink`s whose
   `HtmlLinkInfo` equals what `links.onTap` receives, plus the URL resolved
-  against the message's `<base href>`, whether the link is hidden, wraps an
-  image or sits in quoted history. `deceptiveLinks` collects links whose
-  text shows another host.
+  against the document base (the message's `<base href>` resolved against
+  `HtmlRenderConfig.baseUri`, or that URL), whether the link is hidden,
+  wraps an image or sits in quoted history. `deceptiveLinks` collects links
+  whose text shows another host.
 - **New:** `preheader` (the hidden inbox teaser, with zero-width spam runs
   removed), `previewText` (the preheader or the start of the text without
   quotes, cut at a word boundary), `title`, and `colorScheme`
