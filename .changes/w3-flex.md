@@ -93,6 +93,7 @@
 - `HtmlRenderContext.buildChildren(element)` called for a flex container
   returns a single `BlockResult` holding the children laid out as flex
   items, instead of the children themselves.
+- **Fixed:** overflowing `space-around` and `space-evenly` (justify and align content) fall back to the start like Chrome instead of centring, and `flex-basis: content` sizes an item from its content. A `-webkit-line-clamp:1` paragraph counts its words, not its whole line, in min-content, so a table around it does not grow to its unclamped width.
 - **Fixed: percentages in inline-flex boxes.** The percentage padding of
   the items of an `inline-flex` box resolves against the box's own width
   (measured with those percentages as zero), not against the line around

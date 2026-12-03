@@ -66,7 +66,14 @@
   edge-to-edge content overrides `HtmlElementHandler.allowsFallbackPadding`.
 - **Fixed:** an `!important` `revert-layer` rolls back past the normal
   declarations of its own layer and of the layers after it, unlayered rules
-  included, as in Chrome.
+  included, and past the important declarations of the later layers and of
+  unlayered rules too, as in Chrome.
+- **Fixed:** in forced dark mode, default-coloured text on a light surface
+  that an author dark rule (`prefers-color-scheme: dark`, an emulated
+  Outlook `[data-ogsb]` rule) keeps is made readable instead of staying
+  the host's light text colour (1.04:1).
+- **Fixed:** with an image backplate, the alt text of an image that fails
+  to load is drawn on the dark canvas, not on the light plate.
 
 #### Breaking changes
 

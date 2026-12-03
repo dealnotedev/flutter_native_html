@@ -42,8 +42,14 @@
   lengths and spacing (round dots from 3px), and a single dashed or dotted
   side now stays inside the border box; on a rounded box per-side dashes
   and dots follow the rounded corners instead of running straight past
-  them. Sides of different colours meet on the diagonal, also around
-  rounded and elliptical corners.
+  them. Uniform dashed and dotted borders are drawn side by side with a
+  dash or dot at each corner, as Chrome draws them (a `1px dotted` border
+  is crisp dots, not a grey line); groove and ridge split every side from
+  its top or left edge like Chrome. Sides of different colours meet on the
+  diagonal without a light seam, also around rounded and elliptical
+  corners. Legacy `-webkit-linear-gradient` corner starts and
+  `-webkit-gradient(linear, ...)` points (keywords, percentages and
+  numbers) draw along their own lines.
 - **New:** `box-shadow` (and `-webkit-box-shadow`): several shadows,
   offsets, blur, spread, `inset`, colours with alpha. Shadows follow the
   border radius, are painted outside the border box (inside for `inset`)
