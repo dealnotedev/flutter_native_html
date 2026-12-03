@@ -473,4 +473,105 @@ void main() {
     expect(const CssSymbolMarker(CssMarkerSymbol.circle).character, '◦');
     expect(const CssSymbolMarker(CssMarkerSymbol.square).character, '▪');
   });
+
+  group('the marker outside the border box', () {
+    testWidgets('padding and a start border do not move the marker', (
+      tester,
+    ) async {
+      // Chrome: the bullets and the "1." of padded or bordered items sit
+      // left of the padding or border, where an unpadded item's are; in
+      // right-to-left text right of it.
+      await _pump(
+        tester,
+        '<ul style="margin:0"><li style="padding-left:50px">Alpha</li>'
+        '<li style="border-left:30px solid red">Bravo</li></ul>'
+        '<ol style="margin:0"><li style="padding-left:50px">Delta</li></ol>'
+        '<ul dir="rtl" style="margin:0"><li style="padding-right:50px">Echo'
+        '</li></ul>',
+      );
+      expect(_bullet(tester, 0), const Rect.fromLTRB(26.5, 8, 30.5, 12));
+      expect(_bullet(tester, 1), const Rect.fromLTRB(26.5, 28, 30.5, 32));
+      // "1. " ends at 40, where the content of an unpadded item starts.
+      expect(_glyphs(tester, '1.').right, closeTo(40 - 16, 0.01));
+      expect(_bullet(tester, 2).left, closeTo(369.5, 0.01));
+      expect(_glyphs(tester, 'Alpha').left, 90);
+    });
+  });
+
+  group('items beside floats', () {
+    testWidgets('the text starts at the float and the marker before it', (
+      tester,
+    ) async {
+      // Chrome: Text and Two at x=100, the bullet and "1." right before it.
+      await _pump(
+        tester,
+        '<div style="float:left;width:100px;height:100px"></div>'
+        '<ul style="margin:0"><li>Text</li></ul>'
+        '<ol style="margin:0"><li>Two</li></ol>',
+      );
+      expect(_glyphs(tester, 'Text').topLeft, const Offset(100, 2));
+      expect(_glyphs(tester, 'Two').topLeft, const Offset(100, 22));
+      expect(_bullet(tester).right, closeTo(100 - 9.5, 0.01));
+      expect(_glyphs(tester, '1.').left, closeTo(100 - 48, 0.01));
+    });
+
+    testWidgets('the lines below the float take the full width', (
+      tester,
+    ) async {
+      // Chrome: Alpha@100,0, Echo@324,20, Foxtrot@100,40, height 60.
+      await _pump(
+        tester,
+        '<div style="float:left;width:100px;height:60px"></div>'
+        '<ul style="margin:0"><li>Alpha Bravo Charlie Delta Echo Foxtrot '
+        'Golf Hotel</li></ul><p style="margin:0">India</p>',
+      );
+      expect(_glyphs(tester, 'Alpha').topLeft, const Offset(100, 2));
+      expect(_glyphs(tester, 'Echo').topLeft, const Offset(324, 22));
+      expect(_glyphs(tester, 'Foxtrot').topLeft, const Offset(100, 42));
+      expect(_glyphs(tester, 'India').top, 62);
+    });
+
+    testWidgets('a narrow float leaves the item at its own inset', (
+      tester,
+    ) async {
+      // Chrome: Alpha@40,0 beside a 20px float.
+      await _pump(
+        tester,
+        '<div style="float:left;width:20px;height:60px"></div>'
+        '<ul style="margin:0"><li>Alpha</li></ul>',
+      );
+      expect(_glyphs(tester, 'Alpha').left, 40);
+      expect(_bullet(tester), const Rect.fromLTRB(26.5, 8, 30.5, 12));
+    });
+
+    testWidgets('a float inside an item overhangs it', (tester) async {
+      // Chrome: the next item wraps beside the float, Next at (70,20); an
+      // item holding only a float keeps its marker's line.
+      await _pump(
+        tester,
+        '<ul style="margin:0"><li><div style="float:left;width:30px;'
+        'height:60px"></div>Short</li><li>Next</li></ul>',
+      );
+      expect(_glyphs(tester, 'Next').topLeft, const Offset(70, 22));
+      await _pump(
+        tester,
+        '<ul style="margin:0"><li>Alpha</li><li><div style="float:left;'
+        'height:30px;width:10px"></div></li><li>Bravo</li></ul>',
+      );
+      expect(_glyphs(tester, 'Bravo').top, 42);
+    });
+
+    testWidgets('a floated item draws its inside marker', (tester) async {
+      // Chrome: "• C" and "• D".
+      await _pump(
+        tester,
+        '<ul style="margin:0;list-style-position:inside">'
+        '<li style="float:left;width:100px">C</li>'
+        '<li style="float:left">D</li></ul>',
+      );
+      expect(_bullets(tester), hasLength(2));
+      expect(_bullet(tester, 0).right, lessThan(_glyphs(tester, 'C').left));
+      expect(_bullet(tester, 1).right, lessThan(_glyphs(tester, 'D').left));
+    });
+  });
 }

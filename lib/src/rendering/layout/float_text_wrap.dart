@@ -335,6 +335,9 @@ class RenderFloatWrapText extends RenderBox
   _FloatWrapTextElement? _element;
 
   @override
+  double get firstLineStart => _plan?.first.left ?? 0;
+
+  @override
   List<CssFloatAnchorLine?> get floatAnchors {
     final element = _element;
     final child = this.child;

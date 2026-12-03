@@ -203,6 +203,7 @@ class PositionedLayout {
           exactFloat: result.exactFloat,
           clear: result.clear,
           verticalAlign: result.verticalAlign,
+          percentIsEstimate: result.percentIsEstimate,
         );
       case InlineBlockResult(:final span):
         // The offset moves the box as aligned (its `vertical-align` and

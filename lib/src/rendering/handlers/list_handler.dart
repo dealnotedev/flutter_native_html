@@ -86,20 +86,22 @@ class ListHandler extends HtmlElementHandler {
     }
     final marker = _ItemMarker.of(element, ctx);
     if (style.float != null) {
-      // A float: an outside marker hangs beside its content (an inside
-      // marker is not drawn).
+      // A float: an outside marker hangs beside its content, an inside
+      // marker is the first inline box of its first line.
+      final inside = style.listStylePosition == CssListStylePosition.inside;
       return session.floats.buildFloatElement(
         element,
         ctx,
-        wrapContent:
-            marker == null ||
-                style.listStylePosition == CssListStylePosition.inside
+        wrapContent: marker == null || inside
             ? null
             : (content) => _OutsideMarkerItem(
                 style: style,
                 marker: marker,
                 content: content,
               ),
+        children: marker == null || !inside
+            ? null
+            : (results) => _withInsideMarker(results, marker, style),
       );
     }
     if (marker == null) {
@@ -286,6 +288,7 @@ class _OutsideMarkerItem extends StatelessWidget {
       emptyLineHeight: line.height,
       emptyLineBaseline: line.baseline,
       markerHasOwnHeight: marker.image != null,
+      markerInset: _startInset(style),
       // A marker of font size 0 draws nothing, but keeps its line.
       marker: style.resolvedFontSize > 0
           ? marker.widget(style, inside: false)
@@ -293,6 +296,29 @@ class _OutsideMarkerItem extends StatelessWidget {
       content: content,
     );
   }
+}
+
+/// The padding and border of an item with [style] at its inline start, in
+/// px (a percentage padding counts as none).
+double _startInset(HtmlStyle style) {
+  final rtl = style.textDirection == TextDirection.rtl;
+  final padding = rtl ? style.padding?.right : style.padding?.left;
+  final border = rtl ? style.borders?.right : style.borders?.left;
+  var inset = 0.0;
+  if (padding != null && !padding.isAuto && !padding.hasPercentage) {
+    final px = padding.resolve(
+      fontSize: style.resolvedFontSize,
+      rootFontSize: style.resolvedFontSize,
+    );
+    if (px != null && px.isFinite && px > 0) inset += px;
+  }
+  if (border != null &&
+      !border.style.isNone &&
+      border.width.isFinite &&
+      border.width > 0) {
+    inset += border.width;
+  }
+  return inset;
 }
 
 /// A bullet sized from the font's ascent, as Chrome draws it.

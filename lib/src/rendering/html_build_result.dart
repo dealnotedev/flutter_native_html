@@ -361,9 +361,14 @@ class ColumnResult extends HtmlBuildResult {
     this.exactFloat = false,
     this.clear,
     this.verticalAlign,
+    this.percentIsEstimate = false,
   });
   final Widget widget;
   final double percent;
+
+  /// Whether [percent] only estimates the share of the line a float takes
+  /// (a float table without a width): as a float it is shrink-to-fit.
+  final bool percentIsEstimate;
 
   /// The CSS `vertical-align` of an inline-block column: `middle` and
   /// `bottom` place it in the row of columns it shares (`top`, `baseline`

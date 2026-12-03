@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../css/list_counter_styles.dart';
 import 'dry_baseline.dart';
+import 'float_flow.dart';
 
 /// The two children of a [CssListItemBox].
 enum CssListItemSlot {
@@ -42,7 +43,13 @@ class CssListItemBox
     required this.emptyLineHeight,
     required this.emptyLineBaseline,
     this.markerHasOwnHeight = false,
+    this.markerInset = 0,
   });
+
+  /// The item's padding and border at the inline start, in px: the marker
+  /// hangs outside the item's border box (CSS Lists 3, as Chrome draws
+  /// it), not beside the padded content.
+  final double markerInset;
 
   /// The item's content.
   final Widget content;
@@ -84,6 +91,7 @@ class CssListItemBox
         emptyLineHeight: emptyLineHeight,
         emptyLineBaseline: emptyLineBaseline,
         markerHasOwnHeight: markerHasOwnHeight,
+        markerInset: markerInset,
       );
 
   @override
@@ -95,20 +103,66 @@ class CssListItemBox
       ..textDirection = textDirection
       ..emptyLineHeight = emptyLineHeight
       ..emptyLineBaseline = emptyLineBaseline
-      ..markerHasOwnHeight = markerHasOwnHeight;
+      ..markerHasOwnHeight = markerHasOwnHeight
+      ..markerInset = markerInset;
   }
 }
 
 /// The render object of [CssListItemBox].
+///
+/// In a flow with floats its content takes part in the flow like the
+/// content of any block ([CssFloatParticipant]): its lines wrap beside the
+/// floats before it, its own floats overhang it, and the marker hangs
+/// before the first line wherever a float moves that line's start.
 class RenderCssListItem extends RenderBox
-    with SlottedContainerRenderObjectMixin<CssListItemSlot, RenderBox> {
+    with
+        SlottedContainerRenderObjectMixin<CssListItemSlot, RenderBox>,
+        CssFloatParticipant {
   /// Creates the render object; see [CssListItemBox].
   RenderCssListItem({
     required this._textDirection,
     required this._emptyLineHeight,
     required this._emptyLineBaseline,
     this._markerHasOwnHeight = false,
+    this._markerInset = 0,
   });
+
+  double _markerInset;
+
+  /// See [CssListItemBox.markerInset].
+  double get markerInset => _markerInset;
+  set markerInset(double value) {
+    if (value == _markerInset) return;
+    _markerInset = value;
+    markNeedsLayout();
+  }
+
+  /// The block of the content that takes part in a flow around floats,
+  /// with its offset in the content.
+  (CssFloatParticipant, Offset)? get _participant {
+    final content = _content;
+    return content == null ? null : cssFloatParticipantIn(content);
+  }
+
+  @override
+  List<CssCarriedFloat> get carriedFloats {
+    final participant = _participant?.$1;
+    if (participant == null) return const [];
+    final carried = participant.carriedFloats;
+    if (carried.isEmpty) return const [];
+    final at = cssOffsetIn(participant, this);
+    return [for (final float in carried) float.shift(at)];
+  }
+
+  double _floatOverhang = 0;
+
+  @override
+  double get floatOverhang => _floatOverhang;
+
+  double _firstLineStart = 0;
+
+  @override
+  double get firstLineStart => _firstLineStart;
 
   bool _markerHasOwnHeight;
 
@@ -272,6 +326,15 @@ class RenderCssListItem extends RenderBox
     var contentSize = Size.zero;
     double? contentBaseline;
     if (content != null) {
+      // The floats around the item are around its content.
+      if (_participant case (final participant, final inset)) {
+        final floats = floatExclusions;
+        invokeLayoutCallback<BoxConstraints>(
+          (_) => participant.floatExclusions = floats == null
+              ? null
+              : [for (final float in floats) float.shift(-inset)],
+        );
+      }
       content.layout(constraints, parentUsesSize: true);
       contentSize = content.size;
       contentBaseline = content.getDistanceToBaseline(
@@ -299,10 +362,28 @@ class RenderCssListItem extends RenderBox
       markerBaseline,
     );
     size = placed.size;
+    final participant = _participant?.$1;
+    if (participant == null) {
+      _floatOverhang = 0;
+      _firstLineStart = 0;
+    } else {
+      // The flow after the item goes on below its content's last block,
+      // or below the marker's own line when the content has no line box.
+      var inFlow = contentSize.height - participant.floatOverhang;
+      if (contentBaseline == null) {
+        inFlow = math.max(inFlow, _emptyLineHeight);
+      }
+      _floatOverhang = math.max(0.0, size.height - inFlow);
+      _firstLineStart =
+          cssOffsetIn(participant, this).dx + participant.firstLineStart;
+    }
     if (marker != null) {
+      // Outside the border box, or before a first line that a float
+      // moved.
+      final lineStart = floatExclusions == null ? 0.0 : firstLineStart;
       final left = _textDirection == TextDirection.rtl
-          ? size.width
-          : -markerSize!.width;
+          ? size.width + _markerInset
+          : (lineStart > 0.5 ? lineStart : -_markerInset) - markerSize!.width;
       _markerOffset = Offset(left, placed.markerTop);
       (marker.parentData! as BoxParentData).offset = _markerOffset;
     }

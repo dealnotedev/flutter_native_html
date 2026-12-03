@@ -262,6 +262,11 @@ class TableHandler extends HtmlElementHandler {
           floatWidth: legacyPercentColumn
               ? null
               : _floatPreferredWidth(element, context),
+          // Without a width of its own the float takes its content's width
+          // (shrink-to-fit); the percentage only places it in a row.
+          percentIsEstimate:
+              !legacyPercentColumn &&
+              (w == null || w.unit != CssLengthUnit.percent),
         ),
       ];
     }

@@ -367,6 +367,11 @@ mixin CssFloatParticipant on RenderBox {
   /// the floats that overhang its last block. The content after it starts
   /// that much above its bottom.
   double get floatOverhang => 0;
+
+  /// Where the first line box of this box's content starts at its last
+  /// layout, from its left edge: further in when a float beside it
+  /// shortens it (a list item's outside marker hangs before it).
+  double get firstLineStart => 0;
 }
 
 /// [box], the border box of a block with [style] that must not overlap
@@ -456,6 +461,9 @@ RenderFloatAvoider? _avoiderOf(RenderBox child) {
 /// The [CssFloatParticipant] that [child] is, or holds through proxy and
 /// padding boxes, with its offset in [child] (known before layout); null
 /// when the chain ends in anything else or in a [FloatAvoider].
+(CssFloatParticipant, Offset)? cssFloatParticipantIn(RenderBox child) =>
+    _participantIn(child);
+
 (CssFloatParticipant, Offset)? _participantIn(RenderBox child) {
   RenderObject? node = child;
   var offset = Offset.zero;
@@ -477,6 +485,9 @@ RenderFloatAvoider? _avoiderOf(RenderBox child) {
 
 /// The offset of [node] in its ancestor [ancestor], from the laid-out
 /// offsets of the boxes between them.
+Offset cssOffsetIn(RenderObject node, RenderObject ancestor) =>
+    _offsetIn(node, ancestor);
+
 Offset _offsetIn(RenderObject node, RenderObject ancestor) {
   var offset = Offset.zero;
   RenderObject? current = node;
@@ -607,6 +618,11 @@ class RenderFloatFlow extends RenderBox
 
   @override
   double get floatOverhang => _floatOverhang;
+
+  double _firstLineStart = 0;
+
+  @override
+  double get firstLineStart => _firstLineStart;
 
   @override
   void setupParentData(RenderBox child) {
@@ -821,6 +837,8 @@ class RenderFloatFlow extends RenderBox
     }
 
     final placedEarly = <RenderBox>{};
+    // Where the first block's first line starts.
+    double? firstLine;
     var y = 0.0;
     for (var child = firstChild; child != null; child = childAfter(child)) {
       if (child is RenderCssMarginGap) {
@@ -912,6 +930,9 @@ class RenderFloatFlow extends RenderBox
             if (layout) outer = layoutTarget();
           }
         }
+        if (layout) {
+          firstLine ??= _offsetIn(target, box).dx + target.firstLineStart;
+        }
         // The box reaches down to its floats; the flow goes on below
         // its last block.
         final height = outer - target.floatOverhang;
@@ -986,6 +1007,7 @@ class RenderFloatFlow extends RenderBox
       }
       if (layout) {
         setOffset(child, Offset(left, y));
+        firstLine ??= left;
       } else {
         place?.call(
           child,
@@ -1003,6 +1025,7 @@ class RenderFloatFlow extends RenderBox
     }
     final root = incoming == null;
     if (layout) {
+      _firstLineStart = firstLine ?? 0;
       _floatOverhang = root ? 0 : math.max(0.0, bottom - math.max(0.0, y));
       _carriers = carriers.isEmpty ? const [] : carriers;
       _carried = root

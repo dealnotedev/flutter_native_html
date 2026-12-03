@@ -91,13 +91,17 @@ class FloatLayout {
 
   /// A floated element without a handler. [wrapContent] wraps the
   /// float's content inside its box (a floated list item's marker beside
-  /// it).
+  /// it), [wrapBox] its box (a link), and [children] changes its built
+  /// children (an inside marker before them).
   List<HtmlBuildResult> buildFloatElement(
     dom.Element element,
     HtmlRenderContext ctx, {
     Widget Function(Widget content)? wrapContent,
     Widget Function(Widget box)? wrapBox,
+    List<HtmlBuildResult> Function(List<HtmlBuildResult> results)? children,
   }) {
+    List<HtmlBuildResult> built(List<HtmlBuildResult> results) =>
+        children == null ? results : children(results);
     final style = ctx.style;
     final width = style.width;
     if ((width == null || width.isAuto) && !session.canNestBox) {
@@ -119,16 +123,17 @@ class FloatLayout {
               _wrapped(
                 session.blocks.flow(
                   session.nestBox(
-                    () =>
-                        session.flex.buildFlexChildren(
-                          element,
-                          ctx,
-                          shrinkWrap: true,
-                        ) ??
-                        session.walk.buildChildNodes(
-                          element,
-                          ctx.childInherited,
-                        ),
+                    () => built(
+                      session.flex.buildFlexChildren(
+                            element,
+                            ctx,
+                            shrinkWrap: true,
+                          ) ??
+                          session.walk.buildChildNodes(
+                            element,
+                            ctx.childInherited,
+                          ),
+                    ),
                   ),
                   style,
                 ),
@@ -152,7 +157,7 @@ class FloatLayout {
       final block = session.blocks.flowBlock(
         element,
         style,
-        _boxChildren(element, ctx),
+        built(_boxChildren(element, ctx)),
         formattingRoot: ctx.formattingRoot,
         wrapContent: wrapContent,
       );
@@ -185,7 +190,7 @@ class FloatLayout {
       final block = session.blocks.flowBlock(
         element,
         full,
-        _boxChildren(element, ctx),
+        built(_boxChildren(element, ctx)),
         formattingRoot: ctx.formattingRoot,
         wrapContent: wrapContent,
       );
@@ -338,7 +343,9 @@ class FloatLayout {
           anchored: anchored,
           float: result.float,
           width: result.exactFloat ? result.floatWidth : null,
-          widthFactor: result.floatWidth == null ? result.percent / 100 : null,
+          widthFactor: result.floatWidth == null && !result.percentIsEstimate
+              ? result.percent / 100
+              : null,
           clear: FloatClear.parse(result.clear),
           child: result.widget,
         ),

@@ -613,6 +613,58 @@ void main() {
     });
   });
 
+  group('float tables without a width', () {
+    testWidgets('take the width of their content', (tester) async {
+      // Chrome: Bravo@80,0, Charlie@176,0, Echo@0,20, height 40 (also with
+      // float:left).
+      for (final table in [
+        '<table align="left" cellpadding="0" cellspacing="0">',
+        '<table style="float:left" cellpadding="0" cellspacing="0">',
+      ]) {
+        await _pump(
+          tester,
+          '$table<tr><td>Alpha</td></tr></table>Bravo Charlie Delta Echo '
+          'Foxtrot Golf',
+        );
+        expect(_word(tester, 'Bravo'), const Offset(80, 0));
+        expect(_word(tester, 'Charlie'), const Offset(176, 0));
+        expect(_word(tester, 'Echo'), const Offset(0, 20));
+        expect(_height(tester), 40);
+      }
+    });
+
+    testWidgets('a header row of a logo and a navigation table', (
+      tester,
+    ) async {
+      // Chrome: the 150px logo on the left, "Alpha | Bravo" on the right
+      // of the same line (Bravo@320,0).
+      await _pump(
+        tester,
+        '<table align="left" width="150" cellpadding="0" cellspacing="0">'
+        '<tr><td>Logo</td></tr></table><table align="right" cellpadding="0" '
+        'cellspacing="0"><tr><td>Alpha | Bravo</td></tr></table>',
+      );
+      expect(_word(tester, 'Bravo'), const Offset(320, 0));
+      expect(_height(tester), 20);
+    });
+
+    testWidgets('two of them share the line with the text after them', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        '<table align="left" cellpadding="0" cellspacing="0"><tr><td>Alpha '
+        'Bravo</td></tr></table><table align="left" cellpadding="0" '
+        'cellspacing="0"><tr><td>Charlie</td></tr></table>'
+        '<p style="margin:0">Delta</p>',
+      );
+      // Chrome: Charlie@176,0, Delta@288,0, height 20.
+      expect(_word(tester, 'Charlie'), const Offset(176, 0));
+      expect(_word(tester, 'Delta'), const Offset(288, 0));
+      expect(_height(tester), 20);
+    });
+  });
+
   group('floated images and links', () {
     testWidgets('a percentage width is of the line, and text wraps beside '
         'it', (tester) async {

@@ -64,7 +64,20 @@
   `HtmlStyle.listStyleImage`.
 - **Fixed: floated list items** are laid out as floats (side by side), each
   with its outside marker hanging before it as in Chrome, instead of being
-  stacked as blocks. An inside marker of a floated item is not drawn.
+  stacked as blocks; an inside marker of a floated item is the first box
+  of its first line.
+- **Fixed: the outside marker hangs outside the item's border box**, as in
+  Chrome: `padding-left` or a start border on an `<li>` (a common way to
+  space the bullet from the text) no longer moves the marker next to the
+  text.
+- **Fixed: list items beside floats** lay out like any block: the text of
+  an item next to a float starts at the float's edge or the item's own
+  inset, whichever is further, with the marker just before it, and the
+  lines below the float take the full width (a float followed by a
+  one-item list used to push the whole item, plus its indent, past the
+  float). A float inside an item overhangs it, so the next item wraps
+  beside it. An empty item is as tall as its line-height (it grew to the
+  marker's height).
 - **Breaking changes:**
   - `HtmlStyle.listStyleType` keeps a string marker in its double quotes
     (`"→ "`), so that it is never read as a counter style name.
