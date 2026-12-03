@@ -23,9 +23,13 @@ class TreeWalk {
     final style = resolver.resolve(body, parentStyle.inheritedOnly());
     if (style.display == CssDisplay.none) return const SizedBox.shrink();
     final ctx = session.contexts.withStyle(body, style);
-    // The margins that leave the body (its own, and its first and last
-    // children's) are space inside the document.
-    return session.blocks.buildBlock(body, ctx);
+    // The body keeps its children's margins inside its box: a browser
+    // paints the body's background over the whole canvas, margins
+    // included, so they must not fall outside the painted body here.
+    final results = buildBoxChildren(body, ctx, boxed: !isBareBox(style));
+    return session.blocks
+        .flowBlock(body, style, results, formattingRoot: true)
+        .widget;
   }
 
   /// Builds all child nodes of [element] into a flat result list. [inherited]

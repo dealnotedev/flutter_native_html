@@ -411,6 +411,48 @@ void main() {
     });
   });
 
+  testWidgets('the body background covers its children\'s margins', (
+    tester,
+  ) async {
+    // Chrome propagates the body background to the canvas, margins
+    // included: the colour starts at the top, 16px above the paragraph,
+    // and ends 16px below it.
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Material(
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 400,
+              child: HtmlEmailView(
+                html:
+                    '<html><body style="background:#123456;margin:0">'
+                    '<p style="margin:16px 0;line-height:20px">Alpha</p>'
+                    '</body></html>',
+                config: HtmlRenderConfig(enableTextSelection: false),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final body = tester
+        .widgetList<Container>(find.byType(Container))
+        .where(
+          (c) =>
+              c.decoration is BoxDecoration &&
+              (c.decoration! as BoxDecoration).color == const Color(0xff123456),
+        )
+        .single;
+    final rect = tester.getRect(find.byWidget(body));
+    final alpha = _rect(tester, 'Alpha');
+    expect(alpha.top - rect.top, closeTo(16, 0.5));
+    expect(rect.bottom - alpha.bottom, closeTo(16, 0.5));
+  });
+
   group('inline boxes split by blocks', () {
     testWidgets('block margins collapse across an inline wrapper', (
       tester,
