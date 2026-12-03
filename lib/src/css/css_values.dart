@@ -407,10 +407,48 @@ abstract final class CssValues {
     'xxx-large': 3,
   };
 
+  /// Chrome's sizes of the absolute keywords `xx-small` to `xxx-large` for
+  /// a `medium` of 9 to 16px (Blink's standards-mode font size table); other
+  /// sizes scale by [fontSizeKeywords].
+  static const List<List<double>> _keywordSizeTable = [
+    [9, 9, 9, 9, 11, 14, 18, 27],
+    [9, 9, 9, 10, 12, 15, 20, 30],
+    [9, 9, 10, 11, 13, 17, 22, 33],
+    [9, 9, 10, 12, 14, 18, 24, 36],
+    [9, 10, 12, 13, 14, 19, 26, 39],
+    [9, 10, 12, 14, 15, 20, 28, 42],
+    [9, 10, 13, 15, 16, 21, 30, 45],
+    [9, 10, 13, 16, 18, 24, 32, 48],
+  ];
+
+  static const _keywordOrder = [
+    'xx-small',
+    'x-small',
+    'small',
+    'medium',
+    'large',
+    'x-large',
+    'xx-large',
+    'xxx-large',
+  ];
+
+  /// The size of the absolute font-size keyword [name] when `medium` is
+  /// [medium] px, as Chrome computes it; null for another name.
+  static double? fontSizeKeyword(String name, double medium) {
+    final ratio = fontSizeKeywords[name];
+    if (ratio == null) return null;
+    final row = medium.round();
+    if (row >= 9 && row <= 16 && (medium - row).abs() < 1e-9) {
+      return _keywordSizeTable[row - 9][_keywordOrder.indexOf(name)];
+    }
+    return medium * ratio;
+  }
+
   /// The ratio of `larger` (and inverse of `smaller`) to the parent size.
   static const double relativeFontSizeRatio = 1.2;
 
-  /// `font-size` in px: an absolute keyword relative to [medium], `smaller`
+  /// `font-size` in px: an absolute keyword for a `medium` of [medium] (see
+  /// [fontSizeKeyword]), `smaller`
   /// and `larger` relative to [parent], a non-negative length (`em` and
   /// percentages relative to [parent], `rem` to [root]) or a math function.
   /// Null for an invalid value.
@@ -446,7 +484,7 @@ abstract final class CssValues {
   }) {
     final name = ident(value);
     if (name != null) {
-      if (fontSizeKeywords[name] case final ratio?) return medium * ratio;
+      if (fontSizeKeyword(name, medium) case final size?) return size;
       return switch (name) {
         'smaller' => parent / relativeFontSizeRatio,
         'larger' => parent * relativeFontSizeRatio,

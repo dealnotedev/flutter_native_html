@@ -10,6 +10,7 @@ import 'package:flutter/widgets.dart';
 import '../../css/css_length.dart';
 import '../../css/html_style.dart';
 import '../html_build_result.dart';
+import '../layout/percent_boxes.dart';
 
 /// Whether the UTF-16 code unit [unit] is collapsible white space: space,
 /// tab, line feed or carriage return (CSS Text 3 \u00A74.1), plus form feed and
@@ -131,6 +132,31 @@ EdgeInsets percentPadding(CssEdges? edges) {
     f(edges?.top),
     f(edges?.right),
     f(edges?.bottom),
+  );
+}
+
+/// The sides of [edges] given by a math function with a percentage that is
+/// not linear in it (`max(10px, 5%)`, `clamp(10px, 10%, 30px)`), which
+/// layout resolves against the containing block ([PercentPadding]).
+PercentMathSides percentMathSides(
+  CssEdges? edges, {
+  required double fontSize,
+  required double rootFontSize,
+}) {
+  CssLength? f(CssLength? v) =>
+      v != null &&
+          v.unit == CssLengthUnit.calc &&
+          v.hasPercentage &&
+          v.expression?.linear == null
+      ? v
+      : null;
+  return PercentMathSides(
+    left: f(edges?.left),
+    top: f(edges?.top),
+    right: f(edges?.right),
+    bottom: f(edges?.bottom),
+    fontSize: fontSize,
+    rootFontSize: rootFontSize,
   );
 }
 

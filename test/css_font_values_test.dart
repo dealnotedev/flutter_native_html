@@ -132,17 +132,17 @@ void main() {
   });
 
   group('font-size keywords', () {
-    // CSS Fonts 4 scale factors relative to `medium`, which is the
-    // renderer's default size (14px here; Chrome's 16px gives 9.6, 12, ...).
+    // Chrome's sizes for its default `medium` of 16px, whatever the
+    // message's base size (14px here), as for `<font size>`.
     for (final (keyword, expected) in <(String, double)>[
-      ('xx-small', 14 * 3 / 5),
-      ('x-small', 14 * 3 / 4),
-      ('small', 14 * 8 / 9),
-      ('medium', 14),
-      ('large', 14 * 6 / 5),
-      ('x-large', 14 * 3 / 2),
-      ('xx-large', 28),
-      ('xxx-large', 42),
+      ('xx-small', 9),
+      ('x-small', 10),
+      ('small', 13),
+      ('medium', 16),
+      ('large', 18),
+      ('x-large', 24),
+      ('xx-large', 32),
+      ('xxx-large', 48),
     ]) {
       test('$keyword is ${expected.toStringAsFixed(2)}px', () {
         final style = _target(

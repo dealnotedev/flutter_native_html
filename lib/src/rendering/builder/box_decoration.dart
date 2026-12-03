@@ -77,6 +77,39 @@ class BoxDecorator {
     );
     final percentInsets = percentPadding(style.padding);
     final percentOffsets = percentPaddingOffsets(style.padding);
+    final percentFunctions = percentMathSides(
+      style.padding,
+      fontSize: fontSize,
+      rootFontSize: rootFontSize,
+    );
+    // Margins with a percentage (`10%`, `calc(50% - 100px)`,
+    // `max(16px, 5%)`) resolve against the containing block's width during
+    // layout, outside the box like the fixed margins. Vertical ones that the
+    // block flow collapses ([verticalMargins] false) are left to it.
+    final marginFunctions = percentMathSides(
+      style.margin,
+      fontSize: fontSize,
+      rootFontSize: rootFontSize,
+    );
+    var marginFractions = percentPadding(style.margin);
+    var marginOffsets = percentPaddingOffsets(style.margin);
+    var marginSides = marginFunctions;
+    if (!verticalMargins) {
+      EdgeInsets horizontal(EdgeInsets insets) =>
+          EdgeInsets.only(left: insets.left, right: insets.right);
+      marginFractions = horizontal(marginFractions);
+      marginOffsets = horizontal(marginOffsets);
+      marginSides = PercentMathSides(
+        left: marginFunctions.left,
+        right: marginFunctions.right,
+        fontSize: fontSize,
+        rootFontSize: rootFontSize,
+      );
+    }
+    final hasPercentMargin =
+        marginFractions != EdgeInsets.zero ||
+        marginOffsets != EdgeInsets.zero ||
+        !marginSides.isEmpty;
     final hidden = style.visibilityHidden == true;
     final border = style.borders?.toBorder();
     final background = hidden ? null : style.backgroundColor;
@@ -89,13 +122,16 @@ class BoxDecorator {
     // bullet would slide right onto the text instead of staying at the left).
     var containerPadding = fixedPadding;
     var applyPercentInside =
-        percentInsets != EdgeInsets.zero || percentOffsets != EdgeInsets.zero;
+        percentInsets != EdgeInsets.zero ||
+        percentOffsets != EdgeInsets.zero ||
+        !percentFunctions.isEmpty;
     if (style.backgroundImage != null &&
         (fixedPadding != null || applyPercentInside)) {
       if (applyPercentInside) {
         content = PercentPadding(
           fractions: percentInsets,
           offsets: percentOffsets,
+          functions: percentFunctions,
           child: content,
         );
       }
@@ -231,6 +267,7 @@ class BoxDecorator {
         : maxHeightRaw + verticalBoxExtra;
 
     if (margin == null &&
+        !hasPercentMargin &&
         fixedPadding == null &&
         !applyPercentInside &&
         !hasDecoration &&
@@ -270,6 +307,7 @@ class BoxDecorator {
           ? PercentPadding(
               fractions: percentInsets,
               offsets: percentOffsets,
+              functions: percentFunctions,
               child: content,
             )
           : content,
@@ -277,6 +315,14 @@ class BoxDecorator {
     if (clipNonuniformBorder) {
       result = ClipRRect(borderRadius: requestedRadius, child: result);
       if (margin != null) result = Padding(padding: margin, child: result);
+    }
+    if (hasPercentMargin) {
+      result = PercentPadding(
+        fractions: marginFractions,
+        offsets: marginOffsets,
+        functions: marginSides,
+        child: result,
+      );
     }
 
     if (percentWidth != null && percentWidth >= 0) {

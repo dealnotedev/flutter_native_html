@@ -25,7 +25,12 @@
   `min-width` and `max-width` with percentages resolve against the
   containing block during layout, so `calc(100% - 40px)` gutters and "Fab
   Four" `calc((480px - 100%) * 480)` columns size like browsers;
-  `padding:calc(5% + 10px)` works too.
+  `padding:calc(5% + 10px)` works too, and so do padding sides with
+  `min()`, `max()` or `clamp()` around a percentage (the
+  `padding:0 max(16px, calc((100% - 600px) / 2))` centring gutter).
+  Margins with a percentage (`margin-left:10%`, `calc(50% - 100px)`,
+  `max(16px, 5%)`) resolve against the containing block too; vertical ones
+  that collapse with their neighbours are still taken as 0.
 - **Fixed:** `rem` is relative to the `html` element's font size (for
   example `html{font-size:10px}`), not to `HtmlRenderConfig.baseFontSize`.
   Viewport units resolve against the view: `vw` against its width, `vh`
@@ -49,10 +54,11 @@
   keywords, `size/line-height` and a family list, and the system font
   keywords (`caption`, `menu`, ...). `font: bolder 14px Arial` no longer
   reads `bolder` as a family name.
-- **Changed:** the font-size keywords `xx-small` to `xxx-large` scale the
-  default text size (`HtmlRenderConfig.baseFontSize`, which is `medium`) by
-  the CSS ratios, instead of being fixed pixel sizes for a 16px default;
-  `smaller` and `larger` divide and multiply the parent size by 1.2.
+- **Changed:** the font-size keywords `xx-small` to `xxx-large` take
+  Chrome's sizes for its default `medium` of 16px (9, 10, 13, 16, 18, 24,
+  32 and 48px), like `<font size>`, whatever `HtmlRenderConfig.baseFontSize`
+  is (as in Chrome on a page that sets its root font size); `smaller` and
+  `larger` divide and multiply the parent size by 1.2.
   `bolder` and `lighter` follow the CSS Fonts table, and numeric weights keep
   their exact value (`font-weight:650`).
 - **New:** `HtmlStyle.fontVariantCaps`, `HtmlStyle.fontVariantNumeric` and

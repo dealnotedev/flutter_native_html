@@ -63,11 +63,14 @@ Widget _view(String html, {Size size = const Size(400, 800)}) => MediaQuery(
   child: Directionality(
     textDirection: TextDirection.ltr,
     child: SingleChildScrollView(
-      child: SizedBox(
-        width: size.width,
-        child: HtmlEmailView(
-          html: html,
-          config: const HtmlRenderConfig(enableTextSelection: false),
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: SizedBox(
+          width: size.width,
+          child: HtmlEmailView(
+            html: html,
+            config: const HtmlRenderConfig(enableTextSelection: false),
+          ),
         ),
       ),
     ),
@@ -327,6 +330,101 @@ void main() {
     expect(width('1e2'), const CssLength(1, CssLengthUnit.px));
     expect(width('50vw'), const CssLength(50, CssLengthUnit.px));
     expect(width('40%'), const CssLength(40, CssLengthUnit.percent));
+  });
+
+  group('math functions with percentages', () {
+    Future<double> textLeft(WidgetTester tester, String html) async {
+      await tester.pumpWidget(_view(html));
+      return tester
+          .getTopLeft(find.textContaining('Text', findRichText: true))
+          .dx;
+    }
+
+    testWidgets('padding min(), max() and clamp() resolve against the box', (
+      tester,
+    ) async {
+      // Chrome, 400px: 20, 10, 30 and 16.
+      expect(
+        await textLeft(tester, '<div style="padding-left:max(10px, 5%)">Text'),
+        20,
+      );
+      expect(
+        await textLeft(tester, '<div style="padding-left:min(10px, 5%)">Text'),
+        10,
+      );
+      expect(
+        await textLeft(
+          tester,
+          '<div style="padding-left:clamp(10px, 10%, 30px)">Text',
+        ),
+        30,
+      );
+      expect(
+        await textLeft(
+          tester,
+          '<div style="padding:0 max(16px, calc((100% - 300px) / 2))">Text',
+        ),
+        50,
+      );
+    });
+
+    testWidgets('margins with percentages resolve against the containing '
+        'block', (tester) async {
+      // Chrome: 60, 100 and 40.
+      expect(
+        await textLeft(
+          tester,
+          '<div style="width:400px"><div '
+          'style="margin-left:calc(10% + 20px)">Text</div></div>',
+        ),
+        60,
+      );
+      expect(
+        await textLeft(
+          tester,
+          '<div style="margin-left:calc(50% - 100px)">Text</div>',
+        ),
+        100,
+      );
+      expect(
+        await textLeft(tester, '<div style="margin-left:10%">Text</div>'),
+        40,
+      );
+    });
+  });
+
+  test("font-size keywords take Chrome's sizes", () {
+    // Chrome's table for its 16px medium, whatever the base text size.
+    for (final (keyword, px) in [
+      ('xx-small', 9.0),
+      ('x-small', 10.0),
+      ('small', 13.0),
+      ('medium', 16.0),
+      ('large', 18.0),
+      ('x-large', 24.0),
+      ('xx-large', 32.0),
+      ('xxx-large', 48.0),
+    ]) {
+      final document = html_parser.parse(
+        '<p id="t" style="font-size:$keyword">x</p>',
+      );
+      final resolver = StyleResolver(
+        stylesheet: CssParser.parseStylesheet(''),
+        rootStyle: const HtmlStyle(fontSize: 14),
+        availableWidth: 600,
+      );
+      HtmlStyle? found;
+      void visit(dom.Element element, HtmlStyle inherited) {
+        final style = resolver.resolve(element, inherited);
+        if (element.id == 't') found = style;
+        for (final child in element.children) {
+          visit(child, style.inheritedOnly());
+        }
+      }
+
+      visit(document.documentElement!, const HtmlStyle(fontSize: 14));
+      expect(found!.fontSize, px, reason: keyword);
+    }
   });
 
   group('huge numbers', () {

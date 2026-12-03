@@ -15,6 +15,7 @@ class PercentPadding extends SingleChildRenderObjectWidget {
     super.key,
     required this.fractions,
     this.offsets = EdgeInsets.zero,
+    this.functions = const PercentMathSides(),
     required Widget child,
   }) : super(child: child);
 
@@ -25,15 +26,21 @@ class PercentPadding extends SingleChildRenderObjectWidget {
   /// negative (`calc(10% - 4px)`).
   final EdgeInsets offsets;
 
+  /// The sides given by a math function that is not linear in the
+  /// percentage (`max(10px, 5%)`, `clamp(...)`), resolved against the width
+  /// at layout; added to [fractions] and [offsets] of the same side.
+  final PercentMathSides functions;
+
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _RenderPercentPadding(fractions, offsets);
+      _RenderPercentPadding(fractions, offsets, functions);
 
   @override
   void updateRenderObject(BuildContext context, RenderObject renderObject) {
     (renderObject as _RenderPercentPadding)
       ..fractions = fractions
-      ..offsets = offsets;
+      ..offsets = offsets
+      ..functions = functions;
   }
 
   @override
@@ -313,11 +320,93 @@ class _RenderShrinkableMaxWidthBox extends RenderProxyBox {
   }
 }
 
+/// The sides of a box edge that are math functions with a percentage that
+/// layout resolves against the containing block's width (see
+/// [PercentPadding.functions]).
+@immutable
+class PercentMathSides {
+  /// Creates the sides; [fontSize] and [rootFontSize] resolve their `em`
+  /// and `rem` parts.
+  const PercentMathSides({
+    this.left,
+    this.top,
+    this.right,
+    this.bottom,
+    this.fontSize = 16,
+    this.rootFontSize = 16,
+  });
+
+  /// The left side, or null.
+  final CssLength? left;
+
+  /// The top side, or null.
+  final CssLength? top;
+
+  /// The right side, or null.
+  final CssLength? right;
+
+  /// The bottom side, or null.
+  final CssLength? bottom;
+
+  /// The font size `em` resolves against.
+  final double fontSize;
+
+  /// The font size `rem` resolves against.
+  final double rootFontSize;
+
+  /// Whether no side is set.
+  bool get isEmpty =>
+      left == null && top == null && right == null && bottom == null;
+
+  /// Each side's px value for a containing block [width] wide.
+  EdgeInsets resolve(double width) {
+    double side(CssLength? length) {
+      if (length == null) return 0;
+      final px = length.resolve(
+        fontSize: fontSize,
+        rootFontSize: rootFontSize,
+        percentBase: width.isFinite ? width : 0,
+        fallback: 0,
+      );
+      return px != null && px.isFinite ? px : 0;
+    }
+
+    return EdgeInsets.fromLTRB(
+      side(left),
+      side(top),
+      side(right),
+      side(bottom),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is PercentMathSides &&
+      other.left == left &&
+      other.top == top &&
+      other.right == right &&
+      other.bottom == bottom &&
+      other.fontSize == fontSize &&
+      other.rootFontSize == rootFontSize;
+
+  @override
+  int get hashCode =>
+      Object.hash(left, top, right, bottom, fontSize, rootFontSize);
+}
+
 class _RenderPercentPadding extends RenderShiftedBox {
-  _RenderPercentPadding(this._fractions, this._offsets) : super(null);
+  _RenderPercentPadding(this._fractions, this._offsets, this._functions)
+    : super(null);
 
   EdgeInsets _fractions;
   EdgeInsets _offsets;
+  PercentMathSides _functions;
+
+  set functions(PercentMathSides value) {
+    if (_functions == value) return;
+    _functions = value;
+    markNeedsLayout();
+  }
 
   set fractions(EdgeInsets value) {
     if (_fractions == value) return;
@@ -336,12 +425,23 @@ class _RenderPercentPadding extends RenderShiftedBox {
     return value.isFinite && value > 0 ? value : 0;
   }
 
-  EdgeInsets _insets(double width) => EdgeInsets.fromLTRB(
-    _side(width, _fractions.left, _offsets.left),
-    _side(width, _fractions.top, _offsets.top),
-    _side(width, _fractions.right, _offsets.right),
-    _side(width, _fractions.bottom, _offsets.bottom),
-  );
+  EdgeInsets _insets(double width) {
+    final functions = _functions.isEmpty
+        ? EdgeInsets.zero
+        : _functions.resolve(width);
+    return EdgeInsets.fromLTRB(
+      _side(width, _fractions.left, _offsets.left + functions.left),
+      _side(width, _fractions.top, _offsets.top + functions.top),
+      _side(width, _fractions.right, _offsets.right + functions.right),
+      _side(width, _fractions.bottom, _offsets.bottom + functions.bottom),
+    );
+  }
+
+  /// The fixed part of the horizontal sides for intrinsic sizing: the math
+  /// functions at a zero-width containing block (`max(16px, 5%)` is 16px).
+  double get _fixedHorizontal =>
+      _offsets.horizontal +
+      (_functions.isEmpty ? 0 : _functions.resolve(0).horizontal);
 
   /// The share of the containing block's width left for the content.
   double get _contentShare =>
@@ -353,7 +453,7 @@ class _RenderPercentPadding extends RenderShiftedBox {
     if (width.isFinite) return width;
     final content =
         (child?.getMaxIntrinsicWidth(double.infinity) ?? 0) +
-        math.max(0.0, _offsets.horizontal);
+        math.max(0.0, _fixedHorizontal);
     final share = _contentShare;
     return share > 0 ? content / share : content;
   }
@@ -363,7 +463,7 @@ class _RenderPercentPadding extends RenderShiftedBox {
   // box's containing block, approximated here by the box itself).
   double _outerWidth(double content) {
     final share = _contentShare;
-    final fixed = content + math.max(0.0, _offsets.horizontal);
+    final fixed = content + math.max(0.0, _fixedHorizontal);
     return share > 0 ? fixed / share : fixed;
   }
 

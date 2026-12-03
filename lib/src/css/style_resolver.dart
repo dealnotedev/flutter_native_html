@@ -61,6 +61,10 @@ class StyleResolver {
   /// styles (the dark-mode colour policy) asks for the exception.
   final bool degradeOnMatchLimit;
 
+  /// The size of the `medium` font-size keyword, in logical px: Chrome's
+  /// default font size.
+  static const double mediumFontSize = 16;
+
   /// The smallest positive computed font size, in logical px.
   static const double minFontSize = 1;
 
@@ -681,7 +685,11 @@ class StyleResolver {
         declarations,
         parentFontSize: parentFontSize,
         rootFontSize: remBase,
-        mediumFontSize: rootFontSize,
+        // `medium` is Chrome's default font size whatever the message's
+        // base size: like a page that sets its root font size, the base
+        // size does not move the keywords (`<font size>` uses the same
+        // table).
+        mediumFontSize: mediumFontSize,
         viewportWidth: viewportWidth.isFinite ? viewportWidth : null,
         viewportHeight: mediaEnvironment.height,
         colorScheme: () => _systemColorScheme(element),
