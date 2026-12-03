@@ -1,13 +1,21 @@
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../builder/text_style_application.dart';
 import '../element_handler.dart';
 import '../html_build_result.dart';
 import '../html_render_context.dart';
 import '../layout/dry_baseline.dart';
+import '../layout/inline_vertical_align.dart';
 
-/// Renders `<sub>` and `<sup>`: smaller text shifted below or above the
-/// baseline.
+/// Renders `<sub>` and `<sup>`: smaller text whose baseline is shifted by
+/// its CSS `vertical-align` (`sub` and `super` by default).
+///
+/// The shift is a real baseline shift, as in a browser: the element is an
+/// inline box whose baseline sits above (or below) the line's, so it also
+/// makes room for itself in the line. An author `vertical-align` wins
+/// (`sup { vertical-align: baseline }` resets keep the text in the line);
+/// lengths, percentages, `top`, `middle` and `bottom` work too.
 ///
 /// The shift needs a [WidgetSpan] per element. Nested ones count against
 /// `HtmlRenderConfig.maxBoxNesting`; past it they stay plain smaller text, so
@@ -23,7 +31,10 @@ class SubSupHandler extends HtmlElementHandler {
   @override
   List<HtmlBuildResult> build(dom.Element element, HtmlRenderContext context) {
     final builder = context.builder;
-    final boxed = builder.canNestBox;
+    final style = context.style;
+    final verticalAlign = style.verticalAlign;
+    final aligned = verticalAlign != null && verticalAlign != 'baseline';
+    final boxed = aligned && builder.canNestBox;
     final results = boxed
         ? builder.nestBox(() => context.buildChildren(element))
         : context.buildChildren(element);
@@ -36,7 +47,7 @@ class SubSupHandler extends HtmlElementHandler {
             !results.any(
               (result) => _hasVisibleContent((result as InlineResult).span),
             ))) {
-      if (!inline) return [BlockResult(builder.flow(results, context.style))];
+      if (!inline) return [BlockResult(builder.flow(results, style))];
       return [
         InlineResult(
           TextSpan(
@@ -47,24 +58,23 @@ class SubSupHandler extends HtmlElementHandler {
         ),
       ];
     }
-    final content = builder.flow(results, context.style);
-    // Chrome shifts the baseline by the parent's font size: down by a fifth
-    // plus 1px for `sub`, up by a third plus 1px for `super`.
+    final content = builder.flow(results, style);
     final parentSize = builder.session.resolver.parentFontSizeOf(element);
-    final isSub = (element.localName ?? '').toLowerCase() == 'sub';
-    final Widget shifted = Transform.translate(
-      offset: Offset(0, isSub ? parentSize / 5 + 1 : -(parentSize / 3 + 1)),
-      child: content,
+    final shift = verticalAlignShift(
+      verticalAlign,
+      style,
+      parentFontSize: parentSize,
+      rootFontSize: builder.session.rootStyle.resolvedFontSize,
     );
     return [
       InlineResult(
-        WidgetSpan(
-          alignment: PlaceholderAlignment.baseline,
-          baseline: TextBaseline.alphabetic,
-          // Text always has a baseline; blocks (an image in a `<div>`) may
-          // have none, which Flutter's placeholder wrapper cannot report in
-          // debug builds.
-          child: inline ? shifted : CssInlineBaseline(child: shifted),
+        alignedInlineBox(
+          // Blocks (an image in a `<div>`) may have no baseline, which
+          // Flutter's placeholder wrapper cannot report in debug builds.
+          inline ? content : CssInlineBaseline(child: content),
+          verticalAlign: verticalAlign,
+          shift: shift ?? 0,
+          dryDescent: inline ? fontDescent(style) : null,
         ),
       ),
     ];

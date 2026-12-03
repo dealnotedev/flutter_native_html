@@ -92,6 +92,29 @@ final Map<(TextStyle, StrutStyle?, TextDirection, TextScaler), double>
 _emptyLineHeights = {};
 bool _listeningToFonts = false;
 
+/// The distance from the baseline to the bottom of a line of text in a
+/// block with [style]: the font's descent plus half the extra leading.
+double fontDescent(HtmlStyle style) {
+  final base = paragraphBaseStyle(style);
+  final known = _fontDescents[base];
+  if (known != null) return known;
+  final probe = TextPainter(
+    text: TextSpan(text: 'x', style: base),
+    textDirection: TextDirection.ltr,
+    textHeightBehavior: const TextHeightBehavior(
+      leadingDistribution: TextLeadingDistribution.even,
+    ),
+  )..layout();
+  final descent =
+      probe.height -
+      probe.computeDistanceToActualBaseline(TextBaseline.alphabetic);
+  probe.dispose();
+  if (_fontDescents.length > 256) _fontDescents.clear();
+  return _fontDescents[base] = descent;
+}
+
+final Map<TextStyle, double> _fontDescents = {};
+
 /// Whether every run in [span] has the font metrics of [base] (so the
 /// paragraph needs no separate strut).
 bool hasUniformTextMetrics(

@@ -12,6 +12,7 @@ import '../link_detector.dart';
 import '../link_gestures.dart';
 import '../text_wrapping.dart';
 import '../layout/inline_typography.dart';
+import '../layout/inline_vertical_align.dart';
 import 'build_session.dart';
 import 'predicates.dart';
 import 'text_style_application.dart';
@@ -312,8 +313,13 @@ class InlineFlow {
     // only inherits a non-wrapping white-space (`<b>` in a `<pre>`) is text
     // of a line that does not wrap anyway, and stays text: a box would make
     // it one column for tab stops and a unit for selection.
+    // `vertical-align: super | sub | <length> | <percentage>` moves the
+    // span's baseline, which only an atomic inline box can do in Flutter:
+    // the shift then also raises the line, as in a browser.
+    final shifted = _shiftsBaseline(ctx.style.verticalAlign);
     final boxed =
         (needsBox ||
+            shifted ||
             (ctx.style.preventsWrapping && _setsOwnWhiteSpace(element))) &&
         session.canNestBox;
     // Plain horizontal padding becomes spacer WidgetSpans around the
@@ -364,11 +370,7 @@ class InlineFlow {
       final box = needsBox
           ? session.boxes.decorate(content, ctx.style, inline: true)
           : content;
-      return [
-        InlineResult(
-          WidgetSpan(alignment: PlaceholderAlignment.middle, child: box),
-        ),
-      ];
+      return [_inlineBlock(box, element, ctx.style)];
     }
     final span = bidiControlled(inlineFromResults(children, ctx), ctx.style);
     if (!spaced) return [InlineResult(span)];
@@ -398,6 +400,25 @@ class InlineFlow {
     return [
       InlineResult(TextSpan(children: [...before, span, ...after])),
     ];
+  }
+
+  /// Whether `vertical-align` [value] moves an inline's baseline: `super`,
+  /// `sub`, or a non-zero length or percentage.
+  static bool _shiftsBaseline(String? value) {
+    switch (value) {
+      case null ||
+          'baseline' ||
+          'top' ||
+          'text-top' ||
+          'middle' ||
+          'bottom' ||
+          'text-bottom':
+        return false;
+      case 'super' || 'sub':
+        return true;
+    }
+    final length = verticalAlignLength(value);
+    return length != null && length.value != 0;
   }
 
   /// Whether [element] sets its own `white-space` (author CSS, or the
@@ -444,6 +465,28 @@ class InlineFlow {
     double? pct;
     final percentWidth =
         w != null && !w.isAuto && w.unit == CssLengthUnit.percent;
+    // A hybrid ("spongy") column: `width:100%; max-width:300px`. Its box is
+    // min(the percentage of the line, max-width), and like any inline-block
+    // it shares a line with its siblings while they fit: two 300px columns
+    // sit side by side in a 640px line and stack in a 390px one.
+    if (percentWidth &&
+        mw != null &&
+        !mw.isAuto &&
+        !mw.isCalc &&
+        mw.unit != CssLengthUnit.percent) {
+      return [
+        _inlineBlock(
+          boxes.decorateBox(
+            content,
+            ctx.style,
+            inline: true,
+            percentagePlaceholder: true,
+          ),
+          element,
+          ctx.style,
+        ),
+      ];
+    }
     if (percentWidth) pct = w.value;
     if (mw != null && mw.unit == CssLengthUnit.percent) {
       pct = pct == null ? mw.value : (mw.value < pct ? mw.value : pct);
@@ -466,13 +509,15 @@ class InlineFlow {
           PercentInlineBlockResult(
             column,
             pct,
-            () => InlineBlockResult(
+            () => _inlineBlock(
               boxes.decorateBox(
                 content,
                 ctx.style.merge(HtmlStyle(width: width)),
                 inline: true,
                 percentagePlaceholder: true,
               ),
+              element,
+              ctx.style,
             ),
           ),
         ];
@@ -480,8 +525,60 @@ class InlineFlow {
       return [ColumnResult(column, pct)];
     }
     return [
-      InlineBlockResult(boxes.decorate(content, ctx.style, inline: true)),
+      _inlineBlock(
+        boxes.decorate(content, ctx.style, inline: true),
+        element,
+        ctx.style,
+      ),
     ];
+  }
+
+  /// [box], the box of [element] with [style], as an atomic inline box
+  /// placed by its `vertical-align` (the CSS default `baseline` puts the
+  /// baseline of its last line on the line's baseline).
+  InlineBlockResult _inlineBlock(
+    Widget box,
+    dom.Element element,
+    HtmlStyle style,
+  ) {
+    final verticalAlign = style.verticalAlign;
+    return InlineBlockResult(
+      box,
+      verticalAlign: verticalAlign,
+      shift: verticalAlign == null || verticalAlign == 'baseline'
+          ? 0
+          : verticalAlignShift(
+                  verticalAlign,
+                  style,
+                  parentFontSize: session.resolver.parentFontSizeOf(element),
+                  rootFontSize: session.rootStyle.resolvedFontSize,
+                ) ??
+                0,
+      clipsOverflow: clipsInlineOverflow(style),
+      dryDescent: _dryDescent(style),
+    );
+  }
+
+  /// How far above the bottom edge of an inline box with [style] its last
+  /// line's baseline is expected to be: its bottom padding, border and
+  /// margin and the descent of its font (dry layout only; layout measures
+  /// the line).
+  double _dryDescent(HtmlStyle style) {
+    final fontSize = style.resolvedFontSize;
+    final rootFontSize = session.rootStyle.resolvedFontSize;
+    double edge(CssLength? length) {
+      final px = resolveAbsoluteLength(length, fontSize, rootFontSize);
+      return px == null || !px.isFinite || px < 0 ? 0 : px;
+    }
+
+    final bottom = style.borders?.bottom;
+    final border = bottom == null || bottom.style.isNone || bottom.width <= 0
+        ? 0.0
+        : bottom.width;
+    return edge(style.padding?.bottom) +
+        border +
+        edge(style.margin?.bottom) +
+        fontDescent(style);
   }
 
   /// Combines an element's children into a single [InlineSpan]. Returns `null`
@@ -622,10 +719,24 @@ Iterable<HtmlBuildResult> joinMixedInlineBlocks(
   }
 }
 
-/// An inline-block: its box as a placeholder in the text run.
+/// An inline-block: its box as a placeholder in the text run, aligned by
+/// its CSS `vertical-align` (see [alignedInlineBox]).
 class InlineBlockResult extends InlineResult {
-  InlineBlockResult(Widget box)
-    : super(WidgetSpan(alignment: PlaceholderAlignment.middle, child: box));
+  InlineBlockResult(
+    Widget box, {
+    String? verticalAlign,
+    double shift = 0,
+    bool clipsOverflow = false,
+    double? dryDescent,
+  }) : super(
+         alignedInlineBox(
+           box,
+           verticalAlign: verticalAlign,
+           shift: shift,
+           clipsOverflow: clipsOverflow,
+           dryDescent: dryDescent,
+         ),
+       );
 }
 
 /// A percent-width inline-block: a column of a column row, or — among

@@ -1,0 +1,275 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_native_html/flutter_native_html.dart';
+import 'package:flutter_native_html/src/rendering/layout/inline_vertical_align.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+Future<void> _pump(WidgetTester tester, String html) => tester.pumpWidget(
+  MaterialApp(
+    home: Align(
+      alignment: Alignment.topLeft,
+      child: SizedBox(width: 400, child: HtmlEmailView(html: html)),
+    ),
+  ),
+);
+
+/// The paragraph whose own text contains [char], and its glyph box.
+(RenderParagraph, TextBox) _glyph(WidgetTester tester, String char) {
+  for (final paragraph in tester.renderObjectList<RenderParagraph>(
+    find.byType(RichText),
+  )) {
+    final text = paragraph.text.toPlainText(includeSemanticsLabels: false);
+    final index = text.indexOf(char);
+    if (index < 0) continue;
+    final box = paragraph
+        .getBoxesForSelection(
+          TextSelection(baseOffset: index, extentOffset: index + 1),
+        )
+        .first;
+    return (paragraph, box);
+  }
+  throw StateError('no $char');
+}
+
+/// The ascent of the test font at [fontSize].
+double _ascent(double fontSize) {
+  final painter = TextPainter(
+    text: TextSpan(
+      text: 'x',
+      style: TextStyle(fontSize: fontSize),
+    ),
+    textDirection: TextDirection.ltr,
+  )..layout();
+  final ascent = painter.computeDistanceToActualBaseline(
+    TextBaseline.alphabetic,
+  );
+  painter.dispose();
+  return ascent;
+}
+
+/// The global y of the baseline of [char] drawn at [fontSize].
+double _baseline(WidgetTester tester, String char, double fontSize) {
+  final (paragraph, box) = _glyph(tester, char);
+  return paragraph.localToGlobal(Offset(box.left, box.top)).dy +
+      _ascent(fontSize);
+}
+
+double _top(WidgetTester tester, String char) {
+  final (paragraph, box) = _glyph(tester, char);
+  return paragraph.localToGlobal(Offset(box.left, box.top)).dy;
+}
+
+void main() {
+  group('inline-blocks', () {
+    testWidgets('sit on the baseline by default', (tester) async {
+      // Chrome: the 28px "Y" of the inline-block and the 14px "x" share
+      // the line's baseline (they used to be middle-aligned).
+      await _pump(
+        tester,
+        '<p>x<span style="display:inline-block;font-size:28px">Y</span></p>',
+      );
+      expect(
+        _baseline(tester, 'Y', 28),
+        closeTo(_baseline(tester, 'x', 14), 0.01),
+      );
+    });
+
+    testWidgets('use the baseline of their last line', (tester) async {
+      // Chrome: a 20px inline-block wraps "a b c" onto three lines; the
+      // baseline of "c", its last line, is on the outer line's baseline.
+      await _pump(
+        tester,
+        '<p>x<span style="display:inline-block;width:20px">a b c</span></p>',
+      );
+      expect(
+        _baseline(tester, 'c', 14),
+        closeTo(_baseline(tester, 'x', 14), 0.01),
+      );
+      expect(_top(tester, 'a'), lessThan(_top(tester, 'x')));
+    });
+
+    testWidgets('that clip their overflow sit on their bottom edge', (
+      tester,
+    ) async {
+      // CSS 2.1 10.8.1: the baseline of an inline-block with overflow other
+      // than visible is its bottom margin edge.
+      await _pump(
+        tester,
+        '<p>x<span style="display:inline-block;overflow:hidden;height:30px">'
+        'Y</span></p>',
+      );
+      final box = tester
+          .renderObjectList<RenderBox>(find.byType(CssInlineBlockBaseline))
+          .single;
+      final bottom = box.localToGlobal(Offset(0, box.size.height)).dy;
+      expect(_baseline(tester, 'x', 14), closeTo(bottom, 0.01));
+    });
+
+    testWidgets('vertical-align:top hangs the box from the line top', (
+      tester,
+    ) async {
+      // Chrome: the 40px box starts at the top of the line box, and the
+      // line's text sits on the baseline below it.
+      await _pump(
+        tester,
+        '<p>x<span style="display:inline-block;vertical-align:top;'
+        'height:40px;width:10px;background:red"></span></p>',
+      );
+      final (paragraph, _) = _glyph(tester, 'x');
+      final lineTop = paragraph.localToGlobal(Offset.zero).dy;
+      expect(paragraph.size.height, closeTo(40, 0.5));
+      expect(_top(tester, 'x'), closeTo(lineTop, 0.5));
+      // Flutter aligns "top" with the top of the text, which is the line
+      // top unless another box of the line is taller than the text: then
+      // it is CSS `text-top` (an engine limitation).
+    });
+
+    testWidgets('vertical-align:middle and bottom', (tester) async {
+      await _pump(
+        tester,
+        '<p>x<span style="display:inline-block;vertical-align:bottom;'
+        'height:40px;width:10px"></span></p>',
+      );
+      final (paragraph, box) = _glyph(tester, 'x');
+      // The text sits at the bottom of the 40px line.
+      expect(paragraph.size.height, closeTo(40, 0.5));
+      expect(box.bottom, closeTo(40, 0.5));
+    });
+
+    testWidgets('hybrid columns share a 640px row and stack at 390px', (
+      tester,
+    ) async {
+      // The hybrid ("spongy") layout: two width:100%;max-width:300px
+      // inline-blocks in a centred font-size:0 wrapper. Chrome at 640px: two
+      // 300px columns side by side from x=20; at 390px: stacked, each 300px
+      // wide and centred at x=45.
+      const html =
+          '<div style="text-align:center;font-size:0">'
+          '<div style="display:inline-block;width:100%;max-width:300px;'
+          'vertical-align:top;font-size:14px">Alpha</div>'
+          '<div style="display:inline-block;width:100%;max-width:300px;'
+          'vertical-align:top;font-size:14px">Bravo</div></div>';
+      for (final (width, alphaLeft, bravoLeft, sameRow) in [
+        (640.0, 20.0, 320.0, true),
+        (390.0, 45.0, 45.0, false),
+      ]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: width,
+                child: HtmlEmailView(html: html),
+              ),
+            ),
+          ),
+        );
+        // The text is centred in each 300px column: its paragraph is the
+        // column's width.
+        final (alpha, _) = _glyph(tester, 'Alpha');
+        final (bravo, _) = _glyph(tester, 'Bravo');
+        expect(alpha.size.width, 300, reason: '$width');
+        expect(
+          alpha.localToGlobal(Offset.zero).dx,
+          closeTo(alphaLeft, 0.01),
+          reason: '$width',
+        );
+        expect(
+          bravo.localToGlobal(Offset.zero).dx,
+          closeTo(bravoLeft, 0.01),
+          reason: '$width',
+        );
+        final sameLine =
+            (alpha.localToGlobal(Offset.zero).dy -
+                    bravo.localToGlobal(Offset.zero).dy)
+                .abs() <
+            0.5;
+        expect(sameLine, sameRow, reason: '$width');
+      }
+    });
+
+    testWidgets('width:min(100%, 300px) behaves like the hybrid column', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        '<div style="font-size:0">'
+        '<div style="display:inline-block;width:min(100%, 150px);'
+        'font-size:14px">A</div>'
+        '<div style="display:inline-block;width:min(100%, 150px);'
+        'font-size:14px">B</div></div>',
+      );
+      final (a, _) = _glyph(tester, 'A');
+      final (b, _) = _glyph(tester, 'B');
+      expect(a.size.width, 150);
+      expect(b.localToGlobal(Offset.zero).dx, closeTo(150, 0.01));
+    });
+  });
+
+  group('baseline shifts', () {
+    testWidgets('<sup> and <sub> shift the baseline like Chrome', (
+      tester,
+    ) async {
+      // Chrome: super raises by a third of the parent's 14px plus 1px
+      // (5.67px), sub lowers by a fifth plus 1px (3.8px).
+      await _pump(tester, '<p>x<sup>2</sup>y<sub>3</sub></p>');
+      final base = _baseline(tester, 'x', 14);
+      final small = 14 / 1.2;
+      expect(_baseline(tester, '2', small), closeTo(base - 14 / 3 - 1, 0.01));
+      expect(_baseline(tester, '3', small), closeTo(base + 14 / 5 + 1, 0.01));
+    });
+
+    testWidgets('the shift makes room in the line', (tester) async {
+      // Chrome: a superscript raises the line box; it is not only drawn
+      // higher.
+      await _pump(tester, '<p>x2</p>');
+      final plain = _glyph(tester, 'x').$1.size.height;
+      await _pump(tester, '<p>x<sup>2</sup></p>');
+      expect(_glyph(tester, 'x').$1.size.height, greaterThan(plain));
+    });
+
+    testWidgets('an author vertical-align:baseline keeps sup in the line', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        '<style>sup{vertical-align:baseline}</style><p>x<sup>2</sup></p>',
+      );
+      final (paragraph, _) = _glyph(tester, 'x');
+      // Plain text of the same paragraph, on its baseline.
+      expect(paragraph.text.toPlainText(), 'x2');
+      expect(
+        _baseline(tester, '2', 14 / 1.2),
+        closeTo(_baseline(tester, 'x', 14), 0.01),
+      );
+    });
+
+    testWidgets('spans: super, sub, lengths and percentages', (tester) async {
+      await _pump(
+        tester,
+        '<p>x<span style="vertical-align:super">a</span>'
+        '<span style="vertical-align:sub">b</span>'
+        '<span style="vertical-align:4px">c</span>'
+        '<span style="vertical-align:-50%;line-height:20px">d</span></p>',
+      );
+      final base = _baseline(tester, 'x', 14);
+      expect(_baseline(tester, 'a', 14), closeTo(base - 14 / 3 - 1, 0.01));
+      expect(_baseline(tester, 'b', 14), closeTo(base + 14 / 5 + 1, 0.01));
+      expect(_baseline(tester, 'c', 14), closeTo(base - 4, 0.01));
+      // 50% of the span's 20px line height, lowered.
+      expect(_baseline(tester, 'd', 14), closeTo(base + 10, 0.01));
+    });
+
+    testWidgets('a superscript price keeps its digits on one line', (
+      tester,
+    ) async {
+      // The "superscript cents" pattern.
+      await _pump(
+        tester,
+        '<p style="font-size:28px">\$19<span style="font-size:14px;'
+        'vertical-align:super">99</span></p>',
+      );
+      expect(_baseline(tester, '9', 14), lessThan(_baseline(tester, '\$', 28)));
+    });
+  });
+}

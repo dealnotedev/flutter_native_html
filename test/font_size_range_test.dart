@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
+import 'package:flutter_native_html/src/rendering/layout/inline_vertical_align.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Widget _host(String html, {HtmlRenderConfig? config}) => MaterialApp(
@@ -75,11 +76,13 @@ void main() {
         ),
       );
       expect(tester.takeException(), isNull);
-      // The two non-empty ones still shift in their own placeholders.
+      // The two non-empty ones still shift in their own placeholders. The
+      // shift is a baseline shift now (it raises the line like Chrome's),
+      // not a paint-only Transform.
       expect(
         find.descendant(
           of: find.byType(HtmlEmailView),
-          matching: find.byType(Transform),
+          matching: find.byType(CssInlineBlockBaseline),
         ),
         findsNWidgets(2),
       );
