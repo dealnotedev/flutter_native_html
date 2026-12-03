@@ -334,7 +334,7 @@ class BlockFlow {
         textWidthBasis: textWidthBasis,
       );
     }
-    final out = FlowFloats(floats, containerStyle);
+    final out = FlowFloats(containerStyle);
     final paragraphs = ParagraphAssembler(
       session,
       containerStyle,

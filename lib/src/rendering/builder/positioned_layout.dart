@@ -26,8 +26,10 @@ import 'inline_flow.dart' show InlineBlockResult, PercentInlineBlockResult;
 ///   (or the message for none). `fixed` boxes are placed in the message.
 ///   They are kept within the containing block's width and never make the
 ///   message scroll sideways; one placed entirely outside it (the
-///   `left:-9999px` hiding idiom) is not drawn. Their static position is
-///   the containing block's top left corner.
+///   `left:-9999px` hiding idiom) is not drawn. A box with an `auto`
+///   offset on one axis takes the containing block's start on that axis;
+///   one with every offset `auto` (at its static position) stays in the
+///   flow.
 class PositionedLayout {
   PositionedLayout(this.session);
 
@@ -62,7 +64,11 @@ class PositionedLayout {
       case 'relative' || 'sticky':
         return _relative(ctx, declarations, build);
       case 'absolute' || 'fixed':
-        if (_layers.isEmpty) return build();
+        // Without any offset a box sits at its static position, which only
+        // the flow knows: it stays in the flow.
+        if (_layers.isEmpty || _offsets(declarations, ctx.style).isNone) {
+          return build();
+        }
         return _absolute(ctx, declarations, build, fixed: position == 'fixed');
       default:
         return build();

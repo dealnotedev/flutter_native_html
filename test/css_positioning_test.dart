@@ -222,6 +222,22 @@ void main() {
       expect(_height(tester), 40);
     });
 
+    testWidgets('without offsets it stays where the flow puts it', (
+      tester,
+    ) async {
+      // Chrome: Bravo@0,20 at its static position, out of the flow
+      // (Charlie@0,20 under it). Its static position is only known to the
+      // flow, so here it stays in the flow: Charlie@0,40.
+      await _pump(
+        tester,
+        '<p style="margin:0">Alpha</p>'
+        '<div style="position:absolute">Bravo</div>'
+        '<p style="margin:0">Charlie</p>',
+      );
+      expect(_at(tester, 'Bravo'), const Offset(0, 20));
+      expect(_at(tester, 'Charlie'), const Offset(0, 40));
+    });
+
     testWidgets('a box moved out of the message is not drawn', (tester) async {
       // Chrome: Hidden@-9999,0 (off screen), Alpha@0,0, height 20.
       final semantics = tester.ensureSemantics();

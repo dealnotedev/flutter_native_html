@@ -336,7 +336,7 @@ class FloatLayout {
     HtmlStyle containerStyle, {
     TextWidthBasis textWidthBasis = TextWidthBasis.parent,
   }) {
-    final out = FlowFloats(this, containerStyle);
+    final out = FlowFloats(containerStyle);
     final paragraphs = ParagraphAssembler(
       session,
       containerStyle,
@@ -535,10 +535,7 @@ Widget floatFlowOf(
 /// stacked when they don't (each is 100% on a narrow layout); legacy float
 /// tables too wide to float share a row when they fit.
 class FlowFloats {
-  FlowFloats(this._layout, this.containerStyle);
-
-  // ignore: unused_field
-  final FloatLayout _layout;
+  FlowFloats(this.containerStyle);
 
   /// The style of the block being flowed.
   final HtmlStyle containerStyle;
