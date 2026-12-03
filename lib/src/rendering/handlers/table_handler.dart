@@ -178,8 +178,9 @@ class TableHandler extends HtmlElementHandler {
 
   List<HtmlBuildResult> _buildTableElement(
     dom.Element element,
-    HtmlRenderContext context,
+    HtmlRenderContext tableContext,
   ) {
+    final context = _withFrame(element, tableContext);
     final style = context.style;
     // An inline-level table (`display:inline-table`/`inline-block`) flows
     // in line with its siblings, e.g. a row of social-icon tables. A
@@ -279,6 +280,47 @@ class TableHandler extends HtmlElementHandler {
     ];
   }
 
+  /// The table's context with the sides its `frame` attribute leaves out
+  /// removed from its border (`frame="hsides"` keeps the top and bottom,
+  /// `"void"` none; HTML rendering rules).
+  static HtmlRenderContext _withFrame(
+    dom.Element element,
+    HtmlRenderContext context,
+  ) {
+    final frame = (element.attributes['frame'] ?? '').trim().toLowerCase();
+    final borders = context.style.borders;
+    if (frame.isEmpty || borders == null) return context;
+    bool keeps(String side) => switch (frame) {
+      'void' => false,
+      'above' => side == 'top',
+      'below' => side == 'bottom',
+      'hsides' => side == 'top' || side == 'bottom',
+      'lhs' => side == 'left',
+      'rhs' => side == 'right',
+      'vsides' => side == 'left' || side == 'right',
+      _ => true,
+    };
+    const none = CssBorderSide(
+      width: 0,
+      color: Color(0x00000000),
+      style: CssBorderStyle.none,
+    );
+    return context.builder.session.contexts.create(
+      element,
+      style: context.style.merge(
+        HtmlStyle(
+          borders: CssBorders(
+            top: keeps('top') ? borders.top : none,
+            right: keeps('right') ? borders.right : none,
+            bottom: keeps('bottom') ? borders.bottom : none,
+            left: keeps('left') ? borders.left : none,
+          ),
+        ),
+      ),
+      childInherited: context.childInherited,
+    );
+  }
+
   /// Places a table that is narrower than its container, as browsers do:
   /// by its `align="center"` or auto margins, else by the HTML `align` of its
   /// parent cell or block (`<td align="center">`, `<div align="right">`:
@@ -318,7 +360,10 @@ class TableHandler extends HtmlElementHandler {
     } else if (_insideCenter(element)) {
       alignment = Alignment.topCenter;
     } else {
-      alignment = AlignmentDirectional.topStart;
+      // The start of the line in the table's own (inherited) direction.
+      alignment = style.textDirection == TextDirection.rtl
+          ? Alignment.topRight
+          : Alignment.topLeft;
     }
     // In block flow the box is as wide as its container and positions the
     // table in it. Offered a loose width (inside an auto-width inline-block,

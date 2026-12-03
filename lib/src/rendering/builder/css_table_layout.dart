@@ -176,7 +176,9 @@ class CssTableLayout {
         ? Alignment.topRight
         : align == 'left'
         ? Alignment.topLeft
-        : AlignmentDirectional.topStart;
+        : style.textDirection == TextDirection.rtl
+        ? Alignment.topRight
+        : Alignment.topLeft;
     // As wide as the container in block flow; as wide as the table when
     // offered a loose width (inside a shrink-to-fit inline-block).
     return Align(
