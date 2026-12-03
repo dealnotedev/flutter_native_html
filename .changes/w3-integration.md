@@ -30,3 +30,22 @@
 - Still placed whole beside floats, narrowed, instead of wrapping line by
   line: paragraphs with tab stops and paragraphs with a negative or
   hanging `text-indent`.
+
+### Wave 3 integration (lists, flexbox and dark mode)
+
+- **Fixed:** a list or list item with `display:flex` lays its children out
+  as flex items. Lists are now laid out by their computed `display`, so
+  `<ul style="display:flex">` puts its items side by side, and the items
+  of a flex list keep their markers.
+- **Fixed:** `display:contents` on a list, a list item or a table part
+  (a `tr` or `tbody` that is not in a table grid) no longer overflows the
+  stack. The element's children take its place, and a list item with
+  `display:contents` has no marker.
+- **Fixed:** a floated flex container lays its children out as flex items.
+  A float of auto width is as wide as its items side by side.
+- **Fixed:** a link with `display:flex` keeps its own vertical margins.
+- **Fixed:** a block-level flex container with `clear` starts below the
+  floats before it, like a block.
+- **Changed:** in auto colour mode, `inline-flex` and the legacy
+  `-webkit-box` and `-webkit-inline-box` count as a designed layout, like
+  `display:flex`, so such messages keep their light presentation.
