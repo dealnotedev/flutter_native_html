@@ -320,27 +320,28 @@ class ImageHandler extends HtmlElementHandler {
           child: child,
         );
       }
-      final block = context.builder.decorate(
-        Align(
-          alignment: leftAuto && rightAuto
-              ? Alignment.topCenter
-              : leftAuto
-              ? Alignment.topRight
-              : Alignment.topLeft,
-          heightFactor: 1.0,
-          child: child,
+      // The vertical margins (`margin:0 auto 10px`) collapse with the
+      // blocks around the image.
+      return [
+        BlockResult.collapsible(
+          Align(
+            alignment: leftAuto && rightAuto
+                ? Alignment.topCenter
+                : leftAuto
+                ? Alignment.topRight
+                : Alignment.topLeft,
+            heightFactor: 1.0,
+            child: child,
+          ),
+          margins: _blockMargins(m, resolveMargin),
         ),
-        // Keep only the vertical margins (the horizontal ones are handled
-        // above); preserves spacing like `margin:0 auto 10px`.
-        HtmlStyle(
-          margin: CssEdges(top: m?.top, bottom: m?.bottom),
-        ),
-      );
-      return [BlockResult(block)];
+      ];
     }
 
-    final mt = resolveMargin(m?.top);
-    final mb = resolveMargin(m?.bottom);
+    // A block image's vertical margins collapse with the blocks around it.
+    final collapses = style.display == CssDisplay.block && style.float == null;
+    final mt = collapses ? 0.0 : resolveMargin(m?.top);
+    final mb = collapses ? 0.0 : resolveMargin(m?.bottom);
     if (ml > 0 || mr > 0 || mt > 0 || mb > 0) {
       child = Padding(
         padding: EdgeInsets.fromLTRB(ml, mt, mr, mb),
@@ -349,18 +350,22 @@ class ImageHandler extends HtmlElementHandler {
     }
 
     if (style.display == CssDisplay.block || style.float != null) {
+      final block = Align(
+        alignment: switch (style.float) {
+          'right' => Alignment.topRight,
+          'left' => Alignment.topLeft,
+          _ => _blockAlignment(style),
+        },
+        heightFactor: 1,
+        child: child,
+      );
       return [
-        BlockResult(
-          Align(
-            alignment: switch (style.float) {
-              'right' => Alignment.topRight,
-              'left' => Alignment.topLeft,
-              _ => _blockAlignment(style),
-            },
-            heightFactor: 1,
-            child: child,
-          ),
-        ),
+        collapses
+            ? BlockResult.collapsible(
+                block,
+                margins: _blockMargins(m, resolveMargin),
+              )
+            : BlockResult(block),
       ];
     }
 
@@ -390,6 +395,14 @@ class ImageHandler extends HtmlElementHandler {
       ),
     ];
   }
+
+  static HtmlBlockMargins _blockMargins(
+    CssEdges? margin,
+    double Function(CssLength?) resolve,
+  ) => HtmlBlockMargins(
+    top: HtmlCollapsedMargin(resolve(margin?.top)),
+    bottom: HtmlCollapsedMargin(resolve(margin?.bottom)),
+  );
 
   /// Placement of a block-level image. CSS `text-align` aligns inline content
   /// only, so it does not move a `display:block` image; the legacy HTML
@@ -563,18 +576,20 @@ class ImageHandler extends HtmlElementHandler {
   }
 
   static final _asciiLetter = RegExp('[A-Za-z]');
+  static final _autoKeyword = RegExp(r'(^|\s)auto(\s|$)');
+  static final _aspectRatioValue = RegExp(
+    r'^(\d*\.?\d+)\s*(?:/\s*(\d*\.?\d+))?$',
+  );
+  static final _pxSuffix = RegExp(r'px$', caseSensitive: false);
 
   /// Parses CSS `aspect-ratio` (`16/9`, `1.5`, `auto 4/3`). Null for `auto`,
   /// degenerate ratios and invalid values.
   static ({double ratio, bool auto})? _aspectRatio(String? raw) {
     if (raw == null) return null;
     final value = raw.trim().toLowerCase();
-    final autoKeyword = RegExp(r'(^|\s)auto(\s|$)');
-    final auto = autoKeyword.hasMatch(value);
-    final rest = value.replaceAll(autoKeyword, ' ').trim();
-    final match = RegExp(
-      r'^(\d*\.?\d+)\s*(?:/\s*(\d*\.?\d+))?$',
-    ).firstMatch(rest);
+    final auto = _autoKeyword.hasMatch(value);
+    final rest = value.replaceAll(_autoKeyword, ' ').trim();
+    final match = _aspectRatioValue.firstMatch(rest);
     if (match == null) return null;
     final width = double.parse(match.group(1)!);
     final height = match.group(2) == null ? 1.0 : double.parse(match.group(2)!);
@@ -717,9 +732,7 @@ class ImageHandler extends HtmlElementHandler {
   double? _attrDimension(dom.Element element, String attr) {
     final raw = element.attributes[attr]?.trim();
     if (raw == null || raw.isEmpty || raw.endsWith('%')) return null;
-    final value = double.tryParse(
-      raw.replaceAll(RegExp(r'px$', caseSensitive: false), ''),
-    );
+    final value = double.tryParse(raw.replaceAll(_pxSuffix, ''));
     return value == null || !value.isFinite || value < 0 || value > 1000000
         ? null
         : value;

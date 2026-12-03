@@ -131,12 +131,14 @@ Widget _emptyBackground(
   StackTrace? stack,
 ) => const SizedBox.shrink();
 
+final RegExp _linearGradientPattern = RegExp(
+  r'^linear-gradient\((.*)\)$',
+  caseSensitive: false,
+  dotAll: true,
+);
+
 LinearGradient? _linearGradient(String value) {
-  final match = RegExp(
-    r'^linear-gradient\((.*)\)$',
-    caseSensitive: false,
-    dotAll: true,
-  ).firstMatch(value.trim());
+  final match = _linearGradientPattern.firstMatch(value.trim());
   if (match == null) return null;
   final parts = <String>[];
   var depth = 0, start = 0;

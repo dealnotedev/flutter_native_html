@@ -53,16 +53,19 @@ class RuleHandler extends HtmlElementHandler {
       color: style.visibilityHidden == true ? null : color,
     );
     // Apply margins plus any explicit width/max-width (`hr{width:50%}`); the
-    // line itself already represents the border.
-    final spacing = context.builder.decorate(
-      rule,
-      HtmlStyle(
-        margin: style.margin,
-        width: style.width,
-        maxWidth: style.maxWidth,
-        opacity: style.opacity,
+    // line itself already represents the border. The vertical margins
+    // (0.5em of the rule's font size) collapse with the blocks around it.
+    return [
+      context.decorateBlock(
+        rule,
+        box: HtmlStyle(
+          fontSize: style.fontSize,
+          margin: style.margin,
+          width: style.width,
+          maxWidth: style.maxWidth,
+          opacity: style.opacity,
+        ),
       ),
-    );
-    return [BlockResult(spacing)];
+    ];
   }
 }

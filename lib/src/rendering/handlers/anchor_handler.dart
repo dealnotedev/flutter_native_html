@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../../config/html_render_config.dart';
 import '../../css/css_length.dart';
 import '../../css/html_style.dart';
 import '../element_handler.dart';
@@ -23,10 +24,14 @@ class AnchorHandler extends HtmlElementHandler {
   @override
   Set<String> get tags => const {'a'};
 
+  static final _fullWidthStyle = RegExp(
+    r'(^|;)\s*width\s*:\s*100\s*%(\s*;|$)',
+    caseSensitive: false,
+  );
+
   @override
   List<HtmlBuildResult> build(dom.Element element, HtmlRenderContext context) {
     final href = element.attributes['href'];
-    final attrs = attributesOf(element);
 
     // Apply optional link-color override before building children so it
     // cascades into the link's text.
@@ -52,14 +57,7 @@ class AnchorHandler extends HtmlElementHandler {
         context.style.visibilityHidden != true &&
         context.style.pointerEventsNone != true;
     final link = interactive
-        ? HtmlLinkTarget.maybeCreate(
-            context.config,
-            () => HtmlLinkInfo.fromHref(
-              href,
-              text: _linkText(element, children),
-              attributes: attrs,
-            ),
-          )
+        ? _linkTarget(context.config, href, element, children)
         : null;
 
     final hasBlock = children.any((r) => r is! InlineResult);
@@ -90,28 +88,41 @@ class AnchorHandler extends HtmlElementHandler {
         !asBlock &&
         (hasInlineBoxStyling || (isInlineBlock && !plainInlineBlockText));
 
+    if (asBlock && !isInlineBlock) {
+      // A block link, or an inline link split around the blocks it wraps:
+      // its blocks' margins collapse with those around it (an inline link's
+      // own vertical margins do not apply), and only its box is tappable.
+      return [
+        context.builder.session.blocks.flowBlock(
+          element,
+          context.style,
+          children,
+          ownMargins: display == CssDisplay.block,
+          formattingRoot: context.formattingRoot,
+          wrap: link == null ? null : _linkBox(link),
+        ),
+      ];
+    }
     if (asBlock) {
+      // A full-width inline-block: a box in the line, margins included.
       var widget = context.builder.flow(children, context.style);
       widget = context.builder.decorate(widget, context.style);
       if (link != null) widget = HtmlLinkBox(target: link, child: widget);
-      if (isInlineBlock) {
-        return [
-          InlineResult(
-            WidgetSpan(
-              alignment: context.style.resolvedFontSize <= 0
-                  ? PlaceholderAlignment.bottom
-                  : PlaceholderAlignment.aboveBaseline,
-              baseline: TextBaseline.alphabetic,
-              child: PercentMaxWidthBox(
-                widthFactor: 1,
-                maxWidth: context.builder.availableWidth,
-                child: widget,
-              ),
+      return [
+        InlineResult(
+          WidgetSpan(
+            alignment: context.style.resolvedFontSize <= 0
+                ? PlaceholderAlignment.bottom
+                : PlaceholderAlignment.aboveBaseline,
+            baseline: TextBaseline.alphabetic,
+            child: PercentMaxWidthBox(
+              widthFactor: 1,
+              maxWidth: context.builder.availableWidth,
+              child: widget,
             ),
           ),
-        ];
-      }
-      return [BlockResult(widget)];
+        ),
+      ];
     }
 
     if (asInlineBox) {
@@ -199,14 +210,15 @@ class AnchorHandler extends HtmlElementHandler {
     while (end > start && inlines[end - 1].isWhitespaceOnly) {
       end--;
     }
-    final recognizer = link == null
+    final content = inlines.sublist(start, end);
+    // The recognizer is only created when text will carry it: a link made
+    // only of inline images reports its gestures through their link boxes.
+    final recognizer = link == null || !content.any((r) => _carriesText(r.span))
         ? null
         : context.builder.linkRecognizer(link);
     final spans = [
-      for (final r in inlines.sublist(start, end))
-        link == null || recognizer == null
-            ? r.span
-            : _attachLink(r.span, link, recognizer),
+      for (final r in content)
+        link == null ? r.span : _attachLink(r.span, link, recognizer),
     ];
     final ariaLabel = element.attributes['aria-label']?.trim();
     final linkSpan = recognizer == null
@@ -221,15 +233,10 @@ class AnchorHandler extends HtmlElementHandler {
     // Horizontal margins apply to inline boxes too (e.g. icon links with
     // `margin-right` between them). Emit them as inline spacers.
     final margin = context.style.margin;
-    double h(CssLength? l) =>
-        l?.resolve(
-          fontSize: context.style.resolvedFontSize,
-          rootFontSize: context.config.baseFontSize,
-          fallback: 0,
-        ) ??
-        0;
-    final ml = h(margin?.left);
-    final mr = h(margin?.right);
+    final fontSize = context.style.resolvedFontSize;
+    final rootFontSize = context.config.baseFontSize;
+    final ml = _px(margin?.left, fontSize, rootFontSize);
+    final mr = _px(margin?.right, fontSize, rootFontSize);
     if (ml <= 0 && mr <= 0) return [inlineLink];
     return [
       if (ml > 0) InlineResult(_spacer(ml)),
@@ -237,6 +244,46 @@ class AnchorHandler extends HtmlElementHandler {
       if (mr > 0) InlineResult(_spacer(mr)),
     ];
   }
+
+  static double _px(CssLength? length, double fontSize, double rootFontSize) =>
+      length?.resolve(
+        fontSize: fontSize,
+        rootFontSize: rootFontSize,
+        fallback: 0,
+      ) ??
+      0;
+
+  /// The target of the link [element] points to. Static on purpose: the
+  /// description closure is kept for as long as the link is on screen, so it
+  /// must capture only the link's own data — a closure created inside
+  /// [build] would share its context with closures capturing the render
+  /// context, and keep the whole tree builder (and its style caches) alive.
+  static HtmlLinkTarget? _linkTarget(
+    HtmlRenderConfig config,
+    String href,
+    dom.Element element,
+    List<HtmlBuildResult> children,
+  ) {
+    final attributes = attributesOf(element);
+    return HtmlLinkTarget.maybeCreate(
+      config,
+      () => HtmlLinkInfo.fromHref(
+        href,
+        text: _linkText(element, children),
+        attributes: attributes,
+      ),
+    );
+  }
+
+  /// Wraps a block link's box in its tap target. Static for the same reason
+  /// as [_linkTarget]: the closure captures only [link].
+  static Widget Function(Widget box) _linkBox(HtmlLinkTarget link) =>
+      (box) => HtmlLinkBox(target: link, child: box);
+
+  /// Whether [span] has a text-bearing [TextSpan] a recognizer would go on.
+  static bool _carriesText(InlineSpan span) =>
+      span is TextSpan &&
+      (span.text != null || (span.children?.any(_carriesText) ?? false));
 
   static bool _linkNeedsInlineBox(HtmlStyle style) {
     final width = style.width;
@@ -322,10 +369,7 @@ class AnchorHandler extends HtmlElementHandler {
     if (attrWidth == '100' || attrWidth == '100%') return true;
 
     final inlineStyle = table.attributes['style'] ?? '';
-    return RegExp(
-      r'(^|;)\s*width\s*:\s*100\s*%(\s*;|$)',
-      caseSensitive: false,
-    ).hasMatch(inlineStyle);
+    return _fullWidthStyle.hasMatch(inlineStyle);
   }
 
   static dom.Element? _singleMeaningfulElement(dom.Element element) {
@@ -365,10 +409,10 @@ class AnchorHandler extends HtmlElementHandler {
   /// Flutter's hit-testing, so it must be applied to the spans that actually
   /// carry text. An inline image (a [WidgetSpan], e.g. a linked social icon)
   /// becomes an [HtmlLinkBox] instead, since a recognizer can't attach to it.
-  InlineSpan _attachLink(
+  static InlineSpan _attachLink(
     InlineSpan span,
     HtmlLinkTarget link,
-    HtmlLinkRecognizer recognizer,
+    HtmlLinkRecognizer? recognizer,
   ) {
     if (span is TextSpan) {
       final hasText = span.text != null;
@@ -376,19 +420,20 @@ class AnchorHandler extends HtmlElementHandler {
           ?.map((child) => _attachLink(child, link, recognizer))
           .toList();
       if (!hasText) return copyTextSpan(span, children: children);
-      final hover = hasText && link.hasHover;
+      final hover = link.hasHover
+          ? linkHoverCallbacks(link, recognizer!)
+          : null;
       return WrappingTextSpan(
         wrapping: span is WrappingTextSpan ? span.wrapping : null,
+        preserveWhitespace: preservesWhitespace(span),
         text: span.text,
         children: children,
         style: span.style,
         recognizer: recognizer,
         // Hand cursor on hover for the tappable text, matching block links.
         mouseCursor: SystemMouseCursors.click,
-        onEnter: hover
-            ? (event) => link.enter(textLinkRectAt(event.position, recognizer))
-            : span.onEnter,
-        onExit: hover ? (_) => link.exit() : span.onExit,
+        onEnter: hover?.onEnter ?? span.onEnter,
+        onExit: hover?.onExit ?? span.onExit,
         semanticsLabel: span.semanticsLabel,
         locale: span.locale,
         spellOut: span.spellOut,

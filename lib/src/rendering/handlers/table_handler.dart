@@ -31,6 +31,10 @@ import 'handler_utils.dart';
 class TableHandler extends HtmlElementHandler {
   const TableHandler();
 
+  static final _borderSpacing = RegExp(
+    r'border-spacing\s*:\s*([0-9.]+)(?:px)?(?:\s+([0-9.]+)(?:px)?)?',
+  );
+
   @override
   Set<String> get tags => const {
     'table',
@@ -156,6 +160,7 @@ class TableHandler extends HtmlElementHandler {
           inline: inline || cssFloating,
           percentWidthAllocated: legacyPercentColumn,
           forceShrinkToFit: legacyAlignFloating && (w == null || w.isAuto),
+          collapsibleMargins: floatSide == null && !inline,
         );
         final table = built.widget;
         // Email templates commonly build a four-item desktop menu as two
@@ -223,12 +228,16 @@ class TableHandler extends HtmlElementHandler {
     }
   }
 
+  /// With [collapsibleMargins] (a table in normal block flow) the table's
+  /// vertical margins are reported on the result for the block flow to
+  /// collapse instead of being drawn.
   _TableBlockResult _buildTable(
     dom.Element table,
     HtmlRenderContext context, {
     bool inline = false,
     bool percentWidthAllocated = false,
     bool forceShrinkToFit = false,
+    bool collapsibleMargins = false,
   }) {
     final captions = <Widget>[];
     for (final caption in table.children.where(
@@ -500,10 +509,16 @@ class TableHandler extends HtmlElementHandler {
         (double.tryParse(table.attributes['border'] ?? '') ?? 0) > 0;
     // The Row-based fallback has no Flutter Table to draw that grid, so its
     // outer box keeps the legacy border and each cell outlines itself.
-    var decorated = context.builder.decorate(
-      withCaptions(content),
-      _boxOnly(context.style, includeBorders: !legacyGrid || !native),
+    final boxStyle = _boxOnly(
+      context.style,
+      includeBorders: !legacyGrid || !native,
     );
+    final collapsible = collapsibleMargins
+        ? context.decorateBlock(withCaptions(content), box: boxStyle)
+        : null;
+    var decorated =
+        collapsible?.box ??
+        context.builder.decorate(withCaptions(content), boxStyle);
 
     // Apply the table's own CSS `width`. A table with a flex column must be
     // pinned to that width (a hard width that the flex fills, not the
@@ -631,7 +646,13 @@ class TableHandler extends HtmlElementHandler {
                         cell.ctx.style.maxWidth?.unit != CssLengthUnit.percent,
                   ),
                 ));
-    return _TableBlockResult(decorated, shrinkWrapWidth: shrinkWrapWidth);
+    return collapsible == null
+        ? _TableBlockResult(decorated, shrinkWrapWidth: shrinkWrapWidth)
+        : _TableBlockResult.collapsible(
+            decorated,
+            margins: collapsible.margins,
+            shrinkWrapWidth: shrinkWrapWidth,
+          );
   }
 
   bool _parentIsAutoInlineBlock(dom.Element table, HtmlRenderContext context) {
@@ -2822,9 +2843,7 @@ class TableHandler extends HtmlElementHandler {
     }
     final style = table.attributes['style'];
     if (style != null) {
-      final m = RegExp(
-        r'border-spacing\s*:\s*([0-9.]+)(?:px)?(?:\s+([0-9.]+)(?:px)?)?',
-      ).firstMatch(style);
+      final m = _borderSpacing.firstMatch(style);
       if (m != null) {
         final h = double.tryParse(m.group(1)!) ?? 0;
         final v = m.group(2) != null ? (double.tryParse(m.group(2)!) ?? h) : h;
@@ -3328,6 +3347,11 @@ class _ColSpec {
 
 class _TableBlockResult extends BlockResult {
   const _TableBlockResult(super.widget, {required this.shrinkWrapWidth});
+  _TableBlockResult.collapsible(
+    super.box, {
+    required super.margins,
+    required this.shrinkWrapWidth,
+  }) : super.collapsible();
   final bool shrinkWrapWidth;
 }
 
