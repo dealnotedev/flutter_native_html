@@ -358,14 +358,15 @@ class RenderFloatWrapText extends RenderBox
     size = constraints.constrain(this.child!.size);
   }
 
-  /// The space beside the floats at [y]: the band's edges, and where it
-  /// ends (the next float edge below [y]; infinite when nothing floats at
-  /// or below [y]).
+  /// The space beside the floats next to a line from [y] to [y] +
+  /// [height]: the band's edges, and where it ends (the next float edge
+  /// below; infinite when nothing floats there or below).
   static ({double left, double right, double end}) _band(
     List<CssFloatArea> floats,
     double y,
-    double width,
-  ) {
+    double width, {
+    double height = 0,
+  }) {
     const epsilon = 1e-6;
     var left = 0.0;
     var right = width;
@@ -373,7 +374,8 @@ class RenderFloatWrapText extends RenderBox
     for (final float in floats) {
       final rect = float.rect;
       if (rect.width <= 0 || rect.height <= 0) continue;
-      if (rect.top <= y + epsilon && rect.bottom > y + epsilon) {
+      if (rect.top <= y + math.max(epsilon, height - epsilon) &&
+          rect.bottom > y + epsilon) {
         if (float.side == 'left') {
           left = math.max(left, rect.right);
         } else {
@@ -381,7 +383,7 @@ class RenderFloatWrapText extends RenderBox
         }
         end = math.min(end, rect.bottom);
       } else if (rect.top > y + epsilon) {
-        end = math.min(end, rect.top);
+        end = math.min(end, math.max(rect.top, y + height));
       }
     }
     return (
@@ -403,8 +405,12 @@ class RenderFloatWrapText extends RenderBox
     var start = 0;
     var y = 0.0;
     var skip = 0.0;
+    // The height of the first line of the rest, once measured: a float
+    // that starts beside it shortens it too.
+    var lineHeight = 0.0;
+    var remeasuredAt = double.nan;
     for (var guard = 0; guard < 256 && start < length; guard++) {
-      final band = _band(floats, y, width);
+      final band = _band(floats, y, width, height: lineHeight);
       final available = band.right - band.left;
       if (band.end == double.infinity) {
         runs.add(FloatTextRun(start, length, band.left, available, skip));
@@ -415,6 +421,7 @@ class RenderFloatWrapText extends RenderBox
         // No room beside the floats: the lines move below them.
         skip += band.end - y;
         y = band.end;
+        lineHeight = 0;
         continue;
       }
       final rest = FloatTextRun(start, length, band.left, available, skip);
@@ -430,6 +437,15 @@ class RenderFloatWrapText extends RenderBox
         start = length;
         break;
       }
+      if (y != remeasuredAt &&
+          lines.first.height > lineHeight + 1e-6 &&
+          _band(floats, y, width, height: lines.first.height) != band) {
+        // A float starts beside the first line: measure it again.
+        lineHeight = lines.first.height;
+        remeasuredAt = y;
+        continue;
+      }
+      lineHeight = 0;
       var inBand = 0;
       while (inBand < lines.length && y + lines[inBand].top < band.end - 1e-6) {
         inBand++;
@@ -502,10 +518,8 @@ class RenderFloatWrapText extends RenderBox
 
   /// The lines of [paragraph] laid out [width] px wide: each line's top,
   /// its first offset, and whether it ends inside a word.
-  static List<({double top, int start, bool brokenWord})>? _linesOf(
-    RenderParagraph? paragraph,
-    double width,
-  ) {
+  static List<({double top, double height, int start, bool brokenWord})>?
+  _linesOf(RenderParagraph? paragraph, double width) {
     if (paragraph == null || !paragraph.hasSize) return null;
     final painter = TextPainter(
       text: paragraph.text,
@@ -558,7 +572,8 @@ class RenderFloatWrapText extends RenderBox
       );
       final metrics = painter.computeLineMetrics();
       final text = paragraph.text.toPlainText(includeSemanticsLabels: false);
-      final lines = <({double top, int start, bool brokenWord})>[];
+      final lines =
+          <({double top, double height, int start, bool brokenWord})>[];
       var top = 0.0;
       for (var i = 0; i < metrics.length; i++) {
         final line = metrics[i];
@@ -571,7 +586,12 @@ class RenderFloatWrapText extends RenderBox
           );
           start = painter.getLineBoundary(position).start;
         }
-        lines.add((top: top, start: start, brokenWord: false));
+        lines.add((
+          top: top,
+          height: line.height,
+          start: start,
+          brokenWord: false,
+        ));
         top += line.height;
       }
       // A line that ends inside a word was broken because the word does
@@ -584,7 +604,12 @@ class RenderFloatWrapText extends RenderBox
             !_breakable(text.codeUnitAt(end)) &&
             painter.getWordBoundary(TextPosition(offset: end - 1)).end > end) {
           final line = lines[i];
-          lines[i] = (top: line.top, start: line.start, brokenWord: true);
+          lines[i] = (
+            top: line.top,
+            height: line.height,
+            start: line.start,
+            brokenWord: true,
+          );
         }
       }
       return lines;
