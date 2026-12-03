@@ -57,7 +57,11 @@ class TableHandler extends HtmlElementHandler {
     switch (tag) {
       case 'table':
         if (!nestingAvailable) return [_buildFlattened(element, context, tag)];
-        return nestLayout(builder, () => _buildTableElement(element, context));
+        // The table box is one box level; its cells are one more.
+        return nestLayout(
+          builder,
+          () => builder.nestBox(() => _buildTableElement(element, context)),
+        );
       case 'tr':
         if (context.style.display != CssDisplay.tableRow) {
           return _tables(context).session.walk.buildGeneric(element, context);

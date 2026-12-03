@@ -144,21 +144,28 @@ class CssTableLayout {
           ),
       ], ctx.style);
     }
-    return nestLayout(session.owner, () {
-      final grid = buildTableGrid(
-        element,
-        ctx,
-        html: false,
-        cellRun: cellElements?.toList(),
-      );
-      if (!decorateTable) return alignTable(grid.widget, ctx, element);
-      final box = tableBoxStyle(
-        ctx.style,
-        includeBorders: !grid.collapsed,
-        html: false,
-      );
-      return alignTable(session.boxes.decorate(grid.widget, box), ctx, element);
-    });
+    return nestLayout(
+      session.owner,
+      () => session.nestBox(() {
+        final grid = buildTableGrid(
+          element,
+          ctx,
+          html: false,
+          cellRun: cellElements?.toList(),
+        );
+        if (!decorateTable) return alignTable(grid.widget, ctx, element);
+        final box = tableBoxStyle(
+          ctx.style,
+          includeBorders: !grid.collapsed,
+          html: false,
+        );
+        return alignTable(
+          session.boxes.decorate(grid.widget, box),
+          ctx,
+          element,
+        );
+      }),
+    );
   }
 
   /// Positions a table box that is narrower than its container: by its
