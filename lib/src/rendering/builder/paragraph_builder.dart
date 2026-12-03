@@ -43,9 +43,6 @@ class ParagraphAssembler {
   /// `white-space:nowrap; overflow:hidden; text-overflow:ellipsis`.
   final bool ellipsized;
 
-  double _emptyLineHeight({TextScaler textScaler = TextScaler.noScaling}) =>
-      emptyLineHeight(containerStyle, baseStyle, textScaler: textScaler);
-
   /// The widget for one run of inline results, or null when the run creates
   /// no line box (it is empty or only collapsible white space).
   Widget? build(List<InlineResult> buffer) {
@@ -69,9 +66,12 @@ class ParagraphAssembler {
         isCollapsibleWhitespaceOnly(plain)) {
       // A BR-only block creates one empty CSS line per break. Flutter's
       // empty rich paragraph can combine fallback metrics with the strut,
-      // so measure a normal line and reserve its space without extra text.
-      return SizedBox(
-        height: _emptyLineHeight() * '\n'.allMatches(plain).length,
+      // so measure a normal line and reserve its space without extra text,
+      // at the text scale of where it is placed (like its text would be).
+      return _BlankLines(
+        lines: '\n'.allMatches(plain).length,
+        containerStyle: containerStyle,
+        baseStyle: baseStyle,
       );
     }
     final trimmed = trimWhitespace(meaningful);
@@ -226,5 +226,31 @@ class ParagraphAssembler {
         ],
       );
     },
+  );
+}
+
+/// [lines] empty lines of a block with [containerStyle], as tall as the
+/// text scale of where they are placed makes a line of its text.
+class _BlankLines extends StatelessWidget {
+  const _BlankLines({
+    required this.lines,
+    required this.containerStyle,
+    required this.baseStyle,
+  });
+
+  final int lines;
+  final HtmlStyle containerStyle;
+  final TextStyle baseStyle;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height:
+        lines *
+        emptyLineHeight(
+          containerStyle,
+          baseStyle,
+          textScaler:
+              MediaQuery.maybeTextScalerOf(context) ?? TextScaler.noScaling,
+        ),
   );
 }

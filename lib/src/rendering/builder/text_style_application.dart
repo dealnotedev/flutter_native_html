@@ -61,19 +61,36 @@ double emptyLineHeight(
   if ((containerStyle.lineHeightPx ?? containerStyle.lineHeight) == 0) {
     return 0;
   }
+  final strut = strutFor(containerStyle, TextLeadingDistribution.even);
+  final direction = containerStyle.textDirection ?? TextDirection.ltr;
+  final key = (baseStyle, strut, direction, textScaler);
+  final known = _emptyLineHeights[key];
+  if (known != null) return known;
+  if (!_listeningToFonts) {
+    _listeningToFonts = true;
+    // A font that loads later changes the metrics.
+    PaintingBinding.instance.systemFonts.addListener(_emptyLineHeights.clear);
+  }
   final probe = TextPainter(
     text: TextSpan(text: ' ', style: baseStyle),
-    textDirection: containerStyle.textDirection ?? TextDirection.ltr,
+    textDirection: direction,
     textScaler: textScaler,
-    strutStyle: strutFor(containerStyle, TextLeadingDistribution.even),
+    strutStyle: strut,
     textHeightBehavior: const TextHeightBehavior(
       leadingDistribution: TextLeadingDistribution.even,
     ),
   )..layout();
   final height = probe.height;
   probe.dispose();
-  return height;
+  if (_emptyLineHeights.length > 256) _emptyLineHeights.clear();
+  return _emptyLineHeights[key] = height;
 }
+
+/// Measured empty-line heights: a message has few distinct block styles,
+/// and every blank line of one is as tall.
+final Map<(TextStyle, StrutStyle?, TextDirection, TextScaler), double>
+_emptyLineHeights = {};
+bool _listeningToFonts = false;
 
 /// Whether every run in [span] has the font metrics of [base] (so the
 /// paragraph needs no separate strut).
