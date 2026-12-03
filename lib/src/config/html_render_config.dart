@@ -9,7 +9,10 @@ import '../rendering/html_link_info.dart';
 import '../rendering/link_detector.dart';
 import 'html_color_transform.dart';
 import 'html_image_info.dart';
+import 'html_image_loading.dart';
+import 'html_image_report.dart';
 import 'html_image_resolver.dart';
+import 'html_svg.dart';
 import 'html_media_features.dart';
 
 /// Called when the user taps an `<a href>` or an auto-detected link. The
@@ -210,15 +213,18 @@ class HtmlSelectionConfig {
 /// Configs have value equality over every field that affects rendering, so a
 /// host may create one inline in `build`: an equal config never rebuilds the
 /// message. Callbacks and builders ([links], [onImageInfoTap],
-/// [blockedImageInfoBuilder], [imageErrorBuilder], [onColorDecision],
+/// [onImageLongPress], [onImageSecondaryTap], [onImageError],
+/// [onImageReport], [blockedImageInfoBuilder], [imageErrorBuilder],
+/// [imageLoadingBuilder], [svgBuilder], [onColorDecision],
 /// [onError], [errorBuilder],
 /// [contentLimitBuilder], the selection callbacks and the deprecated
 /// [onLinkTap], [onImageTap] and [blockedImageBuilder]) are compared by
 /// presence only, so a new closure never rebuilds the message: the view
 /// reads the current callbacks when an event happens, and when a builder
 /// changes (`!=`) it builds again only the widgets that builder made (the
-/// placeholders, or the failed images). [imageResolver], [sanitizer],
-/// [linkDetector] and [handlers] are compared with `==`.
+/// placeholders, the loading or failed images, or the SVG images).
+/// [imageResolver], [imageLoading], [sanitizer], [linkDetector] and
+/// [handlers] are compared with `==`.
 @immutable
 class HtmlRenderConfig {
   /// Creates a rendering configuration. The defaults are the privacy-first
@@ -245,6 +251,13 @@ class HtmlRenderConfig {
     )
     this.blockedImageBuilder,
     this.imageErrorBuilder,
+    this.onImageLongPress,
+    this.onImageSecondaryTap,
+    this.onImageError,
+    this.imageLoadingBuilder,
+    this.onImageReport,
+    this.svgBuilder,
+    this.imageLoading = const HtmlImageLoading(),
     this.baseFontSize = 14.0,
     this.defaultColor,
     this.defaultFontFamily,
@@ -426,7 +439,50 @@ class HtmlRenderConfig {
   /// is laid out inside the image's declared box. Null shows the alt text.
   /// Invoked inside the failed image's build; a different builder rebuilds
   /// the failed images, not the message.
+  ///
+  /// Without one, an image that fails shows what a browser shows: a sized
+  /// image a tile with a broken-image glyph and its alt text inside its box
+  /// (an empty box for `alt=""`, nothing for images of 2 px or less), an
+  /// unsized image its alt text inline.
   final HtmlImageErrorBuilder? imageErrorBuilder;
+
+  /// Called when the user long-presses an `<img>` (or the placeholder of a
+  /// blocked one), with its bounds in [HtmlImageInfo.globalRect]. Inside a
+  /// link it takes precedence over `links.onLongPress` and the info carries
+  /// the link ([HtmlImageInfo.link]), so one menu can offer the image and
+  /// the link, like a browser's context menu. A long press on an image then
+  /// never starts text selection. Read at event time.
+  final HtmlImageInfoCallback? onImageLongPress;
+
+  /// Like [onImageLongPress], for a secondary (right) mouse click.
+  final HtmlImageInfoCallback? onImageSecondaryTap;
+
+  /// Called once per failure when an image fails to load or decode. Read at
+  /// event time.
+  final HtmlImageErrorCallback? onImageError;
+
+  /// Builds what fills the box of an image that is still loading (its
+  /// declared or provisional box; an image that reserves no box shows
+  /// nothing). Invoked inside the image's own build; a different builder
+  /// rebuilds the images still loading, not the message.
+  final HtmlImageLoadingBuilder? imageLoadingBuilder;
+
+  /// Called with the message's [HtmlImageReport] after the frame of its
+  /// first build ([HtmlImageReport.empty] for a message without images or
+  /// one that failed to render), and again after any frame in which the
+  /// report changed. Never called twice in a row with equal reports, except
+  /// for a new message, which always reports. Read at call time.
+  final HtmlImageReportCallback? onImageReport;
+
+  /// Builds the widget for SVG images (see [HtmlSvgImage]). Null shows their
+  /// fallback, the alt text or the broken-image tile. Invoked inside the
+  /// image's own build; a different builder rebuilds the SVG images, not the
+  /// message.
+  final HtmlSvgBuilder? svgBuilder;
+
+  /// When the message's images decode and release (see [HtmlImageLoading]).
+  /// Downloads are never deferred.
+  final HtmlImageLoading imageLoading;
 
   // --- Styling ---
 
@@ -740,6 +796,19 @@ class HtmlRenderConfig {
     bool clearBlockedImageBuilder = false,
     HtmlImageErrorBuilder? imageErrorBuilder,
     bool clearImageErrorBuilder = false,
+    HtmlImageInfoCallback? onImageLongPress,
+    bool clearOnImageLongPress = false,
+    HtmlImageInfoCallback? onImageSecondaryTap,
+    bool clearOnImageSecondaryTap = false,
+    HtmlImageErrorCallback? onImageError,
+    bool clearOnImageError = false,
+    HtmlImageLoadingBuilder? imageLoadingBuilder,
+    bool clearImageLoadingBuilder = false,
+    HtmlImageReportCallback? onImageReport,
+    bool clearOnImageReport = false,
+    HtmlSvgBuilder? svgBuilder,
+    bool clearSvgBuilder = false,
+    HtmlImageLoading? imageLoading,
     double? baseFontSize,
     Color? defaultColor,
     bool clearDefaultColor = false,
@@ -845,6 +914,29 @@ class HtmlRenderConfig {
         this.imageErrorBuilder,
         clearImageErrorBuilder,
       ),
+      onImageLongPress: pick(
+        onImageLongPress,
+        this.onImageLongPress,
+        clearOnImageLongPress,
+      ),
+      onImageSecondaryTap: pick(
+        onImageSecondaryTap,
+        this.onImageSecondaryTap,
+        clearOnImageSecondaryTap,
+      ),
+      onImageError: pick(onImageError, this.onImageError, clearOnImageError),
+      imageLoadingBuilder: pick(
+        imageLoadingBuilder,
+        this.imageLoadingBuilder,
+        clearImageLoadingBuilder,
+      ),
+      onImageReport: pick(
+        onImageReport,
+        this.onImageReport,
+        clearOnImageReport,
+      ),
+      svgBuilder: pick(svgBuilder, this.svgBuilder, clearSvgBuilder),
+      imageLoading: imageLoading ?? this.imageLoading,
       baseFontSize: baseFontSize ?? this.baseFontSize,
       defaultColor: pick(defaultColor, this.defaultColor, clearDefaultColor),
       defaultFontFamily: pick(
@@ -962,6 +1054,13 @@ class HtmlRenderConfig {
         // ignore: deprecated_member_use_from_same_package
         (other.blockedImageBuilder == null) == (blockedImageBuilder == null) &&
         (other.imageErrorBuilder == null) == (imageErrorBuilder == null) &&
+        (other.onImageLongPress == null) == (onImageLongPress == null) &&
+        (other.onImageSecondaryTap == null) == (onImageSecondaryTap == null) &&
+        (other.onImageError == null) == (onImageError == null) &&
+        (other.imageLoadingBuilder == null) == (imageLoadingBuilder == null) &&
+        (other.onImageReport == null) == (onImageReport == null) &&
+        (other.svgBuilder == null) == (svgBuilder == null) &&
+        other.imageLoading == imageLoading &&
         other.baseFontSize == baseFontSize &&
         other.defaultColor == defaultColor &&
         other.defaultFontFamily == defaultFontFamily &&
@@ -1021,7 +1120,15 @@ class HtmlRenderConfig {
     // ignore: deprecated_member_use_from_same_package
     blockedImageBuilder == null,
     imageErrorBuilder == null,
+    onImageLongPress == null,
+    onImageSecondaryTap == null,
+    onImageError == null,
+    imageLoadingBuilder == null,
+    onImageReport == null,
+    svgBuilder == null,
+    imageLoading,
     baseFontSize,
+
     defaultColor,
     defaultFontFamily,
     fallbackFontFamily,

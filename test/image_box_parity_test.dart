@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/config/remote_image_provider.dart';
+import 'package:flutter_native_html/src/images/image_size_memory.dart';
 import 'package:flutter_native_html/src/images/image_transport.dart';
 import 'package:flutter_native_html/src/widget/html_image_placeholder.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -108,6 +109,10 @@ void main() {
   late String landscape; // 200x100
   late String square; // 100x100
   late String photo; // 300x200
+  // Each test starts without remembered image sizes, so the boxes before
+  // decode are the provisional ones.
+  setUp(HtmlImageSizeMemory.instance.clear);
+
   setUpAll(() async {
     landscape = await _pngDataUri(200, 100);
     square = await _pngDataUri(100, 100);

@@ -160,8 +160,19 @@ class HtmlRemoteImage extends ImageProvider<HtmlRemoteImage> {
 
 /// The encoded bytes of the package's remote image [provider] (from the
 /// in-memory cache, the host's byte cache or the network), or null for
-/// another provider.
-Future<HtmlEncodedImage?> htmlRemoteEncodedBytes(ImageProvider provider) {
+/// another provider. A view's [scope] retains the fetch (see
+/// [HtmlRemoteImage.loadEncoded]).
+Future<HtmlEncodedImage?> htmlRemoteEncodedBytes(
+  ImageProvider provider, {
+  Object? scope,
+  void Function(int received, int? total)? onProgress,
+}) {
   if (provider is! HtmlRemoteImage) return SynchronousFuture(null);
-  return provider.loadEncoded();
+  return provider.loadEncoded(scope: scope, onProgress: onProgress);
+}
+
+/// Moves the queued fetch of the remote image [provider] ahead (it is near
+/// the viewport).
+void htmlPrioritizeRemote(ImageProvider provider) {
+  if (provider is HtmlRemoteImage) provider.prioritize();
 }

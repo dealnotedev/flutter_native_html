@@ -93,3 +93,12 @@ class HtmlImageTransport {
     exemptHost,
   );
 }
+
+/// The error a cancelled fetch completes with. It never reaches the host:
+/// the image that asked for it is gone.
+class HtmlImageFetchCancelled implements Exception {
+  const HtmlImageFetchCancelled();
+
+  @override
+  String toString() => 'HtmlImageFetchCancelled';
+}

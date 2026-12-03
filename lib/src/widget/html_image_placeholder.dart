@@ -6,6 +6,15 @@ import 'dart:math' as math;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
+/// The glyph an [HtmlImagePlaceholder] draws.
+enum HtmlImagePlaceholderGlyph {
+  /// A picture crossed out: a remote image the policy did not load.
+  blocked,
+
+  /// A torn picture: an image that failed to load or decode.
+  broken,
+}
+
 /// The default stand-in for a blocked remote image: a muted tile with a vector
 /// image icon and the alt text.
 ///
@@ -26,6 +35,7 @@ class HtmlImagePlaceholder extends LeafRenderObjectWidget {
     this.maxAltLines = 3,
     this.maxContentWidth = 240,
     this.textStyle = const TextStyle(),
+    this.glyph = HtmlImagePlaceholderGlyph.blocked,
   }) : assert(maxAltLines > 0),
        assert(maxContentWidth > 0);
 
@@ -49,6 +59,9 @@ class HtmlImagePlaceholder extends LeafRenderObjectWidget {
   /// the placeholder).
   final TextStyle textStyle;
 
+  /// The glyph drawn next to the alt text.
+  final HtmlImagePlaceholderGlyph glyph;
+
   @override
   RenderHtmlImagePlaceholder createRenderObject(BuildContext context) =>
       RenderHtmlImagePlaceholder(
@@ -58,6 +71,7 @@ class HtmlImagePlaceholder extends LeafRenderObjectWidget {
         maxAltLines: maxAltLines,
         maxContentWidth: maxContentWidth,
         textStyle: textStyle,
+        glyph: glyph,
         textScaler:
             MediaQuery.maybeTextScalerOf(context) ?? TextScaler.noScaling,
         textDirection: Directionality.maybeOf(context) ?? TextDirection.ltr,
@@ -75,6 +89,7 @@ class HtmlImagePlaceholder extends LeafRenderObjectWidget {
       ..maxAltLines = maxAltLines
       ..maxContentWidth = maxContentWidth
       ..textStyle = textStyle
+      ..glyph = glyph
       ..textScaler =
           MediaQuery.maybeTextScalerOf(context) ?? TextScaler.noScaling
       ..textDirection = Directionality.maybeOf(context) ?? TextDirection.ltr;
@@ -91,9 +106,11 @@ class RenderHtmlImagePlaceholder extends RenderBox {
     int maxAltLines = 3,
     double maxContentWidth = 240,
     TextStyle textStyle = const TextStyle(),
+    HtmlImagePlaceholderGlyph glyph = HtmlImagePlaceholderGlyph.blocked,
     TextScaler textScaler = TextScaler.noScaling,
     TextDirection textDirection = TextDirection.ltr,
   }) : _alt = _clean(alt),
+       _glyph = glyph,
        _foreground = foreground,
        _fixedHeight = fixedHeight,
        _maxAltLines = maxAltLines,
@@ -165,6 +182,15 @@ class RenderHtmlImagePlaceholder extends RenderBox {
     if (value == _textStyle) return;
     _textStyle = value;
     _invalidateText();
+  }
+
+  HtmlImagePlaceholderGlyph _glyph;
+
+  /// The glyph drawn next to the alt text.
+  set glyph(HtmlImagePlaceholderGlyph value) {
+    if (value == _glyph) return;
+    _glyph = value;
+    markNeedsPaint();
   }
 
   TextScaler _textScaler;
@@ -357,8 +383,8 @@ class RenderHtmlImagePlaceholder extends RenderBox {
     canvas.restore();
   }
 
-  /// A framed picture (a mountain and a sun) crossed by a slash, drawn as
-  /// vector paths so no icon font is needed.
+  /// A framed picture (a mountain and a sun) crossed by a slash (blocked) or
+  /// torn in two (broken), drawn as vector paths so no icon font is needed.
   void _paintIcon(Canvas canvas, Rect rect) {
     final s = rect.width;
     Offset p(double x, double y) => rect.topLeft + Offset(x * s, y * s);
@@ -368,6 +394,38 @@ class RenderHtmlImagePlaceholder extends RenderBox {
       ..strokeJoin = StrokeJoin.round
       ..strokeCap = StrokeCap.round
       ..color = iconColor;
+    if (_glyph == HtmlImagePlaceholderGlyph.broken) {
+      // Two halves of a framed picture, split by a zigzag tear.
+      final tear = [
+        p(0.58, 0.16),
+        p(0.48, 0.34),
+        p(0.6, 0.5),
+        p(0.46, 0.68),
+        p(0.56, 0.84),
+      ];
+      final left = Path()..moveTo(tear.first.dx - s * 0.04, tear.first.dy);
+      left
+        ..lineTo(p(0.1, 0.16).dx, p(0.1, 0.16).dy)
+        ..lineTo(p(0.1, 0.84).dx, p(0.1, 0.84).dy)
+        ..lineTo(tear.last.dx - s * 0.04, tear.last.dy);
+      for (final point in tear.reversed.skip(1)) {
+        left.lineTo(point.dx - s * 0.04, point.dy);
+      }
+      final right = Path()..moveTo(tear.first.dx + s * 0.04, tear.first.dy);
+      right
+        ..lineTo(p(0.9, 0.16).dx, p(0.9, 0.16).dy)
+        ..lineTo(p(0.9, 0.84).dx, p(0.9, 0.84).dy)
+        ..lineTo(tear.last.dx + s * 0.04, tear.last.dy);
+      for (final point in tear.reversed.skip(1)) {
+        right.lineTo(point.dx + s * 0.04, point.dy);
+      }
+      canvas
+        ..drawPath(left, stroke)
+        ..drawPath(right, stroke)
+        ..drawCircle(p(0.27, 0.36), s * 0.07, Paint()..color = iconColor);
+      return;
+    }
+
     canvas.drawRRect(
       RRect.fromRectAndRadius(
         Rect.fromPoints(p(0.1, 0.16), p(0.9, 0.84)),

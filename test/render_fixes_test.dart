@@ -4872,8 +4872,10 @@ void main() {
     final size = tester.getSize(find.byType(Image));
     expect(size.width, greaterThan(500));
     // The wrapper reserves the percent-width image's layout height even before
-    // the provider reports a decoded aspect ratio.
-    expect(tester.getSize(find.byType(HtmlEmailView)).height, greaterThan(500));
+    // the provider reports a decoded aspect ratio. Once the header is read
+    // the box takes the bitmap's own 2:1 ratio before decoding, as Chrome
+    // lays the decoded image out (606x303).
+    expect(tester.getSize(find.byType(HtmlEmailView)).height, greaterThan(300));
   });
 
   testWidgets('single-cell wrapper grows to its nested email table footer', (

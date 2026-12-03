@@ -25,5 +25,11 @@ ImageProvider remoteImageProvider(
 bool isHtmlRemoteImage(ImageProvider provider) => false;
 
 /// Remote bytes are not readable on the web (the browser loads the image).
-Future<HtmlEncodedImage?> htmlRemoteEncodedBytes(ImageProvider provider) =>
-    Future.value();
+Future<HtmlEncodedImage?> htmlRemoteEncodedBytes(
+  ImageProvider provider, {
+  Object? scope,
+  void Function(int received, int? total)? onProgress,
+}) => Future.value();
+
+/// The browser schedules remote images on the web.
+void htmlPrioritizeRemote(ImageProvider provider) {}

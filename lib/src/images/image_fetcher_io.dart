@@ -93,15 +93,6 @@ void htmlPrioritizeRemoteImage(
   int maxBytes,
 ) => _HtmlImageNetwork.instance.prioritize((uri, transport, maxBytes));
 
-/// The error a cancelled fetch completes with. It never reaches the host:
-/// the image that asked for it is gone.
-class HtmlImageFetchCancelled implements Exception {
-  const HtmlImageFetchCancelled();
-
-  @override
-  String toString() => 'HtmlImageFetchCancelled';
-}
-
 typedef _FetchKey = (Uri, HtmlImageTransport, int);
 typedef _ClientKey = (String, Duration, int, int, bool, String?);
 

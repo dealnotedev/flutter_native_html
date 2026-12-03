@@ -18,6 +18,7 @@ import '../builder/margin_collapse.dart' show marginOf;
 import '../css_border_radius.dart';
 import '../element_handler.dart';
 import '../html_build_result.dart';
+import '../html_link_info.dart';
 import '../html_render_context.dart';
 import '../layout/float_flow.dart';
 import '../layout/inline_vertical_align.dart';
@@ -118,10 +119,16 @@ class ImageHandler extends HtmlElementHandler {
     final resolution = src.trim().isEmpty
         ? const HtmlImageResolution.unavailable()
         : context.imageResolver.resolveRequest(request);
+    final scope = session.imageScope;
     if (src.trim().isNotEmpty) {
       session.imageRecorder?.record(element, request, resolution);
+      // Every allowed image starts loading when the message opens.
+      if (resolution.provider case final provider?) scope?.prefetch(provider);
     }
-    final linkHref = _linkHref(element);
+    final anchor = _linkAnchor(element);
+    final linkHref = anchor == null
+        ? null
+        : HtmlNormalizedUrl.parse(anchor.attributes['href']!).value;
     final resolver = session.resolver;
     final info = HtmlImageInfo(
       src: request.src,
@@ -132,18 +139,37 @@ class ImageHandler extends HtmlElementHandler {
       linkHref: linkHref,
       backdropColor: resolver.backdropOf(element),
       textColor: style.color,
+      provider: resolution.provider,
+      isBlocked: resolution.blockedRemote,
+      blockReason: resolution.blockReason,
+      link: anchor == null
+          ? null
+          : HtmlLinkInfo.fromHref(
+              anchor.attributes['href']!,
+              text: anchor.text,
+              attributes: attributesOf(anchor),
+            ),
     );
+    final runtime = HtmlImageRuntime();
 
     Widget child;
     var pending = false;
     if (resolution.hasImage) {
       var provider = resolution.provider!;
+      final decodeScale = _decodeScale(context);
       if (provider is HtmlBoundedImage) {
         provider = provider.withTargetWidth(
-          _decodeWidth(context, width: width, widthFactor: widthFactor),
+          _decodeWidth(
+            context,
+            width: width,
+            widthFactor: widthFactor,
+            decodeScale: decodeScale,
+          ),
         );
       }
       final errorBuilder = config.imageErrorBuilder;
+      final density = provider is HtmlBoundedImage ? provider.scale : 1.0;
+      final hint = resolution.intrinsicSize;
       // In an adapted dark build: a plate behind images on darkened
       // surfaces, dimmed photos (HtmlDarkImageTreatment).
       final dark = resolver.darkImageFor(
@@ -167,7 +193,28 @@ class ImageHandler extends HtmlElementHandler {
         animate: style.visibilityHidden != true,
         errorBuilder: (buildContext, error, _) =>
             errorBuilder?.call(buildContext, info, error) ??
-            _fallback(context, alt),
+            _failure(
+              context,
+              alt,
+              width: width,
+              height: height,
+              widthFactor: widthFactor,
+            ),
+        options: HtmlImageSlotOptions(
+          info: info,
+          scope: scope,
+          reservesBox:
+              width != null ||
+              height != null ||
+              widthFactor != null ||
+              fixedRatio != null,
+          intrinsicHint: hint == null ? null : hint / density,
+          loadingBuilder: config.imageLoadingBuilder,
+          onError: config.onImageError,
+          svgBuilder: config.svgBuilder,
+          decodeScale: decodeScale,
+          runtime: runtime,
+        ),
       );
       pending = true;
     } else if (resolution.blockReason == HtmlImageBlockReason.tracker) {
@@ -321,12 +368,24 @@ class ImageHandler extends HtmlElementHandler {
     final onInfoTap = config.onImageInfoTap;
     // ignore: deprecated_member_use_from_same_package
     final onTap = config.onImageTap;
-    if ((onInfoTap != null || onTap != null) &&
-        src.isNotEmpty &&
-        linkHref == null) {
+    final tap =
+        (onInfoTap != null || onTap != null) &&
+            src.isNotEmpty &&
+            linkHref == null
+        ? onInfoTap ?? (_) => onTap!(src, attrs)
+        : null;
+    // A long press or a secondary click on an image (linked or not, blocked
+    // or not) reports the image, and inside a link wins over the link's own
+    // handlers by being the innermost recognizer.
+    final longPress = src.isNotEmpty ? config.onImageLongPress : null;
+    final secondaryTap = src.isNotEmpty ? config.onImageSecondaryTap : null;
+    if (tap != null || longPress != null || secondaryTap != null) {
       child = _ImageTapTarget(
         info: info,
-        onTap: onInfoTap ?? (_) => onTap!(src, attrs),
+        runtime: runtime,
+        onTap: tap,
+        onLongPress: longPress,
+        onSecondaryTap: secondaryTap,
         child: child,
       );
     }
@@ -647,29 +706,43 @@ class ImageHandler extends HtmlElementHandler {
     );
   }
 
-  /// The decode width (device pixels) for an image laid out at most [width]
-  /// (or [widthFactor] of the viewport) logical pixels wide, rounded up to a
-  /// coarse bucket so small layout changes keep the image cache key.
+  /// Device pixels per laid-out logical pixel: the pixel ratio times the
+  /// zoom limit (pinch zoom magnifies the bitmap; it stays sharp up to the
+  /// limit).
+  static double _decodeScale(HtmlRenderContext context) {
+    final pixelRatio =
+        MediaQuery.maybeDevicePixelRatioOf(context.buildContext) ?? 1.0;
+    final zoom = math.max(1.0, context.config.zoom?.maxScale ?? 1.0);
+    return pixelRatio * zoom;
+  }
+
+  /// The initial decode width (device pixels) for an image laid out at most
+  /// [width] (or [widthFactor] of the view) logical pixels wide, rounded up
+  /// to a coarse bucket so small layout changes keep the image cache key.
+  ///
+  /// It does not read the layout width, so a resize never rebuilds the
+  /// message for its images: the view's width (the window's) stands in, and
+  /// an image laid out wider than its decode upgrades it after layout.
   static int _decodeWidth(
     HtmlRenderContext context, {
     required double? width,
     required double? widthFactor,
+    required double decodeScale,
   }) {
     final config = context.config;
-    final pixelRatio =
-        MediaQuery.maybeDevicePixelRatioOf(context.buildContext) ?? 1.0;
-    // Pinch zoom magnifies the bitmap; keep it sharp up to the zoom limit.
-    final zoom = math.max(1.0, config.zoom?.maxScale ?? 1.0);
-    final available = context.builder.availableWidth;
-    final viewport = available.isFinite && available > 0
-        ? available
+    final view = View.maybeOf(context.buildContext);
+    final viewWidth = view == null || view.devicePixelRatio <= 0
+        ? 0.0
+        : view.physicalSize.width / view.devicePixelRatio;
+    final viewport = viewWidth.isFinite && viewWidth > 0
+        ? viewWidth
         : _typicalEmailWidth;
     var logical = widthFactor != null
         ? viewport * widthFactor
         : width ?? math.max(viewport, _typicalEmailWidth);
     final maxWidth = config.maxImageWidth;
     if (maxWidth != null && maxWidth < logical) logical = maxWidth;
-    return htmlDecodeWidthBucket(logical * pixelRatio * zoom);
+    return htmlDecodeWidthBucket(logical * decodeScale);
   }
 
   /// The emoji a Gmail emoji image stands for, shown as text while remote
@@ -723,13 +796,12 @@ class ImageHandler extends HtmlElementHandler {
     return (ratio: width / height, auto: auto);
   }
 
-  /// The `href` of the nearest enclosing link, or null outside links.
-  static String? _linkHref(dom.Element element) {
+  /// The nearest enclosing link (`<a href>`), or null outside links.
+  static dom.Element? _linkAnchor(dom.Element element) {
     for (var parent = element.parent; parent != null; parent = parent.parent) {
-      if ((parent.localName ?? '').toLowerCase() == 'a') {
-        final href = parent.attributes['href'];
-        // Normalized like the link's own HtmlLinkInfo.url.
-        if (href != null) return HtmlNormalizedUrl.parse(href).value;
+      if ((parent.localName ?? '').toLowerCase() == 'a' &&
+          parent.attributes['href'] != null) {
+        return parent;
       }
     }
     return null;
@@ -866,34 +938,87 @@ class ImageHandler extends HtmlElementHandler {
     if (alt == null || alt.trim().isEmpty) return const SizedBox.shrink();
     return Text(alt, style: context.style.toTextStyle());
   }
+
+  /// What a failed image shows without an `imageErrorBuilder`, as browsers
+  /// show it: an image with a declared box (a height, or both sides) shows a
+  /// broken-image tile with its alt text inside that box, an empty box for
+  /// `alt=""`, and nothing at 2 px or less; an image without one shows its
+  /// alt text inline (nothing without alt).
+  Widget _failure(
+    HtmlRenderContext context,
+    String? alt, {
+    required double? width,
+    required double? height,
+    required double? widthFactor,
+  }) {
+    if (height == null) return _fallback(context, alt);
+    bool tiny(double? size) => size != null && size <= 2;
+    if (tiny(width) || tiny(height)) return const SizedBox.shrink();
+    if (alt != null && alt.trim().isEmpty) return const SizedBox.shrink();
+    final style = context.style;
+    final textStyle = style.toTextStyle();
+    final foreground =
+        style.color ??
+        textStyle.color ??
+        DefaultTextStyle.of(context.buildContext).style.color ??
+        const Color(0xFF000000);
+    return HtmlImagePlaceholder(
+      alt: alt,
+      foreground: foreground,
+      glyph: HtmlImagePlaceholderGlyph.broken,
+      fixedHeight: width == null && widthFactor == null ? height : null,
+      textStyle: TextStyle(
+        fontFamily: textStyle.fontFamily,
+        fontFamilyFallback: textStyle.fontFamilyFallback,
+      ),
+    );
+  }
 }
 
-/// Reports taps on an image with its on-screen bounds.
+/// Reports taps, long presses and secondary clicks on an image with its
+/// on-screen bounds.
 class _ImageTapTarget extends StatelessWidget {
   const _ImageTapTarget({
     required this.info,
+    required this.runtime,
     required this.onTap,
+    required this.onLongPress,
+    required this.onSecondaryTap,
     required this.child,
   });
 
   final HtmlImageInfo info;
-  final ValueChanged<HtmlImageInfo> onTap;
+  final HtmlImageRuntime runtime;
+  final ValueChanged<HtmlImageInfo>? onTap;
+  final ValueChanged<HtmlImageInfo>? onLongPress;
+  final ValueChanged<HtmlImageInfo>? onSecondaryTap;
   final Widget child;
 
+  HtmlImageInfo _info(BuildContext context) {
+    final box = context.findRenderObject();
+    final rect = box is RenderBox && box.hasSize && box.attached
+        ? MatrixUtils.transformRect(
+            box.getTransformTo(null),
+            Offset.zero & box.size,
+          )
+        : null;
+    return info.withNaturalSize(runtime.naturalSize).withGlobalRect(rect);
+  }
+
   @override
-  Widget build(BuildContext context) => GestureDetector(
-    onTap: () {
-      final box = context.findRenderObject();
-      final rect = box is RenderBox && box.hasSize
-          ? MatrixUtils.transformRect(
-              box.getTransformTo(null),
-              Offset.zero & box.size,
-            )
-          : null;
-      onTap(info.withGlobalRect(rect));
-    },
-    child: child,
-  );
+  Widget build(BuildContext context) {
+    final tap = onTap;
+    final longPress = onLongPress;
+    final secondaryTap = onSecondaryTap;
+    return GestureDetector(
+      onTap: tap == null ? null : () => tap(_info(context)),
+      onLongPress: longPress == null ? null : () => longPress(_info(context)),
+      onSecondaryTap: secondaryTap == null
+          ? null
+          : () => secondaryTap(_info(context)),
+      child: child,
+    );
+  }
 }
 
 /// Answers an unsized image's intrinsic heights for the width it takes.
@@ -1190,9 +1315,12 @@ class _RenderMaxWidthFull extends RenderProxyBox {
   /// image shows a host widget, which may.)
   static bool _endsWithoutBaseline(RenderObject? node) {
     while (node != null) {
-      if (node is RenderImage || node is RenderHtmlImagePlaceholder) {
+      if (node is RenderImage ||
+          node is RenderHtmlImagePlaceholder ||
+          node is RenderHtmlPendingImage) {
         return true;
       }
+
       if (node is RenderHtmlImageFailure ||
           node is! RenderObjectWithChildMixin) {
         return false;

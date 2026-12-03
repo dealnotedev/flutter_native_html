@@ -6,6 +6,7 @@ import 'package:flutter/cupertino.dart'
         CupertinoLocalizations,
         CupertinoTheme,
         cupertinoTextSelectionHandleControls;
+import 'package:flutter/foundation.dart' show internal;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart'
     show AdaptiveTextSelectionToolbar, MaterialLocalizations, SelectionArea;
@@ -19,12 +20,16 @@ import '../analysis/html_document_insets.dart';
 import '../analysis/media_breakpoints.dart';
 import '../config/html_color_transform.dart';
 import '../config/html_image_info.dart';
+import '../config/html_image_report.dart';
 import '../config/html_render_config.dart';
+import '../config/html_svg.dart';
 import '../css/css_selector.dart';
 import '../css/css_stylesheet.dart';
 import '../css/email_color_transform.dart';
 import '../css/html_style.dart';
 import '../css/style_resolver.dart';
+import '../images/image_view_scope.dart';
+import '../images/image_visibility.dart';
 import '../parsing/html_email_parser.dart';
 import '../rendering/html_link_info.dart';
 import '../rendering/html_tree_builder.dart';
@@ -191,14 +196,70 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
 
   HtmlInsetsEstimator? _estimator;
 
+  // --- Images ---
+
+  /// The view's images: the fetches it retains (cancelled on dispose), its
+  /// image report, its failed images and their visibility.
+  late final _images = HtmlImageViewScope(
+    onReportChanged: _scheduleImageReport,
+  );
+
+  /// Releases offscreen images on memory pressure.
+  late final _memoryObserver = _ImageMemoryObserver(_images);
+
+  /// The image report last given to `HtmlRenderConfig.onImageReport`.
+  HtmlImageReport? _imageReport;
+  bool _imageReportScheduled = false;
+
+  /// The view's current image report (also delivered through
+  /// `HtmlRenderConfig.onImageReport`).
+  @internal
+  HtmlImageReport get imageReport => _images.recorder.report;
+
+  /// Requests every failed image of the message again, at once, without
+  /// building the message again. Returns how many images were retried.
+  @internal
+  int retryFailedImages() => _images.retryFailedImages();
+
+  /// Reports the image report after the current frame when it changed: at
+  /// most once per frame, never equal to the last one reported.
+  void _scheduleImageReport() {
+    if (_imageReportScheduled || widget.config.onImageReport == null) return;
+    _imageReportScheduled = true;
+    SchedulerBinding.instance
+      ..addPostFrameCallback((_) {
+        _imageReportScheduled = false;
+        if (!mounted) return;
+        final report = _images.recorder.report;
+        if (report == _imageReport) return;
+        _imageReport = report;
+        try {
+          widget.config.onImageReport?.call(report);
+        } catch (error, stack) {
+          _report(error, stack);
+        }
+      })
+      ..ensureVisualUpdate();
+  }
+
   HtmlZoomController? _ownZoom;
 
   HtmlZoomController get _zoomController =>
       widget.zoomController ?? (_ownZoom ??= HtmlZoomController());
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(_memoryObserver);
+  }
+
+  @override
   void didUpdateWidget(covariant HtmlEmailView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.zoomController, widget.zoomController)) {
+      oldWidget.zoomController?.removeListener(_images.visibility.schedule);
+      _zoomListened = false;
+    }
     if (oldWidget.html != widget.html ||
         !identical(oldWidget.document, widget.document) ||
         oldWidget.config.sanitizer != widget.config.sanitizer ||
@@ -218,11 +279,20 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
         !identical(oldWidget.document, widget.document)) {
       _ownZoom?.reset();
       _colorDecision = null;
+      _imageReport = null;
     }
   }
 
+  /// Whether the zoom controller re-evaluates the images' visibility.
+  bool _zoomListened = false;
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(_memoryObserver);
+    if (_zoomListened) {
+      _zoomController.removeListener(_images.visibility.schedule);
+    }
+    _images.dispose();
     _disposeRecognizers();
     _canvasColor.dispose();
     _ownZoom?.dispose();
@@ -430,6 +500,8 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     final failure = _parseFailure;
     if (document == null || failure != null) {
       _invalidate();
+      // A message that cannot render reports no images.
+      _images.beginBuild();
       return _failureWidget(context, failure!);
     }
     final inputs = _readInputs(document);
@@ -456,13 +528,17 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       }
     }
     final config = inputs.config;
+    _images.loading = config.imageLoading;
 
     Widget body = _HostBuilders(
       config: config,
-      child: _DocumentLayout(
-        generation: _generation,
-        view: View.maybeOf(context),
-        builder: _layoutDocument,
+      child: HtmlImageRoot(
+        scope: _images,
+        child: _DocumentLayout(
+          generation: _generation,
+          view: View.maybeOf(context),
+          builder: _layoutDocument,
+        ),
       ),
     );
     if (config.fallbackHorizontalPadding > 0 &&
@@ -484,6 +560,11 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     }
     body = _withSelection(context, config.effectiveSelection, body);
     final zoom = config.zoom;
+    if (zoom != null && !_zoomListened) {
+      // Zooming moves the images relative to the viewport.
+      _zoomListened = true;
+      _zoomController.addListener(_images.visibility.schedule);
+    }
     if (zoom != null) {
       body = HtmlEmailZoom(
         config: zoom,
@@ -614,6 +695,17 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       onImageInfoTap: config.onImageInfoTap == null ? null : _imageInfoTap,
       // ignore: deprecated_member_use_from_same_package
       onImageTap: config.onImageTap == null ? null : _imageTap,
+      onImageLongPress: config.onImageLongPress == null
+          ? null
+          : _imageLongPress,
+      onImageSecondaryTap: config.onImageSecondaryTap == null
+          ? null
+          : _imageSecondaryTap,
+      onImageError: config.onImageError == null ? null : _imageErrorCallback,
+      imageLoadingBuilder: config.imageLoadingBuilder == null
+          ? null
+          : _imageLoading,
+      svgBuilder: config.svgBuilder == null ? null : _svg,
       blockedImageInfoBuilder: config.blockedImageInfoBuilder == null
           ? null
           : _blockedImageInfo,
@@ -647,6 +739,49 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
   void _imageTap(String src, Map<String, String> attributes) =>
       // ignore: deprecated_member_use_from_same_package
       widget.config.onImageTap?.call(src, attributes);
+
+  void _imageLongPress(HtmlImageInfo info) =>
+      widget.config.onImageLongPress?.call(info);
+
+  void _imageSecondaryTap(HtmlImageInfo info) =>
+      widget.config.onImageSecondaryTap?.call(info);
+
+  void _imageErrorCallback(HtmlImageInfo info, Object error) =>
+      widget.config.onImageError?.call(info, error);
+
+  /// Calls the host's current [HtmlRenderConfig.imageLoadingBuilder]
+  /// inside the loading image's build: a new closure rebuilds only the
+  /// images still loading.
+  Widget _imageLoading(
+    BuildContext context,
+    HtmlImageInfo info,
+    ImageChunkEvent? progress,
+  ) {
+    final builder = _HostBuilders.of(
+      context,
+      _HostBuilder.imageLoading,
+    )?.imageLoadingBuilder;
+    if (builder == null) return const SizedBox.shrink();
+    try {
+      return builder(context, info, progress);
+    } catch (error, stack) {
+      _report(error, stack);
+      return const SizedBox.shrink();
+    }
+  }
+
+  /// Calls the host's current [HtmlRenderConfig.svgBuilder] inside the SVG
+  /// image's build: a new closure rebuilds only the SVG images.
+  Widget? _svg(BuildContext context, HtmlSvgImage svg) {
+    final builder = _HostBuilders.of(context, _HostBuilder.svg)?.svgBuilder;
+    if (builder == null) return null;
+    try {
+      return builder(context, svg);
+    } catch (error, stack) {
+      _report(error, stack);
+      return null;
+    }
+  }
 
   /// Invokes the host's placeholder builder inside its own [Builder], so its
   /// inherited lookups (for example `MediaQuery.of`) rebuild only the
@@ -789,6 +924,8 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     _disposeRecognizers();
     _report(error, stack);
     _canvasColor.value = null;
+    // A message that failed to render reports no images.
+    _images.beginBuild();
     String plainText;
     try {
       plainText = _plainTextOf(document.root);
@@ -807,6 +944,8 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     HtmlEmailView._documentBuildCount++;
     final config = inputs.config;
     final media = _media!.copyWith(width: width);
+    // The image requests of this build replace the previous build's.
+    _images.beginBuild();
     var parsed = inputs.document;
     if (withoutAuthorCss) {
       parsed = ParsedEmail(
@@ -891,6 +1030,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       resolver: resolver,
       lineHeightQuirk: parsed.lineHeightQuirk,
       allowDataUriImages: parsed.allowDataUriImages,
+      imageScope: _images,
     );
     final Widget root;
     try {
@@ -1047,7 +1187,13 @@ String _plainTextOfSource(String html) {
 // --- Host builders ---
 
 /// The host builders a widget in the message can depend on.
-enum _HostBuilder { blockedImageInfo, blockedImage, imageError }
+enum _HostBuilder {
+  blockedImageInfo,
+  blockedImage,
+  imageError,
+  imageLoading,
+  svg,
+}
 
 /// Gives the message's widgets the host's current builder callbacks.
 ///
@@ -1066,6 +1212,8 @@ class _HostBuilders extends InheritedModel<_HostBuilder> {
     // ignore: deprecated_member_use_from_same_package
     _HostBuilder.blockedImage => config.blockedImageBuilder,
     _HostBuilder.imageError => config.imageErrorBuilder,
+    _HostBuilder.imageLoading => config.imageLoadingBuilder,
+    _HostBuilder.svg => config.svgBuilder,
   };
 
   /// The current [config], registering [context] as depending on the
@@ -1088,6 +1236,16 @@ class _HostBuilders extends InheritedModel<_HostBuilder> {
   ) => dependencies.any(
     (aspect) => _builder(aspect) != oldWidget._builder(aspect),
   );
+}
+
+/// Releases a view's offscreen images when the system runs low on memory.
+class _ImageMemoryObserver with WidgetsBindingObserver {
+  _ImageMemoryObserver(this.images);
+
+  final HtmlImageViewScope images;
+
+  @override
+  void didHaveMemoryPressure() => images.didHaveMemoryPressure();
 }
 
 // --- Layout builder that answers intrinsics ---

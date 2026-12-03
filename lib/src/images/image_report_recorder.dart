@@ -58,8 +58,10 @@ class HtmlImageReportRecorder {
           _blockedBackgrounds++;
         }
         final host = Uri.tryParse(request.src)?.host;
-        if (host != null && host.isNotEmpty)
+        if (host != null && host.isNotEmpty) {
           _hosts.add(htmlNormalizeHost(host));
+        }
+
         if (_requests.length < HtmlImageReport.maxBlockedRequests) {
           _requests.add(request);
         }

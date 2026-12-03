@@ -1,7 +1,11 @@
-import 'dart:ui' show Color, Rect;
+import 'dart:ui' show Color, Rect, Size;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart' show ImageChunkEvent, ImageProvider;
 import 'package:flutter/widgets.dart' show BuildContext, Widget;
+
+import '../rendering/html_link_info.dart';
+import 'html_image_request.dart';
 
 /// How a remote image blocked for privacy is shown by the default
 /// placeholder (see `HtmlRenderConfig.blockedImagePlaceholder`).
@@ -50,6 +54,11 @@ class HtmlImageInfo {
     this.globalRect,
     this.backdropColor,
     this.textColor,
+    this.provider,
+    this.naturalSize,
+    this.isBlocked = false,
+    this.blockReason,
+    this.link,
   });
 
   /// The image source, normalized like a link target (see
@@ -91,6 +100,27 @@ class HtmlImageInfo {
   /// unknown.
   final Color? textColor;
 
+  /// The image's provider as resolved, without the decode width the layout
+  /// chose (an `HtmlBoundedImage` without a target width), so a full-screen
+  /// viewer can show it at full resolution. Null when the image is blocked
+  /// or unavailable.
+  final ImageProvider? provider;
+
+  /// The decoded image's intrinsic size in logical px (its pixels divided by
+  /// its `srcset` density). Set only in callbacks, once the image decoded.
+  final Size? naturalSize;
+
+  /// Whether the remote image policy refused the image (see [blockReason]).
+  final bool isBlocked;
+
+  /// Why the image was refused, when [isBlocked].
+  final HtmlImageBlockReason? blockReason;
+
+  /// The enclosing link (`<a href>`), with its text and attributes, when the
+  /// image is a link: a context menu can offer "open image" and "copy link"
+  /// together, as browsers do. [linkHref] is its normalized URL.
+  final HtmlLinkInfo? link;
+
   /// Whether [backdropColor] is dark (null when it is unknown).
   bool? get onDarkBackdrop {
     final color = backdropColor;
@@ -108,6 +138,29 @@ class HtmlImageInfo {
     globalRect: globalRect,
     backdropColor: backdropColor,
     textColor: textColor,
+    provider: provider,
+    naturalSize: naturalSize,
+    isBlocked: isBlocked,
+    blockReason: blockReason,
+    link: link,
+  );
+
+  /// Returns a copy with [naturalSize] replaced.
+  HtmlImageInfo withNaturalSize(Size? naturalSize) => HtmlImageInfo(
+    src: src,
+    alt: alt,
+    attributes: attributes,
+    width: width,
+    height: height,
+    linkHref: linkHref,
+    globalRect: globalRect,
+    backdropColor: backdropColor,
+    textColor: textColor,
+    provider: provider,
+    naturalSize: naturalSize,
+    isBlocked: isBlocked,
+    blockReason: blockReason,
+    link: link,
   );
 
   @override
@@ -121,7 +174,12 @@ class HtmlImageInfo {
       other.linkHref == linkHref &&
       other.globalRect == globalRect &&
       other.backdropColor == backdropColor &&
-      other.textColor == textColor;
+      other.textColor == textColor &&
+      other.provider == provider &&
+      other.naturalSize == naturalSize &&
+      other.isBlocked == isBlocked &&
+      other.blockReason == blockReason &&
+      other.link == link;
 
   @override
   int get hashCode => Object.hash(
@@ -136,12 +194,24 @@ class HtmlImageInfo {
     globalRect,
     backdropColor,
     textColor,
+    provider,
+    naturalSize,
+    isBlocked,
+    blockReason,
+    link,
   );
 
   @override
-  String toString() =>
-      'HtmlImageInfo(src: $src, alt: $alt, width: $width, height: $height, '
-      'linkHref: $linkHref, globalRect: $globalRect)';
+  String toString() {
+    final source =
+        src.length > 5 && src.substring(0, 5).toLowerCase() == 'data:'
+        ? 'data: (${src.length} chars)'
+        : src;
+    return 'HtmlImageInfo(src: $source, alt: $alt, width: $width, '
+        'height: $height, linkHref: $linkHref, globalRect: $globalRect'
+        '${naturalSize == null ? '' : ', natural: $naturalSize'}'
+        '${isBlocked ? ', blocked: ${blockReason?.name}' : ''})';
+  }
 }
 
 /// Builds the placeholder shown in place of a remote image that was blocked
@@ -155,9 +225,30 @@ class HtmlImageInfo {
 typedef HtmlBlockedImageInfoBuilder =
     Widget Function(BuildContext context, HtmlImageInfo info);
 
+/// Called with an `<img>` the user interacted with (a tap, a long press, a
+/// secondary click). The info's [HtmlImageInfo.globalRect] holds the image's
+/// bounds.
+typedef HtmlImageInfoCallback = void Function(HtmlImageInfo info);
+
 /// Called when the user taps an `<img>` that is not inside a link. The info's
-/// [HtmlImageInfo.globalRect] holds the tapped image's bounds.
-typedef HtmlImageInfoTapCallback = void Function(HtmlImageInfo info);
+/// [HtmlImageInfo.globalRect] holds the tapped image's bounds. The same
+/// signature as [HtmlImageInfoCallback].
+typedef HtmlImageInfoTapCallback = HtmlImageInfoCallback;
+
+/// Called once per failure when an image fails to load or decode, with the
+/// error (an `HtmlImageLoadException` for the package's remote images).
+typedef HtmlImageErrorCallback =
+    void Function(HtmlImageInfo info, Object error);
+
+/// Builds what fills the box of an image that is still loading. [progress]
+/// carries the bytes received so far for remote images, and is null when
+/// they are unknown.
+typedef HtmlImageLoadingBuilder =
+    Widget Function(
+      BuildContext context,
+      HtmlImageInfo info,
+      ImageChunkEvent? progress,
+    );
 
 /// Builds what is shown in place of an image that failed to load or decode.
 ///

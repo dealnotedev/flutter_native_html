@@ -7,6 +7,7 @@ import '../../config/html_image_request.dart';
 import '../../config/html_image_resolver.dart';
 import '../../css/css_length.dart';
 import '../../images/image_report_recorder.dart';
+import '../../images/image_view_scope.dart';
 import '../handlers/handler_utils.dart';
 import '../../config/html_render_config.dart';
 import '../../css/html_style.dart';
@@ -56,7 +57,7 @@ class BuildSession {
     required this.resolver,
     required this.lineHeightQuirk,
     required this.allowDataUriImages,
-    this.imageRecorder,
+    this.imageScope,
     this.documentBaseUri,
   });
 
@@ -92,9 +93,13 @@ class BuildSession {
   late final HtmlImageResolver imageResolver = config.imageResolver
       .forDocument();
 
+  /// The view's images: the image report of this build, the fetches the
+  /// view retains and the visibility of its images. Null outside a view.
+  final HtmlImageViewScope? imageScope;
+
   /// Records the image requests of this build for the view's
-  /// `HtmlImageReport`. Null when nothing listens.
-  final HtmlImageReportRecorder? imageRecorder;
+  /// `HtmlImageReport`. Null outside a view.
+  HtmlImageReportRecorder? get imageRecorder => imageScope?.recorder;
 
   /// The message's document base URL for relative image sources (see
   /// `HtmlImageRequest.documentBaseUri`).
@@ -168,6 +173,10 @@ class BuildSession {
     final resolution = imageResolver.resolveRequest(request);
     if (record) {
       imageRecorder?.record(element ?? style ?? request, request, resolution);
+      // Every allowed image starts loading when the message opens.
+      if (resolution.provider case final provider?) {
+        imageScope?.prefetch(provider);
+      }
     }
     return resolution;
   }

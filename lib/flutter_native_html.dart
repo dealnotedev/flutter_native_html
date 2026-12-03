@@ -39,6 +39,8 @@ export 'src/config/html_image_request.dart';
 export 'src/config/html_remote_image_policy.dart';
 export 'src/config/html_image_report.dart';
 export 'src/config/html_image_bytes.dart' hide htmlImageBytesOf;
+export 'src/config/html_image_loading.dart';
+export 'src/config/html_svg.dart';
 export 'src/parsing/html_sanitizer.dart';
 export 'src/parsing/html_email_parser.dart';
 export 'src/parsing/url_normalizer.dart' show HtmlNormalizedUrl;
