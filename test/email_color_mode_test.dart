@@ -317,11 +317,14 @@ void main() {
   testWidgets(
     'original and complex fallback keep dark text on a white canvas',
     (tester) async {
+      // A layout table without colourful backgrounds no longer keeps a
+      // message light in auto mode (see dark_mode_auto_heuristics_test);
+      // a designed 600px table still does.
       for (final html in [
         '<p>Plain message</p>',
-        '<table><tr><td>Plain message</td></tr></table>',
+        '<table width="600"><tr><td>Plain message</td></tr></table>',
         '<style>@media(prefers-color-scheme:dark){.unused{color:white}}</style>'
-            '<table><tr><td>Plain message</td></tr></table>',
+            '<table width="600"><tr><td>Plain message</td></tr></table>',
         '<meta name="color-scheme" content="only light"><p>Plain message</p>',
         '<div style="background:#ffcc00"><p>Plain message</p></div>',
         '<p>Plain message</p><img src="https://example.test/logo.png">',

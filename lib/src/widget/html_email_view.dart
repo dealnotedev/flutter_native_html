@@ -17,6 +17,7 @@ import 'package:html/dom.dart' as dom;
 import '../analysis/email_color_policy.dart';
 import '../analysis/html_document_insets.dart';
 import '../analysis/media_breakpoints.dart';
+import '../config/html_color_transform.dart';
 import '../config/html_image_info.dart';
 import '../config/html_render_config.dart';
 import '../css/css_selector.dart';
@@ -168,6 +169,26 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
   List<GestureRecognizer> _recognizers = const [];
 
   final _canvasColor = ValueNotifier<Color?>(null);
+
+  /// The colour decision last reported to `HtmlRenderConfig.onColorDecision`.
+  HtmlEmailColorDecision? _colorDecision;
+
+  /// Reports [decision] after the current frame (the view decides during
+  /// layout) when it differs from the last one.
+  void _reportColorDecision(HtmlEmailColorDecision decision) {
+    if (decision == _colorDecision) return;
+    _colorDecision = decision;
+    if (widget.config.onColorDecision == null) return;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _colorDecision != decision) return;
+      try {
+        widget.config.onColorDecision?.call(decision);
+      } catch (error, stack) {
+        _report(error, stack);
+      }
+    });
+  }
+
   HtmlInsetsEstimator? _estimator;
 
   HtmlZoomController? _ownZoom;
@@ -191,10 +212,12 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       _parsed = null; // re-parse on next build
       _parseFailure = null;
     }
-    // A new message starts unzoomed (a host controller is the host's call).
+    // A new message starts unzoomed (a host controller is the host's call),
+    // and its colour decision is reported even when it equals the last.
     if (oldWidget.html != widget.html ||
         !identical(oldWidget.document, widget.document)) {
       _ownZoom?.reset();
+      _colorDecision = null;
     }
   }
 
@@ -442,7 +465,8 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
         builder: _layoutDocument,
       ),
     );
-    if (config.fallbackHorizontalPadding > 0 && config.handlers.isEmpty) {
+    if (config.fallbackHorizontalPadding > 0 &&
+        config.handlers.every((handler) => handler.allowsFallbackPadding)) {
       final estimator = _estimator ??= HtmlInsetsEstimator(
         document,
         config: config,
@@ -828,6 +852,8 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
             )
           : null,
       colorStrategy: config.colorTransform,
+      honorsLightOnlyElements:
+          config.lightOnlyPolicy != HtmlLightOnlyPolicy.ignore,
       // The background image policy, as the box decoration applies it.
       paintsBackgroundImage: (url) {
         final session = builder?.session;
@@ -898,6 +924,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       if (background != null) canvas = Color.alphaBlend(background, canvas);
     }
     _canvasColor.value = canvas;
+    _reportColorDecision(colors.decision(canvasColor: canvas));
     rendered = RepaintBoundary(
       child: ColoredBox(color: canvas, child: rendered),
     );

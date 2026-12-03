@@ -210,7 +210,8 @@ class HtmlSelectionConfig {
 /// Configs have value equality over every field that affects rendering, so a
 /// host may create one inline in `build`: an equal config never rebuilds the
 /// message. Callbacks and builders ([links], [onImageInfoTap],
-/// [blockedImageInfoBuilder], [imageErrorBuilder], [onError], [errorBuilder],
+/// [blockedImageInfoBuilder], [imageErrorBuilder], [onColorDecision],
+/// [onError], [errorBuilder],
 /// [contentLimitBuilder], the selection callbacks and the deprecated
 /// [onLinkTap], [onImageTap] and [blockedImageBuilder]) are compared by
 /// presence only, so a new closure never rebuilds the message: the view
@@ -254,6 +255,8 @@ class HtmlRenderConfig {
     this.brightness,
     this.darkBackgroundColor = const Color(0xff181818),
     this.colorTransform = const HtmlOklabColorTransform(),
+    this.lightOnlyPolicy = HtmlLightOnlyPolicy.honorInAuto,
+    this.onColorDecision,
     this.mediaFeatures,
     this.autoLinkify = true,
     this.autoLinkColor,
@@ -481,6 +484,23 @@ class HtmlRenderConfig {
   /// your own [HtmlColorTransform]. Messages rendered with their author's
   /// own dark styles are not transformed.
   final HtmlColorTransform colorTransform;
+
+  /// What a sender's `color-scheme: only light` means (see
+  /// [HtmlLightOnlyPolicy]). By default auto mode keeps such a message
+  /// light, and a forced dark mode adapts it anyway while keeping the
+  /// original colours of elements that opt out themselves.
+  final HtmlLightOnlyPolicy lightOnlyPolicy;
+
+  /// Called with the colour presentation the view chose for the message
+  /// (see [HtmlEmailColorDecision]): when it is first built and whenever the
+  /// decision changes (a new message, a theme change, another width with
+  /// other `@media` rules). Not called again for an equal decision.
+  ///
+  /// The view decides while it lays the message out and reports the
+  /// decision after that frame, so the callback may call `setState`. Read
+  /// when it is called, and compared by presence only, like the other
+  /// callbacks.
+  final HtmlEmailColorDecisionCallback? onColorDecision;
 
   /// Overrides for the media features the message's `@media` queries see,
   /// such as the viewport height, the pixel ratio, reduced motion or the
@@ -716,6 +736,9 @@ class HtmlRenderConfig {
     bool clearBrightness = false,
     Color? darkBackgroundColor,
     HtmlColorTransform? colorTransform,
+    HtmlLightOnlyPolicy? lightOnlyPolicy,
+    HtmlEmailColorDecisionCallback? onColorDecision,
+    bool clearOnColorDecision = false,
     HtmlMediaFeatures? mediaFeatures,
     bool clearMediaFeatures = false,
     bool? autoLinkify,
@@ -820,6 +843,12 @@ class HtmlRenderConfig {
       brightness: pick(brightness, this.brightness, clearBrightness),
       darkBackgroundColor: darkBackgroundColor ?? this.darkBackgroundColor,
       colorTransform: colorTransform ?? this.colorTransform,
+      lightOnlyPolicy: lightOnlyPolicy ?? this.lightOnlyPolicy,
+      onColorDecision: pick(
+        onColorDecision,
+        this.onColorDecision,
+        clearOnColorDecision,
+      ),
       mediaFeatures: pick(
         mediaFeatures,
         this.mediaFeatures,
@@ -922,6 +951,8 @@ class HtmlRenderConfig {
         other.brightness == brightness &&
         other.darkBackgroundColor == darkBackgroundColor &&
         other.colorTransform == colorTransform &&
+        other.lightOnlyPolicy == lightOnlyPolicy &&
+        (other.onColorDecision == null) == (onColorDecision == null) &&
         other.mediaFeatures == mediaFeatures &&
         other.autoLinkify == autoLinkify &&
         other.autoLinkColor == autoLinkColor &&
@@ -978,6 +1009,8 @@ class HtmlRenderConfig {
     brightness,
     darkBackgroundColor,
     colorTransform,
+    lightOnlyPolicy,
+    onColorDecision == null,
     mediaFeatures,
     autoLinkify,
     autoLinkColor,

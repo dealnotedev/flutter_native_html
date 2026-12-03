@@ -586,3 +586,159 @@ class _Oklab {
   static double _cbrt(double x) =>
       x < 0 ? -math.pow(-x, 1 / 3).toDouble() : math.pow(x, 1 / 3).toDouble();
 }
+
+/// How a message is presented in the view (see [HtmlEmailColorDecision]).
+enum HtmlEmailColorTreatment {
+  /// The author's light presentation: white canvas, dark default text.
+  original,
+
+  /// The author's own dark presentation: the message's `color-scheme`
+  /// (CSS or `<meta name="color-scheme">`) includes `dark`, so its dark
+  /// styles apply on the dark canvas and are not transformed.
+  authorDark,
+
+  /// The author's `@media (prefers-color-scheme: dark)` rules apply, but
+  /// the canvas stays light because the message does not declare a dark
+  /// `color-scheme` (as in Chrome).
+  authorDarkRules,
+
+  /// The colours were adapted to the dark canvas by the
+  /// `HtmlRenderConfig.colorTransform`. Image pixels are untouched.
+  adapted,
+}
+
+/// Why the view chose a [HtmlEmailColorTreatment].
+enum HtmlEmailColorReason {
+  /// `HtmlEmailColorMode.original`.
+  originalMode,
+
+  /// Auto mode with a light host appearance.
+  lightAppearance,
+
+  /// The message's `color-scheme` includes `dark`.
+  authorColorScheme,
+
+  /// The message's `prefers-color-scheme: dark` rules style its content.
+  authorDarkRules,
+
+  /// The sender opted out of dark adaptation (`color-scheme: only light`)
+  /// and `HtmlRenderConfig.lightOnlyPolicy` honours it.
+  senderPrefersLight,
+
+  /// Auto mode adapted a simple message (text, quotes, signature logos and
+  /// layout tables without colourful backgrounds).
+  simpleMessage,
+
+  /// Auto mode kept a designed message light (colourful or image
+  /// backgrounds, large or unsized images, fixed boxes wider than a
+  /// signature's).
+  complexMessage,
+
+  /// A custom handler that does not support automatic dark adaptation
+  /// (`HtmlElementHandler.supportsAutoDarkMode`) renders part of the
+  /// message.
+  customHandler,
+
+  /// `HtmlEmailColorMode.dark` adapted the message.
+  forcedDark,
+
+  /// The colour analysis ran out of its selector budget; the message keeps
+  /// its light presentation.
+  selectorBudget,
+}
+
+/// What a sender's `color-scheme: only light` means to the view (see
+/// `HtmlRenderConfig.lightOnlyPolicy`).
+///
+/// The keyword is the CSS Color Adjust opt-out from a user agent's
+/// automatic darkening. On the root (or in `<meta name="color-scheme">`) it
+/// covers the message; on an element inside the message it covers that
+/// element and its descendants.
+enum HtmlLightOnlyPolicy {
+  /// Honoured in auto mode: the message keeps its light presentation. A
+  /// forced dark mode adapts the message anyway, keeping the original
+  /// colours of elements inside it that opt out themselves. The default.
+  honorInAuto,
+
+  /// Honoured in every mode: a forced dark mode keeps the message light
+  /// too, and elements inside an adapted message that opt out keep their
+  /// original colours.
+  honor,
+
+  /// Ignored: the message is treated like any other, and opted-out
+  /// elements are adapted with it.
+  ignore,
+}
+
+/// The colour presentation the view chose for a message, reported through
+/// `HtmlRenderConfig.onColorDecision`.
+///
+/// A host can use it to show a "View original colours" toggle only when a
+/// message was [HtmlEmailColorTreatment.adapted], or to match its chrome to
+/// [canvasColor] when a message stays light inside a dark app.
+@immutable
+class HtmlEmailColorDecision {
+  /// Creates a decision.
+  const HtmlEmailColorDecision({
+    required this.treatment,
+    required this.reason,
+    this.authorSupportsDark = false,
+    this.senderPrefersLight = false,
+    required this.canvasColor,
+  });
+
+  /// How the message is presented.
+  final HtmlEmailColorTreatment treatment;
+
+  /// Why.
+  final HtmlEmailColorReason reason;
+
+  /// Whether the message supplies dark styles of its own: a `color-scheme`
+  /// that includes `dark`, or `prefers-color-scheme: dark` rules. Only
+  /// known when the view looked for them (a dark appearance or a forced dark
+  /// mode); false otherwise.
+  final bool authorSupportsDark;
+
+  /// Whether the message declares `color-scheme: only light`. Only known
+  /// when the view looked for it (a dark appearance or a forced dark mode).
+  final bool senderPrefersLight;
+
+  /// The colour of the message's canvas: the root element's background
+  /// composited over the view's canvas.
+  final Color canvasColor;
+
+  /// Whether the colours were transformed.
+  bool get adapted => treatment == HtmlEmailColorTreatment.adapted;
+
+  /// Whether the message is shown on a dark canvas.
+  bool get isDark => canvasColor.computeLuminance() < 0.18;
+
+  @override
+  bool operator ==(Object other) =>
+      other is HtmlEmailColorDecision &&
+      other.treatment == treatment &&
+      other.reason == reason &&
+      other.authorSupportsDark == authorSupportsDark &&
+      other.senderPrefersLight == senderPrefersLight &&
+      other.canvasColor == canvasColor;
+
+  @override
+  int get hashCode => Object.hash(
+    treatment,
+    reason,
+    authorSupportsDark,
+    senderPrefersLight,
+    canvasColor,
+  );
+
+  @override
+  String toString() =>
+      'HtmlEmailColorDecision($treatment, $reason, '
+      'authorSupportsDark: $authorSupportsDark, '
+      'senderPrefersLight: $senderPrefersLight, canvasColor: $canvasColor)';
+}
+
+/// Receives the colour decision of a message (see
+/// `HtmlRenderConfig.onColorDecision`).
+typedef HtmlEmailColorDecisionCallback =
+    void Function(HtmlEmailColorDecision decision);

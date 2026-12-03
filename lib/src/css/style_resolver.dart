@@ -42,6 +42,7 @@ class StyleResolver {
     this.colorTransform,
     this.colorStrategy = const HtmlOklabColorTransform(),
     this.paintsBackgroundImage,
+    this.honorsLightOnlyElements = true,
     this.linkColor,
     this.degradeOnMatchLimit = true,
     this.documentColorScheme,
@@ -93,6 +94,11 @@ class StyleResolver {
   /// background instead of being preserved as a light bitmap backdrop. Null
   /// assumes every image paints.
   final bool Function(String url)? paintsBackgroundImage;
+
+  /// Whether an element inside an adapted message that declares
+  /// `color-scheme: only light` (below the root) keeps its original colours
+  /// (`HtmlLightOnlyPolicy`).
+  final bool honorsLightOnlyElements;
 
   /// Whether [_backgrounds] includes the lightest gradient stop: the
   /// backdrop text is adapted against (adapted builds and their source
@@ -425,6 +431,28 @@ class StyleResolver {
         ? documentColorScheme
         : colorSchemeFor(element.parent!);
   }
+
+  /// Whether [element] opts out of the adaptation of a message that does
+  /// not: its `color-scheme` is `only light`, declared below the root.
+  bool _optsOutOfAdaptation(dom.Element element) {
+    if (!honorsLightOnlyElements) return false;
+    return _optOuts[element] ??= () {
+      final own = computedDeclarationsFor(element)['color-scheme'];
+      final parent = element.parent;
+      if (own == null || own == 'inherit' || own == 'unset') {
+        return parent != null && _optsOutOfAdaptation(parent);
+      }
+      // The root and body speak for the whole message: the colour policy
+      // decides on them.
+      if (parent == null || element.localName == 'body') return false;
+      final tokens = own.toLowerCase().split(RegExp(r'\s+'));
+      return tokens.contains('only') &&
+          tokens.contains('light') &&
+          !tokens.contains('dark');
+    }();
+  }
+
+  final _optOuts = <dom.Element, bool>{};
 
   /// [color] (a colour chosen for the original light presentation, such as
   /// a host link colour) made readable on [element]'s adapted background.
@@ -850,7 +878,11 @@ class StyleResolver {
     final inheritedBitmap = _imageBackgrounds[element.parent];
     final translucent = (result.opacity ?? 1) < 1;
     final images = _backgroundImagesOf(result);
+    // An element that opts out keeps its original colours like a bitmap's
+    // surroundings, on its original backdrop.
+    final optedOut = colorTransform != null && _optsOutOfAdaptation(element);
     final bitmap = switch ((inheritedBitmap, translucent)) {
+      _ when optedOut => _BitmapBackdrop.visible,
       (_BitmapBackdrop.behindOpacityGroup, _) ||
       (_BitmapBackdrop.visible, true) => _BitmapBackdrop.behindOpacityGroup,
       _ when images.bitmap => _BitmapBackdrop.visible,
@@ -874,7 +906,8 @@ class StyleResolver {
           color: _painted(source.color),
           backgroundColor:
               source.backgroundColor ??
-              (result.backgroundImage == null
+              (result.backgroundImage == null &&
+                      !(optedOut && inheritedBitmap == null)
                   ? null
                   : _sourceResolver._backgrounds[element]),
           backgroundLayers: source.backgroundLayers,
