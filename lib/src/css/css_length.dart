@@ -78,6 +78,13 @@ class CssLength {
   /// `auto`.
   static const CssLength auto = CssLength(0, CssLengthUnit.auto);
 
+  /// The `content` keyword of `flex-basis`: the item's content size,
+  /// whatever its `width` or `height`. It is [isAuto] for every other use.
+  static const CssLength content = CssLength(1, CssLengthUnit.auto);
+
+  /// Whether this is [content].
+  bool get isContent => unit == CssLengthUnit.auto && value == 1;
+
   /// Whether this is `auto`.
   bool get isAuto => unit == CssLengthUnit.auto;
 

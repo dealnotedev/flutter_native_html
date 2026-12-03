@@ -670,7 +670,7 @@ class CssDeclarationMapper {
           flexShrink = _flexFactor(value) ?? flexShrink;
         case 'flex-basis':
           flexBasis = CssValues.keyword(value) == 'content'
-              ? CssLength.auto
+              ? CssLength.content
               : sizing(value);
         case 'align-items':
           alignItems = CssValues.alignItems(value) ?? alignItems;

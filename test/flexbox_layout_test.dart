@@ -451,6 +451,51 @@ void main() {
     });
   });
 
+  group('space-around and space-evenly with overflow', () {
+    testWidgets('fall back to the start', (tester) async {
+      // Chrome 159: an overflowing item stays at the start (safe center),
+      // in rows, columns and wrapped lines alike.
+      for (final keyword in const ['space-around', 'space-evenly']) {
+        await _pump(
+          tester,
+          '<div style="display:flex;justify-content:$keyword">'
+          '<div style="flex:none;width:500px">A</div></div>',
+        );
+        expect(_at(tester, 'A').dx, 0, reason: keyword);
+        await _pump(
+          tester,
+          '<div style="display:flex;flex-wrap:wrap;height:30px;'
+          'align-content:$keyword"><div style="width:250px">A</div>'
+          '<div style="width:250px">B</div></div>',
+        );
+        expect(_at(tester, 'A').dy, 0, reason: keyword);
+        expect(_at(tester, 'B').dy, 20, reason: keyword);
+        await _pump(
+          tester,
+          '<div style="display:flex;flex-direction:column;height:30px;'
+          'justify-content:$keyword"><div style="flex:none">A</div>'
+          '<div style="flex:none">B</div></div>',
+        );
+        expect(_at(tester, 'A').dy, 0, reason: keyword);
+        expect(_at(tester, 'B').dy, 20, reason: keyword);
+      }
+    });
+  });
+
+  group('flex-basis: content', () {
+    testWidgets('sizes the item from its content, not its width', (
+      tester,
+    ) async {
+      // Chrome: the 200px width is ignored; "Alpha" is 80px, so B at 80.
+      await _pump(
+        tester,
+        '<div style="display:flex"><div style="flex-basis:content;'
+        'width:200px;flex-shrink:0">Alpha</div><div>B</div></div>',
+      );
+      expect(_at(tester, 'B').dx, 80);
+    });
+  });
+
   group('cross-axis alignment', () {
     testWidgets('items stretch to the line by default', (tester) async {
       // Chrome: a [0,0,50,60] beside a 60px tall item.

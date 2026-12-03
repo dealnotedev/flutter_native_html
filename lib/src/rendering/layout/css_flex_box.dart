@@ -677,9 +677,12 @@ class RenderCssFlexBox extends RenderBox
     double? maxContent;
     double contentMax() =>
         maxContent ??= child.getMaxIntrinsicWidth(double.infinity);
+    // `flex-basis: content` sizes the item from its content, not its
+    // width.
+    final content = item.spec.basis?.isContent ?? false;
     final base =
         _basis(item, width, edges) ??
-        item.width ??
+        (content ? null : item.width) ??
         math.max(edges, contentMax());
     double minMain;
     if (item.minWidth != null) {
@@ -918,10 +921,11 @@ class RenderCssFlexBox extends RenderBox
       CssBoxAlignKeyword.center => (free / 2, 0),
       CssBoxAlignKeyword.spaceBetween =>
         free > 0 && count > 1 ? (0, free / (count - 1)) : (0, 0),
+      // Overflowing, they fall back to `safe center`: the start (Chrome).
       CssBoxAlignKeyword.spaceAround =>
-        free > 0 ? (free / count / 2, free / count) : (free / 2, 0),
+        free > 0 ? (free / count / 2, free / count) : (0, 0),
       CssBoxAlignKeyword.spaceEvenly =>
-        free > 0 ? (free / (count + 1), free / (count + 1)) : (free / 2, 0),
+        free > 0 ? (free / (count + 1), free / (count + 1)) : (0, 0),
       _ => atEnd ? (free, 0) : (0, 0),
     };
   }
@@ -967,19 +971,14 @@ class RenderCssFlexBox extends RenderBox
             leading = free;
           case CssBoxAlignKeyword.spaceBetween:
             if (free > 0 && count > 1) between = free / (count - 1);
+          // Overflowing, they fall back to `safe center`: the start.
           case CssBoxAlignKeyword.spaceAround:
             if (free > 0) {
               leading = free / count / 2;
               between = free / count;
-            } else {
-              leading = free / 2;
             }
           case CssBoxAlignKeyword.spaceEvenly:
-            if (free > 0) {
-              leading = between = free / (count + 1);
-            } else {
-              leading = free / 2;
-            }
+            if (free > 0) leading = between = free / (count + 1);
           default:
             break;
         }
@@ -1149,7 +1148,10 @@ class RenderCssFlexBox extends RenderBox
     final edges = item.edgesV;
     item.measure = BoxConstraints.tightFor(width: item.cross);
     final content = item.content = sizer.size(item.child, item.measure).height;
-    final base = _basis(item, height, edges) ?? item.height ?? content;
+    final base =
+        _basis(item, height, edges) ??
+        ((item.spec.basis?.isContent ?? false) ? null : item.height) ??
+        content;
     double minMain;
     if (item.minHeight != null) {
       minMain = item.minHeight!;
