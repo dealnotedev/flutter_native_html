@@ -204,7 +204,17 @@ class PositionedLayout {
           clear: result.clear,
         );
       case InlineBlockResult(:final span):
-        return InlineBlockResult(wrap((span as WidgetSpan).child));
+        // The offset moves the box as aligned (its `vertical-align` and
+        // baseline stay those of the box).
+        final placeholder = span as WidgetSpan;
+        return InlineBlockResult.aligned(
+          WidgetSpan(
+            alignment: placeholder.alignment,
+            baseline: placeholder.baseline,
+            style: placeholder.style,
+            child: wrap(placeholder.child),
+          ),
+        );
       case InlineResult(:final span):
         if (span is! WidgetSpan) return result;
         return InlineResult(

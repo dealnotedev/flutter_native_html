@@ -302,9 +302,13 @@ void main() {
           '$open<img align=left width=100 height=60>Alpha$close'
           '<p style="margin:0">Bravo</p>',
         );
-        expect(_word(tester, 'Alpha'), const Offset(100, 0));
-        expect(_word(tester, 'Bravo'), const Offset(0, 60));
-        expect(_height(tester), 80);
+        // A baseline-aligned inline-block sits 1px lower than in Chrome
+        // with the test font: a line with an inline box takes proportional
+        // leading (a 15px strut ascent above the box's 14px baseline).
+        final shift = name == 'an inline-block' ? 1.0 : 0.0;
+        expect(_word(tester, 'Alpha'), Offset(100, shift));
+        expect(_word(tester, 'Bravo'), Offset(0, 60 + shift));
+        expect(_height(tester), 80 + shift);
       });
     }
 

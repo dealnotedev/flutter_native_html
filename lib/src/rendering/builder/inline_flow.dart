@@ -1049,6 +1049,11 @@ class InlineBlockResult extends InlineResult {
            dryDescent: dryDescent,
          ),
        );
+
+  /// An inline-block whose placeholder [span] is already aligned (an
+  /// [alignedInlineBox] whose child was wrapped, e.g. by a relative
+  /// offset).
+  InlineBlockResult.aligned(WidgetSpan super.span);
 }
 
 /// A percent-width inline-block: a column of a column row, or — among
