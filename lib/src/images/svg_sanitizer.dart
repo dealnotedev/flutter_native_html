@@ -202,7 +202,11 @@ String htmlSanitizeSvgCss(String css) => css
       _url,
       (match) => match.group(2)!.trim().startsWith('#') ? match[0]! : 'none',
     )
-    .replaceAll(RegExp(r'url\(', caseSensitive: false), 'none(');
+    // An unterminated `url(` that is not a fragment is not trusted either.
+    .replaceAll(
+      RegExp(r'''url\((?!\s*['"]?#)''', caseSensitive: false),
+      'none(',
+    );
 
 /// An absolute SVG length in px (unitless, `px`, `pt`, `pc`, `in`, `cm`,
 /// `mm`), or null for a relative or invalid one.

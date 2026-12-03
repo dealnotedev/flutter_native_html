@@ -257,6 +257,10 @@ abstract final class UserAgentStyles {
       'param',
       'rp',
       'template',
+      // Image map areas and the sources of pictures and media.
+      'area',
+      'source',
+      'track',
     ])
       tag: _fixed(_none),
     // Blocks without margins.

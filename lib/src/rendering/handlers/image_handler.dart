@@ -10,7 +10,9 @@ import '../../config/html_image_providers.dart';
 import '../../config/html_image_request.dart';
 import '../../config/html_image_resolver.dart';
 import '../../css/css_length.dart';
+import '../../css/css_media_query.dart';
 import '../../css/html_style.dart';
+import '../../images/srcset.dart';
 import '../../parsing/url_normalizer.dart';
 import '../../widget/fit_to_width.dart';
 import '../../widget/html_image.dart';
@@ -43,7 +45,11 @@ class ImageHandler extends HtmlElementHandler {
 
   @override
   List<HtmlBuildResult> build(dom.Element element, HtmlRenderContext context) {
-    final src = element.attributes['src'] ?? '';
+    // The source the image loads: a `<picture>` source or a `srcset`
+    // candidate when it has them, else its `src`. Only it is requested.
+    final chosen = _chooseSource(element, context);
+    final src = chosen?.url ?? element.attributes['src'] ?? '';
+    final density = chosen?.density ?? 1.0;
     final alt = element.attributes['alt'];
     final attrs = attributesOf(element);
     final config = context.config;
@@ -157,6 +163,10 @@ class ImageHandler extends HtmlElementHandler {
     var pending = false;
     if (resolution.hasImage) {
       var provider = resolution.provider!;
+      // A 2x candidate lays out at half its pixel size, as in browsers.
+      if (provider is HtmlBoundedImage && density != 1) {
+        provider = provider.withScale(density);
+      }
       final decodeScale = _decodeScale(context);
       if (provider is HtmlBoundedImage) {
         provider = provider.withTargetWidth(
@@ -169,7 +179,7 @@ class ImageHandler extends HtmlElementHandler {
         );
       }
       final errorBuilder = config.imageErrorBuilder;
-      final density = provider is HtmlBoundedImage ? provider.scale : 1.0;
+      final scale = provider is HtmlBoundedImage ? provider.scale : 1.0;
       final hint = resolution.intrinsicSize;
       // In an adapted dark build: a plate behind images on darkened
       // surfaces, dimmed photos (HtmlDarkImageTreatment).
@@ -209,7 +219,7 @@ class ImageHandler extends HtmlElementHandler {
               height != null ||
               widthFactor != null ||
               fixedRatio != null,
-          intrinsicHint: hint == null ? null : hint / density,
+          intrinsicHint: hint == null ? null : hint / scale,
           loadingBuilder: config.imageLoadingBuilder,
           onError: config.onImageError,
           svgBuilder: config.svgBuilder,
@@ -707,7 +717,68 @@ class ImageHandler extends HtmlElementHandler {
     );
   }
 
+  /// MIME types of `<picture>` sources the platform decodes.
+  static const _supportedTypes = {
+    'image/png',
+    'image/jpeg',
+    'image/jpg',
+    'image/pjpeg',
+    'image/gif',
+    'image/webp',
+    'image/bmp',
+    'image/x-icon',
+    'image/vnd.microsoft.icon',
+  };
+
+  /// The source chosen from the image's `<picture>` sources or `srcset`, or
+  /// null when it has neither. A choice that read the layout width (a `w`
+  /// descriptor, a width condition) makes the build width-dependent, so a
+  /// resize chooses again.
+  static HtmlChosenSource? _chooseSource(
+    dom.Element element,
+    HtmlRenderContext context,
+  ) {
+    final inPicture =
+        (element.parent?.localName ?? '').toLowerCase() == 'picture';
+    if (!inPicture && (element.attributes['srcset']?.trim() ?? '').isEmpty) {
+      return null;
+    }
+    final session = context.builder.session;
+    final media = session.resolver.mediaEnvironment;
+    final svg = context.config.svgBuilder != null;
+    final chosen = htmlChooseImageSource(
+      element,
+      HtmlSourceEnvironment(
+        devicePixelRatio:
+            MediaQuery.maybeDevicePixelRatioOf(context.buildContext) ?? 1.0,
+        viewportWidth: media.width.isFinite && media.width > 0
+            ? media.width
+            : _typicalEmailWidth,
+        fontSize: context.style.resolvedFontSize,
+        rootFontSize: session.rootStyle.resolvedFontSize,
+        mediaMatches: (text) {
+          final query = CssMediaQuery.parse(text);
+          return (
+            matches: query.matches(media),
+            readsSize: query.dependencies & CssMediaDependency.size != 0,
+          );
+        },
+        supportsType: (type) {
+          final mime = type.split(';').first.trim().toLowerCase();
+          return _supportedTypes.contains(mime) ||
+              (svg && mime == 'image/svg+xml');
+        },
+      ),
+    );
+    if (chosen != null && chosen.readsLayoutWidth) {
+      // Reading the width marks the build as width-dependent.
+      context.builder.availableWidth;
+    }
+    return chosen;
+  }
+
   /// Device pixels per laid-out logical pixel: the pixel ratio times the
+
   /// zoom limit (pinch zoom magnifies the bitmap; it stays sharp up to the
   /// limit).
   static double _decodeScale(HtmlRenderContext context) {
