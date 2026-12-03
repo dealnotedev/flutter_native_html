@@ -233,13 +233,15 @@ EmailColorPolicy _resolveDarkPolicy(
     HtmlLightOnlyPolicy.honorInAuto => !force,
     HtmlLightOnlyPolicy.ignore => false,
   };
-  if (onlyLight && honorsOptOut) {
-    return because(light, HtmlEmailColorReason.senderPrefersLight);
-  }
+  // The message keeps its light canvas; like Chrome, its dark rules still
+  // apply (the walk below looks for them).
+  final optedOut = onlyLight && honorsOptOut;
   // A forced dark mode adapts every remaining outcome the same way (author
   // dark rules apply, and the colours they set are kept when readable), so
   // the document walk below cannot change its decision.
-  if (force) return because(adapted, HtmlEmailColorReason.forcedDark);
+  if (force && !optedOut) {
+    return because(adapted, HtmlEmailColorReason.forcedDark);
+  }
   // Only `@media (prefers-color-scheme: dark)` rules: the author's dark
   // rules apply, but the canvas keeps its light scheme (CSS Color Adjust;
   // Chrome keeps it white). Such rules often only swap a logo or even set
@@ -254,8 +256,10 @@ EmailColorPolicy _resolveDarkPolicy(
     for (final handler in config.handlers)
       if (!handler.supportsAutoDarkMode) ...handler.tags,
   };
-  var simple = true;
-  var why = HtmlEmailColorReason.complexMessage;
+  var simple = !optedOut;
+  var why = optedOut
+      ? HtmlEmailColorReason.senderPrefersLight
+      : HtmlEmailColorReason.complexMessage;
   var hasText = false;
   final html = document.root.parent;
   if (darkRules && html != null && resolver.hasDarkStylesFor(html)) {
@@ -286,7 +290,7 @@ EmailColorPolicy _resolveDarkPolicy(
     final tag = element.localName ?? '';
     if (lightOnlyTags.contains(tag)) {
       simple = false;
-      why = HtmlEmailColorReason.customHandler;
+      if (!optedOut) why = HtmlEmailColorReason.customHandler;
     } else if (tag == 'img') {
       if (!_minorImage(element, style, config)) simple = false;
       continue;

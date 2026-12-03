@@ -482,8 +482,19 @@ class HtmlRenderConfig {
   /// when the view adapts it ([HtmlEmailColorMode.dark], and simple
   /// messages in [HtmlEmailColorMode.auto]). Defaults to the perceptual
   /// [HtmlOklabColorTransform]; pass one with other contrast targets, or
-  /// your own [HtmlColorTransform]. Messages rendered with their author's
-  /// own dark styles are not transformed.
+  /// your own [HtmlColorTransform].
+  ///
+  /// The author's own dark styles are not transformed: a message whose
+  /// `color-scheme` includes `dark` is shown with them on the dark canvas,
+  /// and in an adapted message the colours set by its
+  /// `prefers-color-scheme: dark` rules are kept (text only while it stays
+  /// readable). An adapted message also sees the markers Outlook.com's dark
+  /// mode adds (`data-ogsc`, `data-ogsb`, `data-ogac` and `data-ogab`, on
+  /// the root and `body` elements), so rules such as
+  /// `[data-ogsc] .title { color: #fff !important }` apply and are kept.
+  /// No other client's selectors are emulated: Gmail's `u + .body`
+  /// targeting carries fixes for Gmail's own colour inversion, which this
+  /// view does not perform.
   final HtmlColorTransform colorTransform;
 
   /// What a sender's `color-scheme: only light` means (see

@@ -232,6 +232,24 @@ void main() {
       expect(honoured.reason, HtmlEmailColorReason.senderPrefersLight);
     });
 
+    testWidgets('its prefers-color-scheme rules still apply on the light '
+        'canvas', (tester) async {
+      // Chrome: `only light` keeps the canvas light, but the media query
+      // follows the user's dark preference.
+      final decision = await _decide(
+        tester,
+        '<meta name="color-scheme" content="only light">'
+        '<style>.logo-dark{display:none}@media (prefers-color-scheme:dark)'
+        '{.logo-light{display:none}.logo-dark{display:block}}</style>'
+        '<p class="logo-light">Light logo</p><p class="logo-dark">Dark logo</p>',
+      );
+      expect(decision.treatment, HtmlEmailColorTreatment.authorDarkRules);
+      expect(decision.senderPrefersLight, isTrue);
+      expect(decision.canvasColor, const Color(0xffffffff));
+      expect(find.textContaining('Dark logo'), findsOneWidget);
+      expect(find.textContaining('Light logo'), findsNothing);
+    });
+
     testWidgets('the ignore policy adapts it in auto mode', (tester) async {
       final decision = await _decide(
         tester,
