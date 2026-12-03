@@ -115,6 +115,32 @@ double fontDescent(HtmlStyle style) {
 
 final Map<TextStyle, double> _fontDescents = {};
 
+/// The share of a text run's content area with [style] (its font's ascent
+/// and descent) above the baseline.
+double ascentShare(TextStyle style) {
+  final known = _ascentShares[style];
+  if (known != null) return known;
+  final probe = TextPainter(
+    text: TextSpan(text: 'x', style: style.copyWith(height: 1)),
+    textDirection: TextDirection.ltr,
+  )..layout();
+  final boxes = probe.getBoxesForSelection(
+    const TextSelection(baseOffset: 0, extentOffset: 1),
+  );
+  final baseline = probe.computeDistanceToActualBaseline(
+    TextBaseline.alphabetic,
+  );
+  final share = boxes.isEmpty || boxes.first.bottom <= boxes.first.top
+      ? 0.8
+      : ((baseline - boxes.first.top) / (boxes.first.bottom - boxes.first.top))
+            .clamp(0.0, 1.0);
+  probe.dispose();
+  if (_ascentShares.length > 256) _ascentShares.clear();
+  return _ascentShares[style] = share;
+}
+
+final Map<TextStyle, double> _ascentShares = {};
+
 /// Whether every run in [span] has the font metrics of [base] (so the
 /// paragraph needs no separate strut).
 bool hasUniformTextMetrics(

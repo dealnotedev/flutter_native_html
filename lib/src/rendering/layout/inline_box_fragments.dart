@@ -1,11 +1,68 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 import '../link_gestures.dart';
 import '../text_wrapping.dart';
+
+/// A text decoration line drawn by [InlineBoxDecorations] in exact px,
+/// where Flutter's own decorations scale the font's stroke: an underline,
+/// overline or line-through with an authored `text-decoration-thickness` or
+/// `text-underline-offset`.
+@immutable
+class InlineDecorationLine {
+  /// Creates a decoration line.
+  const InlineDecorationLine({
+    required this.line,
+    required this.color,
+    this.style = TextDecorationStyle.solid,
+    required this.thickness,
+    this.offset,
+    required this.fontSize,
+    required this.ascentShare,
+  });
+
+  /// [TextDecoration.underline], [TextDecoration.overline] or
+  /// [TextDecoration.lineThrough] (one line).
+  final TextDecoration line;
+
+  /// The line's colour.
+  final Color color;
+
+  /// The stroke style.
+  final TextDecorationStyle style;
+
+  /// The stroke thickness in px.
+  final double thickness;
+
+  /// `text-underline-offset`: the underline's distance below the baseline,
+  /// in px; null for the font's position (a tenth of the font size).
+  final double? offset;
+
+  /// The text's font size.
+  final double fontSize;
+
+  /// The share of the text's content area above its baseline.
+  final double ascentShare;
+
+  @override
+  bool operator ==(Object other) =>
+      other is InlineDecorationLine &&
+      other.line == line &&
+      other.color == color &&
+      other.style == style &&
+      other.thickness == thickness &&
+      other.offset == offset &&
+      other.fontSize == fontSize &&
+      other.ascentShare == ascentShare;
+
+  @override
+  int get hashCode =>
+      Object.hash(line, color, style, thickness, offset, fontSize, ascentShare);
+}
 
 /// The background, borders and vertical padding of a non-replaced inline
 /// box (a `<span>` or `<code>` with padding, a border or a background), drawn
@@ -29,6 +86,7 @@ class InlineBoxStyle {
     this.radius = BorderRadius.zero,
     this.paddingTop = 0,
     this.paddingBottom = 0,
+    this.lines = const [],
   });
 
   /// The background colour, or null for none.
@@ -43,9 +101,13 @@ class InlineBoxStyle {
   /// The vertical padding, drawn outside the content area.
   final double paddingTop, paddingBottom;
 
+  /// Decoration lines drawn over the box's text.
+  final List<InlineDecorationLine> lines;
+
   /// Whether this draws anything.
   bool get isVisible =>
       (color != null && color!.a > 0) ||
+      lines.isNotEmpty ||
       [top, right, bottom, left].any((side) => side.width > 0);
 
   @override
@@ -58,7 +120,8 @@ class InlineBoxStyle {
       other.left == left &&
       other.radius == radius &&
       other.paddingTop == paddingTop &&
-      other.paddingBottom == paddingBottom;
+      other.paddingBottom == paddingBottom &&
+      listEquals(other.lines, lines);
 
   @override
   int get hashCode => Object.hash(
@@ -70,6 +133,7 @@ class InlineBoxStyle {
     radius,
     paddingTop,
     paddingBottom,
+    Object.hashAll(lines),
   );
 }
 
@@ -173,6 +237,18 @@ InlineSpan fadedSpan(InlineSpan span, double opacity) {
         radius: box.radius,
         paddingTop: box.paddingTop,
         paddingBottom: box.paddingBottom,
+        lines: [
+          for (final line in box.lines)
+            InlineDecorationLine(
+              line: line.line,
+              color: fade(line.color)!,
+              style: line.style,
+              thickness: line.thickness,
+              offset: line.offset,
+              fontSize: line.fontSize,
+              ascentShare: line.ascentShare,
+            ),
+        ],
       ),
       wrapping: span.wrapping,
       preserveWhitespace: span.preserveWhitespace,
@@ -301,7 +377,18 @@ class RenderInlineBoxDecorations extends RenderProxyBox {
     InlineBoxStyle box,
     int start,
     int end,
-  ) {
+  ) => [
+    for (final line in _lineRects(paragraph, start, end))
+      Rect.fromLTRB(
+        line.left,
+        line.top - box.paddingTop - box.top.width,
+        line.right,
+        line.bottom + box.paddingBottom + box.bottom.width,
+      ),
+  ];
+
+  /// The text boxes of [start]..[end] united per line.
+  static List<Rect> _lineRects(RenderParagraph paragraph, int start, int end) {
     if (end <= start) return const [];
     final boxes = paragraph.getBoxesForSelection(
       TextSelection(baseOffset: start, extentOffset: end),
@@ -325,15 +412,7 @@ class RenderInlineBoxDecorations extends RenderProxyBox {
       }
       lines.add(rect);
     }
-    return [
-      for (final line in lines)
-        Rect.fromLTRB(
-          line.left,
-          line.top - box.paddingTop - box.top.width,
-          line.right,
-          line.bottom + box.paddingBottom + box.bottom.width,
-        ),
-    ];
+    return lines;
   }
 
   @override
@@ -348,7 +427,8 @@ class RenderInlineBoxDecorations extends RenderProxyBox {
           ) +
           offset;
       final canvas = context.canvas;
-      for (final (box, start, end) in _boxes(paragraph.text)) {
+      final boxes = _boxes(paragraph.text);
+      for (final (box, start, end) in boxes) {
         if (!box.isVisible) continue;
         final rects = fragments(paragraph, box, start, end);
         for (var i = 0; i < rects.length; i++) {
@@ -360,9 +440,100 @@ class RenderInlineBoxDecorations extends RenderProxyBox {
             last: i == rects.length - 1,
           );
         }
+        _paintLines(canvas, paragraph, box, start, end, origin, over: false);
       }
+      super.paint(context, offset);
+      // A line-through is drawn over the text.
+      for (final (box, start, end) in boxes) {
+        _paintLines(context.canvas, paragraph, box, start, end, origin);
+      }
+      return;
     }
     super.paint(context, offset);
+  }
+
+  /// The rectangles [line] covers over the text line [rect] (the text's
+  /// content area): the stroke, in exact px.
+  @visibleForTesting
+  static Rect lineStroke(Rect rect, InlineDecorationLine line) {
+    final baseline = rect.top + rect.height * line.ascentShare;
+    final double top;
+    if (line.line == TextDecoration.underline) {
+      top = baseline + (line.offset ?? line.fontSize / 10);
+    } else if (line.line == TextDecoration.overline) {
+      top = rect.top;
+    } else {
+      // The strikeout sits about at half the x-height.
+      top = baseline - line.fontSize * 0.3 - line.thickness / 2;
+    }
+    return Rect.fromLTWH(rect.left, top, rect.width, line.thickness);
+  }
+
+  static void _paintLines(
+    Canvas canvas,
+    RenderParagraph paragraph,
+    InlineBoxStyle box,
+    int start,
+    int end,
+    Offset origin, {
+    bool over = true,
+  }) {
+    if (box.lines.isEmpty) return;
+    final rects = _lineRects(paragraph, start, end);
+    for (final line in box.lines) {
+      if ((line.line == TextDecoration.lineThrough) != over) continue;
+      if (line.thickness <= 0) continue;
+      final paint = Paint()..color = line.color;
+      for (final rect in rects) {
+        final stroke = lineStroke(rect, line).shift(origin);
+        switch (line.style) {
+          case TextDecorationStyle.double:
+            canvas
+              ..drawRect(stroke, paint)
+              ..drawRect(stroke.shift(Offset(0, line.thickness * 2)), paint);
+          case TextDecorationStyle.dotted || TextDecorationStyle.dashed:
+            final dash = line.style == TextDecorationStyle.dotted
+                ? line.thickness
+                : line.thickness * 3;
+            for (var x = stroke.left; x < stroke.right; x += dash * 2) {
+              canvas.drawRect(
+                Rect.fromLTRB(
+                  x,
+                  stroke.top,
+                  math.min(x + dash, stroke.right),
+                  stroke.bottom,
+                ),
+                paint,
+              );
+            }
+          case TextDecorationStyle.wavy:
+            final wave = Path();
+            final amplitude = line.thickness;
+            final step = line.thickness * 2;
+            final middle = stroke.center.dy;
+            wave.moveTo(stroke.left, middle);
+            var up = true;
+            for (var x = stroke.left; x < stroke.right; x += step) {
+              wave.quadraticBezierTo(
+                x + step / 2,
+                middle + (up ? -amplitude : amplitude),
+                math.min(x + step, stroke.right),
+                middle,
+              );
+              up = !up;
+            }
+            canvas.drawPath(
+              wave,
+              Paint()
+                ..color = line.color
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = line.thickness,
+            );
+          case TextDecorationStyle.solid:
+            canvas.drawRect(stroke, paint);
+        }
+      }
+    }
   }
 
   static void _paintFragment(

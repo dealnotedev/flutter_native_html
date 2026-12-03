@@ -92,17 +92,44 @@ class InlineFlow {
         inherited.visibilityHidden == true ||
         inherited.resolvedFontSize <= 0 ||
         _insideHiddenBox(parent);
-    InlineResult run(String value, TextStyle style, [HtmlLinkTarget? link]) =>
-        _textRun(
-          value,
-          style,
-          wrapping,
-          link,
-          link == null ? null : links.linkRecognizer(link),
-          caps: inherited.fontVariantCaps,
-          keepAll: inherited.wordBreak == CssWordBreak.keepAll,
-          hidden: hidden,
-        );
+    // Decorations with an authored thickness or underline offset are drawn
+    // in exact px by the paragraph (Flutter scales the font's own stroke).
+    final lines = hidden ? null : _paintedDecorations(inherited);
+    InlineResult run(String value, TextStyle style, [HtmlLinkTarget? link]) {
+      final result = _textRun(
+        value,
+        lines == null ? style : style.copyWith(decoration: TextDecoration.none),
+        wrapping,
+        link,
+        link == null ? null : links.linkRecognizer(link),
+        caps: inherited.fontVariantCaps,
+        keepAll: inherited.wordBreak == CssWordBreak.keepAll,
+        hidden: hidden,
+      );
+      if (lines == null) return result;
+      return InlineResult(
+        InlineBoxSpan(
+          box: InlineBoxStyle(
+            lines: [
+              for (final line in lines)
+                if (line.color == null)
+                  InlineDecorationLine(
+                    line: line.line,
+                    color: style.color ?? const Color(0xff000000),
+                    style: line.style,
+                    thickness: line.thickness,
+                    offset: line.offset,
+                    fontSize: line.fontSize,
+                    ascentShare: line.ascentShare,
+                  )
+                else
+                  line.resolved(),
+            ],
+          ),
+          children: [result.span],
+        ),
+      );
+    }
 
     // `capitalize` starts no word inside one that an inline element split
     // (`wo<b>rd</b>`): the text before this node decides.
@@ -147,6 +174,42 @@ class InlineFlow {
       results.add(run(transformed(text.substring(last)), style));
     }
     return results;
+  }
+
+  /// The decorations of text with [style] that are drawn in exact px:
+  /// all of them when one has an authored thickness or underline offset;
+  /// null otherwise (Flutter's own decorations draw them).
+  static List<_PaintedLine>? _paintedDecorations(HtmlStyle style) {
+    final decorations = style.decorationsForText;
+    if (decorations == null ||
+        !decorations.any(
+          (decoration) =>
+              decoration.thickness != null ||
+              decoration.underlineOffset != null,
+        )) {
+      return null;
+    }
+    final fontSize = style.resolvedFontSize;
+    final share = ascentShare(style.toTextStyle());
+    return [
+      for (final decoration in decorations)
+        for (final line in const [
+          TextDecoration.underline,
+          TextDecoration.overline,
+          TextDecoration.lineThrough,
+        ])
+          if (decoration.line.contains(line))
+            _PaintedLine(
+              line: line,
+              color: decoration.color,
+              style: decoration.style,
+              // `auto`: Chrome's stroke for the font size.
+              thickness: decoration.thickness ?? (fontSize / 14).ceilToDouble(),
+              offset: decoration.underlineOffset,
+              fontSize: fontSize,
+              ascentShare: share,
+            ),
+    ];
   }
 
   final _hiddenBoxes = Expando<bool>();
@@ -965,4 +1028,35 @@ class PercentInlineBlockResult extends ColumnResult {
 
   /// The same box as an inline placeholder.
   final InlineResult Function() asInline;
+}
+
+/// A decoration line before its colour is known (null: the text colour).
+class _PaintedLine {
+  const _PaintedLine({
+    required this.line,
+    required this.color,
+    required this.style,
+    required this.thickness,
+    required this.offset,
+    required this.fontSize,
+    required this.ascentShare,
+  });
+
+  final TextDecoration line;
+  final Color? color;
+  final TextDecorationStyle style;
+  final double thickness;
+  final double? offset;
+  final double fontSize;
+  final double ascentShare;
+
+  InlineDecorationLine resolved() => InlineDecorationLine(
+    line: line,
+    color: color!,
+    style: style,
+    thickness: thickness,
+    offset: offset,
+    fontSize: fontSize,
+    ascentShare: ascentShare,
+  );
 }
