@@ -124,6 +124,7 @@ class HtmlDocumentFacts {
     this.removedElements = const {},
     this.removedEventHandlers = 0,
     this.removedUrls = 0,
+    this.remoteStylesheetLinks = 0,
     this.unsupportedFeatures = const [],
   });
 
@@ -194,6 +195,11 @@ class HtmlDocumentFacts {
   /// removed because their scheme is dangerous or not allowed.
   final int removedUrls;
 
+  /// How many `<link rel="stylesheet">` elements the message has. The
+  /// renderer never fetches them (nor `@import`, see
+  /// [unsupportedFeatures]).
+  final int remoteStylesheetLinks;
+
   /// What the renderer ignores at the stylesheet level: unknown CSS
   /// properties, rejected values and at-rules of the `<style>` blocks, and
   /// the elements the sanitizer removed. Sorted by kind, then by count
@@ -216,6 +222,7 @@ class HtmlDocumentFacts {
       mapEquals(other.removedElements, removedElements) &&
       other.removedEventHandlers == removedEventHandlers &&
       other.removedUrls == removedUrls &&
+      other.remoteStylesheetLinks == remoteStylesheetLinks &&
       listEquals(other.unsupportedFeatures, unsupportedFeatures);
 
   @override
@@ -235,6 +242,7 @@ class HtmlDocumentFacts {
     ),
     removedEventHandlers,
     removedUrls,
+    remoteStylesheetLinks,
     Object.hashAll(unsupportedFeatures),
   );
 
@@ -251,6 +259,7 @@ class HtmlDocumentFacts {
       '${isWordHtml ? 'word, ' : ''}'
       'nodes: $nodeCount, removed: $removedElements, '
       'handlers: $removedEventHandlers, urls: $removedUrls, '
+      '${remoteStylesheetLinks == 0 ? '' : 'stylesheet links: $remoteStylesheetLinks, '}'
       'unsupported: ${unsupportedFeatures.length})';
 }
 
@@ -468,6 +477,7 @@ class HtmlDocumentFactsCollector {
       removedElements: Map.unmodifiable(removed),
       removedEventHandlers: removedEventHandlers,
       removedUrls: removedUrls,
+      remoteStylesheetLinks: remoteStylesheets,
       unsupportedFeatures: HtmlUnsupportedFeature.listOf(features),
     );
   }

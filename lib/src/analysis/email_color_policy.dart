@@ -1,5 +1,6 @@
 import 'dart:ui' show Brightness;
 
+import 'package:flutter/foundation.dart' show internal;
 import 'package:flutter/painting.dart';
 import 'package:html/dom.dart' as dom;
 
@@ -167,6 +168,63 @@ bool isLightOnlyColorScheme(String? value) {
       !tokens.contains('dark');
 }
 
+/// The author's colour-scheme facts of a message: what the colour policy
+/// decides from (and what `HtmlEmailAnalysis.colorScheme` reports).
+@internal
+typedef AuthorColorFacts = ({
+  /// The root's `color-scheme` (CSS on `:root`/`html`/`body`, else the
+  /// `color-scheme` or `supported-color-schemes` meta).
+  String? rootScheme,
+
+  /// The root scheme includes `dark`.
+  bool authorDark,
+
+  /// The root scheme is `only light`.
+  bool onlyLight,
+
+  /// Rules apply only under `prefers-color-scheme: dark` at the width.
+  bool darkRules,
+
+  /// Selectors test Outlook.com's dark-mode attributes (`data-ogsc`, …).
+  bool outlookDarkSelectors,
+
+  /// The author supplies dark styles: [authorDark], [darkRules] or
+  /// [outlookDarkSelectors].
+  bool supportsDark,
+});
+
+/// The author's colour-scheme facts of [document] at [width], with the
+/// root scheme read through [resolver] and `@media` evaluated in [media].
+/// Shared by the colour policy and the analysis, so both report the same
+/// author support. Internal to the package.
+@internal
+AuthorColorFacts authorColorFacts(
+  ParsedEmail document,
+  StyleResolver resolver, {
+  required double width,
+  required CssMediaEnvironment media,
+}) {
+  final rootScheme = resolver.colorSchemeFor(document.root);
+  final darkRules = hasDarkOnlyRules(
+    document.stylesheet,
+    width,
+    environment: media,
+  );
+  final authorDark = colorSchemeTokens(rootScheme).contains('dark');
+  final outlookDarkSelectors = document.stylesheet.rules.any(
+    (rule) =>
+        rule.selector.testsAttribute(EmailColorTransform.clientDarkMarkers),
+  );
+  return (
+    rootScheme: rootScheme,
+    authorDark: authorDark,
+    onlyLight: isLightOnlyColorScheme(rootScheme),
+    darkRules: darkRules,
+    outlookDarkSelectors: outlookDarkSelectors,
+    supportsDark: authorDark || darkRules || outlookDarkSelectors,
+  );
+}
+
 EmailColorPolicy _resolveDarkPolicy(
   ParsedEmail document, {
   required double width,
@@ -191,22 +249,19 @@ EmailColorPolicy _resolveDarkPolicy(
     degradeOnMatchLimit: false,
     documentColorScheme: document.colorScheme,
   );
-  final rootScheme = resolver.colorSchemeFor(document.root);
-  final scheme = colorSchemeTokens(rootScheme);
-  final darkRules = hasDarkOnlyRules(
-    document.stylesheet,
-    width,
-    environment: media,
+  final (
+    :darkRules,
+    :onlyLight,
+    :authorDark,
+    :supportsDark,
+    rootScheme: _,
+    outlookDarkSelectors: _,
+  ) = authorColorFacts(
+    document,
+    resolver,
+    width: width,
+    media: media,
   );
-  final onlyLight = isLightOnlyColorScheme(rootScheme);
-  final authorDark = scheme.contains('dark');
-  final supportsDark =
-      authorDark ||
-      darkRules ||
-      document.stylesheet.rules.any(
-        (rule) =>
-            rule.selector.testsAttribute(EmailColorTransform.clientDarkMarkers),
-      );
   EmailColorPolicy because(EmailColorPolicy policy, HtmlEmailColorReason why) =>
       policy._because(
         why,

@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show internal;
+
 /// Line helpers for quoted mail text: quote markers, attributions,
 /// separators, header blocks and signature delimiters.
 ///
@@ -186,6 +188,55 @@ abstract final class HtmlQuoteText {
     return (date ? 1 : 0) + (to ? 1 : 0) + (subject ? 1 : 0) >= 2;
   }
 
+  /// The value of a `Subject:` header line (in the languages of
+  /// [isHeaderBlock]), or null when [line] is not one. Internal to the
+  /// package.
+  @internal
+  static String? subjectOf(String line) {
+    final label = _labelOf(line);
+    if (label == null || !_subjectLabels.contains(label)) return null;
+    final text = _trim(line);
+    var colon = text.indexOf(':');
+    final wide = text.indexOf('：');
+    if (colon < 0 || (wide >= 0 && wide < colon)) colon = wide;
+    var value = _trim(text.substring(colon + 1));
+    if (value.startsWith('*')) value = _trim(value.substring(1));
+    return value;
+  }
+
+  /// Whether a subject [value] marks a forwarded message: it starts with
+  /// `FW:`, `Fwd:`, `WG:`, `TR:`, `RV:`, `I:`, `VS:` or `Doorst:` (any
+  /// case). Internal to the package.
+  @internal
+  static bool isForwardSubject(String value) {
+    final text = _trim(value).toLowerCase();
+    for (final prefix in const [
+      'fw:',
+      'fwd:',
+      'wg:',
+      'tr:',
+      'rv:',
+      'i:',
+      'vs:',
+      'doorst:',
+    ]) {
+      if (text.startsWith(prefix)) return true;
+    }
+    return false;
+  }
+
+  /// Whether [line] is a rule of at least ten underscores, the separator
+  /// Outlook puts above a quoted message header. Internal to the package.
+  @internal
+  static bool isUnderscoreRule(String line) {
+    final text = _trim(line);
+    if (text.length < 10 || text.length > maxLineLength) return false;
+    for (var i = 0; i < text.length; i++) {
+      if (text.codeUnitAt(i) != 0x5f) return false;
+    }
+    return true;
+  }
+
   // --- Helpers ---
 
   static bool _isSpace(int c) =>
@@ -202,9 +253,7 @@ abstract final class HtmlQuoteText {
     while (end > start && _isSpace(line.codeUnitAt(end - 1))) {
       end--;
     }
-    return start == 0 && end == line.length
-        ? line
-        : line.substring(start, end);
+    return start == 0 && end == line.length ? line : line.substring(start, end);
   }
 
   /// Whether [text] (ending in a colon) ends with [word] and that colon,

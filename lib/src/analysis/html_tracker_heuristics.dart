@@ -139,9 +139,7 @@ abstract final class HtmlTrackerHeuristics {
     return false;
   }
 
-  static final Expando<Set<String>> _normalizedHosts = Expando(
-    'tracker hosts',
-  );
+  static final Expando<Set<String>> _normalizedHosts = Expando('tracker hosts');
 
   static String _bare(String host) {
     var value = HtmlNormalizedUrl.hostToAscii(host.trim());

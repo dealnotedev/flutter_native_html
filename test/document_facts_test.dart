@@ -153,10 +153,7 @@ void main() {
       });
       expect(facts.removedEventHandlers, 2);
       expect(facts.removedUrls, 2);
-      expect(
-        () => (facts.removedElements as Map<String, int>)['x'] = 1,
-        throwsUnsupportedError,
-      );
+      expect(() => facts.removedElements['x'] = 1, throwsUnsupportedError);
     });
 
     test('a sanitizer subclass that overrides sanitize is still called', () {
