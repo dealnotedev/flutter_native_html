@@ -1,6 +1,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../images/srcset.dart';
+import '../images/svg_sanitizer.dart';
+
 /// Removes anything unsafe or unsupported from a parsed email DOM before it is
 /// rendered.
 ///
@@ -14,10 +17,23 @@ import 'package:html/dom.dart' as dom;
 /// as an image (under the image policy). `<details>` is kept for the renderer,
 /// which shows only its `<summary>` unless it has the `open` attribute.
 ///
+/// Images:
+/// - an inline `<svg>` becomes an `<img>` whose `data:image/svg+xml` source
+///   holds the SVG sanitized for drawing (no script, no `foreignObject`, no
+///   animation, no external reference; see `HtmlRenderConfig.svgBuilder`),
+///   with the SVG's size, `style`, `class`, `id` and `dir`, and an `alt`
+///   from its `aria-label` or `<title>`. Without [allowDataUriImages], or
+///   above [maxInlineSvgCharacters], the SVG is removed;
+/// - `<picture>` keeps its `<source>` children (a `<source>` elsewhere is
+///   removed, except in `<video>` and `<audio>`); `srcset` is cleaned
+///   candidate by candidate with the image URL policy;
+/// - image maps keep their `<map>` and `<area>` elements; an area's `href`
+///   follows the link policy.
+///
 /// URL policy:
-/// - image URLs (`<img src>`, the legacy `background` attribute and
-///   `<video poster>`) keep `http`, `https`, `cid` and, with
-///   [allowDataUriImages], `data:` — the same policy as CSS `url()`
+/// - image URLs (`<img src>`, `srcset` candidates, `<source src>`, the legacy
+///   `background` attribute and `<video poster>`) keep `http`, `https`, `cid`
+///   and, with [allowDataUriImages], `data:` — the same policy as CSS `url()`
 ///   backgrounds;
 /// - link URLs (`href`, `action`, `cite`, `formaction`) keep the schemes in
 ///   [allowedLinkSchemes], or with [allowUnknownLinkSchemes] any scheme not in
@@ -25,14 +41,18 @@ import 'package:html/dom.dart' as dom;
 ///   decides in `HtmlRenderConfig.onLinkTap`;
 /// - relative URLs are kept; an unparseable scheme is removed.
 ///
-/// **Render-safe, not serialize-safe.** The guarantee is that rendering the
-/// sanitized DOM with this package runs no script and loads nothing except
-/// through the attributes above, `style` `url()` values (which the image
-/// resolver also gates) and `<img>`. Attributes the renderer ignores are left
-/// in the DOM: `srcset`, `ping`, `xlink:href`, `style` `url(...)` trackers,
-/// `<template>` content and unknown attributes survive. A host that
-/// re-serializes `ParsedEmail.root` (`outerHtml`) for reply quoting, a WebView
-/// fallback or storage must run its own allow-list sanitizer on that markup.
+/// **Render-safe by default, serialize-safe on request.** The default
+/// guarantee is that rendering the sanitized DOM with this package runs no
+/// script and loads nothing except through the attributes above, `style`
+/// `url()` values (which the image resolver also gates) and `<img>`.
+/// Attributes the renderer ignores are left in the DOM: `ping`,
+/// `xlink:href`, `style` `url(...)` trackers, `<template>` content and
+/// unknown attributes survive. A host that re-serializes `ParsedEmail.root`
+/// (`outerHtml`) for reply quoting, a WebView fallback or storage should use
+/// [HtmlSanitizer.forSerialization] ([serializeSafe]), which also keeps only
+/// known attributes, drops `ping`, `xlink:href` and unknown URL-bearing
+/// attributes, strips `url()` from `style` unless it is `cid:` or `data:`,
+/// and removes `<template>`.
 ///
 /// The default tag/attribute policy is exposed through constructor parameters
 /// so callers can tighten or relax it and pass the sanitizer via
@@ -40,20 +60,42 @@ import 'package:html/dom.dart' as dom;
 /// policy built on every widget rebuild does not re-parse the message.
 @immutable
 class HtmlSanitizer {
+  /// Creates a sanitizer.
   const HtmlSanitizer({
     this.forbiddenTags = defaultForbiddenTags,
     this.allowDataUriImages = true,
     this.allowedLinkSchemes = defaultAllowedLinkSchemes,
     this.allowUnknownLinkSchemes = false,
     this.blockedLinkSchemes = defaultBlockedLinkSchemes,
-  });
+    this.maxInlineSvgCharacters = 256 * 1024,
+    this.serializeSafe = false,
+  }) : assert(maxInlineSvgCharacters >= 0);
+
+  /// A sanitizer whose output is safe to serialize again (for a quoted
+  /// reply, a WebView fallback or storage): see [serializeSafe].
+  const HtmlSanitizer.forSerialization({
+    Set<String> forbiddenTags = defaultForbiddenTags,
+    bool allowDataUriImages = true,
+    Set<String> allowedLinkSchemes = defaultAllowedLinkSchemes,
+    bool allowUnknownLinkSchemes = false,
+    Set<String> blockedLinkSchemes = defaultBlockedLinkSchemes,
+    int maxInlineSvgCharacters = 256 * 1024,
+  }) : this(
+         forbiddenTags: forbiddenTags,
+         allowDataUriImages: allowDataUriImages,
+         allowedLinkSchemes: allowedLinkSchemes,
+         allowUnknownLinkSchemes: allowUnknownLinkSchemes,
+         blockedLinkSchemes: blockedLinkSchemes,
+         maxInlineSvgCharacters: maxInlineSvgCharacters,
+         serializeSafe: true,
+       );
 
   /// Tags removed entirely (element + subtree).
   final Set<String> forbiddenTags;
 
-  /// Whether `data:` URLs are permitted on image URLs (`<img src>`, the
-  /// `background` attribute, `<video poster>`). They are always blocked on
-  /// links.
+  /// Whether `data:` URLs are permitted on image URLs (`<img src>`, `srcset`
+  /// candidates, the `background` attribute, `<video poster>`), and inline
+  /// `<svg>` is kept (as a `data:` image). They are always blocked on links.
   final bool allowDataUriImages;
 
   /// Link schemes that are kept (lower case, without the colon).
@@ -66,6 +108,16 @@ class HtmlSanitizer {
   /// Link schemes removed even with [allowUnknownLinkSchemes]. `javascript:`,
   /// `vbscript:` and `data:` links are removed regardless of any setting.
   final Set<String> blockedLinkSchemes;
+
+  /// The longest inline `<svg>` (its sanitized markup, in characters) that
+  /// is kept as an image; a longer one is removed.
+  final int maxInlineSvgCharacters;
+
+  /// Whether the sanitized DOM is also safe to serialize again: only known
+  /// attributes stay (`aria-*` and `data-*` included), `ping`, `xlink:href`
+  /// and unknown URL-bearing attributes go, `style` keeps `url()` only for
+  /// `cid:` and `data:` images, and `<template>` is removed.
+  final bool serializeSafe;
 
   /// The default link schemes: web, mail, phone and messaging, calendar
   /// subscriptions, maps, and the common meeting and calling apps.
@@ -111,6 +163,8 @@ class HtmlSanitizer {
     'ms-officecmd',
   };
 
+  /// The tags removed by default. Inline `<svg>` (converted to an image),
+  /// `<picture>` sources and image maps are kept.
   static const Set<String> defaultForbiddenTags = {
     'script',
     'iframe',
@@ -125,10 +179,8 @@ class HtmlSanitizer {
     'optgroup',
     'textarea',
     'audio',
-    'source',
     'track',
     'canvas',
-    'svg',
     'math',
     'base',
     'meta',
@@ -136,8 +188,6 @@ class HtmlSanitizer {
     'title',
     'style',
     'head',
-    'map',
-    'area',
   };
 
   static final RegExp _eventAttr = RegExp(r'^on', caseSensitive: false);
@@ -193,6 +243,9 @@ class HtmlSanitizer {
     return log;
   }
 
+  /// Elements whose `<source>` children are kept.
+  static const Set<String> _sourceParents = {'picture', 'video', 'audio'};
+
   /// Sanitizes [root] in place and returns it for chaining.
   dom.Element sanitize(dom.Element root) {
     sanitizeRootAttributes(root);
@@ -213,7 +266,7 @@ class HtmlSanitizer {
 
   void _visit(dom.Element child) {
     final tag = (child.localName ?? '').toLowerCase();
-    if (forbiddenTags.contains(tag)) {
+    if (forbiddenTags.contains(tag) || (serializeSafe && tag == 'template')) {
       _log?.element(tag);
       child.remove();
       return;
@@ -222,6 +275,16 @@ class HtmlSanitizer {
       case 'video':
         _replaceVideo(child);
         return;
+      case 'svg':
+        _replaceSvg(child);
+        return;
+      case 'source':
+        final parent = (child.parent?.localName ?? '').toLowerCase();
+        if (!_sourceParents.contains(parent)) {
+          _log?.element(tag);
+          child.remove();
+          return;
+        }
       case 'object':
         // Show the fallback content, as a browser without the plugin does.
         final parent = child.parent;
@@ -263,12 +326,93 @@ class HtmlSanitizer {
     _cleanAttributes(image, 'img');
   }
 
+  /// Replaces an inline `<svg>` with an `<img>` showing its sanitized
+  /// markup, or removes it (see the class documentation).
+  void _replaceSvg(dom.Element svg) {
+    if (!allowDataUriImages) {
+      _log?.element('svg');
+      svg.remove();
+      return;
+    }
+    final HtmlSanitizedSvg sanitized;
+    try {
+      sanitized = htmlSanitizeSvgElement(svg);
+    } catch (_) {
+      _log?.element('svg');
+      svg.remove();
+      return;
+    }
+    if (sanitized.markup.length > maxInlineSvgCharacters) {
+      _log?.element('svg');
+      svg.remove();
+      return;
+    }
+    final image = dom.Element.tag('img');
+    image.attributes['src'] =
+        'data:image/svg+xml;charset=utf-8,'
+        '${Uri.encodeComponent(sanitized.markup)}';
+    final styles = <String>[];
+    for (final side in const ['width', 'height']) {
+      final value = svg.attributes[side]?.trim();
+      if (value == null || value.isEmpty) continue;
+      final absolute = htmlSvgLength(value);
+      if (absolute != null) {
+        image.attributes[side] = _number(absolute);
+      } else if (RegExp(r'^\d*\.?\d+%$').hasMatch(value)) {
+        styles.add('$side:$value');
+      }
+    }
+    for (final name in const ['class', 'id', 'dir']) {
+      final value = svg.attributes[name];
+      if (value != null) image.attributes[name] = value;
+    }
+    final style = [
+      ...styles,
+      if (svg.attributes['style']?.trim() case final authored?
+          when authored.isNotEmpty)
+        authored,
+    ].join(';');
+    if (style.isNotEmpty) image.attributes['style'] = style;
+    final alt = _svgAlt(svg);
+    if (alt != null) image.attributes['alt'] = alt;
+    svg.replaceWith(image);
+    _cleanAttributes(image, 'img');
+  }
+
+  /// The alt text of an inline SVG: its `aria-label`, else its `<title>`,
+  /// else empty when it is marked decorative.
+  static String? _svgAlt(dom.Element svg) {
+    final label = svg.attributes['aria-label']?.trim();
+    if (label != null && label.isNotEmpty) return label;
+    for (final child in svg.children) {
+      if (child.localName == 'title') {
+        final title = child.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+        if (title.isNotEmpty) return title;
+      }
+    }
+    final role = svg.attributes['role']?.trim().toLowerCase();
+    if (svg.attributes['aria-hidden']?.trim().toLowerCase() == 'true' ||
+        role == 'presentation' ||
+        role == 'none') {
+      return '';
+    }
+    return null;
+  }
+
+  static String _number(double value) => value == value.roundToDouble()
+      ? value.toInt().toString()
+      : value.toStringAsFixed(2);
+
   void _cleanAttributes(dom.Element element, String tag) {
     final toRemove = <Object>[];
     element.attributes.forEach((key, value) {
       final name = key.toString().toLowerCase();
       if (_eventAttr.hasMatch(name)) {
         _log?.eventHandlers++;
+        toRemove.add(key);
+        return;
+      }
+      if (serializeSafe && !_keepsForSerialization(name)) {
         toRemove.add(key);
         return;
       }
@@ -280,7 +424,71 @@ class HtmlSanitizer {
     for (final key in toRemove) {
       element.attributes.remove(key);
     }
+    if ((tag == 'img' || tag == 'source') &&
+        element.attributes.containsKey('srcset')) {
+      final cleaned = _cleanSrcset(element.attributes['srcset']!);
+      if (cleaned.isEmpty) {
+        element.attributes.remove('srcset');
+      } else {
+        element.attributes['srcset'] = cleaned;
+      }
+    } else if (element.attributes.containsKey('srcset')) {
+      element.attributes.remove('srcset');
+    }
+    if (serializeSafe) {
+      final style = element.attributes['style'];
+      if (style != null) {
+        final cleaned = _stripForeignStyleUrls(style);
+        if (cleaned.trim().isEmpty) {
+          element.attributes.remove('style');
+        } else {
+          element.attributes['style'] = cleaned;
+        }
+      }
+    }
   }
+
+  /// [srcset] without the candidates the image URL policy refuses.
+  String _cleanSrcset(String srcset) => htmlParseSrcset(srcset)
+      .where((candidate) => !_isDangerousUrl('src', candidate.url, 'img'))
+      .map((candidate) => candidate.text)
+      .join(', ');
+
+  static final _styleUrl = RegExp(
+    r'''url\(\s*(['"]?)(.*?)\1\s*\)''',
+    caseSensitive: false,
+  );
+
+  /// [style] without `url()` values other than `cid:` and `data:` images.
+  static String _stripForeignStyleUrls(String style) =>
+      style.replaceAllMapped(_styleUrl, (match) {
+        final url = match.group(2)!.trim().toLowerCase();
+        return url.startsWith('cid:') || url.startsWith('data:image/')
+            ? match[0]!
+            : 'none';
+      });
+
+  /// Attributes kept by a serialize-safe sanitizer: presentational and
+  /// structural HTML attributes, `aria-*` and `data-*`. URL-bearing ones
+  /// among them still follow the URL policy.
+  static bool _keepsForSerialization(String name) =>
+      _serializableAttributes.contains(name) ||
+      name.startsWith('aria-') ||
+      (name.startsWith('data-') && !name.contains(':'));
+
+  static const Set<String> _serializableAttributes = {
+    'abbr', 'align', 'alt', 'axis', 'background', 'bgcolor', 'border', //
+    'cellpadding', 'cellspacing', 'char', 'charoff', 'cite', 'class', //
+    'clear', 'color', 'cols', 'colspan', 'compact', 'coords', 'datetime', //
+    'dir', 'face', 'frame', 'headers', 'height', 'hidden', 'href', //
+    'hreflang', 'hspace', 'id', 'lang', 'media', 'name', 'noshade', //
+    'nowrap', 'open', 'poster', 'rel', 'reversed', 'role', 'rows', //
+    'rowspan', 'rules', 'scope', 'shape', 'size', 'sizes', 'span', 'src', //
+    'srcset', 'start', 'style', 'summary', 'target', 'text', 'title', //
+    'type', 'usemap', 'valign', 'value', 'vspace', 'width', 'link', //
+    'vlink', 'alink', 'leftmargin', 'topmargin', 'marginwidth', //
+    'marginheight', 'label', 'translate', 'xml:lang',
+  };
 
   bool _isDangerousUrl(String attr, String value, String tag) {
     // Browsers strip ASCII whitespace and control chars from anywhere in a URL
@@ -299,7 +507,8 @@ class HtmlSanitizer {
       return sep < 0 || colon < sep;
     }
     final image =
-        (tag == 'img' && attr == 'src') || _imageAttributes.contains(attr);
+        ((tag == 'img' || tag == 'source') && attr == 'src') ||
+        _imageAttributes.contains(attr);
     if (image) {
       // The image policy, shared with CSS url() backgrounds.
       return switch (scheme) {
@@ -321,6 +530,8 @@ class HtmlSanitizer {
       other.runtimeType == runtimeType &&
       other.allowDataUriImages == allowDataUriImages &&
       other.allowUnknownLinkSchemes == allowUnknownLinkSchemes &&
+      other.maxInlineSvgCharacters == maxInlineSvgCharacters &&
+      other.serializeSafe == serializeSafe &&
       setEquals(other.forbiddenTags, forbiddenTags) &&
       setEquals(other.allowedLinkSchemes, allowedLinkSchemes) &&
       setEquals(other.blockedLinkSchemes, blockedLinkSchemes);
@@ -330,6 +541,8 @@ class HtmlSanitizer {
     runtimeType,
     allowDataUriImages,
     allowUnknownLinkSchemes,
+    maxInlineSvgCharacters,
+    serializeSafe,
     Object.hashAllUnordered(forbiddenTags),
     Object.hashAllUnordered(allowedLinkSchemes),
     Object.hashAllUnordered(blockedLinkSchemes),

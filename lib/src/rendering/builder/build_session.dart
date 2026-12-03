@@ -1,7 +1,14 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
+import 'package:html/dom.dart' as dom;
 
+import '../../config/html_image_providers.dart';
+import '../../config/html_image_request.dart';
 import '../../config/html_image_resolver.dart';
+import '../../css/css_length.dart';
+import '../../images/image_report_recorder.dart';
+import '../../images/image_view_scope.dart';
+import '../handlers/handler_utils.dart';
 import '../../config/html_render_config.dart';
 import '../../css/html_style.dart';
 import '../../css/style_resolver.dart';
@@ -50,6 +57,8 @@ class BuildSession {
     required this.resolver,
     required this.lineHeightQuirk,
     required this.allowDataUriImages,
+    this.imageScope,
+    this.documentBaseUri,
   });
 
   /// The public facade. It is also the key of the layout nesting budget
@@ -84,15 +93,129 @@ class BuildSession {
   late final HtmlImageResolver imageResolver = config.imageResolver
       .forDocument();
 
+  /// The view's images: the image report of this build, the fetches the
+  /// view retains and the visibility of its images. Null outside a view.
+  final HtmlImageViewScope? imageScope;
+
+  /// Records the image requests of this build for the view's
+  /// `HtmlImageReport`. Null outside a view.
+  HtmlImageReportRecorder? get imageRecorder => imageScope?.recorder;
+
+  /// The message's document base URL for relative image sources (see
+  /// `HtmlImageRequest.documentBaseUri`).
+  final Uri? documentBaseUri;
+
   /// The provider of a CSS image [url] (a background layer, a list marker
   /// image) under the image policy, or null when it is blocked: a data URI
   /// when they are not allowed, a remote image when remote images are off.
-  ImageProvider? resolveCssImage(String url) {
+  /// [kind] and the painting [element] describe the request to the
+  /// resolver.
+  ImageProvider? resolveCssImage(
+    String url, {
+    HtmlImageKind kind = HtmlImageKind.background,
+    dom.Element? element,
+  }) => resolveCssImageRequest(url, kind: kind, element: element).provider;
+
+  /// The request a CSS image [url] painted by [element] (with the computed
+  /// [style], whose fixed width and height are its declared size) makes.
+  /// The dark-mode probe and the painter build it identically.
+  HtmlImageRequest cssImageRequest(
+    String url, {
+    HtmlImageKind kind = HtmlImageKind.background,
+    dom.Element? element,
+    HtmlStyle? style,
+  }) {
+    double? fixed(CssLength? length) {
+      if (style == null ||
+          length == null ||
+          length.isAuto ||
+          length.unit == CssLengthUnit.percent) {
+        return null;
+      }
+      final value = length.resolve(
+        fontSize: style.resolvedFontSize,
+        rootFontSize: rootStyle.resolvedFontSize,
+      );
+      return value != null && value.isFinite && value >= 0 ? value : null;
+    }
+
+    return HtmlImageRequest(
+      src: htmlImageSourceForLoading(url),
+      kind: kind,
+      tag: element?.localName?.toLowerCase(),
+      attributes: element == null ? const {} : attributesOf(element),
+      declaredWidth: fixed(style?.width),
+      declaredHeight: fixed(style?.height),
+      documentBaseUri: documentBaseUri,
+    );
+  }
+
+  /// Resolves a CSS image [url] (see [cssImageRequest]). With [record], the
+  /// request counts in the view's image report (the paint paths); the
+  /// dark-mode probe passes false.
+  HtmlImageResolution resolveCssImageRequest(
+    String url, {
+    HtmlImageKind kind = HtmlImageKind.background,
+    dom.Element? element,
+    HtmlStyle? style,
+    bool record = true,
+  }) {
     if (url.trimLeft().toLowerCase().startsWith('data:') &&
         !allowDataUriImages) {
-      return null;
+      return const HtmlImageResolution.unavailable();
     }
-    return imageResolver.resolve(url, const {}).provider;
+    final request = cssImageRequest(
+      url,
+      kind: kind,
+      element: element,
+      style: style,
+    );
+    final resolution = imageResolver.resolveRequest(request);
+    if (record) {
+      imageRecorder?.record(element ?? style ?? request, request, resolution);
+      // Every allowed image starts loading when the message opens.
+      if (resolution.provider case final provider?) {
+        imageScope?.prefetch(provider);
+      }
+    }
+    return resolution;
+  }
+
+  final _styleElements = Expando<dom.Element>('image request elements');
+
+  /// The element and computed style owning a background (the background's
+  /// layers or legacy image, by identity); a background shared by several
+  /// elements maps to [_sharedBackground].
+  final _backgroundOwners = Map<Object, Object>.identity();
+  static const _sharedBackground = Object();
+
+  /// Notes that [element] was given the computed [style], so a box
+  /// decorated with that style (or with a box style copied from it) can
+  /// name its element in image requests.
+  void noteStyleElement(HtmlStyle style, dom.Element element) {
+    _styleElements[style] = element;
+    final background = style.backgroundLayers ?? style.backgroundImage;
+    if (background == null) return;
+    final owner = _backgroundOwners[background];
+    _backgroundOwners[background] =
+        owner == null ||
+            (owner is (dom.Element, HtmlStyle) && identical(owner.$1, element))
+        ? (element, style)
+        : _sharedBackground;
+  }
+
+  /// The element [style] was computed for, when known.
+  dom.Element? elementOfStyle(HtmlStyle style) => _styleElements[style];
+
+  /// The computed style a box [style] paints: [style] itself, or for a box
+  /// style copied from an element's (a table's or a cell's decoration,
+  /// sharing its background) that element's computed style. Image requests
+  /// made for it then match the dark-mode probe's.
+  HtmlStyle sourceStyleOf(HtmlStyle style) {
+    if (_styleElements[style] != null) return style;
+    final background = style.backgroundLayers ?? style.backgroundImage;
+    final owner = background == null ? null : _backgroundOwners[background];
+    return owner is (dom.Element, HtmlStyle) ? owner.$2 : style;
   }
 
   /// The locale of the surrounding [Localizations], used by link detection.

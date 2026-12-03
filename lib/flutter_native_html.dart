@@ -29,7 +29,18 @@ export 'src/config/html_image_resolver.dart';
 export 'src/config/html_image_info.dart';
 export 'src/config/html_media_features.dart';
 export 'src/config/html_image_providers.dart'
-    show HtmlBoundedImage, HtmlBoundedImageKey, HtmlDataUriImage;
+    show
+        HtmlBoundedImage,
+        HtmlBoundedImageKey,
+        HtmlDataUriImage,
+        decodeHtmlDataUri,
+        htmlDataUriFits;
+export 'src/config/html_image_request.dart';
+export 'src/config/html_remote_image_policy.dart';
+export 'src/config/html_image_report.dart';
+export 'src/config/html_image_bytes.dart' hide htmlImageBytesOf;
+export 'src/config/html_image_loading.dart';
+export 'src/config/html_svg.dart';
 export 'src/parsing/html_sanitizer.dart' hide HtmlSanitizerLog;
 export 'src/parsing/html_email_parser.dart';
 export 'src/parsing/url_normalizer.dart' show HtmlNormalizedUrl;

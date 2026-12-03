@@ -1,6 +1,8 @@
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../../config/html_image_request.dart';
+
 import '../../css/css_length.dart';
 import '../../css/html_style.dart';
 import '../../css/list_counter_styles.dart';
@@ -199,7 +201,14 @@ class _ItemMarker {
     // A blocked image falls back to the type's marker.
     final image = url == null || url == 'none'
         ? null
-        : ctx.builder.session.resolveCssImage(url);
+        : ctx.builder.session
+              .resolveCssImageRequest(
+                url,
+                kind: HtmlImageKind.listMarker,
+                element: element,
+                style: style,
+              )
+              .provider;
     final kind = CssCounterStyles.markerFor(
       type,
       CssCounterStyles.isOrdinal(type)

@@ -132,7 +132,20 @@ class BoxDecorator {
     // box, and rounded borders Flutter cannot round.
     final paintLayers = hidden
         ? const <CssPaintLayer>[]
-        : cssPaintLayers(style, resolveUrl: session.resolveCssImage);
+        : cssPaintLayers(
+            style,
+            resolveUrl: (url) {
+              // The request the dark-mode probe made for the element.
+              final source = session.sourceStyleOf(style);
+              return session
+                  .resolveCssImageRequest(
+                    url,
+                    element: session.elementOfStyle(source),
+                    style: source,
+                  )
+                  .provider;
+            },
+          );
     final shadows = hidden
         ? const <CssBoxShadow>[]
         : style.boxShadows ?? const <CssBoxShadow>[];

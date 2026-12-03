@@ -413,6 +413,87 @@ void main() {
       expect(find.textContaining('body'), findsOneWidget);
     });
   });
+
+  group('serialize-safe sanitizing', () {
+    const tracked =
+        '<p data-id="7" aria-label="Intro" foo="bar" ping="https://t.example/p" '
+        'style="color:red;background:url(https://t.example/bg.png)">Hi '
+        '<a href="https://example.com/" ping="https://t.example/click">x</a>'
+        '<img src="cid:logo" style="background-image:url(cid:bg)" '
+        'xlink:href="https://t.example/x" longdesc="https://t.example/l">'
+        '<span style="background:url(data:image/png;base64,AAAA)">d</span>'
+        '</p><template><img src="https://t.example/tpl.png"></template>';
+
+    test('keeps known attributes and harmless urls only', () {
+      final root = _parse(
+        tracked,
+        sanitizer: const HtmlSanitizer.forSerialization(),
+      ).root;
+      final html = root.outerHtml;
+      expect(html, isNot(contains('ping=')));
+      expect(html, isNot(contains('xlink:href')));
+      expect(html, isNot(contains('longdesc')));
+      expect(html, isNot(contains('foo=')));
+      expect(html, isNot(contains('t.example')));
+      expect(html, isNot(contains('<template')));
+      final paragraph = root.querySelector('p')!;
+      expect(paragraph.attributes['data-id'], '7');
+      expect(paragraph.attributes['aria-label'], 'Intro');
+      expect(paragraph.attributes['style'], contains('color:red'));
+      final image = root.querySelector('img')!;
+      expect(image.attributes['src'], 'cid:logo');
+      expect(image.attributes['style'], contains('url(cid:bg)'));
+      expect(
+        root.querySelector('span')!.attributes['style'],
+        contains('url(data:image/png;base64,AAAA)'),
+      );
+      expect(
+        root.querySelector('a')!.attributes['href'],
+        'https://example.com/',
+      );
+    });
+
+    test('the default sanitizer stays render-safe only', () {
+      final root = _parse(tracked).root;
+      expect(root.querySelector('p')!.attributes['ping'], isNotNull);
+    });
+
+    test('compares by value', () {
+      expect(
+        const HtmlSanitizer.forSerialization(),
+        const HtmlSanitizer(serializeSafe: true),
+      );
+      expect(
+        const HtmlSanitizer.forSerialization() == const HtmlSanitizer(),
+        isFalse,
+      );
+      expect(
+        const HtmlSanitizer(maxInlineSvgCharacters: 10) ==
+            const HtmlSanitizer(),
+        isFalse,
+      );
+    });
+  });
+
+  group('image elements', () {
+    test('picture sources, maps and areas are kept', () {
+      final root = _parse(
+        '<picture><source srcset="https://img.example/a.webp" '
+        'type="image/webp"><img src="https://img.example/a.png"></picture>'
+        '<img src="https://img.example/m.png" usemap="#nav">'
+        '<map name="nav"><area shape="rect" coords="0,0,10,10" '
+        'href="https://example.com/" alt="Home">'
+        '<area shape="rect" coords="10,0,20,10" href="javascript:alert(1)" '
+        'alt="Bad"></map>',
+      ).root;
+      expect(root.querySelectorAll('source'), hasLength(1));
+      expect(root.querySelector('map'), isNotNull);
+      final areas = root.querySelectorAll('area');
+      expect(areas, hasLength(2));
+      expect(areas[0].attributes['href'], 'https://example.com/');
+      expect(areas[1].attributes.containsKey('href'), isFalse);
+    });
+  });
 }
 
 class _RecordingResolver extends HtmlImageResolver {

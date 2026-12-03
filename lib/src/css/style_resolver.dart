@@ -42,6 +42,7 @@ class StyleResolver {
     this.colorTransform,
     this.colorStrategy = const HtmlOklabColorTransform(),
     this.paintsBackgroundImage,
+    this.paintsElementBackgroundImage,
     this.honorsLightOnlyElements = true,
     this.linkColor,
     this.degradeOnMatchLimit = true,
@@ -94,6 +95,12 @@ class StyleResolver {
   /// background instead of being preserved as a light bitmap backdrop. Null
   /// assumes every image paints.
   final bool Function(String url)? paintsBackgroundImage;
+
+  /// Like [paintsBackgroundImage], given the painting element and its
+  /// computed style, so the image policy sees the same request as the box
+  /// that paints it. Wins over [paintsBackgroundImage].
+  final bool Function(String url, dom.Element element, HtmlStyle style)?
+  paintsElementBackgroundImage;
 
   /// Whether an element inside an adapted message that declares
   /// `color-scheme: only light` (below the root) keeps its original colours
@@ -955,7 +962,7 @@ class StyleResolver {
     // adapts like any other surface instead of staying light in dark mode.
     final inheritedBitmap = _imageBackgrounds[element.parent];
     final translucent = (result.opacity ?? 1) < 1;
-    final images = _backgroundImagesOf(result);
+    final images = _backgroundImagesOf(result, element: element);
     // An element that opts out keeps its original colours like a bitmap's
     // surroundings, on its original backdrop.
     final optedOut = colorTransform != null && _optsOutOfAdaptation(element);
@@ -1096,8 +1103,9 @@ class StyleResolver {
   /// The background images [style] paints: whether a bitmap (a URL image
   /// the policy lets paint) is among them, and its gradients.
   ({bool bitmap, List<CssGradient> gradients}) _backgroundImagesOf(
-    HtmlStyle style,
-  ) {
+    HtmlStyle style, {
+    dom.Element? element,
+  }) {
     var images = style.backgroundLayers?.images;
     if (images == null) {
       final legacy = style.backgroundImage?.trim();
@@ -1119,7 +1127,12 @@ class StyleResolver {
     for (final image in images) {
       switch (image) {
         case CssUrlImage(:final url):
-          bitmap = bitmap || (paintsBackgroundImage?.call(url) ?? true);
+          final probe = paintsElementBackgroundImage;
+          bitmap =
+              bitmap ||
+              (probe != null && element != null
+                  ? probe(url, element, style)
+                  : paintsBackgroundImage?.call(url) ?? true);
         case CssGradient():
           gradients.add(image);
         case null:

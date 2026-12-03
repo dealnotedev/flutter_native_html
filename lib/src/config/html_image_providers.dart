@@ -6,7 +6,12 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 
+import '../images/encoded_bytes.dart';
+import '../images/image_size_memory.dart';
+import '../images/image_sniff.dart';
+import '../images/svg_payload.dart';
 import '../parsing/url_normalizer.dart';
+import 'html_remote_image_policy.dart';
 
 /// Granularity (device pixels) of layout-size decode targets. Rounding the
 /// target up keeps the image cache key stable across small width changes
@@ -71,15 +76,17 @@ ui.TargetImageSize htmlDecodeTargetSize(
 }
 
 /// Cache key of [HtmlBoundedImage]: the wrapped provider's key plus the decode
-/// limits, so differently sized decodes of one source never collide.
+/// limits and the density, so differently sized decodes of one source never
+/// collide.
 @immutable
 class HtmlBoundedImageKey {
   const HtmlBoundedImageKey._(
     this.providerKey,
     this.targetWidth,
     this.maxDimension,
-    this.maxPixels,
-  );
+    this.maxPixels, [
+    this.scale = 1,
+  ]);
 
   /// The wrapped provider's cache key.
   final Object providerKey;
@@ -93,22 +100,27 @@ class HtmlBoundedImageKey {
   /// Bound on the decoded area.
   final int maxPixels;
 
+  /// The image's density (see [HtmlBoundedImage.scale]).
+  final double scale;
+
   @override
   bool operator ==(Object other) =>
       other is HtmlBoundedImageKey &&
       other.providerKey == providerKey &&
       other.targetWidth == targetWidth &&
       other.maxDimension == maxDimension &&
-      other.maxPixels == maxPixels;
+      other.maxPixels == maxPixels &&
+      other.scale == scale;
 
   @override
   int get hashCode =>
-      Object.hash(providerKey, targetWidth, maxDimension, maxPixels);
+      Object.hash(providerKey, targetWidth, maxDimension, maxPixels, scale);
 
   @override
   String toString() =>
       'HtmlBoundedImageKey($providerKey, width: $targetWidth, '
-      'side: $maxDimension, pixels: $maxPixels)';
+      'side: $maxDimension, pixels: $maxPixels'
+      '${scale == 1 ? '' : ', scale: $scale'})';
 }
 
 /// Decodes [imageProvider] no larger than its layout needs and evicts its own
@@ -123,6 +135,11 @@ class HtmlBoundedImageKey {
 /// [DefaultHtmlImageResolver] returns its images wrapped in this provider,
 /// and `<img>` elements set [targetWidth] from their layout width. A custom
 /// resolver can wrap its own providers to get the same behaviour.
+///
+/// A bitmap decoded smaller than its intrinsic size keeps its intrinsic CSS
+/// size: the frame's [ImageInfo.scale] compensates. This holds for the
+/// package's own `data:`, `cid:` and remote images, whose decode the wrapper
+/// runs itself.
 class HtmlBoundedImage extends ImageProvider<HtmlBoundedImageKey> {
   /// Wraps [imageProvider] with decode limits.
   const HtmlBoundedImage(
@@ -131,7 +148,8 @@ class HtmlBoundedImage extends ImageProvider<HtmlBoundedImageKey> {
     required this.maxPixels,
     this.targetWidth,
     this.layoutSized = true,
-  });
+    this.scale = 1,
+  }) : assert(scale > 0);
 
   /// The provider that loads the encoded bytes.
   final ImageProvider imageProvider;
@@ -148,6 +166,11 @@ class HtmlBoundedImage extends ImageProvider<HtmlBoundedImageKey> {
   /// Whether the renderer may set [targetWidth] from the layout.
   final bool layoutSized;
 
+  /// The image's density, the `2x` of a `srcset` candidate: an unsized image
+  /// lays out at its intrinsic size divided by this, as in browsers. Applies
+  /// to the package's own `data:`, `cid:` and remote images.
+  final double scale;
+
   /// A copy decoding at most [width] device pixels wide. Returns this provider
   /// unchanged when layout sizing is disabled or the width is unchanged.
   HtmlBoundedImage withTargetWidth(int? width) =>
@@ -158,6 +181,19 @@ class HtmlBoundedImage extends ImageProvider<HtmlBoundedImageKey> {
           maxDimension: maxDimension,
           maxPixels: maxPixels,
           targetWidth: width,
+          scale: scale,
+        );
+
+  /// A copy with the density [scale].
+  HtmlBoundedImage withScale(double scale) => scale == this.scale
+      ? this
+      : HtmlBoundedImage(
+          imageProvider,
+          maxDimension: maxDimension,
+          maxPixels: maxPixels,
+          targetWidth: targetWidth,
+          layoutSized: layoutSized,
+          scale: scale,
         );
 
   @override
@@ -171,6 +207,7 @@ class HtmlBoundedImage extends ImageProvider<HtmlBoundedImageKey> {
           targetWidth,
           maxDimension,
           maxPixels,
+          scale,
         );
         if (completer == null) {
           result = SynchronousFuture(bounded);
@@ -191,6 +228,11 @@ class HtmlBoundedImage extends ImageProvider<HtmlBoundedImageKey> {
     HtmlBoundedImageKey key,
     ImageDecoderCallback decode,
   ) {
+    if (htmlReadsEncodedBytes(imageProvider)) {
+      final completer = _loadEncoded(key, decode);
+      _evictOnError(completer, key);
+      return completer;
+    }
     Future<ui.Codec> decodeBounded(
       ui.ImmutableBuffer buffer, {
       ui.TargetImageSizeCallback? getTargetSize,
@@ -201,13 +243,19 @@ class HtmlBoundedImage extends ImageProvider<HtmlBoundedImageKey> {
       );
       return decode(
         buffer,
-        getTargetSize: (width, height) => htmlDecodeTargetSize(
-          width,
-          height,
-          targetWidth: key.targetWidth,
-          maxDimension: key.maxDimension,
-          maxPixels: key.maxPixels,
-        ),
+        getTargetSize: (width, height) {
+          HtmlImageSizeMemory.instance.remember(
+            imageProvider,
+            Size(width.toDouble(), height.toDouble()),
+          );
+          return htmlDecodeTargetSize(
+            width,
+            height,
+            targetWidth: key.targetWidth,
+            maxDimension: key.maxDimension,
+            maxPixels: key.maxPixels,
+          );
+        },
       );
     }
 
@@ -218,6 +266,75 @@ class HtmlBoundedImage extends ImageProvider<HtmlBoundedImageKey> {
     return completer;
   }
 
+  /// Decodes the package's own image from its encoded bytes: the bytes are
+  /// shared with header reads and `resolveHtmlImageBytes`, an SVG document
+  /// fails with its markup (for the host's SVG builder), and the frame's
+  /// scale keeps the intrinsic CSS size whatever the decode size.
+  ImageStreamCompleter _loadEncoded(
+    HtmlBoundedImageKey key,
+    ImageDecoderCallback decode,
+  ) {
+    final chunks = StreamController<ImageChunkEvent>();
+    late final _HtmlBoundedCompleter completer;
+    Future<ui.Codec> codec() async {
+      try {
+        // Never decode in the build that asked for the image.
+        await Future<void>.value();
+        final encoded = await htmlLoadEncodedBytes(
+          imageProvider,
+          onProgress: (received, total) {
+            if (!chunks.isClosed) {
+              chunks.add(
+                ImageChunkEvent(
+                  cumulativeBytesLoaded: received,
+                  expectedTotalBytes: total,
+                ),
+              );
+            }
+          },
+        );
+        if (htmlLooksLikeSvg(encoded.bytes, contentType: encoded.contentType)) {
+          throw HtmlSvgPayload(encoded.bytes);
+        }
+        final buffer = await ui.ImmutableBuffer.fromUint8List(encoded.bytes);
+        try {
+          return await decode(
+            buffer,
+            getTargetSize: (width, height) {
+              final natural = Size(width.toDouble(), height.toDouble());
+              completer.natural = natural;
+              HtmlImageSizeMemory.instance.remember(imageProvider, natural);
+              return htmlDecodeTargetSize(
+                width,
+                height,
+                targetWidth: key.targetWidth,
+                maxDimension: key.maxDimension,
+                maxPixels: key.maxPixels,
+              );
+            },
+          );
+        } catch (error) {
+          if (encoded.uri == null) rethrow;
+          throw HtmlImageLoadException(
+            HtmlImageLoadFailure.undecodable,
+            uri: encoded.uri,
+            message: '$error',
+          );
+        }
+      } finally {
+        unawaited(chunks.close());
+      }
+    }
+
+    completer = _HtmlBoundedCompleter(
+      codec: codec(),
+      chunkEvents: chunks.stream,
+      density: key.scale,
+      debugLabel: kReleaseMode ? null : '$imageProvider',
+    );
+    return completer;
+  }
+
   @override
   bool operator ==(Object other) =>
       other is HtmlBoundedImage &&
@@ -225,7 +342,8 @@ class HtmlBoundedImage extends ImageProvider<HtmlBoundedImageKey> {
       other.maxDimension == maxDimension &&
       other.maxPixels == maxPixels &&
       other.targetWidth == targetWidth &&
-      other.layoutSized == layoutSized;
+      other.layoutSized == layoutSized &&
+      other.scale == scale;
 
   @override
   int get hashCode => Object.hash(
@@ -234,12 +352,47 @@ class HtmlBoundedImage extends ImageProvider<HtmlBoundedImageKey> {
     maxPixels,
     targetWidth,
     layoutSized,
+    scale,
   );
 
   @override
   String toString() =>
       'HtmlBoundedImage($imageProvider, width: $targetWidth, '
-      'side: $maxDimension, pixels: $maxPixels)';
+      'side: $maxDimension, pixels: $maxPixels'
+      '${scale == 1 ? '' : ', scale: $scale'})';
+}
+
+/// The frames of an image decoded by [HtmlBoundedImage]: their scale keeps
+/// the image's intrinsic size divided by its [density], whatever size the
+/// bitmap was decoded at.
+class _HtmlBoundedCompleter extends MultiFrameImageStreamCompleter {
+  _HtmlBoundedCompleter({
+    required super.codec,
+    required super.chunkEvents,
+    required this.density,
+    super.debugLabel,
+  }) : super(scale: density);
+
+  final double density;
+
+  /// The intrinsic size, known once the header was read.
+  Size? natural;
+
+  @override
+  void setImage(ImageInfo image) {
+    final width = natural?.width;
+    if (width == null || width <= 0 || image.image.width == width) {
+      super.setImage(image);
+      return;
+    }
+    super.setImage(
+      ImageInfo(
+        image: image.image,
+        scale: image.image.width * density / width,
+        debugLabel: image.debugLabel,
+      ),
+    );
+  }
 }
 
 /// An image embedded as a `data:` URI.
@@ -275,15 +428,12 @@ class HtmlDataUriImage extends ImageProvider<HtmlDataUriImage> {
     return completer;
   }
 
-  /// URI length above which the payload is decoded on a background isolate.
-  static const int _backgroundDecodeThreshold = 512 * 1024;
-
   static Future<ui.Codec> _load(
     HtmlDataUriImage key,
     ImageDecoderCallback decode,
   ) async {
     final Uint8List? bytes;
-    if (key.uri.length > _backgroundDecodeThreshold) {
+    if (key.uri.length > htmlDataUriBackgroundThreshold) {
       bytes = await compute(_decodeInBackground, (
         key.uri,
         key.maxBytes,
@@ -314,6 +464,10 @@ class HtmlDataUriImage extends ImageProvider<HtmlDataUriImage> {
   @override
   String toString() => 'HtmlDataUriImage(${uri.length} chars)';
 }
+
+/// URI length above which a `data:` payload is decoded on a background
+/// isolate.
+const int htmlDataUriBackgroundThreshold = 512 * 1024;
 
 /// Removes [key] from the image cache when [completer] fails, so the next
 /// request loads the image again instead of replaying the error.

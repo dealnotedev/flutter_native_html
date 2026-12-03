@@ -1,17 +1,40 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
+import '../images/attachment_image.dart';
+import '../images/image_bytes_reader.dart';
+import '../images/image_transport.dart';
+import '../images/network_address.dart';
+import 'html_image_bytes.dart';
 import 'html_image_providers.dart';
+import 'html_image_request.dart';
+import 'html_remote_image_policy.dart';
 import 'remote_image_provider.dart';
 
-/// The result of resolving an `<img src>` to something renderable.
+/// The result of resolving an image request to something renderable.
 @immutable
 class HtmlImageResolution {
-  const HtmlImageResolution.image(this.provider) : blockedRemote = false;
-  const HtmlImageResolution.blocked() : provider = null, blockedRemote = true;
+  /// An image to paint. [intrinsicSize] is an optional hint (logical px at
+  /// density 1) used to lay the image out until its bitmap reports its own
+  /// size.
+  const HtmlImageResolution.image(this.provider, {this.intrinsicSize})
+    : blockedRemote = false,
+      blockReason = null;
+
+  /// A remote image that is not loaded, for [reason].
+  const HtmlImageResolution.blocked([
+    HtmlImageBlockReason this.blockReason = HtmlImageBlockReason.remoteContent,
+  ]) : provider = null,
+       blockedRemote = true,
+       intrinsicSize = null;
+
+  /// An image that cannot be shown (a relative source without a base, a
+  /// missing attachment, an unsupported scheme).
   const HtmlImageResolution.unavailable()
     : provider = null,
-      blockedRemote = false;
+      blockedRemote = false,
+      blockReason = null,
+      intrinsicSize = null;
 
   /// The image to paint, or `null` when nothing should be shown.
   final ImageProvider? provider;
@@ -20,40 +43,112 @@ class HtmlImageResolution {
   /// can show a "load images" affordance for these.
   final bool blockedRemote;
 
+  /// Why the image was blocked; non-null exactly when [blockedRemote].
+  final HtmlImageBlockReason? blockReason;
+
+  /// A host hint of the image's intrinsic size in logical px at density 1.
+  /// It shapes the pending box until the bitmap reports its own size, which
+  /// always wins.
+  final Size? intrinsicSize;
+
+  /// Whether [provider] is set.
   bool get hasImage => provider != null;
+
+  @override
+  bool operator ==(Object other) =>
+      other is HtmlImageResolution &&
+      other.provider == provider &&
+      other.blockedRemote == blockedRemote &&
+      other.blockReason == blockReason &&
+      other.intrinsicSize == intrinsicSize;
+
+  @override
+  int get hashCode =>
+      Object.hash(provider, blockedRemote, blockReason, intrinsicSize);
+
+  @override
+  String toString() => provider != null
+      ? 'HtmlImageResolution.image($provider)'
+      : blockedRemote
+      ? 'HtmlImageResolution.blocked(${blockReason?.name})'
+      : 'HtmlImageResolution.unavailable()';
 }
 
-/// Decides how an `<img>` source is turned into an [ImageProvider].
+/// Decides how an image source is turned into an [ImageProvider].
 ///
 /// Implement this to customize loading (e.g. authenticated fetches, disk
 /// caching, custom `cid:` resolution). The default
 /// [DefaultHtmlImageResolver] blocks remote images for privacy.
+///
+/// The renderer calls only [resolveRequest], which describes the image
+/// (its kind, element, declared size and visibility). Its default forwards
+/// the source and attributes to [resolve], so a resolver written before
+/// requests existed keeps working.
 abstract class HtmlImageResolver {
+  /// Const constructor for subclasses.
   const HtmlImageResolver();
 
+  /// Resolves an image source with its element's attributes.
   HtmlImageResolution resolve(String src, Map<String, String> attributes);
+
+  /// Resolves [request]. The renderer calls only this method. The default
+  /// forwards to [resolve].
+  HtmlImageResolution resolveRequest(HtmlImageRequest request) =>
+      resolve(request.src, request.attributes);
+
+  /// The encoded bytes of [request], for saving or sharing the image (see
+  /// `resolveHtmlImageBytes`).
+  ///
+  /// The default resolves the request first: a blocked or unavailable image
+  /// returns null, so a blocked image is never fetched. It then reads the
+  /// bytes of the package's own providers: `data:` URIs, `cid:` attachments
+  /// (the map or the loader) and, on native platforms, remote images
+  /// through the shared transport (its caches first, with the same safety
+  /// checks and byte cap). [HtmlBoundedImage] is unwrapped and a
+  /// [MemoryImage] gives its bytes. Other providers return null; a custom
+  /// resolver overrides this method to read them.
+  Future<HtmlImageBytes?> loadBytes(HtmlImageRequest request) async {
+    final resolution = resolveRequest(request);
+    final provider = resolution.provider;
+    if (provider == null) return null;
+    final read = await htmlReadProviderBytes(provider);
+    if (read == null) return null;
+    return htmlImageBytesOf(read, source: request.src);
+  }
+
+  /// Whether the renderer may cache this resolver's answers per request for
+  /// the lifetime of one document build (see
+  /// [HtmlImageResolverDocumentScope.forDocument]). False by default: a
+  /// custom resolver may answer differently for equal requests.
+  bool get cachesResolutions => false;
 }
 
+/// Document-local resolvers.
 extension HtmlImageResolverDocumentScope on HtmlImageResolver {
-  /// A document-local resolver. Custom implementations retain their attribute-
-  /// dependent behaviour; the default implementation reuses resolutions of
-  /// repeated sources within the document.
-  HtmlImageResolver forDocument() {
-    final resolver = this;
-    return resolver is DefaultHtmlImageResolver &&
-            resolver.runtimeType == DefaultHtmlImageResolver
-        ? _DocumentImageResolver(resolver)
-        : resolver;
-  }
+  /// A document-local resolver. When [HtmlImageResolver.cachesResolutions]
+  /// is true (as for [DefaultHtmlImageResolver] and its subclasses), equal
+  /// requests within the document share one resolution; other resolvers
+  /// are returned unchanged.
+  HtmlImageResolver forDocument() =>
+      cachesResolutions ? _DocumentImageResolver(this) : this;
 }
+
+/// Loads the bytes of a `cid:` attachment that is not in
+/// [DefaultHtmlImageResolver.inlineAttachments], for example a MIME part
+/// fetched lazily from an IMAP server. Returns null when the message has no
+/// such part.
+typedef HtmlAttachmentLoader = Future<Uint8List?> Function(String contentId);
 
 /// Privacy-first resolver suited to email:
 /// - `data:` URIs are decoded inline (lazily, when the image is shown).
-/// - `cid:` references resolve against [inlineAttachments] (Content-ID → bytes).
+/// - `cid:` references resolve against [inlineAttachments] (Content-ID →
+///   bytes), then through [attachmentLoader].
 /// - `http(s):` and protocol-relative (`//host/path`, loaded over https)
-///   images are **blocked** unless [allowRemoteImages] is true, so tracking
-///   pixels don't phone home until the user opts in.
-/// - Relative sources cannot be resolved and are reported as unavailable.
+///   images follow [effectiveRemoteImages]: **blocked** by default, so
+///   tracking pixels don't phone home until the user opts in.
+/// - Relative sources resolve against the message's `<base href>` or
+///   [baseUri] and then follow the remote policy; without a base they are
+///   reported as unavailable.
 ///
 /// Images are decoded no larger than they are laid out (layout width times
 /// the device pixel ratio, see [decodeAtLayoutSize]), and never beyond
@@ -62,9 +157,13 @@ extension HtmlImageResolverDocumentScope on HtmlImageResolver {
 /// Two resolvers with the same configuration are equal, so render
 /// configurations holding them can be compared.
 class DefaultHtmlImageResolver extends HtmlImageResolver {
+  /// Creates the default resolver.
   const DefaultHtmlImageResolver({
     this.allowRemoteImages = false,
+    this.remoteImages,
     this.inlineAttachments = const {},
+    this.attachmentLoader,
+    this.baseUri,
     this.maxInlineImageBytes = 5 * 1024 * 1024,
     this.maxRemoteImageBytes = 8 * 1024 * 1024,
     this.maxDecodedImageDimension = 8192,
@@ -75,15 +174,36 @@ class DefaultHtmlImageResolver extends HtmlImageResolver {
        assert(maxDecodedImageDimension > 0),
        assert(maxDecodedImagePixels > 0);
 
+  /// Shorthand for [remoteImages]: true means [HtmlRemoteImagePolicy.allowAll]
+  /// (trackers skipped, private networks and bad ports refused), false
+  /// means [HtmlRemoteImagePolicy.block]. Ignored when [remoteImages] is set.
   final bool allowRemoteImages;
+
+  /// Which remote images load and how they are fetched. Wins over
+  /// [allowRemoteImages].
+  final HtmlRemoteImagePolicy? remoteImages;
 
   /// Content-ID (without the `cid:` prefix or surrounding `<>`) → image bytes.
   final Map<String, Uint8List> inlineAttachments;
 
+  /// Loads `cid:` attachments missing from [inlineAttachments]. Its bytes
+  /// are bounded by [maxInlineImageBytes].
+  ///
+  /// Compared by identity: keep the same function for the same message
+  /// (store it, do not create a closure on every build), or every rebuild
+  /// of the host starts a new message build.
+  final HtmlAttachmentLoader? attachmentLoader;
+
+  /// The absolute `http` or `https` URL relative image sources resolve
+  /// against (after the message's own `<base href>`). The result then
+  /// follows the remote policy. Null keeps relative sources unavailable.
+  final Uri? baseUri;
+
   /// Maximum decoded size of a data URI or CID attachment accepted in memory.
   final int maxInlineImageBytes;
 
-  /// Maximum response bytes for a remote image on native platforms.
+  /// Maximum response bytes for a remote image on native platforms. The
+  /// decompressed size counts.
   final int maxRemoteImageBytes;
 
   /// Upper bound, in pixels, on the longer side of a decoded image.
@@ -101,12 +221,92 @@ class DefaultHtmlImageResolver extends HtmlImageResolver {
   /// example when the host shows the same provider in a zoomable viewer.
   final bool decodeAtLayoutSize;
 
+  /// The remote image policy in force: [remoteImages], or the policy
+  /// [allowRemoteImages] stands for.
+  HtmlRemoteImagePolicy get effectiveRemoteImages =>
+      remoteImages ??
+      (allowRemoteImages
+          ? HtmlRemoteImagePolicy.allowAll
+          : HtmlRemoteImagePolicy.block);
+
+  /// A copy that loads remote images: [effectiveRemoteImages] with mode
+  /// [HtmlRemoteImageMode.allow], keeping every other rule (https only,
+  /// blocked hosts, private networks, trackers, the proxy and the byte
+  /// cache).
+  DefaultHtmlImageResolver allowingRemoteImages() => copyWith(
+    allowRemoteImages: true,
+    remoteImages: effectiveRemoteImages.copyWith(
+      mode: HtmlRemoteImageMode.allow,
+    ),
+  );
+
+  @override
+  bool get cachesResolutions => true;
+
+  /// A copy with the given fields replaced. The `clear…` flags reset the
+  /// nullable fields to null.
+  DefaultHtmlImageResolver copyWith({
+    bool? allowRemoteImages,
+    HtmlRemoteImagePolicy? remoteImages,
+    bool clearRemoteImages = false,
+    Map<String, Uint8List>? inlineAttachments,
+    HtmlAttachmentLoader? attachmentLoader,
+    bool clearAttachmentLoader = false,
+    Uri? baseUri,
+    bool clearBaseUri = false,
+    int? maxInlineImageBytes,
+    int? maxRemoteImageBytes,
+    int? maxDecodedImageDimension,
+    int? maxDecodedImagePixels,
+    bool? decodeAtLayoutSize,
+  }) => DefaultHtmlImageResolver(
+    allowRemoteImages: allowRemoteImages ?? this.allowRemoteImages,
+    remoteImages: clearRemoteImages ? null : remoteImages ?? this.remoteImages,
+    inlineAttachments: inlineAttachments ?? this.inlineAttachments,
+    attachmentLoader: clearAttachmentLoader
+        ? null
+        : attachmentLoader ?? this.attachmentLoader,
+    baseUri: clearBaseUri ? null : baseUri ?? this.baseUri,
+    maxInlineImageBytes: maxInlineImageBytes ?? this.maxInlineImageBytes,
+    maxRemoteImageBytes: maxRemoteImageBytes ?? this.maxRemoteImageBytes,
+    maxDecodedImageDimension:
+        maxDecodedImageDimension ?? this.maxDecodedImageDimension,
+    maxDecodedImagePixels: maxDecodedImagePixels ?? this.maxDecodedImagePixels,
+    decodeAtLayoutSize: decodeAtLayoutSize ?? this.decodeAtLayoutSize,
+  );
+
+  /// The request [resolveRequest] is answering, so that [resolve] (which a
+  /// subclass may override and call through `super`) still sees its kind,
+  /// declared size and visibility.
+  static HtmlImageRequest? _active;
+
+  @override
+  HtmlImageResolution resolveRequest(HtmlImageRequest request) {
+    final previous = _active;
+    _active = request;
+    try {
+      return resolve(request.src, request.attributes);
+    } finally {
+      _active = previous;
+    }
+  }
+
   @override
   HtmlImageResolution resolve(String src, Map<String, String> attributes) {
+    final active = _active;
+    _active = null;
     final value = htmlImageSourceForLoading(src);
+    final request = active != null && identical(active.attributes, attributes)
+        ? (active.src == value ? active : active.copyWith(src: value))
+        : HtmlImageRequest(src: value, attributes: attributes);
+    return _resolve(request);
+  }
+
+  HtmlImageResolution _resolve(HtmlImageRequest request) {
+    final value = request.src;
     if (value.isEmpty) return const HtmlImageResolution.unavailable();
 
-    final scheme = _schemeOf(value);
+    final scheme = request.scheme;
     switch (scheme) {
       case 'data':
         return htmlDataUriFits(value, maxInlineImageBytes)
@@ -126,27 +326,131 @@ class DefaultHtmlImageResolver extends HtmlImageResolver {
           return const HtmlImageResolution.unavailable();
         }
         final bytes = inlineAttachments[id];
-        return bytes == null || bytes.length > maxInlineImageBytes
-            ? const HtmlImageResolution.unavailable()
-            : HtmlImageResolution.image(_bounded(MemoryImage(bytes)));
-      case 'http':
-      case 'https':
-        if (!allowRemoteImages) return const HtmlImageResolution.blocked();
-        final uri = Uri.tryParse(value);
-        return uri == null || !uri.hasAuthority || uri.host.isEmpty
+        if (bytes != null) {
+          return bytes.length > maxInlineImageBytes
+              ? const HtmlImageResolution.unavailable()
+              : HtmlImageResolution.image(
+                  _bounded(
+                    HtmlAttachmentImage(
+                      id,
+                      bytes: bytes,
+                      maxBytes: maxInlineImageBytes,
+                    ),
+                  ),
+                );
+        }
+        final loader = attachmentLoader;
+        return loader == null || id.isEmpty
             ? const HtmlImageResolution.unavailable()
             : HtmlImageResolution.image(
-                _bounded(remoteImageProvider(uri, maxRemoteImageBytes)),
+                _bounded(
+                  HtmlAttachmentImage(
+                    id,
+                    loader: loader,
+                    maxBytes: maxInlineImageBytes,
+                  ),
+                ),
               );
+      case 'http':
+      case 'https':
+        return _resolveRemote(request, Uri.tryParse(value));
+      case null:
+        // A relative source: the document base first, then the host's.
+        final base = _httpBase(request.documentBaseUri) ?? _httpBase(baseUri);
+        if (base == null) return const HtmlImageResolution.unavailable();
+        final Uri resolved;
+        try {
+          resolved = base.resolve(value);
+        } on FormatException {
+          return const HtmlImageResolution.unavailable();
+        }
+        final absolute = htmlImageSourceForLoading(resolved.toString());
+        return _resolveRemote(
+          request.copyWith(src: absolute),
+          Uri.tryParse(absolute),
+        );
       default:
         return const HtmlImageResolution.unavailable();
     }
   }
 
-  static String? _schemeOf(String url) {
-    final idx = url.indexOf(':');
-    if (idx <= 0) return null;
-    return url.substring(0, idx).toLowerCase();
+  static Uri? _httpBase(Uri? uri) =>
+      uri != null &&
+          uri.hasAuthority &&
+          (uri.scheme == 'http' || uri.scheme == 'https')
+      ? uri
+      : null;
+
+  /// The policy's decision for a remote image, in the documented order. No
+  /// I/O and no DNS happen here.
+  HtmlImageResolution _resolveRemote(HtmlImageRequest request, Uri? parsed) {
+    final policy = effectiveRemoteImages;
+    var uri = parsed;
+    if (uri == null || !uri.hasAuthority || uri.host.isEmpty) {
+      return const HtmlImageResolution.unavailable();
+    }
+    if (policy.httpsOnly && uri.scheme == 'http') {
+      uri = Uri(
+        scheme: 'https',
+        userInfo: uri.userInfo,
+        host: uri.host,
+        port: uri.hasPort && uri.port != 80 ? uri.port : null,
+        path: uri.path,
+        query: uri.hasQuery ? uri.query : null,
+        fragment: uri.hasFragment ? uri.fragment : null,
+      );
+    }
+    if (htmlHasBadPort(uri)) {
+      return const HtmlImageResolution.blocked(HtmlImageBlockReason.unsafePort);
+    }
+    if (policy.blockPrivateNetworks && htmlIsPrivateLiteralHost(uri.host)) {
+      return const HtmlImageResolution.blocked(
+        HtmlImageBlockReason.privateNetwork,
+      );
+    }
+    if (policy.blocksHost(uri.host)) {
+      return const HtmlImageResolution.blocked(
+        HtmlImageBlockReason.blockedHost,
+      );
+    }
+    if (policy.skipTrackers && request.looksLikeTracker) {
+      return const HtmlImageResolution.blocked(HtmlImageBlockReason.tracker);
+    }
+    switch (policy.mode) {
+      case HtmlRemoteImageMode.block:
+        return const HtmlImageResolution.blocked();
+      case HtmlRemoteImageMode.allowListed:
+        if (!policy.trustsSender && !policy.allowsHost(uri.host)) {
+          return const HtmlImageResolution.blocked(
+            HtmlImageBlockReason.notAllowListed,
+          );
+        }
+      case HtmlRemoteImageMode.allow:
+        break;
+    }
+    var fetch = uri;
+    String? exemptHost;
+    final rewriter = policy.urlRewriter;
+    if (rewriter != null) {
+      final rewritten = rewriter.rewrite(uri, request);
+      if (rewritten == null ||
+          !rewritten.hasAuthority ||
+          (rewritten.scheme != 'http' && rewritten.scheme != 'https')) {
+        return const HtmlImageResolution.blocked(HtmlImageBlockReason.refused);
+      }
+      fetch = rewritten;
+      exemptHost = htmlNormalizeHost(rewritten.host);
+    }
+    return HtmlImageResolution.image(
+      _bounded(
+        remoteImageProvider(
+          fetch,
+          original: uri,
+          transport: HtmlImageTransport.of(policy, exemptHost: exemptHost),
+          maxBytes: maxRemoteImageBytes,
+        ),
+      ),
+    );
   }
 
   ImageProvider _bounded(ImageProvider provider) => HtmlBoundedImage(
@@ -162,6 +466,9 @@ class DefaultHtmlImageResolver extends HtmlImageResolver {
     return other.runtimeType == runtimeType &&
         other is DefaultHtmlImageResolver &&
         other.allowRemoteImages == allowRemoteImages &&
+        other.remoteImages == remoteImages &&
+        other.attachmentLoader == attachmentLoader &&
+        other.baseUri == baseUri &&
         other.maxInlineImageBytes == maxInlineImageBytes &&
         other.maxRemoteImageBytes == maxRemoteImageBytes &&
         other.maxDecodedImageDimension == maxDecodedImageDimension &&
@@ -174,6 +481,9 @@ class DefaultHtmlImageResolver extends HtmlImageResolver {
   int get hashCode => Object.hash(
     runtimeType,
     allowRemoteImages,
+    remoteImages,
+    attachmentLoader,
+    baseUri,
     maxInlineImageBytes,
     maxRemoteImageBytes,
     maxDecodedImageDimension,
@@ -201,37 +511,56 @@ class DefaultHtmlImageResolver extends HtmlImageResolver {
   }
 }
 
-/// Bounded LRU storage for resolutions. Never shared across documents or
-/// resolvers, so an image consent or CID-map change cannot reuse a result
-/// prepared under another policy. Providers themselves compare by value
-/// (a data URI by its text), so the image cache is shared across documents.
+/// Bounded LRU storage for resolutions, keyed by the whole request. Never
+/// shared across documents or resolvers, so an image consent or CID-map
+/// change cannot reuse a result prepared under another policy. Providers
+/// themselves compare by value (a data URI by its text), so the image cache
+/// is shared across documents.
 class _DocumentImageResolver extends HtmlImageResolver {
   _DocumentImageResolver(this.delegate);
 
-  final DefaultHtmlImageResolver delegate;
-  final _cache = <String, ({HtmlImageResolution value, int bytes})>{};
+  final HtmlImageResolver delegate;
+  final _cache = <HtmlImageRequest, ({HtmlImageResolution value, int bytes})>{};
   static const _maxBytes = 10 * 1024 * 1024;
   static const _maxEntries = 256;
   int _bytes = 0;
 
   @override
-  HtmlImageResolution resolve(String src, Map<String, String> attributes) {
-    final key = src.trim();
-    final cached = _cache.remove(key);
+  bool get cachesResolutions => false;
+
+  @override
+  HtmlImageResolution resolve(String src, Map<String, String> attributes) =>
+      resolveRequest(
+        HtmlImageRequest(
+          src: htmlImageSourceForLoading(src),
+          attributes: attributes,
+        ),
+      );
+
+  @override
+  HtmlImageResolution resolveRequest(HtmlImageRequest request) {
+    final cached = _cache.remove(request);
     if (cached != null) {
-      _cache[key] = cached;
+      _cache[request] = cached;
       return cached.value;
     }
-    final result = delegate.resolve(key, attributes);
-    final cost = key.length * 2 + 128;
+    final result = delegate.resolveRequest(request);
+    var cost = request.src.length * 2 + 128;
+    for (final MapEntry(:key, :value) in request.attributes.entries) {
+      cost += (key.length + value.length) * 2;
+    }
     if (cost <= _maxBytes) {
       while (_cache.isNotEmpty &&
           (_bytes + cost > _maxBytes || _cache.length >= _maxEntries)) {
         _bytes -= _cache.remove(_cache.keys.first)!.bytes;
       }
-      _cache[key] = (value: result, bytes: cost);
+      _cache[request] = (value: result, bytes: cost);
       _bytes += cost;
     }
     return result;
   }
+
+  @override
+  Future<HtmlImageBytes?> loadBytes(HtmlImageRequest request) =>
+      delegate.loadBytes(request);
 }

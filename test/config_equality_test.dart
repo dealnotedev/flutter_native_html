@@ -193,6 +193,73 @@ void main() {
       expect(cleared, const HtmlRenderConfig());
     });
 
+    test('image callbacks and builders compare by presence', () {
+      HtmlRenderConfig withImageHooks() => HtmlRenderConfig(
+        onImageLongPress: (_) {},
+        onImageSecondaryTap: (_) {},
+        onImageError: (_, _) {},
+        imageLoadingBuilder: (_, _, _) => const SizedBox(),
+        onImageReport: (_) {},
+        svgBuilder: (_, _) => null,
+      );
+      final a = withImageHooks();
+      final b = withImageHooks();
+      expect(a, b);
+      expect(a.hashCode, b.hashCode);
+      expect(a == const HtmlRenderConfig(), isFalse);
+      for (final cleared in [
+        a.copyWith(clearOnImageLongPress: true),
+        a.copyWith(clearOnImageSecondaryTap: true),
+        a.copyWith(clearOnImageError: true),
+        a.copyWith(clearImageLoadingBuilder: true),
+        a.copyWith(clearOnImageReport: true),
+        a.copyWith(clearSvgBuilder: true),
+      ]) {
+        expect(cleared == a, isFalse);
+      }
+      final none = a.copyWith(
+        clearOnImageLongPress: true,
+        clearOnImageSecondaryTap: true,
+        clearOnImageError: true,
+        clearImageLoadingBuilder: true,
+        clearOnImageReport: true,
+        clearSvgBuilder: true,
+      );
+      expect(none.onImageLongPress, isNull);
+      expect(none.onImageSecondaryTap, isNull);
+      expect(none.onImageError, isNull);
+      expect(none.imageLoadingBuilder, isNull);
+      expect(none.onImageReport, isNull);
+      expect(none.svgBuilder, isNull);
+      expect(none, const HtmlRenderConfig());
+      expect(a.copyWith().svgBuilder, isNotNull);
+    });
+
+    test('imageLoading compares by value', () {
+      const config = HtmlRenderConfig(
+        imageLoading: HtmlImageLoading(decodeDistance: 800),
+      );
+      expect(
+        config,
+        const HtmlRenderConfig(
+          imageLoading: HtmlImageLoading(decodeDistance: 800),
+        ),
+      );
+      expect(config == const HtmlRenderConfig(), isFalse);
+      expect(
+        config.copyWith(imageLoading: const HtmlImageLoading()),
+        const HtmlRenderConfig(),
+      );
+      expect(const HtmlRenderConfig().imageLoading, const HtmlImageLoading());
+      expect(
+        HtmlImageLoading.eager,
+        const HtmlImageLoading(
+          deferDecoding: false,
+          releaseDistance: double.infinity,
+        ),
+      );
+    });
+
     test('imageMaxHeight is a deprecated alias of maxImageHeight', () {
       // ignore: deprecated_member_use_from_same_package
       const legacy = HtmlRenderConfig(imageMaxHeight: 120);

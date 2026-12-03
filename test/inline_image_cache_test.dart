@@ -3,7 +3,6 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
-import 'package:flutter_native_html/src/config/html_image_providers.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Future<String> _pngBase64(int width, int height) async {
