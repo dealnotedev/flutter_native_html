@@ -5,6 +5,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_native_html/src/rendering/layout/css_table/render_css_table.dart';
 
 String _nestedTables(int depth) {
   var html = 'Leaf';
@@ -75,7 +76,7 @@ void main() {
     );
     expect(tester.takeException(), isNull);
     // Three levels keep their grid; the two deeper tables are block flow.
-    expect(find.byType(Table), findsNWidgets(3));
+    expect(find.byType(CssTable), findsNWidgets(3));
     for (var i = 0; i < 5; i++) {
       expect(find.textContaining('A$i', findRichText: true), findsWidgets);
     }
@@ -165,7 +166,9 @@ void main() {
       ),
     );
     expect(tester.takeException(), isNull);
-    expect(find.byType(Table), findsOneWidget);
+    // The table and the display:table box are laid out as tables; the
+    // fourth container (the inner table) is past the budget.
+    expect(find.byType(CssTable), findsNWidgets(2));
     expect(_rect(tester, 'F2').top, closeTo(_rect(tester, 'C1').top, 1));
     expect(
       _rect(tester, 'Leaf').top,
@@ -185,7 +188,7 @@ void main() {
     );
     stopwatch.stop();
     expect(tester.takeException(), isNull);
-    expect(find.byType(Table), findsNWidgets(32));
+    expect(find.byType(CssTable), findsNWidgets(32));
     expect(find.textContaining('A99', findRichText: true), findsOneWidget);
     expect(find.textContaining('Leaf', findRichText: true), findsOneWidget);
     expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));

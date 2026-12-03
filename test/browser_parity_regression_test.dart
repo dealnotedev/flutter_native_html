@@ -8,6 +8,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_native_html/src/rendering/layout/css_table/render_css_table.dart';
 
 class _Images extends HtmlImageResolver {
   const _Images(this.provider);
@@ -421,7 +422,7 @@ void main() {
     );
     final right = tester.getRect(find.textContaining('Right column'));
     expect(right.left, closeTo(310, 1.5));
-    expect(tester.getSize(find.byType(Table)).width, closeTo(600, 0.5));
+    expect(tester.getSize(find.byType(CssTable)).width, closeTo(600, 0.5));
   });
 
   testWidgets('a widthless spaced table shrinks to content with its grid', (

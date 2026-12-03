@@ -253,8 +253,14 @@ class _RenderShrinkableMaxWidthBox extends RenderProxyBox {
     );
   }
 
+  // CSS: the min-content contribution of a box with `max-width` is its
+  // content's min-content width, capped by the max-width (a table column
+  // holding it must keep that much, e.g. beside a `width:100%` cell).
   @override
-  double computeMinIntrinsicWidth(double height) => 0;
+  double computeMinIntrinsicWidth(double height) {
+    final childWidth = child?.getMinIntrinsicWidth(height) ?? 0;
+    return childWidth.clamp(0.0, _maxWidth);
+  }
 
   @override
   double computeMaxIntrinsicWidth(double height) {

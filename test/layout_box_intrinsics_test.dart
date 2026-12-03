@@ -8,13 +8,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/rendering/layout/css_flex_row.dart';
-import 'package:flutter_native_html/src/rendering/layout/equal_height_row.dart';
+import 'package:flutter_native_html/src/rendering/layout/css_table/collapsed_borders.dart';
+import 'package:flutter_native_html/src/rendering/layout/css_table/column_widths.dart';
+import 'package:flutter_native_html/src/rendering/layout/css_table/render_css_table.dart';
+import 'package:flutter_native_html/src/rendering/layout/css_table/row_heights.dart';
 import 'package:flutter_native_html/src/rendering/layout/float_flow.dart';
 import 'package:flutter_native_html/src/rendering/layout/negative_margin.dart';
 import 'package:flutter_native_html/src/rendering/layout/percent_boxes.dart';
-import 'package:flutter_native_html/src/rendering/layout/percent_height.dart';
-import 'package:flutter_native_html/src/rendering/layout/proportional_row.dart';
-import 'package:flutter_native_html/src/rendering/layout/spanning_table.dart';
 import 'package:flutter_native_html/src/rendering/layout/vertical_align_box.dart';
 import 'package:flutter_native_html/src/widget/fit_to_width.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -34,66 +34,95 @@ const _words = 'Several short words that wrap';
 
 Widget _text(String text) => Text(text, textDirection: TextDirection.ltr);
 
+const _side = CssCollapsedBorder(width: 3, color: Color(0xff000000));
+const _sides = CssCollapsedSides(
+  top: _side,
+  right: _side,
+  bottom: _side,
+  left: _side,
+);
+
+Widget _cell(
+  int row,
+  int column,
+  String text, {
+  int rowSpan = 1,
+  int columnSpan = 1,
+  double? fixedWidth,
+  double? percentWidth,
+  CssTableVerticalAlign verticalAlign = CssTableVerticalAlign.middle,
+}) => CssTableCell(
+  row: row,
+  column: column,
+  rowSpan: rowSpan,
+  columnSpan: columnSpan,
+  fixedWidth: fixedWidth,
+  percentWidth: percentWidth,
+  verticalAlign: verticalAlign,
+  child: Padding(
+    padding: const EdgeInsets.all(2),
+    child: CssTableCellContent(
+      verticalAlign: verticalAlign,
+      child: _text(text),
+    ),
+  ),
+);
+
 final _boxes = <String, Widget Function()>{
-  'VerticalAlignBox': () =>
-      VerticalAlignBox(alignment: Alignment.bottomRight, child: _text(_words)),
-  'VerticalAlignBox (fill width)': () => VerticalAlignBox(
-    alignment: Alignment.center,
-    fillWidth: true,
+  'CssTableCellContent': () => CssTableCellContent(
+    verticalAlign: CssTableVerticalAlign.bottom,
     child: _text(_words),
   ),
-  'StretchedCellBox': () => StretchedCellBox(child: _text(_words)),
   'FillWidth': () => FillWidth(child: _text(_words)),
-  'BoundedWidth': () => BoundedWidth(child: _text(_words)),
-  'EqualHeightRow': () => EqualHeightRow(
-    mainAxisAlignment: MainAxisAlignment.start,
-    textDirection: TextDirection.ltr,
-    widthPercents: const [30, null, null],
-    fixedWidths: const [null, 80, null],
-    children: [_text('Percent'), _text(_words), _text('Auto')],
-  ),
-  'EqualHeightRow (centered)': () => EqualHeightRow(
-    mainAxisAlignment: MainAxisAlignment.center,
-    textDirection: TextDirection.rtl,
-    widthPercents: const [null, null],
-    fixedWidths: const [60, null],
-    crossAxisAlignment: CrossAxisAlignment.center,
-    children: [_text(_words), _text('Auto')],
-  ),
-  'ProportionalRow': () => ProportionalRow(
-    widths: const [120, 10, 200],
-    shrinkable: const [true, false, true],
-    children: [_text(_words), const SizedBox(), _text(_words)],
-  ),
-  'SpanningTable': () => SpanningTable(
-    textDirection: TextDirection.ltr,
-    rows: 2,
-    columns: 2,
-    columnWidths: const [(px: 0, percent: 40), (px: 0, percent: 0)],
+  'CssTable': () => CssTable(
+    rowCount: 2,
+    columnCount: 2,
+    columnHints: const [CssTableColumnHint(percent: 40)],
     horizontalSpacing: 2,
     verticalSpacing: 2,
     children: [
-      SpanningTableCell(
-        row: 0,
-        column: 0,
-        rowSpan: 2,
-        columnSpan: 1,
-        child: _text(_words),
-      ),
-      SpanningTableCell(
-        row: 0,
-        column: 1,
-        rowSpan: 1,
-        columnSpan: 1,
-        child: _text('B'),
-      ),
-      SpanningTableCell(
-        row: 1,
-        column: 1,
-        rowSpan: 1,
-        columnSpan: 1,
-        child: _text('C'),
-      ),
+      _cell(0, 0, _words, rowSpan: 2),
+      _cell(0, 1, 'B'),
+      _cell(1, 1, 'C', verticalAlign: CssTableVerticalAlign.bottom),
+    ],
+  ),
+  'CssTable (baseline, rtl, height)': () => CssTable(
+    rowCount: 1,
+    columnCount: 3,
+    textDirection: TextDirection.rtl,
+    rowHeights: const [CssTableRowHeight(fixed: 30)],
+    height: 60,
+    children: [
+      _cell(0, 0, _words, verticalAlign: CssTableVerticalAlign.baseline),
+      _cell(0, 1, 'Big', verticalAlign: CssTableVerticalAlign.baseline),
+      _cell(0, 2, 'Fixed', fixedWidth: 50),
+    ],
+  ),
+  'CssTable (fixed layout, collapsed borders)': () => CssTable(
+    rowCount: 1,
+    columnCount: 2,
+    width: const CssTableWidth.fixed(200),
+    fixedLayout: true,
+    collapsedBorders: resolveCssCollapsedBorders(
+      rows: 1,
+      columns: 2,
+      cells: const [
+        (row: 0, column: 0, rows: 1, columns: 1, sides: _sides),
+        (row: 0, column: 1, rows: 1, columns: 1, sides: _sides),
+      ],
+    ),
+    children: [_cell(0, 0, _words, fixedWidth: 80), _cell(0, 1, 'Auto')],
+  ),
+  'CssTable (percent width and height)': () => CssTable(
+    rowCount: 2,
+    columnCount: 2,
+    width: const CssTableWidth.percent(80),
+    heightPercent: 100,
+    rowHeights: const [CssTableRowHeight.auto, CssTableRowHeight(percent: 100)],
+    children: [
+      _cell(0, 0, _words, columnSpan: 2),
+      _cell(1, 0, 'A', percentWidth: 30),
+      _cell(1, 1, 'B'),
     ],
   ),
   'CssFlexRow': () => CssFlexRow(
@@ -134,11 +163,6 @@ final _boxes = <String, Widget Function()>{
     widthFactor: 0.6,
     alignment: Alignment.topRight,
     child: _text(_words),
-  ),
-  'PercentHeightBox': () => PercentHeightBox(percent: 0.5, child: _text('Hi')),
-  'PercentSpacerColumn': () => PercentSpacerColumn(
-    spacers: const [false, true, false],
-    children: [_text(_words), const SizedBox(), _text('End')],
   ),
   'FloatFlow': () => FloatFlow(
     right: true,
@@ -361,30 +385,36 @@ void main() {
     }
   });
 
-  testWidgets('shrinkable cells use real min-content intrinsics', (
+  testWidgets('fixed cells narrow using real min-content intrinsics', (
     tester,
   ) async {
-    // Cells hold a baseline-aligned inline row. Its min-content width used to
-    // throw a debug-only FlutterError (no dry baseline), which ProportionalRow
-    // caught and replaced with the cell's full width: debug builds then kept
-    // the 300px cells while release builds shrank them.
-    Widget cell(String text) => Text.rich(
-      TextSpan(
-        children: [
-          TextSpan(text: '$text '),
-          WidgetSpan(
-            alignment: PlaceholderAlignment.baseline,
-            baseline: TextBaseline.alphabetic,
-            child: EqualHeightRow(
-              mainAxisAlignment: MainAxisAlignment.start,
-              textDirection: TextDirection.ltr,
-              widthPercents: const [null],
-              children: [_text('inline')],
-            ),
+    // Cells hold a baseline-aligned inline table. Its min-content width
+    // must come from a real measurement (not a debug-only error caught and
+    // replaced with the cell's full width), so debug and release builds
+    // narrow the two 300px cells alike to fit 260px.
+    Widget cell(int column, String text) => CssTableCell(
+      row: 0,
+      column: column,
+      fixedWidth: 300,
+      child: CssTableCellContent(
+        child: Text.rich(
+          TextSpan(
+            children: [
+              TextSpan(text: '$text '),
+              WidgetSpan(
+                alignment: PlaceholderAlignment.baseline,
+                baseline: TextBaseline.alphabetic,
+                child: CssTable(
+                  rowCount: 1,
+                  columnCount: 1,
+                  children: [_cell(0, 0, 'inline')],
+                ),
+              ),
+            ],
           ),
-        ],
+          textDirection: TextDirection.ltr,
+        ),
       ),
-      textDirection: TextDirection.ltr,
     );
     await tester.pumpWidget(
       _app(
@@ -392,18 +422,21 @@ void main() {
           alignment: Alignment.topLeft,
           child: SizedBox(
             width: 260,
-            child: ProportionalRow(
-              widths: const [300, 300],
-              shrinkable: const [true, true],
-              children: [cell('First'), cell('Second')],
+            child: CssTable(
+              rowCount: 1,
+              columnCount: 2,
+              children: [cell(0, 'First'), cell(1, 'Second')],
             ),
           ),
         ),
       ),
     );
     expect(tester.takeException(), isNull);
-    final row = tester.renderObject<RenderBox>(find.byType(ProportionalRow));
-    expect(row.size.width, lessThanOrEqualTo(260));
+    final table = tester.renderObject<RenderCssTable>(
+      find.byType(CssTable).first,
+    );
+    expect(table.size.width, lessThanOrEqualTo(260));
+    expect(table.debugColumnWidths[0], closeTo(130, 0.5));
   });
 
   testWidgets('rebuilding with equal lists does not lay rows out again', (
@@ -416,36 +449,13 @@ void main() {
           width: 300,
           child: Column(
             children: [
-              ProportionalRow(
-                widths: [100, 150],
-                shrinkable: [true, true],
-                children: [_text('A'), _text('B')],
+              CssTable(
+                rowCount: 1,
+                columnCount: 2,
+                columnHints: [CssTableColumnHint(fixed: 50)],
+                rowHeights: [CssTableRowHeight(fixed: 20)],
+                children: [_cell(0, 0, 'A'), _cell(0, 1, 'B')],
               ),
-              EqualHeightRow(
-                mainAxisAlignment: MainAxisAlignment.start,
-                textDirection: TextDirection.ltr,
-                widthPercents: [50, null],
-                fixedWidths: [null, 40],
-                children: [_text('C'), _text('D')],
-              ),
-              SpanningTable(
-                textDirection: TextDirection.ltr,
-                rows: 1,
-                columns: 1,
-                columnWidths: [(px: 0, percent: 0)],
-                horizontalSpacing: 0,
-                verticalSpacing: 0,
-                children: [
-                  SpanningTableCell(
-                    row: 0,
-                    column: 0,
-                    rowSpan: 1,
-                    columnSpan: 1,
-                    child: _text('E'),
-                  ),
-                ],
-              ),
-              PercentSpacerColumn(spacers: [false], children: [_text('F')]),
             ],
           ),
         ),
@@ -459,12 +469,7 @@ void main() {
       // New, equal list instances.
       await tester.pumpWidget(build());
       final timings = FlutterTimeline.debugCollect();
-      for (final type in const [
-        'RenderProportionalRow',
-        '_RenderEqualHeightRow',
-        '_RenderSpanningTable',
-        '_RenderPercentSpacerColumn',
-      ]) {
+      for (final type in const ['RenderCssTable']) {
         expect(timings.getAggregated(type).count, 0, reason: type);
       }
     } finally {
@@ -494,18 +499,15 @@ void main() {
     );
     final description = tester.renderObject(find.byType(Column)).toStringDeep();
     for (final property in const [
-      'alignment',
-      'widthPercents',
-      'fixedWidths',
-      'widths: 120.0, 10.0, 200.0',
-      'shrinkable',
+      'verticalAlign',
       'columnWidths',
+      'rowHeights',
+      'rowCount: 2',
+      'textDirection: rtl',
       'rootFontSize',
       'widthFactor',
       'maxWidth',
       'fractions',
-      'percent: 0.5',
-      'spacers',
     ]) {
       expect(description, contains(property));
     }

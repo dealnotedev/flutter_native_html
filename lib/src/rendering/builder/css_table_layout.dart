@@ -1,22 +1,74 @@
+import 'dart:math' as math;
+
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
 import '../../css/css_length.dart';
 import '../../css/html_style.dart';
+import '../../parsing/html_table_attributes.dart';
+import '../css_border_radius.dart';
+import '../handlers/handler_utils.dart';
 import '../html_build_result.dart';
+import '../html_link_info.dart';
 import '../html_render_context.dart';
-import '../layout/equal_height_row.dart';
+import '../layout/css_table/collapsed_borders.dart';
+import '../layout/css_table/column_widths.dart';
+import '../layout/css_table/render_css_table.dart';
+import '../layout/css_table/row_heights.dart';
+import '../layout/css_table/table_grid.dart';
+import '../layout/css_table/table_kind.dart';
 import '../layout/layout_nesting.dart';
+import '../link_gestures.dart';
 import 'build_session.dart';
 import 'margin_collapse.dart';
+import 'subtree_facts.dart';
 
-/// CSS tables built from `display:table` / `table-cell` (not `<table>`):
-/// a `display:table` element, and the anonymous row a run of
-/// `display:table-cell` siblings forms (CSS 2.1 §17.2.1).
+/// What [CssTableLayout.buildTableGrid] built.
+class CssTableGridResult {
+  /// Creates a result.
+  CssTableGridResult({required this.widget, required this.collapsed});
+
+  /// The captions and the grid.
+  final Widget widget;
+
+  /// Whether the grid draws the table's borders itself (collapsing border
+  /// model), so the table's box must not draw them again.
+  final bool collapsed;
+}
+
+/// CSS tables: `<table>` elements, `display:table` boxes and the anonymous
+/// tables runs of `display:table-cell` boxes form (CSS 2.1 §17.2.1), all
+/// laid out by one engine ([CssTable]).
+///
+/// The table's children are sorted into the table model by their computed
+/// `display`: row groups (the first header group first and the first footer
+/// group last), rows, and cells, with anonymous rows and cells around
+/// anything else (so cells a responsive stylesheet turns into blocks or
+/// inline-blocks stack or wrap inside one anonymous cell, as in browsers).
 class CssTableLayout {
   CssTableLayout(this.session);
 
   final BuildSession session;
+
+  static const _tablePartTags = {
+    'thead',
+    'tbody',
+    'tfoot',
+    'tr',
+    'td',
+    'th',
+    'caption',
+    'colgroup',
+    'col',
+  };
+
+  double get _rootFontSize => session.rootStyle.resolvedFontSize;
+
+  /// Images up to this size (icons, avatars, bullets) keep their width in a
+  /// table like in a browser; larger ones shrink before the table overflows
+  /// a narrow view.
+  static const double _iconSize = 64;
 
   /// The anonymous table row around a run of `display:table-cell` siblings
   /// whose parent's children inherit [inherited].
@@ -39,7 +91,7 @@ class CssTableLayout {
   /// margins inside: a table is a new formatting context.
   BlockResult buildCssTableBlock(dom.Element element, HtmlRenderContext ctx) {
     final style = ctx.style;
-    final margins = ownMarginsOf(style, session.rootStyle.resolvedFontSize);
+    final margins = ownMarginsOf(style, _rootFontSize);
     if (margins.isZero) {
       return BlockResult(buildAnonymousCssTable(element, ctx));
     }
@@ -58,223 +110,1408 @@ class CssTableLayout {
     margin: CssEdges(top: CssLength.zero, bottom: CssLength.zero),
   );
 
-  /// CSS email builders often use `display:table` on a `<div>` with
-  /// `display:table-cell` children (or rely on anonymous-cell generation).
-  /// Browsers lay those cells in one row and distribute their widths; treating
-  /// the container as a normal block would stack them vertically. We mirror the
-  /// table column model: a percentage cell flexes by its weight, a fixed cell
-  /// takes its px, and an auto cell sizes to content — so e.g. five `width:20%`
-  /// social icons spread across a `width:100%` footer instead of clumping left.
+  /// A `display:table` box (or, with [cellElements], the anonymous table
+  /// around those cells), laid out like a `<table>`. Without
+  /// [decorateTable] the box's own decoration is left out (an anonymous
+  /// table has none).
   Widget buildAnonymousCssTable(
     dom.Element element,
     HtmlRenderContext ctx, {
     Iterable<dom.Element>? cellElements,
     bool decorateTable = true,
   }) {
-    if (!session.canNestBox) {
-      // Past the box budget the cells stack in normal flow. Each cell is
-      // built directly, not through [TreeWalk.buildNodes], which would
-      // collect the cells into this anonymous table again.
-      return session.blocks.flow(
-        cellElements == null
-            ? session.walk.buildChildNodes(element, ctx.childInherited)
-            : [
-                for (final cell in cellElements)
-                  ...session.walk.buildNode(cell, ctx.childInherited),
-              ],
-        ctx.style,
-      );
-    }
-    // Past HtmlRenderConfig.maxLayoutNesting the cells stack as plain blocks
-    // instead of forming a row, so hostile nesting stays linear (tables lane).
-    if (!canNestLayout(session.owner, session.config.maxLayoutNesting)) {
+    if (!session.canNestBox ||
+        !canNestLayout(session.owner, session.config.maxLayoutNesting)) {
+      // Past the box or layout budget the cells stack in normal flow, so
+      // hostile nesting stays linear. Each cell is built directly, not
+      // through [TreeWalk.buildNodes], which would collect the cells into
+      // this anonymous table again.
       if (cellElements == null) return session.blocks.buildBlock(element, ctx);
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final cell in cellElements)
+      return session.blocks.flow([
+        for (final cell in cellElements)
+          BlockResult(
             session.blocks.buildBlock(
               cell,
               session.contexts.contextFor(cell, ctx.childInherited),
             ),
-        ],
-      );
+          ),
+      ], ctx.style);
     }
     return nestLayout(
       session.owner,
-      () => _buildCssTableLayout(
-        element,
-        ctx,
-        cellElements: cellElements,
-        decorateTable: decorateTable,
-      ),
+      () => session.nestBox(() {
+        final grid = buildTableGrid(
+          element,
+          ctx,
+          html: false,
+          cellRun: cellElements?.toList(),
+        );
+        if (!decorateTable) return alignTable(grid.widget, ctx, element);
+        final box = tableBoxStyle(
+          ctx.style,
+          includeBorders: !grid.collapsed,
+          html: false,
+        );
+        return alignTable(
+          session.boxes.decorate(grid.widget, box),
+          ctx,
+          element,
+        );
+      }),
     );
   }
 
-  Widget _buildCssTableLayout(
-    dom.Element element,
-    HtmlRenderContext ctx, {
-    Iterable<dom.Element>? cellElements,
-    bool decorateTable = true,
-  }) {
-    final contexts = session.contexts;
-    if (cellElements == null) {
-      final childDisplays = [
-        for (final child in element.children)
-          contexts.contextFor(child, ctx.childInherited).style.display,
-      ].where((display) => display != CssDisplay.none).toList();
-      if (!childDisplays.contains(CssDisplay.tableCell)) {
-        // CSS wraps the non-cell children of a table box in one anonymous row
-        // and cell, so they stack in normal flow — e.g. Campaign Monitor's
-        // `<center class="wrapper" style="display:table;width:100%">` around
-        // block tables. Only an auto-width table of inline content keeps the
-        // shrink-to-fit row below (a centred `display:table` button).
-        final width = ctx.style.width;
-        final explicitWidth = width != null && !width.isAuto;
-        final blockChildren =
-            childDisplays.isNotEmpty &&
-            childDisplays.every(
-              (display) =>
-                  display != CssDisplay.inline &&
-                  display != CssDisplay.inlineBlock,
-            );
-        if (explicitWidth || blockChildren) {
-          return session.blocks.buildBlock(element, ctx);
-        }
-      }
-    }
-    final rootFontSize = session.rootStyle.resolvedFontSize;
-    final cells = <({Widget child, double? percent, double? fixedPx})>[];
-    var anyFlex = false;
-    var allMiddle = true;
-
-    // The cells are one box level deeper than the row.
-    session.nestBox(() {
-      for (final node in cellElements ?? element.nodes) {
-        // Whitespace/comments between cells carry no column.
-        if (node is! dom.Element) continue;
-        final cellCtx = contexts.contextFor(node, ctx.childInherited);
-        final style = cellCtx.style;
-        if (style.display == CssDisplay.none) continue;
-        allMiddle = allMiddle && style.verticalAlign == 'middle';
-        final results = session.walk.buildElement(node, cellCtx);
-        if (results.isEmpty) continue;
-        final cell = session.blocks.flow(results, style);
-
-        final w = style.width;
-        if (w != null &&
-            !w.isAuto &&
-            w.unit == CssLengthUnit.percent &&
-            w.value > 0) {
-          anyFlex = true;
-          cells.add((child: cell, percent: w.value, fixedPx: null));
-        } else if (w != null && !w.isAuto && w.unit != CssLengthUnit.percent) {
-          final px = w.resolve(
-            fontSize: style.resolvedFontSize,
-            rootFontSize: rootFontSize,
-          );
-          cells.add((
-            child: px != null && px > 0
-                ? SizedBox(width: px, child: cell)
-                : cell,
-            percent: null,
-            fixedPx: px != null && px > 0 ? px : null,
-          ));
-        } else {
-          cells.add((child: cell, percent: null, fixedPx: null));
-        }
-      }
-    });
-    if (cells.isEmpty) {
-      return session.boxes.decorate(const SizedBox.shrink(), ctx.style);
-    }
-
-    // A flex row fills and distributes; a content-sized row follows the box's
-    // own alignment (centre only when it's actually centred — a plain
-    // `display:table` left-packs its cells, like CSS).
+  /// Positions a table box that is narrower than its container: by its
+  /// auto margins or `align` attribute, else at the start.
+  Widget alignTable(Widget table, HtmlRenderContext ctx, dom.Element element) {
+    final style = ctx.style;
     final align = (element.attributes['align'] ?? '').toLowerCase();
-    final autoCentered =
-        align == 'center' ||
-        align == 'middle' ||
-        ((ctx.style.margin?.left?.isAuto ?? false) &&
-            (ctx.style.margin?.right?.isAuto ?? false));
-    final textAlign = ctx.style.effectiveTextAlign;
-    final MainAxisAlignment mainAxisAlignment;
-    if (autoCentered || textAlign == TextAlign.center) {
-      mainAxisAlignment = MainAxisAlignment.center;
-    } else if (align == 'right' ||
-        textAlign == TextAlign.right ||
-        textAlign == TextAlign.end) {
-      mainAxisAlignment = MainAxisAlignment.end;
-    } else {
-      mainAxisAlignment = MainAxisAlignment.start;
+    final autoMargins =
+        (style.margin?.left?.isAuto ?? false) &&
+        (style.margin?.right?.isAuto ?? false);
+    final AlignmentGeometry alignment =
+        autoMargins || align == 'center' || align == 'middle'
+        ? Alignment.topCenter
+        : align == 'right'
+        ? Alignment.topRight
+        : align == 'left'
+        ? Alignment.topLeft
+        : style.textDirection == TextDirection.rtl
+        ? Alignment.topRight
+        : Alignment.topLeft;
+    // As wide as the container in block flow; as wide as the table when
+    // offered a loose width (inside a shrink-to-fit inline-block).
+    return Align(
+      alignment: alignment,
+      widthFactor: 1,
+      heightFactor: 1,
+      child: table,
+    );
+  }
+
+  /// The table's own box (margins, padding, background, borders, radius)
+  /// without the sizes the table engine applies itself. An HTML table
+  /// ([html]) draws a 1px solid border as a hairline.
+  HtmlStyle tableBoxStyle(
+    HtmlStyle style, {
+    required bool includeBorders,
+    bool html = true,
+  }) => HtmlStyle(
+    margin: style.margin,
+    padding: style.padding,
+    backgroundColor: style.backgroundColor,
+    backgroundImage: style.backgroundImage,
+    backgroundPositionX: style.backgroundPositionX,
+    backgroundPositionY: style.backgroundPositionY,
+    backgroundSize: style.backgroundSize,
+    backgroundPosition: style.backgroundPosition,
+    backgroundRepeat: style.backgroundRepeat,
+    borderRadius: style.borderRadius,
+    borderRadiusPercent: style.borderRadiusPercent,
+    borderRadiusGeometry: style.borderRadiusGeometry,
+    overflowHidden: style.overflowHidden,
+    visibilityHidden: style.visibilityHidden,
+    opacity: style.opacity,
+    borders: !includeBorders
+        ? null
+        : html
+        ? _thinTableBorders(style)
+        : style.borders,
+    maxWidth: style.maxWidth,
+    textAlign: style.textAlign,
+  );
+
+  /// A one-CSS-pixel email rule otherwise looks heavy on high-density
+  /// Flutter displays. A native zero-width BorderSide is a one-device-pixel
+  /// hairline; [CssBorderSide.hairline] distinguishes it from authored
+  /// `border:0`.
+  CssBorders? _thinTableBorders(HtmlStyle style) {
+    final borders = style.borders;
+    final radius = cssBorderRadius(style);
+    // Flutter's rounded per-side border painting needs a nonzero width.
+    if (borders == null || (radius != null && radius != BorderRadius.zero)) {
+      return borders;
+    }
+    CssBorderSide? thin(CssBorderSide? side) {
+      if (side == null || side.width <= 0 || side.width > 1) return side;
+      if (side.style != CssBorderStyle.solid) return side;
+      return CssBorderSide(
+        width: 0,
+        color: side.color,
+        style: side.style,
+        hairline: true,
+      );
     }
 
-    Widget row;
-    final allFixed = cells.every((cell) => cell.fixedPx != null);
-    final anyFixed = cells.any((cell) => cell.fixedPx != null);
-    if (anyFlex || (anyFixed && !allFixed)) {
-      // Percentage rows, and fixed cells beside auto ones, share the line
-      // like a CSS table row: a fixed cell narrows toward its min-content
-      // width instead of overflowing (tables lane).
-      row = EqualHeightRow(
-        mainAxisAlignment: mainAxisAlignment,
-        textDirection: ctx.style.textDirection,
-        widthPercents: [for (final cell in cells) cell.percent],
-        fixedWidths: [for (final cell in cells) cell.fixedPx],
-        crossAxisAlignment: anyFlex
-            ? CrossAxisAlignment.stretch
-            : allMiddle
-            ? CrossAxisAlignment.center
-            : CrossAxisAlignment.start,
-        children: [
-          for (final cell in cells)
-            cell.fixedPx != null && cell.child is SizedBox
-                ? (cell.child as SizedBox).child!
-                : cell.child,
-        ],
-      );
+    return CssBorders(
+      top: thin(borders.top),
+      right: thin(borders.right),
+      bottom: thin(borders.bottom),
+      left: thin(borders.left),
+    );
+  }
+
+  // --- The table model ---
+
+  /// Builds the captions and grid of [table] (a `<table>` when [html], else
+  /// a `display:table` box, or with [cellRun] the anonymous table around
+  /// those cells). [ctx] is the table's context.
+  ///
+  /// In an HTML table, text and non-table elements directly inside the
+  /// table, its row groups or rows are left out: the caller shows them
+  /// before the table, as an HTML parser foster-parents them. A
+  /// [shrinkToFit] table (inline-level or floated) always measures its
+  /// cells to size itself.
+  CssTableGridResult buildTableGrid(
+    dom.Element table,
+    HtmlRenderContext ctx, {
+    required bool html,
+    List<dom.Element>? cellRun,
+    CssTableWidth? width,
+    double? percentHeightPx,
+    bool shrinkToFit = false,
+  }) {
+    final model = _TableModel(html: html);
+    if (cellRun != null) {
+      final row = _TableRow(ctx, group: null, kind: _GroupKind.body);
+      for (final cell in cellRun) {
+        row.cells.add(_TableCell.element(cell, _context(cell, ctx)));
+      }
+      model.bodies.add(row);
     } else {
-      row = Row(
-        mainAxisSize: MainAxisSize.min,
-        mainAxisAlignment: mainAxisAlignment,
-        crossAxisAlignment: allMiddle
-            ? CrossAxisAlignment.center
-            : CrossAxisAlignment.start,
-        textDirection: ctx.style.textDirection,
-        children: [
-          for (final cell in cells)
-            // An auto-width cell is shrink-to-fit: its max-content width,
-            // capped by the line. A bare Row child would get an unbounded
-            // width, which a stretched block column inside cannot take.
-            if (allFixed || cell.fixedPx != null)
-              cell.child
-            else
-              Flexible(
-                fit: FlexFit.loose,
-                child: IntrinsicWidth(child: cell.child),
+      _collectTable(table, ctx, model);
+    }
+    final rows = [...model.headers, ...model.bodies, ...model.footers];
+    final captionsTop = <Widget>[];
+    final captionsBottom = <Widget>[];
+    for (final caption in model.captions) {
+      final captionCtx = _context(caption, ctx);
+      final side = session.owner.authoredValueFor(caption, 'caption-side');
+      final built = session.blocks.flow(
+        session.walk.buildCustomElement(caption, captionCtx) ??
+            [
+              BlockResult(
+                session.boxes.decorate(
+                  session.blocks.flow(
+                    session.walk.buildChildNodes(
+                      caption,
+                      captionCtx.childInherited,
+                    ),
+                    captionCtx.style,
+                  ),
+                  captionCtx.style,
+                ),
               ),
-        ],
+            ],
+        captionCtx.style,
       );
-      if (allFixed) {
-        // Desktop email columns can add up to the container's border-box
-        // width, leaving a slightly smaller content box. Match fixed HTML
-        // table rows: fit the columns without overflowing the border.
-        final rightAligned = mainAxisAlignment == MainAxisAlignment.end
-            ? ctx.style.textDirection != TextDirection.rtl
-            : ctx.style.textDirection == TextDirection.rtl;
-        row = FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: mainAxisAlignment == MainAxisAlignment.center
-              ? Alignment.topCenter
-              : rightAligned
-              ? Alignment.topRight
-              : Alignment.topLeft,
-          child: row,
+      (side?.trim().toLowerCase() == 'bottom' ? captionsBottom : captionsTop)
+          .add(built);
+    }
+    Widget withCaptions(Widget grid) =>
+        captionsTop.isEmpty && captionsBottom.isEmpty
+        ? grid
+        : Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [...captionsTop, grid, ...captionsBottom],
+          );
+    if (rows.isEmpty) {
+      return CssTableGridResult(
+        widget: withCaptions(const SizedBox.shrink()),
+        collapsed: false,
+      );
+    }
+    // Row groups bound row spans.
+    for (var end = rows.length; end > 0;) {
+      final group = rows[end - 1].group;
+      var start = end - 1;
+      while (start > 0 && identical(rows[start - 1].group, group)) {
+        start--;
+      }
+      for (var i = start; i < end; i++) {
+        rows[i].groupEnd = end;
+      }
+      end = start;
+    }
+    final placement = placeCssTableCells([
+      for (final row in rows)
+        (
+          groupEnd: row.groupEnd,
+          cells: [
+            for (final cell in row.cells)
+              (
+                rows: cell.rowSpan,
+                columns: cell.spansAllColumns ? 1 : cell.columnSpan,
+              ),
+          ],
+        ),
+    ]);
+    if (placement == null) {
+      // A grid beyond the layout budget: the rows stack.
+      return CssTableGridResult(
+        widget: withCaptions(_stackRows(rows, ctx)),
+        collapsed: false,
+      );
+    }
+    final columns = math.max(1, placement.columns);
+    final style = ctx.style;
+    final direction =
+        style.textDirection ??
+        Directionality.maybeOf(session.buildContext) ??
+        TextDirection.ltr;
+    final rtl = direction == TextDirection.rtl;
+    final rules = html
+        ? (table.attributes['rules'] ?? '').trim().toLowerCase()
+        : '';
+    final collapse = style.borderCollapse == true || rules.isNotEmpty;
+    final spacing = collapse ? (h: 0.0, v: 0.0) : _spacing(style);
+    final cellPadding = html
+        ? parseHtmlCellPadding(table.attributes['cellpadding'])
+        : 0.0;
+    final legacyBorder = html
+        ? (double.tryParse(table.attributes['border']?.trim() ?? '') ?? 0) > 0
+        : false;
+    final legacyBorderColor =
+        style.borders?.top?.color ?? const Color(0xff808080);
+
+    // Slots, in row order.
+    final slots = <_PlacedCell>[];
+    var index = 0;
+    for (var r = 0; r < rows.length; r++) {
+      for (final cell in rows[r].cells) {
+        final slot = placement.cells[index++];
+        slots.add(
+          _PlacedCell(
+            cell,
+            rows[r],
+            row: slot.row,
+            column: cell.spansAllColumns ? 0 : slot.column,
+            rowSpan: slot.rows,
+            columnSpan: cell.spansAllColumns ? columns : slot.columns,
+          ),
         );
       }
     }
-    return decorateTable ? session.boxes.decorate(row, ctx.style) : row;
+
+    CssCollapsedBorderGrid? borderGrid;
+    if (collapse) {
+      borderGrid = _collapsedBorders(
+        table,
+        ctx,
+        model,
+        rows,
+        slots,
+        columns,
+        rtl: rtl,
+        rules: rules,
+        legacyBorder: legacyBorder,
+        legacyBorderColor: legacyBorderColor,
+      );
+    }
+
+    final cellStyles = <dom.Element, HtmlStyle>{
+      for (final placed in slots)
+        if (placed.cell.element != null)
+          placed.cell.element!: placed.cell.ctx.style,
+    };
+    final dataTable =
+        html &&
+        isHtmlDataTable(
+          table,
+          containsTable: (cell) => session.facts
+              .of(
+                cell,
+                cellStyles[cell] ??
+                    session.resolver.resolve(cell, ctx.childInherited),
+              )
+              .hasTable,
+        );
+    final sizing = _sizing(
+      ctx,
+      html: html,
+      width: width,
+      percentHeightPx: percentHeightPx,
+    );
+    final children = <Widget>[
+      for (final placed in slots)
+        _cellWidget(
+          placed,
+          // Under fit-to-width a fixed-width column reports its width as
+          // its minimum, so the whole message scales to the designed width;
+          // the text of a percentage-width table still reflows.
+          fixedIsMinimum: (facts) =>
+              session.config.fitToWidth &&
+              (sizing.width.percent == null || !facts.hasVisibleText),
+          columns: columns,
+          rtl: rtl,
+          cellPadding: cellPadding,
+          defaultBorder: !collapse && legacyBorder
+              ? CssBorders(
+                  top: CssBorderSide(width: 1, color: legacyBorderColor),
+                  right: CssBorderSide(width: 1, color: legacyBorderColor),
+                  bottom: CssBorderSide(width: 1, color: legacyBorderColor),
+                  left: CssBorderSide(width: 1, color: legacyBorderColor),
+                )
+              : null,
+          borderGrid: borderGrid,
+          columnStyles: model.columnStyles,
+          dataTable: dataTable,
+        ),
+    ];
+
+    final grid = CssTable(
+      rowCount: rows.length,
+      columnCount: columns,
+      columnHints: [
+        for (var c = 0; c < columns; c++)
+          c < model.columnHints.length
+              ? model.columnHints[c]
+              : CssTableColumnHint.auto,
+      ],
+      rowHeights: [for (final row in rows) _rowHeight(row)],
+      width: sizing.width,
+      percentBasisExtra: sizing.percentBasisExtra,
+      percentInset: sizing.percentInset,
+      minWidth: sizing.minWidth,
+      minWidthPercent: sizing.minWidthPercent,
+      height: sizing.height,
+      heightPercent: sizing.heightPercent,
+      horizontalSpacing: spacing.h,
+      verticalSpacing: spacing.v,
+      fixedLayout: style.tableLayoutFixed == true && !sizing.width.isAuto,
+      textDirection: direction,
+      collapsedBorders: borderGrid,
+      semantics: dataTable ? CssTableSemantics.data : CssTableSemantics.layout,
+      // An HTML table whose cells a stylesheet all turned into blocks or
+      // inline-blocks is one column of anonymous cells: it fills its width
+      // (where the inline-blocks wrap) without asking their content for
+      // intrinsic sizes, as responsive templates expect.
+      measureCells:
+          !html ||
+          shrinkToFit ||
+          columns > 1 ||
+          slots.any((placed) => placed.cell.element != null),
+      // A view that scales messages to fit has already chosen the widest
+      // width it lays out at; what still does not fit narrows.
+      squeezeToFit: session.config.fitToWidth,
+      children: children,
+    );
+    return CssTableGridResult(widget: withCaptions(grid), collapsed: collapse);
   }
+
+  HtmlRenderContext _context(dom.Element element, HtmlRenderContext parent) =>
+      session.contexts.contextFor(element, parent.childInherited);
+
+  void _collectTable(
+    dom.Element table,
+    HtmlRenderContext ctx,
+    _TableModel model,
+  ) {
+    var columnIndex = 0;
+    void addColumn(dom.Element col, HtmlRenderContext colCtx, int span) {
+      final width = colCtx.style.width;
+      CssTableColumnHint hint = CssTableColumnHint.auto;
+      if (width != null && !width.isAuto) {
+        if (width.unit == CssLengthUnit.percent) {
+          hint = CssTableColumnHint(percent: width.value);
+        } else {
+          final px = width.resolve(
+            fontSize: colCtx.style.resolvedFontSize,
+            rootFontSize: _rootFontSize,
+          );
+          if (px != null && px >= 0) hint = CssTableColumnHint(fixed: px);
+        }
+      }
+      for (var i = 0; i < span && columnIndex < cssTableMaxColumns; i++) {
+        model.columnHints.add(hint);
+        model.columnStyles.add(colCtx.style);
+        columnIndex++;
+      }
+    }
+
+    int spanOf(dom.Element element) =>
+        (int.tryParse(element.attributes['span'] ?? '') ?? 1).clamp(1, 1000);
+
+    final pending = <dom.Node>[];
+    void flush(HtmlRenderContext parent, _GroupKind kind, Object? group) {
+      while (pending.isNotEmpty &&
+          pending.last is dom.Text &&
+          pending.last.text!.trim().isEmpty) {
+        pending.removeLast();
+      }
+      if (pending.isEmpty) return;
+      final row = _TableRow(parent, group: group, kind: kind);
+      _collectCells(pending, parent, row, html: false);
+      if (row.cells.isNotEmpty) model.add(row);
+      pending.clear();
+    }
+
+    void visit(
+      dom.Element parent,
+      HtmlRenderContext parentCtx, {
+      required bool tableLevel,
+      _GroupKind kind = _GroupKind.body,
+      HtmlRenderContext? group,
+    }) {
+      final groupKey = group ?? model;
+      for (final node in parent.nodes) {
+        if (node is dom.Text) {
+          if (node.text.trim().isEmpty) {
+            if (pending.isNotEmpty) pending.add(node);
+          } else if (!model.html) {
+            pending.add(node);
+          }
+          continue;
+        }
+        if (node is! dom.Element) continue;
+        final tag = (node.localName ?? '').toLowerCase();
+        if (tag == 'script' || tag == 'style' || tag == 'template') continue;
+        final nodeCtx = _context(node, parentCtx);
+        final display = nodeCtx.style.display;
+        if (display == CssDisplay.none) continue;
+        if (tableLevel && tag == 'caption') {
+          flush(parentCtx, kind, groupKey);
+          model.captions.add(node);
+          continue;
+        }
+        if (tableLevel && tag == 'colgroup') {
+          flush(parentCtx, kind, groupKey);
+          final cols = [
+            for (final col in node.children)
+              if (col.localName == 'col') col,
+          ];
+          if (cols.isEmpty) {
+            addColumn(node, nodeCtx, spanOf(node));
+          } else {
+            for (final col in cols) {
+              addColumn(col, _context(col, nodeCtx), spanOf(col));
+            }
+          }
+          continue;
+        }
+        if (tableLevel && tag == 'col') {
+          flush(parentCtx, kind, groupKey);
+          addColumn(node, nodeCtx, spanOf(node));
+          continue;
+        }
+        if (tableLevel && display == CssDisplay.tableRowGroup) {
+          flush(parentCtx, kind, groupKey);
+          final keyword = session.owner.displayKeywordFor(node);
+          final groupKind = tag == 'thead' || keyword == 'table-header-group'
+              ? _GroupKind.header
+              : tag == 'tfoot' || keyword == 'table-footer-group'
+              ? _GroupKind.footer
+              : _GroupKind.body;
+          visit(
+            node,
+            nodeCtx,
+            tableLevel: false,
+            kind: model.claim(groupKind),
+            group: nodeCtx,
+          );
+          continue;
+        }
+        if (display == CssDisplay.tableRow) {
+          flush(parentCtx, kind, groupKey);
+          final row = _TableRow(
+            nodeCtx,
+            group: groupKey,
+            kind: kind,
+            element: node,
+          );
+          final override = session.walk.buildCustomElement(node, nodeCtx);
+          if (override != null) {
+            row.cells.add(
+              _TableCell.override(
+                session.blocks.flow(override, nodeCtx.style),
+                nodeCtx,
+              ),
+            );
+          } else {
+            _collectCells(node.nodes, nodeCtx, row, html: model.html);
+          }
+          if (row.cells.isNotEmpty) model.add(row);
+          continue;
+        }
+        // Content that is not part of the table structure: in an HTML
+        // table the caller fosters it before the table.
+        if (model.html && !_tablePartTags.contains(tag)) continue;
+        pending.add(node);
+      }
+      flush(parentCtx, kind, groupKey);
+    }
+
+    visit(table, ctx, tableLevel: true);
+  }
+
+  /// Sorts the children of a row into cells, wrapping runs of anything
+  /// else in anonymous cells.
+  void _collectCells(
+    List<dom.Node> nodes,
+    HtmlRenderContext rowCtx,
+    _TableRow row, {
+    required bool html,
+  }) {
+    final anonymous = <dom.Node>[];
+    void flush() {
+      while (anonymous.isNotEmpty &&
+          anonymous.last is dom.Text &&
+          anonymous.last.text!.trim().isEmpty) {
+        anonymous.removeLast();
+      }
+      if (anonymous.isEmpty) return;
+      row.cells.add(_TableCell.anonymous([...anonymous], rowCtx));
+      anonymous.clear();
+    }
+
+    for (final node in nodes) {
+      if (node is dom.Text) {
+        if (node.text.trim().isEmpty) {
+          if (anonymous.isNotEmpty) anonymous.add(node);
+        } else if (!html) {
+          anonymous.add(node);
+        }
+        continue;
+      }
+      if (node is! dom.Element) continue;
+      final tag = (node.localName ?? '').toLowerCase();
+      if (tag == 'script' || tag == 'style' || tag == 'template') continue;
+      final cellCtx = _context(node, rowCtx);
+      final display = cellCtx.style.display;
+      if (display == CssDisplay.none) continue;
+      if (display == CssDisplay.tableCell) {
+        flush();
+        row.cells.add(_TableCell.element(node, cellCtx));
+        continue;
+      }
+      if (html && tag != 'td' && tag != 'th') continue;
+      anonymous.add(node);
+    }
+    flush();
+  }
+
+  Widget _stackRows(List<_TableRow> rows, HtmlRenderContext ctx) =>
+      session.blocks.flow([
+        for (final row in rows)
+          for (final cell in row.cells)
+            BlockResult(_cellContentOf(cell, cell.ctx)),
+      ], ctx.style);
+
+  // --- Sizes ---
+
+  ({double h, double v}) _spacing(HtmlStyle style) {
+    final h = style.borderSpacingH;
+    if (h != null) {
+      return (h: math.max(0, h), v: math.max(0, style.borderSpacingV ?? h));
+    }
+    final fallback = session.config.defaultTableCellSpacing;
+    return (h: fallback, v: fallback);
+  }
+
+  double? _px(CssLength? length, HtmlStyle style) {
+    if (length == null ||
+        length.isAuto ||
+        length.unit == CssLengthUnit.percent) {
+      return null;
+    }
+    final px = length.resolve(
+      fontSize: style.resolvedFontSize,
+      rootFontSize: _rootFontSize,
+    );
+    return px != null && px.isFinite ? px : null;
+  }
+
+  ({
+    CssTableWidth width,
+    double percentBasisExtra,
+    double percentInset,
+    double? minWidth,
+    double? minWidthPercent,
+    double? height,
+    double? heightPercent,
+  })
+  _sizing(
+    HtmlRenderContext ctx, {
+    required bool html,
+    CssTableWidth? width,
+    double? percentHeightPx,
+  }) {
+    final style = ctx.style;
+    // `<table>` boxes size their border box (browsers' UA style); other
+    // boxes follow `box-sizing`.
+    final borderBox = html || style.boxSizing == CssBoxSizing.borderBox;
+    final padding = style.padding?.resolve(
+      fontSize: style.resolvedFontSize,
+      rootFontSize: _rootFontSize,
+    );
+    double side(CssBorderSide? border) =>
+        border == null ||
+            border.style == CssBorderStyle.none ||
+            !border.width.isFinite ||
+            border.width <= 0
+        ? 0
+        : border.width;
+    // The borders the table's box draws (a hairline takes no space).
+    final borders = html ? _thinTableBorders(style) : style.borders;
+    final horizontalInset =
+        math.max(0.0, padding?.horizontal ?? 0) +
+        side(borders?.left) +
+        side(borders?.right);
+    final verticalInset =
+        math.max(0.0, padding?.vertical ?? 0) +
+        side(borders?.top) +
+        side(borders?.bottom);
+    final margin = style.margin?.resolve(
+      fontSize: style.resolvedFontSize,
+      rootFontSize: _rootFontSize,
+    );
+    final margins =
+        (style.margin?.left?.isAuto ?? false
+            ? 0
+            : math.max(0.0, margin?.left ?? 0)) +
+        (style.margin?.right?.isAuto ?? false
+            ? 0
+            : math.max(0.0, margin?.right ?? 0));
+    final inset = borderBox ? horizontalInset : 0.0;
+    var tableWidth = width ?? CssTableWidth.auto;
+    final w = style.width;
+    if (width == null && w != null && !w.isAuto) {
+      if (w.unit == CssLengthUnit.percent) {
+        if (w.value > 0) tableWidth = CssTableWidth.percent(w.value);
+      } else {
+        final px = _px(w, style);
+        if (px != null) {
+          tableWidth = CssTableWidth.fixed(math.max(0, px - inset));
+        }
+      }
+    }
+    if (tableWidth.fixed != null) {
+      session.noteFixedWidth(tableWidth.fixed! + inset);
+    }
+    double? grid(double? px) => px == null ? null : math.max(0.0, px - inset);
+    final height = percentHeightPx ?? _px(style.height, style);
+    final h = style.height;
+    return (
+      width: tableWidth,
+      percentBasisExtra: margins + horizontalInset,
+      percentInset: inset,
+      minWidth: grid(_px(style.minWidth, style)),
+      minWidthPercent: style.minWidth?.unit == CssLengthUnit.percent
+          ? style.minWidth!.value
+          : null,
+      height: height == null
+          ? null
+          : math.max(0.0, height - (borderBox ? verticalInset : 0)),
+      heightPercent:
+          percentHeightPx == null &&
+              h != null &&
+              h.unit == CssLengthUnit.percent &&
+              h.value > 0
+          ? h.value
+          : null,
+    );
+  }
+
+  /// A row's height: its own `height`, and a percentage height of one of
+  /// its cells, which makes the row a percentage row in browsers (an empty
+  /// `<td height="100%">` spacer row takes the table's spare height).
+  CssTableRowHeight _rowHeight(_TableRow row) {
+    double? fixed;
+    double? percent;
+    final height = row.element == null ? null : row.ctx.style.height;
+    if (height != null && !height.isAuto) {
+      if (height.unit == CssLengthUnit.percent) {
+        percent = height.value;
+      } else {
+        fixed = _px(height, row.ctx.style);
+      }
+    }
+    for (final cell in row.cells) {
+      if (cell.element == null || cell.rowSpan != 1) continue;
+      final cellHeight = cell.ctx.style.height;
+      if (cellHeight?.unit == CssLengthUnit.percent &&
+          cellHeight!.value > (percent ?? 0)) {
+        percent = cellHeight.value;
+      }
+    }
+    if (fixed == null && percent == null) return CssTableRowHeight.auto;
+    return CssTableRowHeight(fixed: fixed, percent: percent);
+  }
+
+  // --- Cells ---
+
+  Widget _cellWidget(
+    _PlacedCell placed, {
+    required bool Function(ElementFacts facts) fixedIsMinimum,
+    required int columns,
+    required bool rtl,
+    required double cellPadding,
+    required CssBorders? defaultBorder,
+    required CssCollapsedBorderGrid? borderGrid,
+    required List<HtmlStyle> columnStyles,
+    required bool dataTable,
+  }) {
+    final cell = placed.cell;
+    final row = placed.tableRow;
+    final element = cell.element;
+    var ctx = cell.ctx;
+    final style = ctx.style;
+    Color? background(HtmlStyle? style) =>
+        style == null || style.visibilityHidden == true
+        ? null
+        : style.backgroundColor;
+    final fallbackBackground =
+        background(row.element == null ? null : row.ctx.style) ??
+        background(
+          row.group is HtmlRenderContext
+              ? (row.group! as HtmlRenderContext).style
+              : null,
+        ) ??
+        (placed.column < columnStyles.length
+            ? background(columnStyles[placed.column])
+            : null);
+    final visualColumn = rtl
+        ? columns - placed.column - placed.columnSpan
+        : placed.column;
+    final insets = borderGrid?.cellInsets(
+      placed.row,
+      visualColumn,
+      placed.rowSpan,
+      placed.columnSpan,
+    );
+    final collapsedInsets = insets == null
+        ? EdgeInsets.zero
+        : EdgeInsets.fromLTRB(
+            insets.left,
+            insets.top,
+            insets.right,
+            insets.bottom,
+          );
+
+    if (element == null) {
+      // An anonymous cell (or a row a host handler built): no box of its
+      // own; the row's background still shows behind it.
+      final content = cell.override ?? _anonymousContent(cell);
+      Widget box = CssTableCellContent(
+        verticalAlign: CssTableVerticalAlign.baseline,
+        child: content,
+      );
+      if (fallbackBackground != null) {
+        box = ColoredBox(color: fallbackBackground, child: box);
+      }
+      if (collapsedInsets != EdgeInsets.zero) {
+        box = Padding(padding: collapsedInsets, child: box);
+      }
+      return CssTableCell(
+        row: placed.row,
+        column: placed.column,
+        rowSpan: placed.rowSpan,
+        columnSpan: placed.columnSpan,
+        verticalAlign: CssTableVerticalAlign.baseline,
+        child: box,
+      );
+    }
+
+    // `<td nowrap>` keeps its text on one line unless the cell has a fixed
+    // width (HTML rendering rules).
+    if (element.attributes.containsKey('nowrap') &&
+        _px(style.width, style) == null) {
+      ctx = session.contexts.withStyle(
+        element,
+        style.merge(const HtmlStyle(whiteSpace: CssWhiteSpace.nowrap)),
+      );
+    }
+    // `td, th { vertical-align: inherit }` and `tr, tbody, thead, tfoot {
+    // vertical-align: middle }` (HTML's UA styles): a cell takes `valign`
+    // from its row, then its row group. Other table-cell boxes start from
+    // the initial `baseline`.
+    final htmlCell = element.localName == 'td' || element.localName == 'th';
+    final verticalAlign = CssTableVerticalAlign.parse(
+      htmlCell
+          ? style.verticalAlign ??
+                (row.element == null ? null : row.ctx.style.verticalAlign) ??
+                (row.group is HtmlRenderContext
+                    ? (row.group! as HtmlRenderContext).style.verticalAlign
+                    : null)
+          : style.verticalAlign,
+      fallback: htmlCell
+          ? CssTableVerticalAlign.middle
+          : CssTableVerticalAlign.baseline,
+    );
+    Widget content = CssTableCellContent(
+      verticalAlign: verticalAlign,
+      child: _cellContentOf(cell, ctx),
+    );
+    final boxSizing = style.boxSizing == CssBoxSizing.borderBox;
+    final padding = style.padding == null
+        ? EdgeInsets.all(cellPadding)
+        : style.padding!.resolve(
+            fontSize: style.resolvedFontSize,
+            rootFontSize: _rootFontSize,
+          );
+    final borders = borderGrid != null
+        ? null
+        : (style.borders ?? defaultBorder);
+    double side(CssBorderSide? border) =>
+        border == null ||
+            border.style == CssBorderStyle.none ||
+            !border.width.isFinite ||
+            border.width <= 0
+        ? 0
+        : border.width;
+    final horizontalExtra =
+        math.max(0.0, padding.horizontal) +
+        side(borders?.left) +
+        side(borders?.right) +
+        collapsedInsets.horizontal;
+    final verticalExtra =
+        math.max(0.0, padding.vertical) +
+        side(borders?.top) +
+        side(borders?.bottom);
+    final declaredHeight = _px(style.height, style);
+    if (declaredHeight != null) {
+      final minHeight = boxSizing
+          ? math.max(0.0, declaredHeight - verticalExtra)
+          : declaredHeight;
+      if (minHeight > 0) {
+        content = ConstrainedBox(
+          constraints: BoxConstraints(minHeight: minHeight),
+          child: content,
+        );
+      }
+    }
+    Widget decorated = session.boxes.decorate(
+      content,
+      HtmlStyle(
+        padding: style.padding ?? _edges(EdgeInsets.all(cellPadding)),
+        backgroundColor: style.backgroundColor ?? fallbackBackground,
+        backgroundImage: style.backgroundImage,
+        backgroundPositionX: style.backgroundPositionX,
+        backgroundPositionY: style.backgroundPositionY,
+        backgroundSize: style.backgroundSize,
+        backgroundPosition: style.backgroundPosition,
+        backgroundRepeat: style.backgroundRepeat,
+        borders: borders,
+        borderRadius: style.borderRadius,
+        borderRadiusPercent: style.borderRadiusPercent,
+        borderRadiusGeometry: style.borderRadiusGeometry,
+        overflowHidden: style.overflowHidden,
+        visibilityHidden: style.visibilityHidden,
+        opacity: style.opacity,
+      ),
+    );
+    if (collapsedInsets != EdgeInsets.zero) {
+      decorated = Padding(padding: collapsedInsets, child: decorated);
+    }
+    decorated = wrapCellLink(decorated, element, ctx);
+    final header = element.localName == 'th';
+    final facts = session.facts.of(element, style);
+    if (dataTable ||
+        facts.hasVisibleText ||
+        facts.hasImage ||
+        facts.hasLink ||
+        facts.hasFormControl) {
+      // Each cell is one container in reading order, so its paragraphs stay
+      // separate nodes instead of merging into one, and the cells of a
+      // layout table are read column by column, not line by line.
+      decorated = Semantics(
+        container: true,
+        explicitChildNodes: true,
+        role: dataTable
+            ? (header ? SemanticsRole.columnHeader : SemanticsRole.cell)
+            : null,
+        child: decorated,
+      );
+    }
+    final images = _imageSizing(element, ctx);
+    final maxWidthPx = _px(style.maxWidth, style);
+    final width = style.width;
+    double? fixedWidth;
+    double? percentWidth;
+    if (width != null && !width.isAuto) {
+      if (width.unit == CssLengthUnit.percent) {
+        if (width.value > 0) percentWidth = width.value;
+      } else {
+        final px = _px(width, style);
+        if (px != null) {
+          fixedWidth = math.max(
+            0.0,
+            boxSizing ? px + collapsedInsets.horizontal : px + horizontalExtra,
+          );
+        }
+      }
+    }
+    return CssTableCell(
+      row: placed.row,
+      column: placed.column,
+      rowSpan: placed.rowSpan,
+      columnSpan: placed.columnSpan,
+      fixedWidth: fixedWidth,
+      percentWidth: percentWidth,
+      minWidth: images.hard > 0 ? images.hard + horizontalExtra : null,
+      softMinWidth: images.soft > 0 ? images.soft + horizontalExtra : null,
+      maxWidth: maxWidthPx == null
+          ? null
+          : boxSizing
+          ? maxWidthPx + collapsedInsets.horizontal
+          : maxWidthPx + horizontalExtra,
+      fillsColumn: images.fills,
+      fixedIsMinimum: fixedIsMinimum(facts),
+      verticalAlign: verticalAlign,
+      header: header,
+      child: decorated,
+    );
+  }
+
+  /// What the images of a cell need from its column, beyond what their
+  /// render boxes report (an image box reports no minimum width so a
+  /// responsive image can shrink): the widest image with a fixed px size and
+  /// no percentage width or `max-width` (browsers never shrink those below
+  /// their size) as a [hard] minimum when it is icon-sized and a [soft] one
+  /// (given up before the table overflows) when larger, and whether an image
+  /// is sized as a percentage of the cell (it asks for all the width it can
+  /// get, like a large image would).
+  ///
+  /// Nested tables are not entered: they report their own sizes. Each
+  /// element is visited for its nearest cell only, so nested tables stay
+  /// linear.
+  ({double hard, double soft, bool fills}) _imageSizing(
+    dom.Element cell,
+    HtmlRenderContext cellCtx,
+  ) {
+    final facts = session.facts;
+    if (!facts.of(cell, cellCtx.style).hasImage) {
+      return (hard: 0, soft: 0, fills: false);
+    }
+    var hard = 0.0;
+    var soft = 0.0;
+    var fills = false;
+    final stack = <(dom.Element, HtmlStyle)>[(cell, cellCtx.childInherited)];
+    while (stack.isNotEmpty) {
+      final (parent, inherited) = stack.removeLast();
+      for (final child in parent.children) {
+        final style = session.resolver.resolve(child, inherited);
+        if (style.display == CssDisplay.none) continue;
+        final tag = (child.localName ?? '').toLowerCase();
+        if (tag == 'img') {
+          final width = style.width;
+          final maxWidth = style.maxWidth;
+          if (width?.unit == CssLengthUnit.percent) {
+            if (width!.value > 0) fills = true;
+            continue;
+          }
+          if (maxWidth?.unit == CssLengthUnit.percent) continue;
+          var px =
+              _px(width, style) ??
+              double.tryParse(child.attributes['width']?.trim() ?? '') ??
+              _px(maxWidth, style);
+          if (px == null || px <= 0) continue;
+          final cap = _px(maxWidth, style);
+          if (cap != null && cap < px) px = cap;
+          final margin = style.margin?.resolve(
+            fontSize: style.resolvedFontSize,
+            rootFontSize: _rootFontSize,
+          );
+          px +=
+              math.max(0.0, margin?.left ?? 0) +
+              math.max(0.0, margin?.right ?? 0);
+          if (px <= _iconSize) {
+            if (px > hard) hard = px;
+          } else if (px > soft) {
+            soft = px;
+          }
+          continue;
+        }
+        if (tag == 'table' || style.display == CssDisplay.table) continue;
+        if (!facts.of(child, style).hasImage) continue;
+        stack.add((child, style.inheritedOnly()));
+      }
+    }
+    return (hard: hard, soft: soft, fills: fills);
+  }
+
+  static CssEdges _edges(EdgeInsets insets) => CssEdges(
+    top: CssLength(insets.top, CssLengthUnit.px),
+    right: CssLength(insets.right, CssLengthUnit.px),
+    bottom: CssLength(insets.bottom, CssLengthUnit.px),
+    left: CssLength(insets.left, CssLengthUnit.px),
+  );
+
+  Widget _anonymousContent(_TableCell cell) {
+    final inherited = cell.ctx.childInherited;
+    List<HtmlBuildResult> build() =>
+        session.walk.buildNodes(cell.nodes, inherited);
+    final results = session.canNestBox ? session.nestBox(build) : build();
+    return session.blocks.flow(results, inherited);
+  }
+
+  Widget _cellContentOf(_TableCell cell, HtmlRenderContext ctx) {
+    final element = cell.element;
+    if (element == null) return cell.override ?? _anonymousContent(cell);
+    // A cell is one box level deeper than its table.
+    return session.canNestBox
+        ? session.nestBox(() => cellContent(element, ctx))
+        : cellContent(element, ctx);
+  }
+
+  /// A cell's content: a host handler's override, or its children flowed
+  /// as blocks. With [shrinkWrap] the content is as wide as its widest line
+  /// (an inline-block cell).
+  Widget cellContent(
+    dom.Element cell,
+    HtmlRenderContext cellCtx, {
+    bool shrinkWrap = false,
+  }) {
+    final custom = session.walk.buildCustomElement(cell, cellCtx);
+    if (custom != null) {
+      final content = session.blocks.flow(custom, cellCtx.style);
+      return shrinkWrap ? IntrinsicWidth(child: content) : content;
+    }
+    if (cellCtx.style.overflowHidden == true &&
+        cellCtx.style.textOverflow == 'ellipsis') {
+      final meaningful = cell.nodes
+          .where(
+            (n) =>
+                n is! dom.Comment && !(n is dom.Text && n.text.trim().isEmpty),
+          )
+          .toList();
+      if (meaningful.length == 1 && meaningful.single is dom.Element) {
+        final child = meaningful.single as dom.Element;
+        final childCtx = session.contexts.contextFor(
+          child,
+          cellCtx.childInherited,
+        );
+        if (child.localName == 'span' &&
+            !session.walk.hasCustomElementHandler('span') &&
+            childCtx.style.display == CssDisplay.inline &&
+            childCtx.style.preventsWrapping) {
+          // Keep the inline text in this paragraph so ellipsis can remove
+          // glyphs, rather than treating the entire nowrap span as one
+          // atomic widget.
+          final content = session.blocks.flow(
+            session.walk.buildChildNodes(child, childCtx.childInherited),
+            childCtx.style.merge(
+              const HtmlStyle(overflowHidden: true, textOverflow: 'ellipsis'),
+            ),
+          );
+          return shrinkWrap ? IntrinsicWidth(child: content) : content;
+        }
+      }
+    }
+    final results = session.walk.buildChildNodes(cell, cellCtx.childInherited);
+    final inline = shrinkWrap && results.every((r) => r is InlineResult);
+    final content = session.blocks.flow(
+      results,
+      cellCtx.style,
+      textWidthBasis: inline
+          ? TextWidthBasis.longestLine
+          : TextWidthBasis.parent,
+    );
+    if (!shrinkWrap || inline) return content;
+    return IntrinsicWidth(child: content);
+  }
+
+  /// Makes a cell tappable across its whole padded area when its sole
+  /// content is a single `<a href>` link: an email "button" or social icon,
+  /// where the visual box (the cell's background, padding and radius) is
+  /// what the user aims at, but the link itself only wraps a small label.
+  Widget wrapCellLink(Widget child, dom.Element cell, HtmlRenderContext ctx) {
+    if (!HtmlLinkTarget.hasHandlers(ctx.config) ||
+        ctx.style.visibilityHidden == true ||
+        ctx.style.pointerEventsNone == true) {
+      return child;
+    }
+    final facts = session.facts.of(cell, ctx.style);
+    // A cell holding a table is a layout container, not a button; skipping
+    // it keeps this scan from walking nested tables at every level.
+    if (!facts.hasLink || facts.hasTable) return child;
+    final links = [
+      for (final a in cell.getElementsByTagName('a'))
+        if ((a.attributes['href'] ?? '').trim().isNotEmpty) a,
+    ];
+    if (links.length != 1) return child;
+    final link = links.first;
+    for (
+      dom.Element? node = link;
+      node != null && node != cell;
+      node = node.parent
+    ) {
+      final style = session.owner.contextForDescendant(node, ctx).style;
+      if (style.display == CssDisplay.none ||
+          style.visibilityHidden == true ||
+          style.pointerEventsNone == true) {
+        return child;
+      }
+    }
+    // All of the cell's text must live inside that link (an image-only icon
+    // has none; a text button's label matches); otherwise the cell mixes
+    // the link with other content and the whole box shouldn't navigate.
+    if (cell.text.trim() != link.text.trim()) return child;
+    final target = HtmlLinkTarget.maybeCreate(
+      ctx.config,
+      () => HtmlLinkInfo.fromHref(
+        link.attributes['href']!,
+        text: link.text,
+        attributes: attributesOf(link),
+      ),
+    );
+    if (target == null) return child;
+    return HtmlLinkBox(
+      target: target,
+      behavior: HitTestBehavior.opaque,
+      child: child,
+    );
+  }
+
+  // --- Collapsed borders ---
+
+  CssCollapsedBorderGrid _collapsedBorders(
+    dom.Element table,
+    HtmlRenderContext ctx,
+    _TableModel model,
+    List<_TableRow> rows,
+    List<_PlacedCell> slots,
+    int columns, {
+    required bool rtl,
+    required String rules,
+    required bool legacyBorder,
+    required Color legacyBorderColor,
+  }) {
+    CssCollapsedBorder? border(CssBorderSide? side) {
+      if (side == null) return null;
+      return CssCollapsedBorder(
+        width: side.width.isFinite ? side.width : 0,
+        color: side.color,
+        style: side.style == CssBorderStyle.doubleLine
+            ? 'double'
+            : side.style.name,
+      );
+    }
+
+    CssCollapsedSides sides(CssBorders? borders) => borders == null
+        ? CssCollapsedSides.none
+        : CssCollapsedSides(
+            top: border(borders.top),
+            right: border(borders.right),
+            bottom: border(borders.bottom),
+            left: border(borders.left),
+          );
+    final rule = CssCollapsedBorder(width: 1, color: legacyBorderColor);
+    CssCollapsedSides ruleSides() => switch (rules) {
+      'all' => CssCollapsedSides(
+        top: rule,
+        right: rule,
+        bottom: rule,
+        left: rule,
+      ),
+      'rows' => CssCollapsedSides(top: rule, bottom: rule),
+      'cols' => CssCollapsedSides(left: rule, right: rule),
+      _ =>
+        legacyBorder && rules.isEmpty
+            ? CssCollapsedSides(
+                top: rule,
+                right: rule,
+                bottom: rule,
+                left: rule,
+              )
+            : CssCollapsedSides.none,
+    };
+    final defaultCell = ruleSides();
+    final cells = <CssCollapsedCell>[
+      for (final placed in slots)
+        (
+          row: placed.row,
+          column: rtl
+              ? columns - placed.column - placed.columnSpan
+              : placed.column,
+          rows: placed.rowSpan,
+          columns: placed.columnSpan,
+          sides: placed.cell.element == null
+              ? CssCollapsedSides.none
+              : placed.cell.ctx.style.borders != null
+              ? sides(placed.cell.ctx.style.borders)
+              : defaultCell,
+        ),
+    ];
+    final groups = <CssCollapsedBand>[];
+    for (var start = 0; start < rows.length;) {
+      var end = start + 1;
+      while (end < rows.length &&
+          identical(rows[end].group, rows[start].group)) {
+        end++;
+      }
+      final group = rows[start].group;
+      var groupSides = group is HtmlRenderContext
+          ? sides(group.style.borders)
+          : CssCollapsedSides.none;
+      if (rules == 'groups') {
+        groupSides = CssCollapsedSides(
+          top: groupSides.top ?? rule,
+          bottom: groupSides.bottom ?? rule,
+          left: groupSides.left,
+          right: groupSides.right,
+        );
+      }
+      groups.add((start: start, end: end, sides: groupSides));
+      start = end;
+    }
+    var tableSides = sides(ctx.style.borders);
+    final frame = model.html
+        ? (table.attributes['frame'] ?? '').trim().toLowerCase()
+        : '';
+    if (frame.isNotEmpty) {
+      final top = tableSides.top, right = tableSides.right;
+      final bottom = tableSides.bottom, left = tableSides.left;
+      const hidden = CssCollapsedBorder(
+        width: 0,
+        color: Color(0x00000000),
+        style: 'hidden',
+      );
+      bool keeps(String side) => switch (frame) {
+        'void' => false,
+        'above' => side == 'top',
+        'below' => side == 'bottom',
+        'hsides' => side == 'top' || side == 'bottom',
+        'lhs' => side == 'left',
+        'rhs' => side == 'right',
+        'vsides' => side == 'left' || side == 'right',
+        _ => true,
+      };
+      tableSides = CssCollapsedSides(
+        top: keeps('top') ? top : hidden,
+        right: keeps('right') ? right : hidden,
+        bottom: keeps('bottom') ? bottom : hidden,
+        left: keeps('left') ? left : hidden,
+      );
+    }
+    final columnSides = [
+      for (var v = 0; v < columns; v++)
+        () {
+          final logical = rtl ? columns - 1 - v : v;
+          return logical < model.columnStyles.length
+              ? sides(model.columnStyles[logical].borders)
+              : null;
+        }(),
+    ];
+    return resolveCssCollapsedBorders(
+      rows: rows.length,
+      columns: columns,
+      cells: cells,
+      rowBorders: [
+        for (final row in rows)
+          row.element == null ? null : sides(row.ctx.style.borders),
+      ],
+      columnBorders: columnSides,
+      rowGroups: groups,
+      table: tableSides,
+      rtl: rtl,
+    );
+  }
+}
+
+enum _GroupKind { header, body, footer }
+
+class _TableModel {
+  _TableModel({required this.html});
+
+  final bool html;
+  final captions = <dom.Element>[];
+  final columnHints = <CssTableColumnHint>[];
+  final columnStyles = <HtmlStyle>[];
+  final headers = <_TableRow>[];
+  final bodies = <_TableRow>[];
+  final footers = <_TableRow>[];
+  bool _headerClaimed = false;
+  bool _footerClaimed = false;
+
+  /// The first header group renders first and the first footer group last;
+  /// later ones are ordinary row groups.
+  _GroupKind claim(_GroupKind kind) {
+    switch (kind) {
+      case _GroupKind.header:
+        if (_headerClaimed) return _GroupKind.body;
+        _headerClaimed = true;
+      case _GroupKind.footer:
+        if (_footerClaimed) return _GroupKind.body;
+        _footerClaimed = true;
+      case _GroupKind.body:
+        break;
+    }
+    return kind;
+  }
+
+  void add(_TableRow row) => switch (row.kind) {
+    _GroupKind.header => headers.add(row),
+    _GroupKind.footer => footers.add(row),
+    _GroupKind.body => bodies.add(row),
+  };
+}
+
+class _TableRow {
+  _TableRow(this.ctx, {required this.group, required this.kind, this.element});
+
+  /// The row's context; for an anonymous row, its parent's.
+  final HtmlRenderContext ctx;
+
+  /// The row element; null for an anonymous row.
+  final dom.Element? element;
+
+  /// What identifies the row's group: the row group's context, or the
+  /// table model for rows directly in the table.
+  final Object? group;
+
+  final _GroupKind kind;
+  final cells = <_TableCell>[];
+  int groupEnd = 0;
+}
+
+class _TableCell {
+  _TableCell.element(dom.Element this.element, this.ctx)
+    : nodes = const [],
+      override = null;
+
+  _TableCell.anonymous(this.nodes, this.ctx) : element = null, override = null;
+
+  _TableCell.override(Widget this.override, this.ctx)
+    : element = null,
+      nodes = const [];
+
+  final dom.Element? element;
+  final List<dom.Node> nodes;
+  final Widget? override;
+  final HtmlRenderContext ctx;
+
+  bool get spansAllColumns => override != null;
+
+  late final int columnSpan = element == null
+      ? 1
+      : (int.tryParse(element!.attributes['colspan']?.trim() ?? '') ?? 1).clamp(
+          1,
+          cssTableMaxColumns,
+        );
+
+  late final int rowSpan = element == null
+      ? 1
+      : (int.tryParse(element!.attributes['rowspan']?.trim() ?? '') ?? 1).clamp(
+          0,
+          65534,
+        );
+}
+
+class _PlacedCell {
+  _PlacedCell(
+    this.cell,
+    this.tableRow, {
+    required this.row,
+    required this.column,
+    required this.rowSpan,
+    required this.columnSpan,
+  });
+
+  final _TableCell cell;
+  final _TableRow tableRow;
+  final int row;
+  final int column;
+  final int rowSpan;
+  final int columnSpan;
 }

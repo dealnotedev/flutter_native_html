@@ -60,12 +60,27 @@ void main() {
   });
 
   testWidgets('a width-dependent build is not reused', (tester) async {
-    // Table layout clamps cell widths against the exact available width.
+    // A floated table's share of its float row is resolved against the
+    // exact available width while building.
+    const floated =
+        '<table align="left"><tr><td width="200">Floated cell</td></tr>'
+        '</table><p>Text beside the float.</p>';
+    await _pumpAt(tester, floated, 400);
+    final builds = HtmlEmailView.debugDocumentBuildCount;
+    await _pumpAt(tester, floated, 401);
+    expect(HtmlEmailView.debugDocumentBuildCount, builds + 1);
+  });
+
+  testWidgets('a table build is reused: its columns are sized in layout', (
+    tester,
+  ) async {
     const table =
         '<table width="100%"><tr><td width="700">Wide cell</td></tr></table>';
     await _pumpAt(tester, table, 400);
     final builds = HtmlEmailView.debugDocumentBuildCount;
     await _pumpAt(tester, table, 401);
-    expect(HtmlEmailView.debugDocumentBuildCount, builds + 1);
+    expect(HtmlEmailView.debugDocumentBuildCount, builds);
+    // The cell still fills the new width (401 - 2px of cell padding).
+    expect(tester.getSize(find.text('Wide cell')).width, closeTo(399, 0.5));
   });
 }

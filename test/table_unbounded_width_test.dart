@@ -5,6 +5,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_native_html/src/rendering/layout/css_table/render_css_table.dart';
 
 Widget _horizontal(String html) => MaterialApp(
   home: Scaffold(
@@ -76,6 +77,6 @@ void main() {
   ) async {
     await tester.pumpWidget(_horizontal(_cases['fixed-width table']!));
     expect(tester.takeException(), isNull);
-    expect(tester.getSize(find.byType(Table)).width, closeTo(600, 2));
+    expect(tester.getSize(find.byType(CssTable)).width, closeTo(600, 2));
   });
 }

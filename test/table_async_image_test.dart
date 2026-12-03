@@ -144,11 +144,15 @@ void main() {
     ),
     (
       'display:table row',
+      // `display:table-cell` boxes align on their baselines by default
+      // (Chrome too), which would hang the side text's descent below the
+      // image; top alignment keeps this case about the image's height.
       (String img) =>
           '<div style="display:table;width:100%">'
-          '<div style="display:table-cell;width:60%">$img</div>'
-          '<div style="display:table-cell;width:40%;background:#eee">Side'
-          '</div></div><div>Footer</div>',
+          '<div style="display:table-cell;width:60%;vertical-align:top">'
+          '$img</div>'
+          '<div style="display:table-cell;width:40%;background:#eee;'
+          'vertical-align:top">Side</div></div><div>Footer</div>',
       0.0,
     ),
   ]) {
