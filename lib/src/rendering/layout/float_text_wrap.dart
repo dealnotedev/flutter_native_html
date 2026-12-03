@@ -524,15 +524,63 @@ class RenderFloatWrapText extends RenderBox
 
   /// The runs of lines of a paragraph of [text] (its plain text), [width]
   /// px wide, next to [floats]; null when it is laid out whole.
+  /// The last plan: the floats, width and text it was made for, its runs
+  /// that ended at a line break, and for each of them where its lines end
+  /// and the text offset the next run starts at.
+  ({
+    List<CssFloatArea> floats,
+    double width,
+    String text,
+    InlineSpan span,
+    List<FloatTextRun> runs,
+    List<double> bottoms,
+    List<int> nexts,
+  })?
+  _planned;
+
   List<FloatTextRun>? _planRuns(
     List<CssFloatArea> floats,
     double width,
     String text,
   ) {
     final length = text.length;
-    final runs = <FloatTextRun>[];
+    var runs = <FloatTextRun>[];
+    var bottoms = <double>[];
+    var nexts = <int>[];
     var start = 0;
     var y = 0.0;
+    // Floats added below the runs of the last plan (a float placed on a
+    // later line of this paragraph) leave those runs as they were: the
+    // plan goes on from the first run they may change.
+    final last = _planned;
+    final span = (_element!.widget as FloatWrapText)._span;
+    if (last != null &&
+        last.width == width &&
+        identical(last.span, span) &&
+        last.text == text &&
+        floats.length > last.floats.length) {
+      var same = true;
+      for (var i = 0; i < last.floats.length && same; i++) {
+        same = floats[i] == last.floats[i];
+      }
+      if (same) {
+        var from = double.infinity;
+        for (final float in floats.skip(last.floats.length)) {
+          from = math.min(from, float.rect.top);
+        }
+        var keep = 0;
+        while (keep < last.runs.length && last.bottoms[keep] <= from + 1e-6) {
+          keep++;
+        }
+        if (keep > 0) {
+          runs = last.runs.sublist(0, keep);
+          bottoms = last.bottoms.sublist(0, keep);
+          nexts = last.nexts.sublist(0, keep);
+          start = nexts.last;
+          y = bottoms.last;
+        }
+      }
+    }
     var skip = 0.0;
     // The height of the first line of the rest, once measured: a float
     // that starts beside it shortens it too.
@@ -618,11 +666,22 @@ class RenderFloatWrapText extends RenderBox
       skip = 0;
       y += lines[next].top;
       start = split;
+      bottoms.add(y);
+      nexts.add(split);
       if (tooNarrow > 0) {
         skip = band.end - y;
         y = band.end;
       }
     }
+    _planned = (
+      floats: floats,
+      width: width,
+      text: text,
+      span: span,
+      runs: List.unmodifiable(runs.sublist(0, bottoms.length)),
+      bottoms: List.unmodifiable(bottoms),
+      nexts: List.unmodifiable(nexts),
+    );
     if (start < length) {
       runs.add(FloatTextRun(start, length, 0, width, skip));
     }
