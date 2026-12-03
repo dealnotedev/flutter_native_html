@@ -3,32 +3,45 @@ import 'dart:math' as math;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
+import '../../css/css_length.dart';
+
 /// CSS percentage padding: every side is a fraction of the containing
-/// block's width (vertical sides included).
+/// block's width (vertical sides included), plus a fixed [offsets] part for
+/// math functions such as `calc(5% + 10px)`.
 class PercentPadding extends SingleChildRenderObjectWidget {
-  /// Creates padding of [fractions] of the containing block's width.
+  /// Creates padding of [fractions] of the containing block's width plus
+  /// [offsets] px; a side that computes below zero is zero.
   const PercentPadding({
     super.key,
     required this.fractions,
+    this.offsets = EdgeInsets.zero,
     required Widget child,
   }) : super(child: child);
 
   /// Each side's padding as a fraction (0.1 for `10%`) of the width.
   final EdgeInsets fractions;
 
+  /// Each side's fixed part in px (`10px` of `calc(5% + 10px)`); may be
+  /// negative (`calc(10% - 4px)`).
+  final EdgeInsets offsets;
+
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _RenderPercentPadding(fractions);
+      _RenderPercentPadding(fractions, offsets);
 
   @override
   void updateRenderObject(BuildContext context, RenderObject renderObject) {
-    (renderObject as _RenderPercentPadding).fractions = fractions;
+    (renderObject as _RenderPercentPadding)
+      ..fractions = fractions
+      ..offsets = offsets;
   }
 
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties.add(DiagnosticsProperty<EdgeInsets>('fractions', fractions));
+    properties
+      ..add(DiagnosticsProperty<EdgeInsets>('fractions', fractions))
+      ..add(DiagnosticsProperty<EdgeInsets>('offsets', offsets));
   }
 }
 
@@ -295,9 +308,10 @@ class _RenderShrinkableMaxWidthBox extends RenderProxyBox {
 }
 
 class _RenderPercentPadding extends RenderShiftedBox {
-  _RenderPercentPadding(this._fractions) : super(null);
+  _RenderPercentPadding(this._fractions, this._offsets) : super(null);
 
   EdgeInsets _fractions;
+  EdgeInsets _offsets;
 
   set fractions(EdgeInsets value) {
     if (_fractions == value) return;
@@ -305,11 +319,22 @@ class _RenderPercentPadding extends RenderShiftedBox {
     markNeedsLayout();
   }
 
+  set offsets(EdgeInsets value) {
+    if (_offsets == value) return;
+    _offsets = value;
+    markNeedsLayout();
+  }
+
+  static double _side(double width, double fraction, double offset) {
+    final value = width * fraction + offset;
+    return value.isFinite && value > 0 ? value : 0;
+  }
+
   EdgeInsets _insets(double width) => EdgeInsets.fromLTRB(
-    width * _fractions.left,
-    width * _fractions.top,
-    width * _fractions.right,
-    width * _fractions.bottom,
+    _side(width, _fractions.left, _offsets.left),
+    _side(width, _fractions.top, _offsets.top),
+    _side(width, _fractions.right, _offsets.right),
+    _side(width, _fractions.bottom, _offsets.bottom),
   );
 
   /// The share of the containing block's width left for the content.
@@ -320,7 +345,9 @@ class _RenderPercentPadding extends RenderShiftedBox {
   /// it is the width at which the content gets its max-content width.
   double _base(double width) {
     if (width.isFinite) return width;
-    final content = child?.getMaxIntrinsicWidth(double.infinity) ?? 0;
+    final content =
+        (child?.getMaxIntrinsicWidth(double.infinity) ?? 0) +
+        math.max(0.0, _offsets.horizontal);
     final share = _contentShare;
     return share > 0 ? content / share : content;
   }
@@ -330,7 +357,8 @@ class _RenderPercentPadding extends RenderShiftedBox {
   // box's containing block, approximated here by the box itself).
   double _outerWidth(double content) {
     final share = _contentShare;
-    return share > 0 ? content / share : content;
+    final fixed = content + math.max(0.0, _offsets.horizontal);
+    return share > 0 ? fixed / share : fixed;
   }
 
   @override
@@ -416,7 +444,9 @@ class _RenderPercentPadding extends RenderShiftedBox {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties.add(DiagnosticsProperty<EdgeInsets>('fractions', _fractions));
+    properties
+      ..add(DiagnosticsProperty<EdgeInsets>('fractions', _fractions))
+      ..add(DiagnosticsProperty<EdgeInsets>('offsets', _offsets));
   }
 }
 
@@ -554,5 +584,291 @@ class RenderFractionalWidthBox extends RenderAligningShiftedBox {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties.add(DoubleProperty('widthFactor', _widthFactor));
+  }
+}
+
+/// Sizes a block from CSS `width`, `min-width` and `max-width` values that
+/// depend on the containing block: percentages and math functions such as
+/// `calc(100% - 40px)` or the "Fab Four" `calc((480px - 100%) * 480)`.
+///
+/// Every value resolves against the containing block's width during layout,
+/// and the used width is `max(min, min(width, max))`, never negative, as in
+/// CSS. `auto` (or a null [width]) fills the containing block. [extra] is
+/// added to each resolved value: the padding and border of a content-box and
+/// the horizontal margins the child already includes. With an unbounded
+/// containing block the percentages resolve as `auto` and `none`. With
+/// [shrinkWrap] (an inline-block) `auto` is the content's width instead.
+class CssWidthBox extends SingleChildRenderObjectWidget {
+  /// Creates a box sized by [width], [minWidth] and [maxWidth].
+  const CssWidthBox({
+    super.key,
+    this.width,
+    this.minWidth,
+    this.maxWidth,
+    required this.fontSize,
+    required this.rootFontSize,
+    this.extra = 0,
+    this.shrinkWrap = false,
+    this.alignment = Alignment.topLeft,
+    super.child,
+  });
+
+  /// The `width`; null or `auto` fills the containing block.
+  final CssLength? width;
+
+  /// The `min-width`; null or `auto` is none.
+  final CssLength? minWidth;
+
+  /// The `max-width`; null or `auto` (`none`) is none.
+  final CssLength? maxWidth;
+
+  /// The element's font size, for `em` lengths.
+  final double fontSize;
+
+  /// The root font size, for `rem` lengths.
+  final double rootFontSize;
+
+  /// Px added to every resolved length (box-sizing and margins).
+  final double extra;
+
+  /// Whether `auto` is the content's width (an inline-block) rather than the
+  /// containing block's; the box is then as wide as its child.
+  final bool shrinkWrap;
+
+  /// Where the sized child sits in the containing block.
+  final Alignment alignment;
+
+  @override
+  RenderCssWidthBox createRenderObject(BuildContext context) =>
+      RenderCssWidthBox(
+        width: width,
+        minWidth: minWidth,
+        maxWidth: maxWidth,
+        fontSize: fontSize,
+        rootFontSize: rootFontSize,
+        extra: extra,
+        shrinkWrap: shrinkWrap,
+        alignment: alignment,
+      );
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    RenderCssWidthBox renderObject,
+  ) {
+    renderObject
+      ..cssWidth = width
+      ..cssMinWidth = minWidth
+      ..cssMaxWidth = maxWidth
+      ..fontSize = fontSize
+      ..rootFontSize = rootFontSize
+      ..extra = extra
+      ..shrinkWrap = shrinkWrap
+      ..alignment = alignment;
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<CssLength>('width', width))
+      ..add(DiagnosticsProperty<CssLength>('minWidth', minWidth))
+      ..add(DiagnosticsProperty<CssLength>('maxWidth', maxWidth))
+      ..add(DoubleProperty('extra', extra));
+  }
+}
+
+/// The render object behind [CssWidthBox].
+class RenderCssWidthBox extends RenderAligningShiftedBox {
+  /// Creates the render object; see [CssWidthBox].
+  RenderCssWidthBox({
+    this._width,
+    this._minWidth,
+    this._maxWidth,
+    required this._fontSize,
+    required this._rootFontSize,
+    this._extra = 0,
+    this._shrinkWrap = false,
+    super.alignment = Alignment.topLeft,
+    super.child,
+  }) : super(textDirection: null);
+
+  CssLength? _width;
+  CssLength? _minWidth;
+  CssLength? _maxWidth;
+  double _fontSize;
+  double _rootFontSize;
+  double _extra;
+  bool _shrinkWrap;
+
+  /// See [CssWidthBox.shrinkWrap].
+  set shrinkWrap(bool value) {
+    if (value == _shrinkWrap) return;
+    _shrinkWrap = value;
+    markNeedsLayout();
+  }
+
+  /// See [CssWidthBox.width].
+  set cssWidth(CssLength? value) {
+    if (value == _width) return;
+    _width = value;
+    markNeedsLayout();
+  }
+
+  /// See [CssWidthBox.minWidth].
+  set cssMinWidth(CssLength? value) {
+    if (value == _minWidth) return;
+    _minWidth = value;
+    markNeedsLayout();
+  }
+
+  /// See [CssWidthBox.maxWidth].
+  set cssMaxWidth(CssLength? value) {
+    if (value == _maxWidth) return;
+    _maxWidth = value;
+    markNeedsLayout();
+  }
+
+  /// See [CssWidthBox.fontSize].
+  set fontSize(double value) {
+    if (value == _fontSize) return;
+    _fontSize = value;
+    markNeedsLayout();
+  }
+
+  /// See [CssWidthBox.rootFontSize].
+  set rootFontSize(double value) {
+    if (value == _rootFontSize) return;
+    _rootFontSize = value;
+    markNeedsLayout();
+  }
+
+  /// See [CssWidthBox.extra].
+  set extra(double value) {
+    if (value == _extra) return;
+    _extra = value;
+    markNeedsLayout();
+  }
+
+  /// [length] against a containing block [base] px wide, or null for
+  /// `auto`/`none` and for percentages of an unbounded block.
+  double? _resolve(CssLength? length, double base) {
+    if (length == null || length.isAuto) return null;
+    final value = length.resolve(
+      fontSize: _fontSize,
+      rootFontSize: _rootFontSize,
+      percentBase: base.isFinite ? base : null,
+    );
+    if (value == null || !value.isFinite) return null;
+    return math.max(0.0, value) + _extra;
+  }
+
+  /// The used width in a containing block [base] px wide (infinite when
+  /// unbounded), or null when it is the child's own width.
+  double? usedWidth(double base) {
+    var width =
+        _resolve(_width, base) ?? (base.isFinite && !_shrinkWrap ? base : null);
+    if (width == null) return null;
+    final max = _resolve(_maxWidth, base);
+    final min = _resolve(_minWidth, base);
+    if (max != null && width > max) width = max;
+    if (min != null && width < min) width = min;
+    return width;
+  }
+
+  BoxConstraints _childConstraints(BoxConstraints constraints) {
+    final base = constraints.hasBoundedWidth
+        ? constraints.maxWidth
+        : double.infinity;
+    final width = usedWidth(base);
+    if (width == null) {
+      final min = _resolve(_minWidth, base) ?? 0;
+      final max = _resolve(_maxWidth, base) ?? double.infinity;
+      return BoxConstraints(
+        minWidth: min,
+        maxWidth: math.max(min, max),
+        maxHeight: constraints.maxHeight,
+      );
+    }
+    return BoxConstraints(
+      minWidth: width,
+      maxWidth: width,
+      maxHeight: constraints.maxHeight,
+    );
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) =>
+      usedWidth(double.infinity) ?? child?.getMinIntrinsicWidth(height) ?? 0;
+
+  @override
+  double computeMaxIntrinsicWidth(double height) =>
+      usedWidth(double.infinity) ?? child?.getMaxIntrinsicWidth(height) ?? 0;
+
+  @override
+  double computeMinIntrinsicHeight(double width) =>
+      child?.getMinIntrinsicHeight(usedWidth(width) ?? width) ?? 0;
+
+  @override
+  double computeMaxIntrinsicHeight(double width) =>
+      child?.getMaxIntrinsicHeight(usedWidth(width) ?? width) ?? 0;
+
+  Size _size(BoxConstraints constraints, Size childSize) =>
+      constraints.constrain(
+        Size(
+          constraints.hasBoundedWidth && !_shrinkWrap
+              ? constraints.maxWidth
+              : childSize.width,
+          childSize.height,
+        ),
+      );
+
+  @override
+  Size computeDryLayout(covariant BoxConstraints constraints) {
+    final childConstraints = _childConstraints(constraints);
+    final child = this.child;
+    if (child == null) return constraints.constrain(childConstraints.smallest);
+    return _size(constraints, child.getDryLayout(childConstraints));
+  }
+
+  @override
+  double? computeDryBaseline(
+    covariant BoxConstraints constraints,
+    TextBaseline baseline,
+  ) {
+    final child = this.child;
+    if (child == null) return null;
+    final childConstraints = _childConstraints(constraints);
+    final result = child.getDryBaseline(childConstraints, baseline);
+    if (result == null) return null;
+    final childSize = child.getDryLayout(childConstraints);
+    final size = _size(constraints, childSize);
+    return result +
+        resolvedAlignment.alongOffset((size - childSize) as Offset).dy;
+  }
+
+  @override
+  void performLayout() {
+    final child = this.child;
+    final childConstraints = _childConstraints(constraints);
+    if (child == null) {
+      size = constraints.constrain(childConstraints.smallest);
+      return;
+    }
+    child.layout(childConstraints, parentUsesSize: true);
+    // The box spans its containing block so the child can be aligned in it
+    // (auto margins, `align`); an overflowing child keeps its used width.
+    size = _size(constraints, child.size);
+    alignChild();
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<CssLength>('width', _width))
+      ..add(DiagnosticsProperty<CssLength>('minWidth', _minWidth))
+      ..add(DiagnosticsProperty<CssLength>('maxWidth', _maxWidth))
+      ..add(DoubleProperty('extra', _extra));
   }
 }

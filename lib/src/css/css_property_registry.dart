@@ -349,14 +349,30 @@ abstract final class CssPropertyRegistry {
     'opacity': (v) => _single(v, (c) => CssValues.numberOrPercent(c) != null),
     'background-image': _backgroundImage,
     'background-position': (v) =>
-        CssValues.backgroundPosition(v, fontSize: 16, rootFontSize: 16) != null,
+        CssValues.backgroundPosition(
+          v,
+          fontSize: 16,
+          rootFontSize: 16,
+          viewportWidth: 100,
+          viewportHeight: 100,
+        ) !=
+        null,
     'background-size': _backgroundSize,
     'background-repeat': (v) => CssValues.backgroundRepeat(v) != null,
     'font-style': (v) => CssValues.fontStyle(v) != null,
     'font-weight': (v) =>
         CssValues.fontWeight(v, parent: FontWeight.normal) != null,
+    // Any viewport resolves the units: only the syntax is checked.
     'font-size': (v) =>
-        CssValues.fontSize(v, parent: 16, root: 16, medium: 16) != null,
+        CssValues.fontSize(
+          v,
+          parent: 16,
+          root: 16,
+          medium: 16,
+          viewportWidth: 100,
+          viewportHeight: 100,
+        ) !=
+        null,
     'line-height': _lineHeight,
     'font-family': (v) => CssValues.fontFamilies(v) != null,
     'font-variant-caps': (v) => CssValues.fontVariantCaps(v) != null,

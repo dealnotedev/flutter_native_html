@@ -150,19 +150,13 @@ class CssLength {
           CssMathType.lengthPercentage,
         );
         if (expression == null) return null;
-        return _fromExpression(expression);
+        // Kept as a math function even when constant, so properties that
+        // cannot be negative clamp its result instead of rejecting it;
+        // [computed] folds it to px.
+        return CssLength.calc(expression);
       default:
         return null;
     }
-  }
-
-  /// A math expression as a length: a plain px length when it has no
-  /// context-dependent unit, otherwise [CssLengthUnit.calc].
-  static CssLength _fromExpression(CssMathExpression expression) {
-    if (!expression.isContextDependent) {
-      return CssLength(expression.evaluate() ?? 0, CssLengthUnit.px);
-    }
-    return CssLength.calc(expression);
   }
 
   /// Dimension units as `(unit, factor)`: the value is multiplied by the

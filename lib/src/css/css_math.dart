@@ -466,7 +466,8 @@ final class _Parser {
         if (depth >= CssMathExpression.maxDepth) return null;
         return sum(content, depth + 1);
       case CssFunction():
-        return function(item, depth + 1);
+        // [sum] already counted this level.
+        return function(item, depth);
       default:
         return null;
     }

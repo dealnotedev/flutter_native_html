@@ -120,11 +120,24 @@ double? resolveAbsoluteLength(
   return length.resolve(fontSize: fontSize, rootFontSize: rootFontSize);
 }
 
-/// The percentage sides of [edges] as fractions of the containing width.
+/// The percentage sides of [edges] as fractions of the containing width
+/// (the percentage part of a linear `calc()` side included).
 EdgeInsets percentPadding(CssEdges? edges) {
   double f(CssLength? v) => v?.unit == CssLengthUnit.percent
       ? (v!.value / 100).clamp(0.0, double.infinity)
-      : 0;
+      : v?.expression?.linear?.fraction ?? 0;
+  return EdgeInsets.fromLTRB(
+    f(edges?.left),
+    f(edges?.top),
+    f(edges?.right),
+    f(edges?.bottom),
+  );
+}
+
+/// The fixed px part of the `calc()` sides of [edges] that also have a
+/// percentage (`10px` of `calc(5% + 10px)`); the rest of [percentPadding].
+EdgeInsets percentPaddingOffsets(CssEdges? edges) {
+  double f(CssLength? v) => v?.expression?.linear?.offset ?? 0;
   return EdgeInsets.fromLTRB(
     f(edges?.left),
     f(edges?.top),
