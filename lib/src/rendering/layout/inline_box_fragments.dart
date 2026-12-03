@@ -692,7 +692,8 @@ class RenderInlineBoxDecorations extends RenderProxyBox {
     if (line.line == TextDecoration.underline) {
       top = baseline + (line.offset ?? line.fontSize / 10);
     } else if (line.line == TextDecoration.overline) {
-      top = rect.top;
+      // Above the content area, as Chrome draws a thick overline.
+      top = rect.top - line.thickness;
     } else {
       // The strikeout sits about at half the x-height.
       top = baseline - line.fontSize * 0.3 - line.thickness / 2;
@@ -721,7 +722,8 @@ class RenderInlineBoxDecorations extends RenderProxyBox {
           case TextDecorationStyle.double:
             canvas
               ..drawRect(stroke, paint)
-              ..drawRect(stroke.shift(Offset(0, line.thickness * 2)), paint);
+              // Chrome: the second stroke 1px below the first.
+              ..drawRect(stroke.shift(Offset(0, line.thickness + 1)), paint);
           case TextDecorationStyle.dotted || TextDecorationStyle.dashed:
             final dash = line.style == TextDecorationStyle.dotted
                 ? line.thickness

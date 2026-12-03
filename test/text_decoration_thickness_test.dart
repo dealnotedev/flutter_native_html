@@ -74,6 +74,30 @@ void main() {
     expect(strokes.single.width, closeTo(70, 1e-6));
   });
 
+  testWidgets('a thick overline sits above the text; a double line has a '
+      '1px gap', (tester) async {
+    // Chrome (Ahem 14px): a 4px overline covers the 4 rows above the
+    // content area; a 3px double underline's second stroke starts 1px
+    // below the first.
+    await _pump(
+      tester,
+      '<p style="margin:0;text-decoration:overline;'
+      'text-decoration-thickness:4px;text-decoration-color:#f00">x</p>',
+    );
+    final glyph = _glyph(tester, 'x');
+    final over = _strokes(tester, const Color(0xffff0000)).single;
+    expect(over.bottom, closeTo(glyph.top, 0.01));
+    expect(over.height, 4);
+    await _pump(
+      tester,
+      '<p style="margin:0;text-decoration:underline double;'
+      'text-decoration-thickness:3px;text-decoration-color:#f00">x</p>',
+    );
+    final strokes = _strokes(tester, const Color(0xffff0000));
+    expect(strokes, hasLength(2));
+    expect(strokes[1].top - strokes[0].top, closeTo(4, 0.01));
+  });
+
   testWidgets('em and percentage thickness resolve against the font', (
     tester,
   ) async {
