@@ -193,8 +193,12 @@ class ParagraphAssembler {
       );
     }
     final zeroWhitespaceLine =
-        plain.trim().isEmpty &&
-        (containerStyle.lineHeightPx == 0 || containerStyle.lineHeight == 0);
+        (plain.trim().isEmpty &&
+            (containerStyle.lineHeightPx == 0 ||
+                containerStyle.lineHeight == 0)) ||
+        // `font-size:0` text (a hidden preheader) has no height in Chrome;
+        // inline images still size the line of a `font-size:0` button.
+        (containerStyle.resolvedFontSize <= 0 && !hasInlineWidget);
     // `<wbr>` (U+200B) is a break opportunity, not text: browsers copy
     // nothing for it, so keep it out of the clipboard as well.
     if (wrapping?.hasVisualBreaks == true ||
