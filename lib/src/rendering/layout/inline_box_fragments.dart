@@ -5,8 +5,10 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
+import '../html_build_result.dart';
 import '../link_gestures.dart';
 import '../text_wrapping.dart';
+import 'inline_advances.dart';
 
 /// A text decoration line drawn by [InlineBoxDecorations] in exact px,
 /// where Flutter's own decorations scale the font's stroke: an underline,
@@ -143,6 +145,7 @@ class InlineBoxSpan extends WrappingTextSpan {
   /// The inline box [box] around [children].
   const InlineBoxSpan({
     required this.box,
+    this.unbreakable = false,
     super.wrapping,
     super.preserveWhitespace,
     super.text,
@@ -160,6 +163,11 @@ class InlineBoxSpan extends WrappingTextSpan {
   /// The box drawn behind the text.
   final InlineBoxStyle box;
 
+  /// Whether the box's text has no line break opportunity (`nowrap`): its
+  /// edges and text are one unbreakable piece of the line, which the
+  /// paragraph's min-content width must hold.
+  final bool unbreakable;
+
   /// A copy with the given fields replaced (see `copyTextSpan`).
   InlineBoxSpan copy({
     String? text,
@@ -169,6 +177,7 @@ class InlineBoxSpan extends WrappingTextSpan {
     String? semanticsLabel,
   }) => InlineBoxSpan(
     box: box,
+    unbreakable: unbreakable,
     wrapping: wrapping,
     preserveWhitespace: preserveWhitespace,
     text: text ?? this.text,
@@ -250,6 +259,7 @@ InlineSpan fadedSpan(InlineSpan span, double opacity) {
             ),
         ],
       ),
+      unbreakable: span.unbreakable,
       wrapping: span.wrapping,
       preserveWhitespace: span.preserveWhitespace,
       text: span.text,
@@ -267,43 +277,56 @@ InlineSpan fadedSpan(InlineSpan span, double opacity) {
   return copyTextSpan(span, children: children, style: faded);
 }
 
-/// [span] with the spaces of its text as no-break spaces, so the line
-/// cannot break inside it (`white-space:nowrap` on an inline element whose
-/// text wraps around it). A selection copies the spaces.
+/// [span] with no line break opportunity inside its text, so the line
+/// cannot break inside it (`white-space:nowrap` or `pre` on an inline
+/// element whose text wraps around it): its spaces become no-break spaces
+/// and a word joiner follows each character after which the engine would
+/// still break (a hyphen, a slash, closing punctuation, a CJK or Hangul
+/// letter). Letters, digits and separators inside numbers need none, so
+/// most text keeps its length. Forced breaks of preserved white space
+/// stay. A selection copies the text as written; screen readers read it.
 InlineSpan withoutLineBreaks(InlineSpan span) {
-  if (span is! TextSpan || preservesWhitespace(span)) return span;
-  if (span is HtmlLinkGroupSpan) {
-    final children = span.children
-        ?.map(withoutLineBreaks)
-        .toList(growable: false);
-    return children == null ? span : copyTextSpan(span, children: children);
-  }
-  final text = span.text;
+  if (span is! TextSpan) return span;
   final children = span.children
       ?.map(withoutLineBreaks)
       .toList(growable: false);
-  if (text == null || !text.contains(' ') || span is! WrappingTextSpan) {
-    if (text != null && text.contains(' ') && span.runtimeType == TextSpan) {
-      return CopyAsTextSpan(
-        copyText: text,
-        text: text.replaceAll(' ', '\u00a0'),
-        children: children,
-        style: span.style,
-        recognizer: span.recognizer,
-        mouseCursor: span.mouseCursor,
-        onEnter: span.onEnter,
-        onExit: span.onExit,
-        semanticsLabel: span.semanticsLabel ?? text,
-        locale: span.locale,
-        spellOut: span.spellOut,
-      );
+  final text = span.text;
+  if (span is HtmlLinkGroupSpan ||
+      span is InlineBoxSpan ||
+      text == null ||
+      text.isEmpty) {
+    return children == null ? span : copyTextSpan(span, children: children);
+  }
+  final copied = span is CopyAsTextSpan && span.copyText.length == text.length
+      ? span.copyText
+      : text;
+  final joined = StringBuffer();
+  final copy = StringBuffer();
+  var index = 0;
+  for (final cluster in text.characters) {
+    final original = copied.substring(index, index + cluster.length);
+    index += cluster.length;
+    if (cluster == '\n' || cluster == '\r\n' || cluster == '\t') {
+      joined.write(cluster);
+      copy.write(original);
+      continue;
     }
+    joined.write(cluster == ' ' ? '\u00a0' : cluster);
+    copy.write(original);
+    if (_breaksAfter(cluster)) {
+      joined.write(wordJoinerCharacter);
+      copy.write(selectionFiller);
+    }
+  }
+  if (joined.length == text.length && !text.contains(' ')) {
     return children == null ? span : copyTextSpan(span, children: children);
   }
   return CopyAsTextSpan(
-    copyText: span is CopyAsTextSpan ? span.copyText : text,
-    text: text.replaceAll(' ', '\u00a0'),
-    wrapping: span.wrapping,
+    copyText: copy.toString(),
+    silent: span is CopyAsTextSpan && span.silent,
+    text: joined.toString(),
+    wrapping: span is WrappingTextSpan ? span.wrapping : null,
+    preserveWhitespace: preservesWhitespace(span),
     children: children,
     style: span.style,
     recognizer: span.recognizer,
@@ -315,6 +338,32 @@ InlineSpan withoutLineBreaks(InlineSpan span) {
     spellOut: span.spellOut,
   );
 }
+
+/// Whether a line may break after [cluster] in text without spaces: a
+/// hyphen or dash, a slash, `?`, `!`, closing brackets, `|`, or a CJK,
+/// kana or Hangul letter.
+bool _breaksAfter(String cluster) {
+  final rune = cluster.runes.last;
+  if (rune < 0x80) {
+    return switch (rune) {
+      0x2d || 0x2f || 0x3f || 0x21 || 0x29 || 0x5d || 0x7d || 0x7c => true,
+      _ => false,
+    };
+  }
+  return (rune >= 0x2010 && rune <= 0x2015) ||
+      rune == 0x00ad ||
+      (rune >= 0x1100 && rune <= 0x11ff) ||
+      (rune >= 0x3000 && rune <= 0x30ff) ||
+      (rune >= 0x3130 && rune <= 0x318f) ||
+      (rune >= 0x3400 && rune <= 0x9fff) ||
+      (rune >= 0xac00 && rune <= 0xd7ff) ||
+      (rune >= 0xf900 && rune <= 0xfaff) ||
+      (rune >= 0xff00 && rune <= 0xffef) ||
+      rune >= 0x20000;
+}
+
+/// U+2060 WORD JOINER: no line break on either side.
+const wordJoinerCharacter = '\u2060';
 
 /// Whether [span] holds an [InlineBoxSpan].
 bool hasInlineBoxes(InlineSpan span) =>
@@ -334,6 +383,58 @@ class InlineBoxDecorations extends SingleChildRenderObjectWidget {
 
 /// The render object of [InlineBoxDecorations].
 class RenderInlineBoxDecorations extends RenderProxyBox {
+  @override
+  double computeMinIntrinsicWidth(double height) {
+    final own = super.computeMinIntrinsicWidth(height);
+    final paragraph = _paragraph();
+    if (paragraph == null) return own;
+    // The text engine counts inline boxes as break opportunities: an
+    // unbreakable inline box would lose its padding and borders.
+    return math.max(own, _widestUnbreakable(paragraph));
+  }
+
+  /// The width of the widest [InlineBoxSpan.unbreakable] box of
+  /// [paragraph]: its spacers and the advances of its text.
+  static double _widestUnbreakable(RenderParagraph paragraph) {
+    final advances = ClusterAdvances.of(paragraph.textScaler);
+    var widest = 0.0;
+    double width(InlineSpan span, TextStyle inherited) {
+      if (span is InlineSpacerSpan) {
+        final child = span.child;
+        return child is SizedBox ? child.width ?? 0 : 0;
+      }
+      if (span is! TextSpan) return 0;
+      final style = span.style == null
+          ? inherited
+          : inherited.merge(span.style);
+      var total = 0.0;
+      if (span.text case final text? when text.isNotEmpty) {
+        total += advances.forStyle(style).advance(text, 0);
+      }
+      for (final child in span.children ?? const <InlineSpan>[]) {
+        total += width(child, style);
+      }
+      return total;
+    }
+
+    void visit(InlineSpan span, TextStyle inherited) {
+      if (span is! TextSpan) return;
+      final style = span.style == null
+          ? inherited
+          : inherited.merge(span.style);
+      if (span is InlineBoxSpan && span.unbreakable) {
+        widest = math.max(widest, width(span, inherited));
+        return;
+      }
+      for (final child in span.children ?? const <InlineSpan>[]) {
+        visit(child, style);
+      }
+    }
+
+    visit(paragraph.text, const TextStyle());
+    return widest;
+  }
+
   RenderParagraph? _paragraph() {
     RenderObject? node = child;
     for (var depth = 0; node != null && depth < 8; depth++) {

@@ -212,6 +212,9 @@ class InlineFlow {
     ];
   }
 
+  /// How many `nowrap` inline elements enclose the content being built.
+  int _nowrapDepth = 0;
+
   final _hiddenBoxes = Expando<bool>();
   static final _leadingNumber = RegExp(r'^\s*([0-9.]+)');
 
@@ -445,7 +448,11 @@ class InlineFlow {
     // spaces (copied as spaces). One that only inherits a non-wrapping
     // white-space (`<b>` in a `<pre>`) is text of a line that does not
     // wrap anyway.
-    final nowrap = style.preventsWrapping && _setsOwnWhiteSpace(element);
+    // Inside another such element, the outermost one joins all the text.
+    final nowrap =
+        _nowrapDepth == 0 &&
+        style.preventsWrapping &&
+        _setsOwnWhiteSpace(element);
     // Plain horizontal padding becomes spacers around the span's text.
     final padding = boxed || decorated
         ? null
@@ -457,11 +464,17 @@ class InlineFlow {
         padding != null &&
         (padding.left > 0 || padding.right > 0) &&
         session.canNestBox;
-    final children = session.walk.buildBoxChildren(
-      element,
-      ctx,
-      boxed: boxed || spaced || decorated,
-    );
+    if (nowrap) _nowrapDepth++;
+    final List<HtmlBuildResult> children;
+    try {
+      children = session.walk.buildBoxChildren(
+        element,
+        ctx,
+        boxed: boxed || spaced || decorated,
+      );
+    } finally {
+      if (nowrap) _nowrapDepth--;
+    }
 
     // The inline's own text, styled and decorated as one fragment.
     InlineSpan inline(
@@ -472,7 +485,15 @@ class InlineFlow {
       var span = inlineFromResults(results, ctx, background: !decorated);
       if (nowrap) span = withoutLineBreaks(span);
       span = bidiControlled(span, style);
-      if (decorated) return _decorated(span, style, start: start, end: end);
+      if (decorated) {
+        return _decorated(
+          span,
+          style,
+          start: start,
+          end: end,
+          unbreakable: nowrap,
+        );
+      }
       if (!spaced) return span;
       // Plain inline padding does not make its text atomic. Horizontal
       // edges occupy inline space; vertical edges do not enlarge the line.
@@ -608,6 +629,7 @@ class InlineFlow {
     HtmlStyle style, {
     bool start = true,
     bool end = true,
+    bool unbreakable = false,
   }) {
     final fontSize = style.resolvedFontSize;
     final rootFontSize = session.rootStyle.resolvedFontSize;
@@ -667,18 +689,26 @@ class InlineFlow {
     final inner = start ? left.width + padding.left : 0.0;
     final outer = end ? right.width + padding.right : 0.0;
     final content = opacity < 1 ? fadedSpan(span, opacity) : span;
+    // The edges stick to the text next to them: an unbreakable word with
+    // padding is wider by the padding, in min-content too (Chrome).
+    InlineSpan joiner() => const CopyAsTextSpan(
+      copyText: '',
+      text: wordJoinerCharacter,
+      semanticsLabel: '',
+    );
     return TextSpan(
       children: [
-        if (start && margin.left > 0) spacer(margin.left),
+        if (start && margin.left > 0) ...[spacer(margin.left), joiner()],
         InlineBoxSpan(
           box: box,
+          unbreakable: unbreakable,
           children: [
-            if (inner > 0) spacer(inner),
+            if (inner > 0) ...[spacer(inner), joiner()],
             content,
-            if (outer > 0) spacer(outer),
+            if (outer > 0) ...[joiner(), spacer(outer)],
           ],
         ),
-        if (end && margin.right > 0) spacer(margin.right),
+        if (end && margin.right > 0) ...[joiner(), spacer(margin.right)],
       ],
     );
   }
