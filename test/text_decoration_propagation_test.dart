@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
+import 'package:flutter_native_html/src/rendering/layout/inline_box_fragments.dart';
 import 'package:flutter_native_html/src/css/css_parser.dart';
 import 'package:flutter_native_html/src/css/style_resolver.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -112,12 +114,29 @@ void main() {
       'text-decoration-style:dashed;text-decoration-color:#0000ff">dashed</span> '
       '<span style="text-decoration:underline double">double</span>',
     );
-    final wavy = _style(tester, 'wavy');
-    expect(wavy.decoration, TextDecoration.underline);
-    expect(wavy.decorationStyle, TextDecorationStyle.wavy);
-    expect(wavy.decorationColor, const Color(0xffff0000));
-    // 2px at 16px, as a multiple of Skia's default fontSize / 14 stroke.
-    expect(wavy.decorationThickness, closeTo(2 / (16 / 14), 1e-9));
+    // An authored thickness is drawn in exact px by the paragraph (Chrome
+    // draws 2px whatever the font); Flutter's own decoration would scale
+    // the font's stroke. The text run itself draws no decoration.
+    expect(_style(tester, 'wavy').decoration, TextDecoration.none);
+    InlineDecorationLine? wavy;
+    void collect(InlineSpan span) {
+      if (span is InlineBoxSpan &&
+          span.box.lines.isNotEmpty &&
+          span.toPlainText().contains('wavy')) {
+        wavy = span.box.lines.single;
+      }
+      if (span is TextSpan) span.children?.forEach(collect);
+    }
+
+    for (final paragraph in tester.renderObjectList<RenderParagraph>(
+      find.byType(RichText),
+    )) {
+      collect(paragraph.text);
+    }
+    expect(wavy!.line, TextDecoration.underline);
+    expect(wavy!.style, TextDecorationStyle.wavy);
+    expect(wavy!.color, const Color(0xffff0000));
+    expect(wavy!.thickness, 2);
     final dashed = _style(tester, 'dashed');
     expect(dashed.decorationStyle, TextDecorationStyle.dashed);
     expect(dashed.decorationColor, const Color(0xff0000ff));

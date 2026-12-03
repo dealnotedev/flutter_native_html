@@ -27,6 +27,7 @@ import '../css/style_resolver.dart';
 import '../parsing/html_email_parser.dart';
 import '../rendering/html_link_info.dart';
 import '../rendering/html_tree_builder.dart';
+import '../rendering/layout/inline_selection.dart';
 import 'fallback_horizontal_padding.dart';
 import 'fit_to_width.dart';
 import 'html_email_zoom.dart';
@@ -487,6 +488,8 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     // Selection handles and toolbars live in an overlay; a host without one
     // (a bare `WidgetsApp.builder`) gets a non-selectable message.
     if (!selection.enabled || Overlay.maybeOf(context) == null) return child;
+    // Copied text keeps the message's paragraphs, rows and cells apart.
+    child = HtmlSelectionStructure(child: child);
     final onChanged = selection.onSelectionChanged == null
         ? null
         : _selectionChanged;

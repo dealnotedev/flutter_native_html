@@ -1,0 +1,266 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_native_html/flutter_native_html.dart';
+import 'package:flutter_native_html/src/rendering/layout/inline_box_fragments.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+Future<void> _pump(WidgetTester tester, String html, {double width = 400}) =>
+    tester.pumpWidget(
+      MaterialApp(
+        home: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: width,
+            child: HtmlEmailView(html: html),
+          ),
+        ),
+      ),
+    );
+
+List<String> _paragraphs(WidgetTester tester) => [
+  for (final paragraph in tester.renderObjectList<RenderParagraph>(
+    find.byType(RichText),
+  ))
+    withoutFillers(paragraph.text.toPlainText(includeSemanticsLabels: false)),
+];
+
+String withoutFillers(String text) => text.replaceAll('﷐', '');
+
+/// The box of the first [needle] in the paragraph that contains it.
+(RenderParagraph, TextBox) _box(WidgetTester tester, String needle) {
+  for (final paragraph in tester.renderObjectList<RenderParagraph>(
+    find.byType(RichText),
+  )) {
+    final text = paragraph.text.toPlainText(includeSemanticsLabels: false);
+    final index = text.indexOf(needle);
+    if (index < 0) continue;
+    return (
+      paragraph,
+      paragraph
+          .getBoxesForSelection(
+            TextSelection(baseOffset: index, extentOffset: index + 1),
+          )
+          .first,
+    );
+  }
+  throw StateError('no $needle');
+}
+
+void main() {
+  group('a padded, bordered inline box', () {
+    const code =
+        '<p>Run <code style="background:#eeeeee;padding:2px 4px;'
+        'border:1px solid #cccccc">npm install --save-dev a-long-package'
+        '</code> now</p>';
+
+    testWidgets('stays text of its paragraph and wraps with the line', (
+      tester,
+    ) async {
+      // Chrome: "Run" and the start of the code share the first line; the
+      // code wraps at its spaces. It used to be an unbreakable box below
+      // "Run".
+      await _pump(tester, code, width: 200);
+      expect(_paragraphs(tester), [
+        'Run ￼npm install --save-dev a-long-package￼ now',
+      ]);
+      final (_, run) = _box(tester, 'R');
+      final (_, npm) = _box(tester, 'np');
+      expect(npm.top, run.top);
+      // The start padding and border take 5px after "Run ".
+      expect(npm.left, closeTo(run.left + 4 * 14 + 5, 0.01));
+      final (_, last) = _box(tester, 'a-long');
+      expect(last.top, greaterThan(run.top));
+    });
+
+    testWidgets('is drawn per line fragment, sliced', (tester) async {
+      await _pump(tester, code, width: 200);
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.byType(RichText),
+      );
+      final text = paragraph.text.toPlainText(includeSemanticsLabels: false);
+      const box = InlineBoxStyle(
+        paddingTop: 2,
+        paddingBottom: 2,
+        top: BorderSide(color: Color(0xffcccccc)),
+        bottom: BorderSide(color: Color(0xffcccccc)),
+      );
+      final start = text.indexOf('￼');
+      final end = text.lastIndexOf('￼') + 1;
+      final fragments = RenderInlineBoxDecorations.fragments(
+        paragraph,
+        box,
+        start,
+        end,
+      );
+      // One fragment per line the code spans, each 2px padding and a 1px
+      // border taller than the text's 14px content area.
+      expect(fragments.length, greaterThan(1));
+      for (final fragment in fragments) {
+        expect(fragment.height, closeTo(14 + 2 * 3, 0.01));
+      }
+      expect(
+        tester.renderObject(find.byType(InlineBoxDecorations)),
+        paints..rrect(color: const Color(0xffeeeeee)),
+      );
+    });
+
+    testWidgets('vertical padding does not grow the line', (tester) async {
+      // Chrome: vertical padding of a non-replaced inline box is drawn but
+      // takes no space in the line.
+      await _pump(tester, '<p>a <span>b</span> c</p>');
+      final plain = tester
+          .renderObject<RenderParagraph>(find.byType(RichText))
+          .size
+          .height;
+      await _pump(
+        tester,
+        '<p>a <span style="padding:10px 0;background:#ff0">b</span> c</p>',
+      );
+      expect(
+        tester.renderObject<RenderParagraph>(find.byType(RichText)).size.height,
+        plain,
+      );
+    });
+
+    testWidgets('margins, borders and padding take inline space', (
+      tester,
+    ) async {
+      // Chrome (14px glyphs): "a", 10px margin, 1px border, "b", 1px
+      // border, 10px margin, "c".
+      await _pump(
+        tester,
+        '<p>a<span style="margin:0 10px;border:1px solid #000">b</span>c</p>',
+      );
+      expect(_box(tester, 'b').$2.left, 25);
+      expect(_box(tester, 'c').$2.left, 50);
+    });
+
+    testWidgets('opacity fades its text and background', (tester) async {
+      await _pump(
+        tester,
+        '<p><span style="opacity:0.5;background:#ff0000;color:#0000ff">'
+        'x</span></p>',
+      );
+      TextStyle? style;
+      tester
+          .renderObject<RenderParagraph>(find.byType(RichText))
+          .text
+          .visitChildren((span) {
+            if (span is TextSpan && span.text == 'x') {
+              style = span.style;
+              return false;
+            }
+            return true;
+          });
+      expect(style!.color!.a, closeTo(0.5, 0.01));
+      expect(
+        tester.renderObject(find.byType(InlineBoxDecorations)),
+        paints..rrect(color: const Color(0xffff0000).withValues(alpha: 0.5)),
+      );
+    });
+  });
+
+  group('a nowrap inline element', () {
+    testWidgets('keeps its words together but breaks around them', (
+      tester,
+    ) async {
+      // Chrome: "bb cc" moves whole to the second line of 100px.
+      await _pump(
+        tester,
+        '<p>aaa aaa <span style="white-space:nowrap">bb cc</span></p>',
+        width: 100,
+      );
+      final (_, a) = _box(tester, 'a');
+      final (_, b) = _box(tester, 'b');
+      final (_, c) = _box(tester, 'c');
+      expect(b.top, greaterThan(a.top));
+      expect(c.top, b.top);
+    });
+
+    testWidgets('copies with plain spaces', (tester) async {
+      String? clipboard;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          clipboard = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await _pump(
+        tester,
+        '<p>x <span style="white-space:nowrap">a b</span></p>',
+      );
+      await tester.pumpAndSettle();
+      tester
+          .state<SelectableRegionState>(find.byType(SelectableRegion))
+          .selectAll(SelectionChangedCause.keyboard);
+      Actions.invoke(
+        tester.element(find.byType(RichText).first),
+        CopySelectionTextIntent.copy,
+      );
+      await tester.pump();
+      expect(clipboard, 'x a b');
+    });
+  });
+
+  group('a block inside an inline element', () {
+    testWidgets('splits the inline around it (CSS 2.1 9.2.1.1)', (
+      tester,
+    ) async {
+      // Chrome: three anonymous blocks: "Before lead", "block" and
+      // "trail after". The whole inline used to become a block, putting
+      // "Before", "lead", "block", "trail" and "after" on five lines.
+      await _pump(
+        tester,
+        '<p>Before <span style="color:#ff0000">lead <div>block</div> trail'
+        '</span> after</p>',
+      );
+      expect(_paragraphs(tester), ['Before lead', 'block', 'trail after']);
+    });
+
+    testWidgets('keeps the inline styling on the fragments only', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        '<div><span style="background:#ffff00;font-weight:bold">a<div>b</div>'
+        'c</span></div>',
+      );
+      expect(_paragraphs(tester), ['a', 'b', 'c']);
+      // What the engine draws: a run's unset fields come from the runs
+      // around it.
+      (Color?, FontWeight?) styleOf(String text) {
+        (Color?, FontWeight?)? found;
+        void visit(InlineSpan span, Color? background, FontWeight? weight) {
+          if (span is! TextSpan) return;
+          final bg = span.style?.backgroundColor ?? background;
+          final w = span.style?.fontWeight ?? weight;
+          if (span.text == text) found = (bg, w);
+          for (final child in span.children ?? const <InlineSpan>[]) {
+            visit(child, bg, w);
+          }
+        }
+
+        for (final paragraph in tester.renderObjectList<RenderParagraph>(
+          find.byType(RichText),
+        )) {
+          visit(paragraph.text, null, null);
+        }
+        return found!;
+      }
+
+      // The fragments are bold and yellow; the block inside is bold (it
+      // inherits) but has no background (Chrome paints the inline's
+      // background on its fragments only).
+      expect(styleOf('a').$1, const Color(0xffffff00));
+      expect(styleOf('c').$1, const Color(0xffffff00));
+      expect(styleOf('b').$1, isNull);
+      expect(styleOf('b').$2, FontWeight.bold);
+    });
+  });
+}

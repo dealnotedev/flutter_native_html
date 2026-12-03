@@ -759,10 +759,19 @@ void main() {
         '</td></tr></table>',
         width: 150,
       );
-      expect(
-        tester.getSize(find.text('AAAA BBBB CCCC')).width,
-        greaterThanOrEqualTo(224),
+      // The nowrap span is text of the cell's paragraph now (no-break
+      // spaces), not a box of its own: the cell is at least as wide as the
+      // unbreakable 224px run, which stays on one line, as in Chrome.
+      final paragraph = tester
+          .renderObjectList<RenderParagraph>(find.byType(RichText))
+          .firstWhere((p) => p.text.toPlainText().contains('AAAA BBBB CCCC'));
+      expect(paragraph.size.width, greaterThanOrEqualTo(224));
+      final plain = paragraph.text.toPlainText(includeSemanticsLabels: false);
+      final start = plain.indexOf('AAAA');
+      final boxes = paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: start, extentOffset: start + 14),
       );
+      expect(boxes.map((box) => box.top).toSet(), hasLength(1));
     });
 
     testWidgets('break-all leaves copied text and link targets intact', (

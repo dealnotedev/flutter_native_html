@@ -11,6 +11,10 @@ import '../html_render_context.dart';
 import '../link_detector.dart';
 import '../link_gestures.dart';
 import '../text_wrapping.dart';
+import '../../css/css_values.dart';
+import '../layout/inline_box_fragments.dart';
+import '../layout/inline_typography.dart';
+import '../layout/inline_vertical_align.dart';
 import 'build_session.dart';
 import 'predicates.dart';
 import 'text_style_application.dart';
@@ -36,7 +40,7 @@ class InlineFlow {
     final preserveNewlines = inherited.preservesNewlines;
     final textStyle = inherited.toTextStyle();
     if (preserve) {
-      return _spansFor(raw, textStyle, linkify, inherited, parent);
+      return _spansFor(raw, textStyle, linkify, inherited, parent, raw);
     }
     final collapsed = collapseWhiteSpace(
       raw,
@@ -58,7 +62,7 @@ class InlineFlow {
         ),
       ];
     }
-    return _spansFor(collapsed, textStyle, linkify, inherited, parent);
+    return _spansFor(collapsed, textStyle, linkify, inherited, parent, raw);
   }
 
   /// Builds spans for a text run, optionally turning bare emails/URLs into
@@ -69,6 +73,7 @@ class InlineFlow {
     bool linkify,
     HtmlStyle inherited,
     dom.Element? parent,
+    String raw,
   ) {
     final transform = inherited.textTransform;
     final wrapping = inherited.preventsWrapping
@@ -81,21 +86,75 @@ class InlineFlow {
             _ => null,
           };
     final links = session.links;
-    InlineResult run(String value, TextStyle style, [HtmlLinkTarget? link]) =>
-        _textRun(
-          value,
-          style,
-          wrapping,
-          link,
-          link == null ? null : links.linkRecognizer(link),
-        );
+    // Text that takes space but is not shown (visibility:hidden) or a
+    // hidden preheader: neither read by screen readers nor copied.
+    final hidden =
+        inherited.visibilityHidden == true ||
+        inherited.resolvedFontSize <= 0 ||
+        _insideHiddenBox(parent);
+    // Decorations with an authored thickness or underline offset are drawn
+    // in exact px by the paragraph (Flutter scales the font's own stroke).
+    final lines = hidden ? null : _paintedDecorations(inherited);
+    InlineResult run(String value, TextStyle style, [HtmlLinkTarget? link]) {
+      final result = _textRun(
+        value,
+        lines == null ? style : style.copyWith(decoration: TextDecoration.none),
+        wrapping,
+        link,
+        link == null ? null : links.linkRecognizer(link),
+        caps: inherited.fontVariantCaps,
+        keepAll: inherited.wordBreak == CssWordBreak.keepAll,
+        hidden: hidden,
+      );
+      if (lines == null) return result;
+      return InlineResult(
+        InlineBoxSpan(
+          box: InlineBoxStyle(
+            lines: [
+              for (final line in lines)
+                if (line.color == null)
+                  InlineDecorationLine(
+                    line: line.line,
+                    color: style.color ?? const Color(0xff000000),
+                    style: line.style,
+                    thickness: line.thickness,
+                    offset: line.offset,
+                    fontSize: line.fontSize,
+                    ascentShare: line.ascentShare,
+                  )
+                else
+                  line.resolved(),
+            ],
+          ),
+          children: [result.span],
+        ),
+      );
+    }
+
+    // `capitalize` starts no word inside one that an inline element split
+    // (`wo<b>rd</b>`): the text before this node decides.
+    var continuesWord =
+        transform == CssTextTransform.capitalize && _continuesWord(parent, raw);
+    String transformed(String piece) {
+      if (transform == null || transform == CssTextTransform.none) {
+        return piece;
+      }
+      final result = transformText(
+        piece,
+        transform,
+        locale: inherited.locale,
+        continuesWord: continuesWord,
+      );
+      continuesWord = endsInWord(piece);
+      return result;
+    }
 
     if (!linkify || inherited.visibilityHidden == true) {
-      return [run(transformText(text, transform), style)];
+      return [run(transformed(text), style)];
     }
     final detected = links.detectLinks(text, parent);
     if (detected.isEmpty) {
-      return [run(transformText(text, transform), style)];
+      return [run(transformed(text), style)];
     }
 
     final results = <HtmlBuildResult>[];
@@ -104,22 +163,152 @@ class InlineFlow {
     var last = 0;
     for (final (link, url) in detected) {
       if (link.start > last) {
-        results.add(
-          run(
-            transformText(text.substring(last, link.start), transform),
-            style,
-          ),
-        );
+        results.add(run(transformed(text.substring(last, link.start)), style));
       }
       final visible = text.substring(link.start, link.end);
       final target = _autoLinkTarget(config, url, visible, link.kind);
-      results.add(run(transformText(visible, transform), linkStyle, target));
+      results.add(run(transformed(visible), linkStyle, target));
       last = link.end;
     }
     if (last < text.length) {
-      results.add(run(transformText(text.substring(last), transform), style));
+      results.add(run(transformed(text.substring(last)), style));
     }
     return results;
+  }
+
+  /// The decorations of text with [style] that are drawn in exact px:
+  /// all of them when one has an authored thickness or underline offset;
+  /// null otherwise (Flutter's own decorations draw them).
+  static List<_PaintedLine>? _paintedDecorations(HtmlStyle style) {
+    final decorations = style.decorationsForText;
+    if (decorations == null ||
+        !decorations.any(
+          (decoration) =>
+              decoration.thickness != null ||
+              decoration.underlineOffset != null,
+        )) {
+      return null;
+    }
+    final fontSize = style.resolvedFontSize;
+    final share = ascentShare(style.toTextStyle());
+    return [
+      for (final decoration in decorations)
+        for (final line in const [
+          TextDecoration.underline,
+          TextDecoration.overline,
+          TextDecoration.lineThrough,
+        ])
+          if (decoration.line.contains(line))
+            _PaintedLine(
+              line: line,
+              color: decoration.color,
+              style: decoration.style,
+              // `auto`: Chrome's stroke for the font size.
+              thickness: decoration.thickness ?? (fontSize / 14).ceilToDouble(),
+              offset: decoration.underlineOffset,
+              fontSize: fontSize,
+              ascentShare: share,
+            ),
+    ];
+  }
+
+  /// How many `nowrap` inline elements enclose the content being built.
+  int _nowrapDepth = 0;
+
+  final _hiddenBoxes = Expando<bool>();
+  static final _leadingNumber = RegExp(r'^\s*([0-9.]+)');
+
+  /// Whether [element] or an ancestor hides its content although it is laid
+  /// out: `opacity:0`, or no height (`height` or `max-height` zero) with
+  /// its overflow hidden (the hidden preheader of a marketing mail).
+  bool _insideHiddenBox(dom.Element? element) {
+    if (element == null) return false;
+    final known = _hiddenBoxes[element];
+    if (known != null) return known;
+    final declarations = session.owner.computedDeclarationsFor(element);
+    bool zero(String? value) {
+      if (value == null) return false;
+      final number = _leadingNumber.firstMatch(value);
+      return number != null && double.tryParse(number.group(1)!) == 0;
+    }
+
+    final clipped = ['overflow', 'overflow-y'].any(
+      (property) => switch (declarations[property]?.trim().toLowerCase()) {
+        'hidden' || 'clip' => true,
+        _ => false,
+      },
+    );
+    final hidden =
+        zero(declarations['opacity']) ||
+        (clipped &&
+            (zero(declarations['max-height']) ||
+                zero(declarations['height']))) ||
+        _insideHiddenBox(element.parent);
+    return _hiddenBoxes[element] = hidden;
+  }
+
+  static const _wordSeparatingTags = {
+    'address', 'article', 'aside', 'blockquote', 'body', 'br', 'button', //
+    'caption', 'center', 'dd', 'details', 'dialog', 'dir', 'div', 'dl',
+    'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1', 'h2',
+    'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'html', 'iframe', 'img',
+    'input', 'legend', 'li', 'main', 'menu', 'nav', 'ol', 'p', 'pre',
+    'section', 'select', 'summary', 'table', 'tbody', 'td', 'textarea',
+    'tfoot', 'th', 'thead', 'tr', 'ul', 'video',
+  };
+
+  /// Whether [element] separates the words of the text around it: a
+  /// block, a line break, a replaced or form element, or an inline-block.
+  bool _separatesWords(dom.Element element) {
+    if (_wordSeparatingTags.contains(element.localName?.toLowerCase())) {
+      return true;
+    }
+    final display = session.owner.authoredValueFor(element, 'display');
+    return display != null && display != 'inline' && display != 'contents';
+  }
+
+  /// Whether the text node of [parent] with [raw] text follows text that
+  /// ends inside a word, with nothing that separates words in between.
+  bool _continuesWord(dom.Element? parent, String raw) {
+    if (parent == null) return false;
+    dom.Node? node;
+    for (final child in parent.nodes) {
+      if (child is dom.Text && child.text == raw) {
+        node = child;
+        break;
+      }
+    }
+    if (node == null) return false;
+    // Back through the document, to the nearest text.
+    var current = node;
+    for (var steps = 0; steps < 256; steps++) {
+      final container = current.parentNode;
+      if (container == null) return false;
+      final index = container.nodes.indexOf(current);
+      if (index <= 0) {
+        if (container is! dom.Element || _separatesWords(container)) {
+          return false;
+        }
+        current = container;
+        continue;
+      }
+      var previous = container.nodes[index - 1];
+      // Into the last descendants of the previous sibling.
+      while (true) {
+        if (previous is dom.Text) {
+          final text = previous.text;
+          if (text.isEmpty) break;
+          return endsInWord(text);
+        }
+        if (previous is! dom.Element || _separatesWords(previous)) {
+          return false;
+        }
+        if (previous.nodes.isEmpty) break;
+        previous = previous.nodes.last;
+      }
+      current = previous;
+    }
+    return false;
   }
 
   /// One run of text, a link's text when [link] is set. Static, so the
@@ -130,8 +319,11 @@ class InlineFlow {
     TextStyle style,
     TextWrapping? wrapping,
     HtmlLinkTarget? link,
-    HtmlLinkRecognizer? recognizer,
-  ) {
+    HtmlLinkRecognizer? recognizer, {
+    CssFontVariantCaps? caps,
+    bool keepAll = false,
+    bool hidden = false,
+  }) {
     final cursor = link == null ? null : SystemMouseCursors.click;
     final hover = link != null && link.hasHover
         ? linkHoverCallbacks(link, recognizer!)
@@ -139,10 +331,35 @@ class InlineFlow {
     // `<wbr>` and soft hyphens stay in the text but not in the spoken label.
     final label = link == null ? null : stripInvisibleBreaks(value);
     final semanticsLabel = label == value ? null : label;
-    return InlineResult(
-      wrapping == null
+    TextSpan span(String text, {String? copyText, TextStyle? style}) {
+      if (hidden) {
+        return CopyAsTextSpan(
+          copyText: '',
+          silent: true,
+          wrapping: wrapping,
+          text: text,
+          style: style,
+          recognizer: recognizer,
+          mouseCursor: cursor,
+          onEnter: hover?.onEnter,
+          onExit: hover?.onExit,
+        );
+      }
+      if (copyText != null) {
+        return CopyAsTextSpan(
+          copyText: copyText,
+          wrapping: wrapping,
+          text: text,
+          style: style,
+          recognizer: recognizer,
+          mouseCursor: cursor,
+          onEnter: hover?.onEnter,
+          onExit: hover?.onExit,
+        );
+      }
+      return wrapping == null
           ? TextSpan(
-              text: value,
+              text: text,
               style: style,
               recognizer: recognizer,
               mouseCursor: cursor,
@@ -152,15 +369,37 @@ class InlineFlow {
             )
           : WrappingTextSpan(
               wrapping: wrapping,
-              text: value,
+              text: text,
               style: style,
               recognizer: recognizer,
               mouseCursor: cursor,
               onEnter: hover?.onEnter,
               onExit: hover?.onExit,
               semanticsLabel: semanticsLabel,
-            ),
-    );
+            );
+    }
+
+    // Small capitals the font lacks: smaller capitals (Chrome's synthesis).
+    if (wantsSmallCaps(caps) && !fontHasSmallCaps(style)) {
+      final pieces = synthesizedSmallCaps(
+        value,
+        style.fontSize ?? 14,
+        caps!,
+        (text, copyText, style) => span(text, copyText: copyText, style: style),
+      );
+      if (pieces != null) {
+        return InlineResult(TextSpan(style: style, children: pieces));
+      }
+    }
+    if (keepAll) {
+      final joined = keepAllText(value);
+      if (joined != null) {
+        return InlineResult(
+          span(joined.text, copyText: joined.copyText, style: style),
+        );
+      }
+    }
+    return InlineResult(span(value, style: style));
   }
 
   /// The target of an auto-detected link. Static, so the description closure
@@ -185,54 +424,115 @@ class InlineFlow {
     dom.Element element,
     HtmlRenderContext ctx,
   ) {
+    final style = ctx.style;
     // Keep the first traversal even when this inline wrapper contains a
     // block/column. Rebuilding on fallback doubles work at every level.
-    // A boxed span sits in a WidgetSpan; past the box budget it stays a
-    // plain (wrapping, undecorated) text span.
-    final needsBox = inlineNeedsBox(ctx.style);
+    final needsBox = inlineNeedsBox(style);
+    // Padding, borders, margins, a background and opacity of a plain inline
+    // box stay with its text, which keeps wrapping: the box is drawn behind
+    // each line fragment (InlineBoxDecorations). A background image, a
+    // clipping overflow or percentage edges still need a real box.
+    final fragments = needsBox && _drawsAsFragments(style);
+    // `vertical-align: super | sub | <length> | <percentage>` moves the
+    // span's baseline, which only an atomic inline box can do in Flutter:
+    // the shift then also raises the line, as in a browser.
+    final shifted = _shiftsBaseline(style.verticalAlign);
+    final boxed = ((needsBox && !fragments) || shifted) && session.canNestBox;
+    // Each decorated level nests a TextSpan with placeholders, which
+    // Flutter walks recursively (and, with many levels, at a super-linear
+    // cost), so decorated and padded spans count against the box budget;
+    // past it they keep their text and styling but not their box.
+    final decorated = !boxed && fragments && session.canNestBox;
     // A span that turns wrapping off itself (`white-space:nowrap` inside
-    // wrapping text) keeps its text on one line as an atomic box. One that
-    // only inherits a non-wrapping white-space (`<b>` in a `<pre>`) is text
-    // of a line that does not wrap anyway, and stays text: a box would make
-    // it one column for tab stops and a unit for selection.
-    final boxed =
-        (needsBox ||
-            (ctx.style.preventsWrapping && _setsOwnWhiteSpace(element))) &&
-        session.canNestBox;
-    // Plain horizontal padding becomes spacer WidgetSpans around the
-    // span's text. Each padded level nests a TextSpan with placeholders,
-    // which Flutter walks recursively (and, with many levels, at a
-    // super-linear cost), so padded spans count against the box budget
-    // too; past it they keep their text and styling but not their
-    // padding.
-    final padding = boxed
+    // wrapping text) keeps its text on one line: its spaces become no-break
+    // spaces (copied as spaces). One that only inherits a non-wrapping
+    // white-space (`<b>` in a `<pre>`) is text of a line that does not
+    // wrap anyway.
+    // Inside another such element, the outermost one joins all the text.
+    final nowrap =
+        _nowrapDepth == 0 &&
+        style.preventsWrapping &&
+        _setsOwnWhiteSpace(element);
+    // Plain horizontal padding becomes spacers around the span's text.
+    final padding = boxed || decorated
         ? null
-        : ctx.style.padding?.resolve(
-            fontSize: ctx.style.resolvedFontSize,
+        : style.padding?.resolve(
+            fontSize: style.resolvedFontSize,
             rootFontSize: session.rootStyle.resolvedFontSize,
           );
     final spaced =
         padding != null &&
         (padding.left > 0 || padding.right > 0) &&
         session.canNestBox;
-    final children = session.walk.buildBoxChildren(
-      element,
-      ctx,
-      boxed: boxed || spaced,
-    );
-    if (children.any((child) => child is! InlineResult)) {
-      // An inline box split around blocks (CSS 2.1 §9.2.1.1): the blocks'
-      // margins collapse with those around the inline, whose own vertical
-      // margins do not apply.
-      return [
-        session.blocks.flowBlock(
-          element,
-          ctx.style,
-          children,
-          ownMargins: false,
-          formattingRoot: ctx.formattingRoot,
-        ),
+    if (nowrap) _nowrapDepth++;
+    final List<HtmlBuildResult> children;
+    try {
+      children = session.walk.buildBoxChildren(
+        element,
+        ctx,
+        boxed: boxed || spaced || decorated,
+      );
+    } finally {
+      if (nowrap) _nowrapDepth--;
+    }
+
+    // The inline's own text, styled and decorated as one fragment.
+    InlineSpan inline(
+      List<HtmlBuildResult> results, {
+      bool start = true,
+      bool end = true,
+    }) {
+      var span = inlineFromResults(results, ctx, background: !decorated);
+      if (nowrap) span = withoutLineBreaks(span);
+      span = bidiControlled(span, style);
+      if (decorated) {
+        return _decorated(
+          span,
+          style,
+          start: start,
+          end: end,
+          unbreakable: nowrap,
+        );
+      }
+      if (!spaced) return span;
+      // Plain inline padding does not make its text atomic. Horizontal
+      // edges occupy inline space; vertical edges do not enlarge the line.
+      final before = [
+        if (start && padding.left > 0)
+          InlineSpacerSpan(child: SizedBox(width: padding.left, height: 0)),
       ];
+      final after = [
+        if (end && padding.right > 0)
+          InlineSpacerSpan(child: SizedBox(width: padding.right, height: 0)),
+      ];
+      // An unstyled span is only a list of children: put the spacers
+      // beside them instead of adding a TextSpan level for each padded
+      // element.
+      if (span.runtimeType == TextSpan &&
+          span is TextSpan &&
+          span.style == null &&
+          span.text == null) {
+        return TextSpan(children: [...before, ...?span.children, ...after]);
+      }
+      return TextSpan(children: [...before, span, ...after]);
+    }
+
+    if (children.any((child) => child is! InlineResult)) {
+      if (boxed || (style.opacity ?? 1) < 1) {
+        // An inline box split around blocks (CSS 2.1 §9.2.1.1): the
+        // blocks' margins collapse with those around the inline, whose own
+        // vertical margins do not apply.
+        return [
+          session.blocks.flowBlock(
+            element,
+            style,
+            children,
+            ownMargins: false,
+            formattingRoot: ctx.formattingRoot,
+          ),
+        ];
+      }
+      return _splitAroundBlocks(children, inline);
     }
     if (boxed) {
       if (!children.any(
@@ -240,47 +540,196 @@ class InlineFlow {
       )) {
         return const [];
       }
-      final content = session.blocks.flow(children, ctx.style);
-      // Flutter TextSpan cannot disable wrapping within just one inline
-      // run. Keep nowrap text atomic without applying CSS box dimensions
+      final content = session.blocks.flow(children, style);
+      // A box Flutter text cannot draw (a background image, clipping) or a
+      // shifted baseline: an atomic inline box, without CSS box dimensions
       // (which do not apply to a non-replaced inline span).
       final box = needsBox
-          ? session.boxes.decorate(content, ctx.style, inline: true)
+          ? session.boxes.decorate(content, style, inline: true)
           : content;
-      return [
-        InlineResult(
-          WidgetSpan(alignment: PlaceholderAlignment.middle, child: box),
-        ),
-      ];
+      return [_inlineBlock(box, element, style)];
     }
-    final span = inlineFromResults(children, ctx);
-    if (!spaced) return [InlineResult(span)];
-    // Plain inline padding does not make its text atomic. Horizontal
-    // edges occupy inline space; vertical edges do not enlarge the line.
-    final before = [
-      if (padding.left > 0)
-        InlineSpacerSpan(child: SizedBox(width: padding.left, height: 0)),
-    ];
-    final after = [
-      if (padding.right > 0)
-        InlineSpacerSpan(child: SizedBox(width: padding.right, height: 0)),
-    ];
-    // An unstyled span is only a list of children: put the spacers
-    // beside them instead of adding a TextSpan level for each padded
-    // element.
-    if (span.runtimeType == TextSpan &&
-        span is TextSpan &&
-        span.style == null &&
-        span.text == null) {
-      return [
-        InlineResult(
-          TextSpan(children: [...before, ...?span.children, ...after]),
-        ),
-      ];
+    return [InlineResult(inline(children))];
+  }
+
+  /// An inline element's [children] split around the blocks among them
+  /// (CSS 2.1 §9.2.1.1): each run of inline content becomes a fragment of
+  /// the inline ([inline]: its styling and box, the start edge on the
+  /// first fragment and the end edge on the last), and the blocks join
+  /// the enclosing flow, where the text before and after the inline joins
+  /// its fragments in the same anonymous blocks. White space between the
+  /// blocks stays collapsible.
+  List<HtmlBuildResult> _splitAroundBlocks(
+    List<HtmlBuildResult> children,
+    InlineSpan Function(List<HtmlBuildResult> results, {bool start, bool end})
+    inline,
+  ) {
+    final runs = <List<HtmlBuildResult>>[];
+    var run = <HtmlBuildResult>[];
+    for (final child in children) {
+      if (child is InlineResult) {
+        run.add(child);
+      } else {
+        runs
+          ..add(run)
+          ..add([child]);
+        run = [];
+      }
     }
+    runs.add(run);
+    bool meaningful(List<HtmlBuildResult> results) => results.any(
+      (result) =>
+          result is InlineResult &&
+          !result.isWhitespaceOnly &&
+          hasInlineContent(result.span),
+    );
+    final first = runs.indexWhere(meaningful);
+    final last = runs.lastIndexWhere(meaningful);
     return [
-      InlineResult(TextSpan(children: [...before, span, ...after])),
+      for (var i = 0; i < runs.length; i++)
+        if (runs[i].length == 1 && runs[i].single is! InlineResult)
+          runs[i].single
+        else if (!meaningful(runs[i]))
+          ...runs[i]
+        else
+          InlineResult(inline(runs[i], start: i == first, end: i == last)),
     ];
+  }
+
+  /// Whether the box of an inline element with [style] can be drawn behind
+  /// the fragments of its text: a background colour, borders, fixed
+  /// padding and margins and opacity can; a background image, a clipping
+  /// overflow and percentage edges need an atomic box.
+  static bool _drawsAsFragments(HtmlStyle style) {
+    bool percent(CssEdges? edges) {
+      bool side(CssLength? length) =>
+          length != null &&
+          (length.unit == CssLengthUnit.percent || length.hasPercentage) &&
+          length.value != 0;
+      return edges != null &&
+          (side(edges.left) ||
+              side(edges.right) ||
+              side(edges.top) ||
+              side(edges.bottom));
+    }
+
+    return style.backgroundImage == null &&
+        style.overflowHidden != true &&
+        !percent(style.padding) &&
+        !percent(style.margin);
+  }
+
+  /// [span] as the text of an inline box with [style]: its horizontal
+  /// borders and padding as spacers inside the box, its horizontal margins
+  /// as spacers outside, and its background, borders and vertical padding
+  /// drawn per line fragment. [start] and [end] tell whether this fragment
+  /// has the box's start and end edges.
+  InlineSpan _decorated(
+    InlineSpan span,
+    HtmlStyle style, {
+    bool start = true,
+    bool end = true,
+    bool unbreakable = false,
+  }) {
+    final fontSize = style.resolvedFontSize;
+    final rootFontSize = session.rootStyle.resolvedFontSize;
+    final padding =
+        clampNonNegative(
+          style.padding?.resolve(
+            fontSize: fontSize,
+            rootFontSize: rootFontSize,
+          ),
+        ) ??
+        EdgeInsets.zero;
+    final margin =
+        clampNonNegative(
+          style.margin?.resolve(fontSize: fontSize, rootFontSize: rootFontSize),
+        ) ??
+        EdgeInsets.zero;
+    final hidden = style.visibilityHidden == true;
+    BorderSide side(CssBorderSide? side) =>
+        side == null ||
+            hidden ||
+            side.style.isNone ||
+            !side.width.isFinite ||
+            side.width <= 0
+        ? BorderSide.none
+        : BorderSide(width: side.width, color: side.color);
+    final borders = style.borders;
+    final left = start ? side(borders?.left) : BorderSide.none;
+    final right = end ? side(borders?.right) : BorderSide.none;
+    final radius = switch ((
+      style.borderRadiusGeometry,
+      style.borderRadius,
+      style.borderRadiusPercent,
+    )) {
+      (final BorderRadius geometry?, _, _) when geometry is! CssCornerRadii =>
+        geometry,
+      (_, final double px?, _) => BorderRadius.circular(px),
+      // `border-radius:50%` on a badge: a pill.
+      (_, _, final double percent?) when percent >= 50 => BorderRadius.circular(
+        1e4,
+      ),
+      _ => BorderRadius.zero,
+    };
+    final opacity = (style.opacity ?? 1).clamp(0.0, 1.0);
+    final background = hidden ? null : style.backgroundColor;
+    final box = InlineBoxStyle(
+      color: background?.withValues(alpha: background.a * opacity),
+      top: side(borders?.top),
+      bottom: side(borders?.bottom),
+      left: left,
+      right: right,
+      radius: radius,
+      paddingTop: padding.top,
+      paddingBottom: padding.bottom,
+    );
+    InlineSpan spacer(double width) =>
+        InlineSpacerSpan(child: SizedBox(width: width, height: 0));
+    final inner = start ? left.width + padding.left : 0.0;
+    final outer = end ? right.width + padding.right : 0.0;
+    final content = opacity < 1 ? fadedSpan(span, opacity) : span;
+    // The edges stick to the text next to them: an unbreakable word with
+    // padding is wider by the padding, in min-content too (Chrome).
+    InlineSpan joiner() => const CopyAsTextSpan(
+      copyText: '',
+      text: wordJoinerCharacter,
+      semanticsLabel: '',
+    );
+    return TextSpan(
+      children: [
+        if (start && margin.left > 0) ...[spacer(margin.left), joiner()],
+        InlineBoxSpan(
+          box: box,
+          unbreakable: unbreakable,
+          children: [
+            if (inner > 0) ...[spacer(inner), joiner()],
+            content,
+            if (outer > 0) ...[joiner(), spacer(outer)],
+          ],
+        ),
+        if (end && margin.right > 0) ...[joiner(), spacer(margin.right)],
+      ],
+    );
+  }
+
+  /// Whether `vertical-align` [value] moves an inline's baseline: `super`,
+  /// `sub`, or a non-zero length or percentage.
+  static bool _shiftsBaseline(String? value) {
+    switch (value) {
+      case null ||
+          'baseline' ||
+          'top' ||
+          'text-top' ||
+          'middle' ||
+          'bottom' ||
+          'text-bottom':
+        return false;
+      case 'super' || 'sub':
+        return true;
+    }
+    final length = verticalAlignLength(value);
+    return length != null && length.value != 0;
   }
 
   /// Whether [element] sets its own `white-space` (author CSS, or the
@@ -327,6 +776,28 @@ class InlineFlow {
     double? pct;
     final percentWidth =
         w != null && !w.isAuto && w.unit == CssLengthUnit.percent;
+    // A hybrid ("spongy") column: `width:100%; max-width:300px`. Its box is
+    // min(the percentage of the line, max-width), and like any inline-block
+    // it shares a line with its siblings while they fit: two 300px columns
+    // sit side by side in a 640px line and stack in a 390px one.
+    if (percentWidth &&
+        mw != null &&
+        !mw.isAuto &&
+        !mw.isCalc &&
+        mw.unit != CssLengthUnit.percent) {
+      return [
+        _inlineBlock(
+          boxes.decorateBox(
+            content,
+            ctx.style,
+            inline: true,
+            percentagePlaceholder: true,
+          ),
+          element,
+          ctx.style,
+        ),
+      ];
+    }
     if (percentWidth) pct = w.value;
     if (mw != null && mw.unit == CssLengthUnit.percent) {
       pct = pct == null ? mw.value : (mw.value < pct ? mw.value : pct);
@@ -349,13 +820,15 @@ class InlineFlow {
           PercentInlineBlockResult(
             column,
             pct,
-            () => InlineBlockResult(
+            () => _inlineBlock(
               boxes.decorateBox(
                 content,
                 ctx.style.merge(HtmlStyle(width: width)),
                 inline: true,
                 percentagePlaceholder: true,
               ),
+              element,
+              ctx.style,
             ),
           ),
         ];
@@ -363,8 +836,60 @@ class InlineFlow {
       return [ColumnResult(column, pct)];
     }
     return [
-      InlineBlockResult(boxes.decorate(content, ctx.style, inline: true)),
+      _inlineBlock(
+        boxes.decorate(content, ctx.style, inline: true),
+        element,
+        ctx.style,
+      ),
     ];
+  }
+
+  /// [box], the box of [element] with [style], as an atomic inline box
+  /// placed by its `vertical-align` (the CSS default `baseline` puts the
+  /// baseline of its last line on the line's baseline).
+  InlineBlockResult _inlineBlock(
+    Widget box,
+    dom.Element element,
+    HtmlStyle style,
+  ) {
+    final verticalAlign = style.verticalAlign;
+    return InlineBlockResult(
+      box,
+      verticalAlign: verticalAlign,
+      shift: verticalAlign == null || verticalAlign == 'baseline'
+          ? 0
+          : verticalAlignShift(
+                  verticalAlign,
+                  style,
+                  parentFontSize: session.resolver.parentFontSizeOf(element),
+                  rootFontSize: session.rootStyle.resolvedFontSize,
+                ) ??
+                0,
+      clipsOverflow: clipsInlineOverflow(style),
+      dryDescent: _dryDescent(style),
+    );
+  }
+
+  /// How far above the bottom edge of an inline box with [style] its last
+  /// line's baseline is expected to be: its bottom padding, border and
+  /// margin and the descent of its font (dry layout only; layout measures
+  /// the line).
+  double _dryDescent(HtmlStyle style) {
+    final fontSize = style.resolvedFontSize;
+    final rootFontSize = session.rootStyle.resolvedFontSize;
+    double edge(CssLength? length) {
+      final px = resolveAbsoluteLength(length, fontSize, rootFontSize);
+      return px == null || !px.isFinite || px < 0 ? 0 : px;
+    }
+
+    final bottom = style.borders?.bottom;
+    final border = bottom == null || bottom.style.isNone || bottom.width <= 0
+        ? 0.0
+        : bottom.width;
+    return edge(style.padding?.bottom) +
+        border +
+        edge(style.margin?.bottom) +
+        fontDescent(style);
   }
 
   /// Combines an element's children into a single [InlineSpan]. Returns `null`
@@ -379,8 +904,9 @@ class InlineFlow {
   /// [InlineResult]s).
   InlineSpan inlineFromResults(
     List<HtmlBuildResult> children,
-    HtmlRenderContext ctx,
-  ) {
+    HtmlRenderContext ctx, {
+    bool background = true,
+  }) {
     final spans = <InlineSpan>[];
     for (final child in children) {
       switch (child) {
@@ -392,12 +918,12 @@ class InlineFlow {
           throw StateError('Non-inline content must be assembled by flow()');
       }
     }
-    final background = ctx.style.visibilityHidden == true
+    final backgroundColor = !background || ctx.style.visibilityHidden == true
         ? null
         : ctx.style.backgroundColor;
-    final spanStyle = background == null
+    final spanStyle = backgroundColor == null
         ? null
-        : TextStyle(backgroundColor: background);
+        : TextStyle(backgroundColor: backgroundColor);
     if (ctx.style.preservesWhitespace) {
       return preservedWhitespaceSpan(children: spans, style: spanStyle);
     }
@@ -505,10 +1031,24 @@ Iterable<HtmlBuildResult> joinMixedInlineBlocks(
   }
 }
 
-/// An inline-block: its box as a placeholder in the text run.
+/// An inline-block: its box as a placeholder in the text run, aligned by
+/// its CSS `vertical-align` (see [alignedInlineBox]).
 class InlineBlockResult extends InlineResult {
-  InlineBlockResult(Widget box)
-    : super(WidgetSpan(alignment: PlaceholderAlignment.middle, child: box));
+  InlineBlockResult(
+    Widget box, {
+    String? verticalAlign,
+    double shift = 0,
+    bool clipsOverflow = false,
+    double? dryDescent,
+  }) : super(
+         alignedInlineBox(
+           box,
+           verticalAlign: verticalAlign,
+           shift: shift,
+           clipsOverflow: clipsOverflow,
+           dryDescent: dryDescent,
+         ),
+       );
 }
 
 /// A percent-width inline-block: a column of a column row, or — among
@@ -518,4 +1058,35 @@ class PercentInlineBlockResult extends ColumnResult {
 
   /// The same box as an inline placeholder.
   final InlineResult Function() asInline;
+}
+
+/// A decoration line before its colour is known (null: the text colour).
+class _PaintedLine {
+  const _PaintedLine({
+    required this.line,
+    required this.color,
+    required this.style,
+    required this.thickness,
+    required this.offset,
+    required this.fontSize,
+    required this.ascentShare,
+  });
+
+  final TextDecoration line;
+  final Color? color;
+  final TextDecorationStyle style;
+  final double thickness;
+  final double? offset;
+  final double fontSize;
+  final double ascentShare;
+
+  InlineDecorationLine resolved() => InlineDecorationLine(
+    line: line,
+    color: color!,
+    style: style,
+    thickness: thickness,
+    offset: offset,
+    fontSize: fontSize,
+    ascentShare: ascentShare,
+  );
 }

@@ -161,7 +161,10 @@ void main() {
             TextSelection(baseOffset: index, extentOffset: index + 1),
           )
           .single;
-      return box.left / 14;
+      // Rounded to 1e-4 column: the engine positions glyphs in 32-bit
+      // floats, and a tab at the start of a line reaches its stop through
+      // a fractional letter spacing.
+      return (box.left / 14 * 1e4).round() / 1e4;
     }
 
     testWidgets('advance to the next 8-column tab stop', (tester) async {

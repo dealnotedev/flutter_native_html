@@ -404,6 +404,7 @@ class BlockFlow {
           buffer.add(result);
         case ColumnResult():
           flushInline();
+          paragraphs.noteBlock();
           // A CSS float after content beside open floats floats there too.
           if (out.joinsFloat(result)) {
             out.floatInto(result);
@@ -462,6 +463,7 @@ class BlockFlow {
           }
           flushInline();
           flushColumns();
+          paragraphs.noteBlock();
           placeBlock(result);
       }
     }

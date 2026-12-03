@@ -537,7 +537,9 @@ void main() {
       CopySelectionTextIntent.copy,
     );
     await tester.pump();
-    expect(clipboard, 'Caption\nAfter image');
+    // Chrome copies the blank line the second <br> makes: the first <br>
+    // ends the caption's line, the second is an empty line of its own.
+    expect(clipboard, 'Caption\n\nAfter image');
   });
 
   testWidgets('middle aligned image does not duplicate inherited line leading', (
@@ -1195,8 +1197,16 @@ void main() {
     expect(price, findsOneWidget);
     expect(tester.getSize(price).width, greaterThan(128));
     final rich = tester.widget<RichText>(price);
-    expect(rich.softWrap, isFalse);
-    expect(rich.overflow, TextOverflow.visible);
+    // The nowrap span is text of the cell's paragraph (its spaces do not
+    // break), no longer a paragraph of its own: Chrome keeps it on one line
+    // of the cell's line box. All of its glyphs share that line.
+    final paragraph = tester.renderObject<RenderParagraph>(price);
+    final plain = paragraph.text.toPlainText(includeSemanticsLabels: false);
+    final start = plain.indexOf('UAH');
+    final boxes = paragraph.getBoxesForSelection(
+      TextSelection(baseOffset: start, extentOffset: start + 13),
+    );
+    expect(boxes.map((box) => box.top).toSet(), hasLength(1));
     expect(
       rich.text.toPlainText().contains('\uFFFC'),
       isFalse,
