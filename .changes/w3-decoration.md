@@ -19,15 +19,21 @@
   `background-size` (`cover`, `contain`, `auto`, one or two lengths or
   percentages, so `100% 100%` stretches and `auto 100%` fits the height),
   `background-position` (keywords with offsets, such as `right 10px top
-  20%`), `background-repeat` (including `space` and `round`),
+  20%`, `calc(50% + 10px)`, and the `background-position-x` and `-y`
+  longhands), `background-repeat` (including `space` and `round`),
   `background-origin` and `background-clip` (`border-box`, `padding-box`,
   `content-box`; `text` paints nothing, so the text keeps its colour).
 - **Changed:** background images are painted by the box's decoration
   instead of `Image` widgets. Repeated tiles draw in one call with smooth
   (medium quality) sampling, so tiled email backgrounds no longer look
-  pixelated on high-density screens. Like repeated tiles before, every
-  background image now shows its first frame only (animated GIF backdrops
-  do not animate).
+  pixelated on high-density screens; a small gradient pattern (a 6px
+  checker) is drawn as one repeated tile, so it covers a box of any size
+  and paints in constant time, also for a vanishing `background-size`.
+  Animated GIF backgrounds animate, as in Chrome.
+- **Fixed:** a `background` shorthand with an opaque gradient no longer
+  paints its first colour over the whole box when later `background-size`
+  and `background-repeat` longhands shrink the gradient (the progress-bar
+  pattern).
 - **Fixed:** `background-size: cover` without a `background-position` is
   aligned to the top left, as in browsers (it was centred).
 - **Fixed:** `inset`, `outset`, `groove` and `ridge` borders are shaded with

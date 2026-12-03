@@ -102,6 +102,9 @@ class CssDeclarationMapper {
     Color? color;
     Color? backgroundColor;
     String? backgroundColorRaw;
+    String? gradientSurfaceRaw;
+    String? backgroundPositionXRaw;
+    String? backgroundPositionYRaw;
     String? backgroundImage;
     String? backgroundPositionValue;
     ({Alignment alignment, Offset offset})? inheritedBackgroundPosition;
@@ -519,6 +522,8 @@ class CssDeclarationMapper {
         case 'background-color':
           backgroundColorRaw = value;
           resets.remove('background-color');
+        case CssDeclarationExpander.gradientSurfaceProperty:
+          gradientSurfaceRaw = value;
         case 'background-image':
           backgroundImagesRaw = value;
           layerImages = null;
@@ -545,6 +550,10 @@ class CssDeclarationMapper {
           backgroundPositionValue = value;
           inheritedBackgroundPosition = null;
           layerPositions = null;
+        case 'background-position-x':
+          backgroundPositionXRaw = value.isEmpty ? null : value;
+        case 'background-position-y':
+          backgroundPositionYRaw = value.isEmpty ? null : value;
         case 'background-size':
           backgroundSizeRaw = value;
           layerSizes = null;
@@ -1068,6 +1077,49 @@ class CssDeclarationMapper {
           ? null
           : (alignment: first.alignment, offset: first.offset);
     }
+    // `background-position-x` and `-y` replace one axis of each layer's
+    // position.
+    if (backgroundPositionXRaw != null || backgroundPositionYRaw != null) {
+      final xs = backgroundPositionXRaw == null
+          ? null
+          : CssBackgroundParser.positionAxisList(
+              backgroundPositionXRaw!,
+              Axis.horizontal,
+              paintContext,
+            );
+      final ys = backgroundPositionYRaw == null
+          ? null
+          : CssBackgroundParser.positionAxisList(
+              backgroundPositionYRaw!,
+              Axis.vertical,
+              paintContext,
+            );
+      final base = layerPositions ?? const [CssBackgroundPosition.topLeft];
+      final count = math.max(
+        base.length,
+        math.max(xs?.length ?? 0, ys?.length ?? 0),
+      );
+      layerPositions = [
+        for (var i = 0; i < count; i++)
+          () {
+            final position = base[i % base.length];
+            final x = xs?[i % xs.length];
+            final y = ys?[i % ys.length];
+            return CssBackgroundPosition(
+              Alignment(
+                x?.alignment.x ?? position.alignment.x,
+                y?.alignment.y ?? position.alignment.y,
+              ),
+              Offset(
+                x?.offset.dx ?? position.offset.dx,
+                y?.offset.dy ?? position.offset.dy,
+              ),
+            );
+          }(),
+      ];
+      final first = layerPositions!.first;
+      backgroundPosition = (alignment: first.alignment, offset: first.offset);
+    }
     if (backgroundSizeRaw case final value?) {
       layerSizes = CssBackgroundParser.sizeList(value, paintContext);
       final first = CssValues.commaGroups(value).first;
@@ -1088,6 +1140,18 @@ class CssDeclarationMapper {
     }
     if (backgroundClipsRaw case final value?) {
       layerClips = CssBackgroundParser.boxList(value, clip: true);
+    }
+    // The colour the `background` shorthand took from a gradient that
+    // covered the box, when later longhands keep the gradient from
+    // repeating over all of it: Chrome paints no colour there.
+    if (gradientSurfaceRaw != null &&
+        gradientSurfaceRaw != 'none' &&
+        backgroundColorRaw == gradientSurfaceRaw &&
+        layerRepeats != null &&
+        (layerRepeats!.first.x != CssRepeat.repeat ||
+            layerRepeats!.first.y != CssRepeat.repeat)) {
+      backgroundColor = null;
+      resets.add('background-color');
     }
     final backgroundLayers = CssBackgroundLayers(
       images: layerImages,
@@ -1226,6 +1290,10 @@ class CssDeclarationMapper {
         return;
       case 'text-indent':
         apply(prop, '0');
+        return;
+      // Unset axis longhands leave `background-position` alone.
+      case 'background-position-x' || 'background-position-y':
+        apply(prop, '');
         return;
     }
     final initial = CssPropertyRegistry.lookup(prop)?.initial;

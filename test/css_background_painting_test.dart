@@ -351,6 +351,101 @@ void main() {
     expect(pixel(1, 60), _rgb(255, 0, 0));
   });
 
+  group('background-position', () {
+    testWidgets('calc() mixes a percentage and a length', (tester) async {
+      // Chrome: the 20px tile at 50% + 10px of the 80px free space: red at
+      // x=51 and 69, white at 18 and 22.
+      var pixel = await _render(
+        tester,
+        _box(
+          'background:linear-gradient(red,red) calc(50% + 10px) 0/20px 20px '
+          'no-repeat',
+        ),
+      );
+      expect(pixel(51, 10), _rgb(255, 0, 0));
+      expect(pixel(69, 10), _rgb(255, 0, 0));
+      expect(pixel(18, 10), _rgb(255, 255, 255));
+      expect(pixel(22, 10), _rgb(255, 255, 255));
+      // The longhand: red at x=71 and 89.
+      pixel = await _render(
+        tester,
+        _box(
+          'background-image:linear-gradient(red,red);background-size:20px '
+          '20px;background-repeat:no-repeat;'
+          'background-position:calc(100% - 10px) 0',
+        ),
+      );
+      expect(pixel(71, 10), _rgb(255, 0, 0));
+      expect(pixel(89, 10), _rgb(255, 0, 0));
+      expect(pixel(2, 10), _rgb(255, 255, 255));
+    });
+
+    testWidgets('background-position-x and -y', (tester) async {
+      // Chrome: the 20x10 tile at (50, 20): red at (51,21) and (69,29).
+      var pixel = await _render(
+        tester,
+        _box(
+          'background:linear-gradient(red,red) no-repeat;background-size:'
+          '20px 10px;background-position-x:50px;background-position-y:20px',
+          height: 40,
+        ),
+      );
+      expect(pixel(51, 21), _rgb(255, 0, 0));
+      expect(pixel(69, 29), _rgb(255, 0, 0));
+      expect(pixel(5, 5), _rgb(255, 255, 255));
+      // A later background-position resets them.
+      pixel = await _render(
+        tester,
+        _box(
+          'background:linear-gradient(red,red) no-repeat;background-size:'
+          '20px 10px;background-position-x:50px;background-position:0 0',
+          height: 40,
+        ),
+      );
+      expect(pixel(5, 5), _rgb(255, 0, 0));
+      expect(pixel(55, 5), _rgb(255, 255, 255));
+      // -x keeps the other axis of the shorthand's position.
+      pixel = await _render(
+        tester,
+        _box(
+          'background:linear-gradient(red,red) 0 20px/20px 10px no-repeat;'
+          'background-position-x:right 10px',
+          height: 40,
+        ),
+      );
+      expect(pixel(75, 25), _rgb(255, 0, 0));
+      expect(pixel(75, 5), _rgb(255, 255, 255));
+    });
+  });
+
+  group('the colour of the background shorthand', () {
+    testWidgets('a progress bar sized by a later longhand fills only its '
+        'share', (tester) async {
+      // Chrome: green at x=10, white at 50 and 90.
+      final pixel = await _render(
+        tester,
+        _box(
+          'background:linear-gradient(#0a0,#0a0);background-size:30% 100%;'
+          'background-repeat:no-repeat',
+        ),
+      );
+      expect(pixel(10, 10), _rgb(0, 170, 0));
+      expect(pixel(50, 10), _rgb(255, 255, 255));
+      expect(pixel(90, 10), _rgb(255, 255, 255));
+    });
+
+    testWidgets('a gradient that still covers the box keeps its colour', (
+      tester,
+    ) async {
+      final pixel = await _render(
+        tester,
+        _box('background:linear-gradient(#0a0,#0a0);background-size:30% 100%'),
+      );
+      expect(pixel(50, 10), _rgb(0, 170, 0));
+      expect(pixel(90, 10), _rgb(0, 170, 0));
+    });
+  });
+
   group('tiling geometry', () {
     const layer = CssBackgroundLayer(
       image: CssUrlImage('tile.png'),
@@ -386,6 +481,57 @@ void main() {
       expect(tiles, hasLength(maxCssBackgroundTiles));
       // 25 million tiles would take seconds.
       expect(watch.elapsedMilliseconds, lessThan(200));
+    });
+
+    test('listing the tiles of a vanishing tile stays fast', () {
+      // A 0.00001px tile on 600px would be 60 million positions per axis.
+      final tiling = cssLayerTiling(
+        const CssBackgroundLayer(
+          image: CssUrlImage('dot.png'),
+          size: CssBackgroundSize(
+            width: CssLength(0.00001, CssLengthUnit.px),
+            height: CssLength(0.00001, CssLengthUnit.px),
+          ),
+        ),
+        const Rect.fromLTWH(0, 0, 600, 600),
+        const Size(1, 1),
+      )!;
+      final watch = Stopwatch()..start();
+      final tiles = tiling.tilesIn(const Rect.fromLTWH(0, 0, 600, 600));
+      expect(tiles.length, lessThanOrEqualTo(maxCssBackgroundTiles));
+      expect(watch.elapsedMilliseconds, lessThan(200));
+    });
+
+    testWidgets('a small gradient pattern covers a large box', (tester) async {
+      // 100 x 67 tiles of 6px: Chrome draws them all (red then blue in
+      // each tile), down to the bottom of the box.
+      final pixel = await _render(
+        tester,
+        _box(
+          'background:linear-gradient(90deg,#f00 50%,#00f 50%) 0 0/6px 6px',
+          width: 600,
+          height: 400,
+        ),
+        width: 600,
+        height: 400,
+      );
+      expect(pixel(1, 390), _rgb(255, 0, 0));
+      expect(pixel(4, 390), _rgb(0, 0, 255));
+      expect(pixel(595, 390), _rgb(255, 0, 0));
+      expect(pixel(598, 2), _rgb(0, 0, 255));
+    });
+
+    testWidgets('a vanishing gradient tile paints quickly', (tester) async {
+      final watch = Stopwatch()..start();
+      await _render(
+        tester,
+        _box(
+          'background:linear-gradient(red,blue) 0 0/0.00002px 0.00002px',
+          width: 300,
+          height: 200,
+        ),
+      );
+      expect(watch.elapsedMilliseconds, lessThan(1500));
     });
   });
 

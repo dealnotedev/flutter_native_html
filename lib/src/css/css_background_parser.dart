@@ -777,6 +777,26 @@ abstract final class CssBackgroundParser {
         : CssBackgroundPosition(parsed.alignment, parsed.offset);
   }
 
+  /// `background-position-x` ([axis] horizontal) or `-y`: a comma list of
+  /// one axis of a position each (`50px`, `right 10px`, `center`), as
+  /// positions that are `top` (`left`) on the other axis.
+  static List<CssBackgroundPosition>? positionAxisList(
+    String value,
+    Axis axis, [
+    CssBackgroundContext context = CssBackgroundContext.syntax,
+  ]) => _list(value, (group, text) {
+    // The other axis' keyword may not stand in for this one.
+    final words = text.toLowerCase().split(RegExp(r'\s+'));
+    final other = axis == Axis.horizontal
+        ? {'top', 'bottom'}
+        : {'left', 'right'};
+    if (words.any(other.contains)) return null;
+    return position(
+      axis == Axis.horizontal ? '$text top' : 'left $text',
+      context,
+    );
+  });
+
   /// `background-position`: a comma list.
   static List<CssBackgroundPosition>? positionList(
     String value, [

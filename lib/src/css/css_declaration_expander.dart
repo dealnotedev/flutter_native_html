@@ -42,10 +42,19 @@ class CssDeclarationExpander {
     if (value.trim().isEmpty) return null;
     final keyword = CssValues.wideKeyword(value);
     if (!info.isShorthand) {
-      return keyword != null ||
-              CssPropertyRegistry.isValidLonghand(property, value)
-          ? {property: value}
-          : null;
+      final valid =
+          keyword != null ||
+          CssPropertyRegistry.isValidLonghand(property, value);
+      if (!valid) return null;
+      // `background-position` is the shorthand of its axis longhands.
+      if (property == 'background-position') {
+        return {
+          property: value,
+          'background-position-x': 'initial',
+          'background-position-y': 'initial',
+        };
+      }
+      return {property: value};
     }
     if (keyword != null) {
       return {for (final longhand in info.longhands) longhand: keyword};
@@ -581,13 +590,18 @@ class CssDeclarationExpander {
       layers.add(layer);
     }
     var fallbackColor = layers.last.color;
+    // The colour taken from a gradient that covers the box, which later
+    // `background-size`/`-repeat` longhands may shrink (a progress bar).
+    String? coveringColor;
     if (fallbackColor == null) {
       for (final layer in layers) {
         final image = layer.image;
         if (image == null) continue;
-        if (!layer.imageIsDrawn ||
-            (layers.length == 1 && layer.coversBoxOpaquely(source.value))) {
+        if (!layer.imageIsDrawn) {
           fallbackColor = firstGradientColor(image);
+        } else if (layers.length == 1 &&
+            layer.coversBoxOpaquely(source.value)) {
+          fallbackColor = coveringColor = firstGradientColor(image);
         }
         break;
       }
@@ -610,8 +624,19 @@ class CssDeclarationExpander {
       'background-size': list((layer) => layer.size, 'auto'),
       'background-origin': list((layer) => layer.origin, 'padding-box'),
       'background-clip': list((layer) => layer.clip, 'border-box'),
+      gradientSurfaceProperty: coveringColor ?? 'none',
+      // The shorthand resets the axis longhands of `background-position`.
+      'background-position-x': 'initial',
+      'background-position-y': 'initial',
     };
   }
+
+  /// An internal property the `background` shorthand sets with the colour
+  /// it gave `background-color` from a single opaque gradient that covers
+  /// the box (`none` otherwise): when later longhands make the gradient
+  /// smaller than the box and leave the rest uncovered, the computed style
+  /// drops that colour again, as Chrome never paints it.
+  static const gradientSurfaceProperty = '-flutter-native-html-gradient-color';
 
   /// `outline`: a colour, a style and a width in any order, each at most
   /// once.

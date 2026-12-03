@@ -45,6 +45,8 @@ class CssLayerTiling {
   /// The tile rectangles that intersect [area], at most
   /// [maxCssBackgroundTiles].
   List<Rect> tilesIn(Rect area) {
+    // At most as many positions on an axis as tiles in all: a tiny tile on
+    // a large box does not build a huge list first.
     List<double> positions(
       double origin,
       double? step,
@@ -54,10 +56,17 @@ class CssLayerTiling {
     ) {
       if (step == null || step <= 0) return [origin];
       final first = origin - ((origin - from) / step).ceil() * step;
-      return [
-        for (var at = first; at < to; at += step)
-          if (at + size > from) at,
-      ];
+      final result = <double>[];
+      for (
+        var i = 0;
+        i < maxCssBackgroundTiles * 2 && first + i * step < to;
+        i++
+      ) {
+        final at = first + i * step;
+        if (at + size > from) result.add(at);
+        if (result.length >= maxCssBackgroundTiles) break;
+      }
+      return result;
     }
 
     final xs = positions(origin.dx, stepX, area.left, area.right, tile.width);
@@ -72,6 +81,18 @@ class CssLayerTiling {
     }
     return result;
   }
+
+  /// How many tiles intersect [area], without listing them.
+  double countIn(Rect area) {
+    double axis(double? step, double extent) =>
+        step == null || step <= 0 ? 1 : (extent / step).ceilToDouble() + 1;
+    return axis(stepX, area.width) * axis(stepY, area.height);
+  }
+
+  /// Whether the tiles touch (no `space` gaps between them).
+  bool get isContiguous =>
+      (stepX == null || stepX == tile.width) &&
+      (stepY == null || stepY == tile.height);
 
   @override
   String toString() => 'CssLayerTiling($tile at $origin, step: $stepX, $stepY)';
@@ -230,6 +251,37 @@ void _paintImage(
   canvas.drawRect(rect, paint);
 }
 
+/// Above this many tiles a repeated gradient is drawn as one image tile
+/// repeated by a shader instead of tile by tile.
+const _gradientTilesDrawnOneByOne = 64;
+
+/// The images of gradient tiles drawn lately (see [_gradientTileImage]).
+final _gradientTiles = <(CssGradient, Size, int, int), ui.Image>{};
+
+/// One tile of [gradient], [tile] px, as an image of about three pixels
+/// per logical pixel (at least one, at most 256 on a side), drawn once for
+/// a few recent tilings.
+ui.Image _gradientTileImage(CssGradient gradient, Size tile, Paint paint) {
+  int pixels(double extent) => (extent * 3).ceil().clamp(1, 256);
+  final width = pixels(tile.width);
+  final height = pixels(tile.height);
+  final key = (gradient, tile, width, height);
+  final cached = _gradientTiles.remove(key);
+  if (cached != null) return _gradientTiles[key] = cached;
+  final recorder = ui.PictureRecorder();
+  Canvas(recorder)
+    ..scale(width / tile.width, height / tile.height)
+    ..drawRect(Offset.zero & tile, paint);
+  final picture = recorder.endRecording();
+  final image = picture.toImageSync(width, height);
+  picture.dispose();
+  if (_gradientTiles.length >= 16) {
+    final oldest = _gradientTiles.keys.first;
+    _gradientTiles.remove(oldest)?.dispose();
+  }
+  return _gradientTiles[key] = image;
+}
+
 void _paintGradient(
   Canvas canvas,
   CssGradient gradient,
@@ -249,6 +301,30 @@ void _paintGradient(
     paint.shader = shader;
   } else {
     paint.color = solid!;
+  }
+  if (tiling.isContiguous &&
+      tiling.countIn(area) > _gradientTilesDrawnOneByOne) {
+    // Many small tiles (a pattern): one tile image repeated by a shader,
+    // in one draw call whatever the number of tiles.
+    if (shader == null) {
+      final tile = tiling.origin & tiling.tile;
+      final rect = Rect.fromLTRB(
+        tiling.stepX != null ? area.left : tile.left,
+        tiling.stepY != null ? area.top : tile.top,
+        tiling.stepX != null ? area.right : tile.right,
+        tiling.stepY != null ? area.bottom : tile.bottom,
+      ).intersect(area);
+      if (!rect.isEmpty) canvas.drawRect(rect, paint);
+      return;
+    }
+    // The shader keeps the image alive after the cache lets it go.
+    _paintImage(
+      canvas,
+      _gradientTileImage(gradient, tiling.tile, paint),
+      tiling,
+      area,
+    );
+    return;
   }
   for (final rect in tiling.tilesIn(area)) {
     final visible = rect.intersect(area);

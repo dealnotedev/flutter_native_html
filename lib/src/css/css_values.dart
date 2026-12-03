@@ -947,6 +947,26 @@ abstract final class CssValues {
       if (length.unit == CssLengthUnit.percent) {
         return (anchor: anchor + sign * length.value / 50, shift: 0);
       }
+      // `calc(50% + 10px)`: the percentage of the free space and a fixed
+      // shift, which is all a position is.
+      if (length.isCalc) {
+        final linear = length.expression!
+            .simplify(
+              fontSize: fontSize,
+              rootFontSize: rootFontSize,
+              viewportWidth: viewportWidth,
+              viewportHeight: viewportHeight,
+            )
+            .linear;
+        if (linear != null &&
+            linear.fraction.isFinite &&
+            linear.offset.isFinite) {
+          return (
+            anchor: anchor + sign * linear.fraction * 2,
+            shift: sign * linear.offset,
+          );
+        }
+      }
       final pixels = length.resolve(
         fontSize: fontSize,
         rootFontSize: rootFontSize,

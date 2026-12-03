@@ -133,6 +133,15 @@ abstract final class CssPropertyRegistry {
     ),
     CssPropertyInfo('background-image', inherited: false, initial: 'none'),
     CssPropertyInfo('background-position', inherited: false, initial: '0% 0%'),
+    // Internal: the colour the `background` shorthand took from a gradient
+    // covering the box (CssDeclarationExpander.gradientSurfaceProperty).
+    CssPropertyInfo(
+      CssDeclarationExpander.gradientSurfaceProperty,
+      inherited: false,
+      initial: 'none',
+    ),
+    CssPropertyInfo('background-position-x', inherited: false, initial: '0%'),
+    CssPropertyInfo('background-position-y', inherited: false, initial: '0%'),
     CssPropertyInfo('background-size', inherited: false, initial: 'auto'),
     CssPropertyInfo('background-repeat', inherited: false, initial: 'repeat'),
     CssPropertyInfo(
@@ -147,11 +156,14 @@ abstract final class CssPropertyRegistry {
       longhands: [
         'background-image',
         'background-position',
+        'background-position-x',
+        'background-position-y',
         'background-size',
         'background-repeat',
         'background-origin',
         'background-clip',
         'background-color',
+        CssDeclarationExpander.gradientSurfaceProperty,
       ],
     ),
     // Box shadow and outline.
@@ -428,6 +440,10 @@ abstract final class CssPropertyRegistry {
     'opacity': (v) => _single(v, (c) => CssValues.numberOrPercent(c) != null),
     'background-image': (v) => CssBackgroundParser.imageList(v) != null,
     'background-position': (v) => CssBackgroundParser.positionList(v) != null,
+    'background-position-x': (v) =>
+        CssBackgroundParser.positionAxisList(v, Axis.horizontal) != null,
+    'background-position-y': (v) =>
+        CssBackgroundParser.positionAxisList(v, Axis.vertical) != null,
     'background-size': (v) => CssBackgroundParser.sizeList(v) != null,
     'background-repeat': (v) => CssBackgroundParser.repeatList(v) != null,
     'background-origin': (v) =>
