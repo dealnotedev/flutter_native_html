@@ -59,8 +59,36 @@ class FloatWrapText extends RenderObjectWidget {
             index: i,
             // The forced break that ended the run before is not in either.
             breakBefore: i > 0 && plan[i].start > plan[i - 1].end,
-            child: _segment(sliceInlineSpan(span, plan[i].start, plan[i].end)),
+            child: _segment(_runSpan(span, plan[i])),
           ),
+      ],
+    );
+  }
+
+  /// The text of [run]: its part of [span], the last line of a justified
+  /// run spread over the run's width.
+  InlineSpan _runSpan(InlineSpan span, FloatTextRun run) {
+    final lastLine = run.lastLineStart;
+    if (lastLine == null || lastLine <= run.start || lastLine >= run.end) {
+      return sliceInlineSpan(span, run.start, run.end);
+    }
+    final text = span.toPlainText(includeSemanticsLabels: false);
+    var end = run.end;
+    while (end > lastLine && text.codeUnitAt(end - 1) == 0x20) {
+      end--;
+    }
+    var spaces = 0;
+    for (var i = lastLine; i < end; i++) {
+      if (text.codeUnitAt(i) == 0x20) spaces++;
+    }
+    if (spaces == 0) return sliceInlineSpan(span, run.start, run.end);
+    return TextSpan(
+      children: [
+        sliceInlineSpan(span, run.start, lastLine),
+        TextSpan(
+          style: TextStyle(wordSpacing: run.lastLineSpace / spaces),
+          children: [sliceInlineSpan(span, lastLine, run.end)],
+        ),
       ],
     );
   }
@@ -99,7 +127,25 @@ class FloatWrapText extends RenderObjectWidget {
 @immutable
 class FloatTextRun {
   /// Creates the run.
-  const FloatTextRun(this.start, this.end, this.left, this.width, this.skip);
+  const FloatTextRun(
+    this.start,
+    this.end,
+    this.left,
+    this.width,
+    this.skip, {
+    this.lastLineStart,
+    this.lastLineSpace = 0,
+  });
+
+  /// In justified text, the first offset of the run's last line, which a
+  /// line break of the paragraph follows: it is justified too (by
+  /// [lastLineSpace] more space between its words), not left as the last
+  /// line of a paragraph. Null otherwise.
+  final int? lastLineStart;
+
+  /// The space the words of the last line spread over (see
+  /// [lastLineStart]).
+  final double lastLineSpace;
 
   /// The first offset of the run's text.
   final int start;
@@ -123,10 +169,13 @@ class FloatTextRun {
       other.end == end &&
       other.left == left &&
       other.width == width &&
-      other.skip == skip;
+      other.skip == skip &&
+      other.lastLineStart == lastLineStart &&
+      other.lastLineSpace == lastLineSpace;
 
   @override
-  int get hashCode => Object.hash(start, end, left, width, skip);
+  int get hashCode =>
+      Object.hash(start, end, left, width, skip, lastLineStart, lastLineSpace);
 
   @override
   String toString() => 'FloatTextRun($start-$end, $left+$width, skip $skip)';
@@ -661,8 +710,27 @@ class RenderFloatWrapText extends RenderBox
         break;
       }
       // A forced break ends the run; kept, it would start an empty line.
-      final end = text.codeUnitAt(split - 1) == 0x0A ? split - 1 : split;
-      runs.add(FloatTextRun(start, end, band.left, available, skip));
+      final forced = text.codeUnitAt(split - 1) == 0x0A;
+      final end = forced ? split - 1 : split;
+      // Justified text: the run's last line goes on in the next run, so it
+      // is justified like the paragraph's other lines.
+      final lastLine = lines[next - 1];
+      final justify =
+          !forced &&
+          next > 0 &&
+          _lastRunParagraph()?.textAlign == TextAlign.justify &&
+          available - lastLine.width > 0.5;
+      runs.add(
+        FloatTextRun(
+          start,
+          end,
+          band.left,
+          available,
+          skip,
+          lastLineStart: justify ? start + lastLine.start : null,
+          lastLineSpace: justify ? available - lastLine.width - 0.5 : 0,
+        ),
+      );
       skip = 0;
       y += lines[next].top;
       start = split;
@@ -718,7 +786,10 @@ class RenderFloatWrapText extends RenderBox
   /// paragraph has hundreds of lines, and measuring each of them for every
   /// band made wrapping quadratic in the paragraph's length.
   static ({
-    List<({double top, double height, int start, bool brokenWord})> lines,
+    List<
+      ({double top, double height, int start, bool brokenWord, double width})
+    >
+    lines,
     int total,
   })?
   _linesOf(
@@ -729,7 +800,11 @@ class RenderFloatWrapText extends RenderBox
     if (paragraph == null || !paragraph.hasSize) return null;
     final painter = TextPainter(
       text: paragraph.text,
-      textAlign: paragraph.textAlign,
+      // Justified lines measure at their natural width (the breaks are the
+      // same whatever the alignment).
+      textAlign: paragraph.textAlign == TextAlign.justify
+          ? TextAlign.start
+          : paragraph.textAlign,
       textDirection: paragraph.textDirection,
       textScaler: paragraph.textScaler,
       maxLines: paragraph.maxLines,
@@ -779,7 +854,15 @@ class RenderFloatWrapText extends RenderBox
       final metrics = painter.computeLineMetrics();
       final text = paragraph.text.toPlainText(includeSemanticsLabels: false);
       final lines =
-          <({double top, double height, int start, bool brokenWord})>[];
+          <
+            ({
+              double top,
+              double height,
+              int start,
+              bool brokenWord,
+              double width,
+            })
+          >[];
       var top = 0.0;
       for (var i = 0; i < metrics.length; i++) {
         // The first line at or below [until] is the last one needed.
@@ -799,6 +882,7 @@ class RenderFloatWrapText extends RenderBox
           height: line.height,
           start: start,
           brokenWord: false,
+          width: line.width,
         ));
         top += line.height;
       }
@@ -817,6 +901,7 @@ class RenderFloatWrapText extends RenderBox
             height: line.height,
             start: line.start,
             brokenWord: true,
+            width: line.width,
           );
         }
       }

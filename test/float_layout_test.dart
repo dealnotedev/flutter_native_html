@@ -665,6 +665,26 @@ void main() {
     });
   });
 
+  group('justified text beside a float', () {
+    testWidgets('justifies every line but the last of the paragraph', (
+      tester,
+    ) async {
+      // Chrome: on the line at y=20, beside the float, Delta@234 and
+      // Echo@336 (the line spread to the float's edge).
+      await _pump(
+        tester,
+        '<img align="left" width="100" height="40"><p style="margin:0;'
+        'text-align:justify">Alpha Bravo Charlie Delta Echo Foxtrot Golf '
+        'Hotel India Juliet Kilo Lima</p>',
+      );
+      expect(_word(tester, 'Bravo').dx, closeTo(320, 0.6));
+      expect(_word(tester, 'Delta').dx, closeTo(234, 0.6));
+      expect(_word(tester, 'Echo').dx, closeTo(336, 0.6));
+      // The paragraph's last line stays at the start.
+      expect(_word(tester, 'Lima').dx, 192);
+    });
+  });
+
   group('floated images and links', () {
     testWidgets('a percentage width is of the line, and text wraps beside '
         'it', (tester) async {

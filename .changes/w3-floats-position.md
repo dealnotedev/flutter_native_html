@@ -12,7 +12,9 @@
   a paragraph's text is placed at the top of the line where it is met
   (or of the next line when it does not fit beside that line's text
   before it), so `text<br><img align=right>text` wraps the lines after
-  the break. Links,
+  the break. Justified text beside a float is justified on every line
+  but the paragraph's last (the last line beside a float used to be left
+  ragged). Links,
   styles, selection and the reading order of the text are kept.
 - **Fixed: floats are placed like Chrome places them.** Floats of a fixed
   or percentage width sit side by side (two `width:50%` floats, a
