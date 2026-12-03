@@ -111,3 +111,129 @@ class _RenderNegativeHorizontalMargin extends RenderShiftedBox {
       ) ??
       0;
 }
+
+/// Negative vertical CSS margins after margin collapsing: the box is
+/// [top] px higher than where the flow places it (a negative collapsed
+/// margin before it) and takes [bottom] px less space below it, so it
+/// overlaps the boxes around it as in a browser. Both are zero or negative;
+/// the space the box takes never goes below zero.
+class NegativeVerticalMargin extends SingleChildRenderObjectWidget {
+  /// Creates the shift; [top] and [bottom] must not be positive.
+  const NegativeVerticalMargin({
+    super.key,
+    this.top = 0,
+    this.bottom = 0,
+    required super.child,
+  }) : assert(top <= 0),
+       assert(bottom <= 0);
+
+  /// The negative margin above the box.
+  final double top;
+
+  /// The negative margin below the box.
+  final double bottom;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderNegativeVerticalMargin(top, bottom);
+
+  @override
+  void updateRenderObject(BuildContext context, RenderObject renderObject) {
+    (renderObject as _RenderNegativeVerticalMargin)
+      ..top = top
+      ..bottom = bottom;
+  }
+}
+
+class _RenderNegativeVerticalMargin extends RenderShiftedBox {
+  _RenderNegativeVerticalMargin(this._top, this._bottom) : super(null);
+
+  double _top;
+  double _bottom;
+
+  set top(double value) {
+    if (_top == value) return;
+    _top = value;
+    markNeedsLayout();
+  }
+
+  set bottom(double value) {
+    if (_bottom == value) return;
+    _bottom = value;
+    markNeedsLayout();
+  }
+
+  BoxConstraints _inner(BoxConstraints constraints) =>
+      constraints.copyWith(minHeight: 0, maxHeight: double.infinity);
+
+  Size _outer(BoxConstraints constraints, Size childSize) =>
+      constraints.constrain(
+        Size(
+          childSize.width,
+          (childSize.height + _top + _bottom).clamp(0, double.infinity),
+        ),
+      );
+
+  @override
+  void performLayout() {
+    final currentChild = child;
+    if (currentChild == null) {
+      size = constraints.smallest;
+      return;
+    }
+    currentChild.layout(_inner(constraints), parentUsesSize: true);
+    size = _outer(constraints, currentChild.size);
+    (currentChild.parentData! as BoxParentData).offset = Offset(0, _top);
+  }
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) => child == null
+      ? constraints.smallest
+      : _outer(constraints, child!.getDryLayout(_inner(constraints)));
+
+  @override
+  double? computeDryBaseline(
+    covariant BoxConstraints constraints,
+    TextBaseline baseline,
+  ) {
+    final result = child?.getDryBaseline(_inner(constraints), baseline);
+    return result == null ? null : result + _top;
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) =>
+      child?.getMinIntrinsicWidth(double.infinity) ?? 0;
+
+  @override
+  double computeMaxIntrinsicWidth(double height) =>
+      child?.getMaxIntrinsicWidth(double.infinity) ?? 0;
+
+  @override
+  double computeMinIntrinsicHeight(double width) =>
+      ((child?.getMinIntrinsicHeight(width) ?? 0) + _top + _bottom).clamp(
+        0,
+        double.infinity,
+      );
+
+  @override
+  double computeMaxIntrinsicHeight(double width) =>
+      ((child?.getMaxIntrinsicHeight(width) ?? 0) + _top + _bottom).clamp(
+        0,
+        double.infinity,
+      );
+
+  // The child overflows the box it moved out of: hit test it wherever it
+  // is drawn.
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    final currentChild = child;
+    if (currentChild == null) return false;
+    final offset = (currentChild.parentData! as BoxParentData).offset;
+    return result.addWithPaintOffset(
+      offset: offset,
+      position: position,
+      hitTest: (result, transformed) =>
+          currentChild.hitTest(result, position: transformed),
+    );
+  }
+}

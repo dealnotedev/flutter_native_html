@@ -56,6 +56,7 @@ List<InlineResult> trimWhitespace(List<InlineResult> spans) {
 // Collapsible white space at the start or end of a line's text.
 final RegExp _leadingCollapsible = RegExp(r'^[ \t\n\r\f\v]+');
 final RegExp _trailingCollapsible = RegExp(r'[ \t\n\r\f\v]+$');
+final RegExp _leadingSpaces = RegExp(r'^[ \t\r\f\v]+');
 
 /// HTML collapses an ASCII space even when the two source runs are separated
 /// by a style/link boundary. Preserve span metadata and non-breaking spaces.
@@ -93,7 +94,15 @@ void collapseAdjacentSpaces(List<InlineSpan> spans) {
 /// `<i></i>`) is trimmed too. A non-breaking space is left intact.
 /// [TextSpan] style/recognizer/cursor are preserved; a [WidgetSpan] (e.g. an
 /// inline image at the edge) is returned unchanged.
-InlineSpan trimSpanWhitespace(InlineSpan span, {required bool start}) {
+///
+/// With [preserveNewlines] (`white-space:pre-line`) a line feed at the start
+/// is a preserved segment break, not collapsible space: it starts the block
+/// with an empty line, as in a browser.
+InlineSpan trimSpanWhitespace(
+  InlineSpan span, {
+  required bool start,
+  bool preserveNewlines = false,
+}) {
   if (span is! TextSpan || preservesWhitespace(span)) return span;
   final text = span.text;
   // A source newline has already collapsed to a space. This newline is an
@@ -101,7 +110,9 @@ InlineSpan trimSpanWhitespace(InlineSpan span, {required bool start}) {
   if (start && text == '\n') return span;
   if (text != null && text.isNotEmpty) {
     final trimmed = text.replaceFirst(
-      start ? _leadingCollapsible : _trailingCollapsible,
+      start
+          ? (preserveNewlines ? _leadingSpaces : _leadingCollapsible)
+          : _trailingCollapsible,
       '',
     );
     if (trimmed == text) return span;
@@ -117,7 +128,11 @@ InlineSpan trimSpanWhitespace(InlineSpan span, {required bool start}) {
     i += step;
   }
   if (i < 0 || i >= children.length) return span;
-  final trimmed = trimSpanWhitespace(children[i], start: start);
+  final trimmed = trimSpanWhitespace(
+    children[i],
+    start: start,
+    preserveNewlines: preserveNewlines,
+  );
   if (identical(trimmed, children[i])) return span;
   final newChildren = List<InlineSpan>.of(children)..[i] = trimmed;
   return copyTextSpan(span, children: newChildren);

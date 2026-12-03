@@ -10,6 +10,11 @@ import '../html_render_context.dart';
 /// numbers). `<menu>` and the obsolete `<dir>` are unordered lists like
 /// `<ul>`. Nested lists are handled recursively because each `<li>`'s content
 /// is built through the normal pipeline.
+///
+/// The list and its items are blocks of the normal flow: the items' margins
+/// collapse with each other, with their own first and last children's and
+/// with the list's (CSS 2.1 §8.3.1). The marker sits outside the item's
+/// content, at its start (on the right in a right-to-left item).
 class ListHandler extends HtmlElementHandler {
   const ListHandler();
 
@@ -23,21 +28,15 @@ class ListHandler extends HtmlElementHandler {
   @override
   List<HtmlBuildResult> build(dom.Element element, HtmlRenderContext context) {
     final tag = (element.localName ?? '').toLowerCase();
+    final blocks = context.builder.session.blocks;
     if (tag == 'li') {
       // A stray <li> outside a list: render as a single bulleted block.
       return [
-        BlockResult(
-          context.builder.decorate(
-            _row(
-              '•',
-              context.builder.flow(
-                context.buildChildren(element),
-                context.style,
-              ),
-              context,
-            ),
-            context.style,
-          ),
+        blocks.flowBlock(
+          element,
+          context.style,
+          context.buildChildren(element),
+          wrapContent: (content) => _row('•', content, context),
         ),
       ];
     }
@@ -50,15 +49,17 @@ class ListHandler extends HtmlElementHandler {
       element.attributes['type'],
     );
 
-    final rows = <Widget>[];
+    final rows = <HtmlBuildResult>[];
     final inlineItems = <Widget>[];
     final floated = <({Widget widget, String? side})>[];
     void flushInlineItems() {
       if (inlineItems.isEmpty) return;
       rows.add(
-        Wrap(
-          crossAxisAlignment: WrapCrossAlignment.start,
-          children: inlineItems.toList(),
+        BlockResult(
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.start,
+            children: inlineItems.toList(),
+          ),
         ),
       );
       inlineItems.clear();
@@ -70,11 +71,13 @@ class ListHandler extends HtmlElementHandler {
           ? WrapAlignment.end
           : WrapAlignment.start;
       rows.add(
-        Wrap(
-          alignment: alignment,
-          runAlignment: alignment,
-          crossAxisAlignment: WrapCrossAlignment.start,
-          children: [for (final item in floated) item.widget],
+        BlockResult(
+          Wrap(
+            alignment: alignment,
+            runAlignment: alignment,
+            crossAxisAlignment: WrapCrossAlignment.start,
+            children: [for (final item in floated) item.widget],
+          ),
         ),
       );
       floated.clear();
@@ -86,12 +89,7 @@ class ListHandler extends HtmlElementHandler {
         if (_blank.hasMatch(node.text)) continue;
         flushInlineItems();
         flushFloated();
-        rows.add(
-          context.builder.flow(
-            context.builder.buildNodes([node], context.childInherited),
-            context.style,
-          ),
-        );
+        rows.addAll(context.builder.buildNodes([node], context.childInherited));
         continue;
       }
       if (node is! dom.Element) continue;
@@ -107,19 +105,19 @@ class ListHandler extends HtmlElementHandler {
         flushInlineItems();
         flushFloated();
         if (_lists.contains(localName)) {
-          for (final r in build(node, childCtx)) {
-            if (r is BlockResult) rows.add(r.widget);
-          }
+          rows.addAll(build(node, childCtx));
         } else {
-          rows.add(context.builder.buildBlock(node, childCtx));
+          rows.addAll(
+            context.builder.buildNodes([node], context.childInherited),
+          );
         }
         continue;
       }
       final liCtx = context.builder.contextFor(node, context.childInherited);
       if (liCtx.style.display == CssDisplay.none) continue;
-      final liContent = context.builder.flow(
-        context.builder.buildChildNodes(node, liCtx.childInherited),
-        liCtx.style,
+      final liResults = context.builder.buildChildNodes(
+        node,
+        liCtx.childInherited,
       );
 
       final overrideValue = int.tryParse(node.attributes['value'] ?? '');
@@ -139,7 +137,7 @@ class ListHandler extends HtmlElementHandler {
         flushInlineItems();
         floated.add((
           widget: context.builder.decorate(
-            liContent,
+            context.builder.flow(liResults, liCtx.style),
             liCtx.style,
             inline: true,
           ),
@@ -150,7 +148,11 @@ class ListHandler extends HtmlElementHandler {
       }
       if (marker.isEmpty && liCtx.style.display == CssDisplay.inlineBlock) {
         inlineItems.add(
-          context.builder.decorate(liContent, liCtx.style, inline: true),
+          context.builder.decorate(
+            context.builder.flow(liResults, liCtx.style),
+            liCtx.style,
+            inline: true,
+          ),
         );
         index++;
         continue;
@@ -158,54 +160,59 @@ class ListHandler extends HtmlElementHandler {
 
       flushInlineItems();
       flushFloated();
-      // An "image list" uses a background-image as the bullet (the star on the
-      // left, with padding-left making room): decorate the item with its own
-      // box so the background sprite and padding render, instead of a text
-      // marker.
-      if (liCtx.style.backgroundImage != null) {
-        rows.add(context.builder.decorate(liContent, liCtx.style));
-      } else if (_hasBoxStyle(liCtx.style)) {
-        // Preserve the item's own box (margin/padding/background/border) that
-        // emails use for spacing and cards, instead of dropping it.
-        rows.add(
-          context.builder.decorate(_row(marker, liContent, liCtx), liCtx.style),
-        );
-      } else {
-        rows.add(_row(marker, liContent, liCtx));
-      }
+      // The item is a block whose margins collapse with its neighbours'.
+      // An "image list" uses a background-image as the bullet (the star on
+      // the left, with padding-left making room): the item's own box draws
+      // the sprite, without a text marker.
+      final noMarker = liCtx.style.backgroundImage != null || marker.isEmpty;
+      rows.add(
+        blocks.flowBlock(
+          node,
+          liCtx.style,
+          liResults,
+          wrapContent: noMarker
+              ? null
+              : (content) => _row(marker, content, liCtx),
+        ),
+      );
       index++;
     }
     flushInlineItems();
     flushFloated();
 
-    final list = rows.isEmpty
-        ? const SizedBox.shrink()
-        : Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: rows,
-          );
-    // The list's vertical margins collapse with the blocks around it.
-    return [context.decorateBlock(list)];
+    // The list's vertical margins collapse with its items' and with the
+    // blocks around it.
+    return [context.flowBlock(rows)];
   }
 
   Widget _row(String marker, Widget content, HtmlRenderContext context) {
     if (marker.isEmpty) return content;
     final markerStyle = context.style.toTextStyle();
-    // The default CSS marker position is outside the item's content box. It
-    // must not steal text width or add spacing below an explicitly sized line.
+    final rtl = context.style.textDirection == TextDirection.rtl;
+    // The default CSS marker position is outside the item's content box, at
+    // its start. It must not steal text width or add spacing below an
+    // explicitly sized line.
     return Stack(
       clipBehavior: Clip.none,
+      // The content keeps the item's width (its text aligns in it).
+      fit: StackFit.passthrough,
       children: [
         content,
         Positioned(
-          left: 0,
+          left: rtl ? null : 0,
+          right: rtl ? 0 : null,
           top: 0,
           child: FractionalTranslation(
-            translation: const Offset(-1, 0),
+            translation: Offset(rtl ? 1 : -1, 0),
             child: Padding(
-              padding: const EdgeInsets.only(right: 6),
-              child: Text(marker, style: markerStyle),
+              padding: rtl
+                  ? const EdgeInsets.only(left: 6)
+                  : const EdgeInsets.only(right: 6),
+              child: Text(
+                marker,
+                style: markerStyle,
+                textDirection: rtl ? TextDirection.rtl : TextDirection.ltr,
+              ),
             ),
           ),
         ),
@@ -234,12 +241,6 @@ class ListHandler extends HtmlElementHandler {
     }
     return attrType ?? '1';
   }
-
-  bool _hasBoxStyle(HtmlStyle s) =>
-      s.margin != null ||
-      s.padding != null ||
-      s.backgroundColor != null ||
-      s.borders != null;
 
   String _bullet(String type) {
     switch (type) {

@@ -14,7 +14,20 @@
     apply, as in browsers.
   - A margin escapes any number of wrappers without padding or border and
     joins the parent's margin; it stays inside table cells, inline-blocks,
-    floats, flex items and `overflow:hidden` boxes.
+    floats, flex items, `overflow:hidden` boxes and the other boxes that
+    start a formatting context (`display:flow-root`, `display:grid`, a
+    multi-column box, `contain:layout` or `paint`).
+  - List items are blocks of the flow: their margins collapse with each
+    other, with the list's and with their own first and last children's,
+    so a loose markdown list (`<li><p>…</p></li>`) has one paragraph margin
+    between items.
+  - The body's margins collapse with its first and last children's (the
+    root element, not the body, keeps margins inside); the body's
+    background still covers the collapsed margins.
+  - A float between two blocks does not separate their margins: a float
+    of a fixed width (`float:right;width:50px`) is a float column like an
+    `align="left"` table, and the block after it starts beside it below
+    the collapsed margin.
   - The trailing margin of the last child no longer counts inside a box of
     fixed `height`, and a box's `min-height`/`max-height` no longer include
     its own vertical margins.
@@ -22,16 +35,22 @@
     image, use the element's font size.
   - A message's body still paints its background behind the margins of
     its first and last blocks, as a browser does.
-  - Net negative space between two blocks is drawn as none (the boxes
-    touch instead of overlapping).
+  - Net negative space between two blocks overlaps them, as in a browser
+    (`margin-top:-10px` after a block without a bottom margin pulls the
+    block 10px up over it).
 - **Fixed: white space follows CSS Text 3.** Only space, tab, line feed and
   carriage return collapse; non-breaking, full-width (`U+3000`), en/em
   (`U+2000`–`U+200A`), narrow no-break and zero-width no-break spaces are
   kept as written. Under `white-space:pre-line` a text node that is only a
   line break between inline elements is a line break, not a space. A
   leading space after an empty inline element (`<b></b> text`) is trimmed.
-  Tabs in preserved white space advance to the next 8-character tab stop.
-  Preserved spaces inside links are no longer lost.
+  Tabs in preserved white space advance to the next 8-character tab stop,
+  also after inline elements such as `<b>` or `<span style="color:…">`
+  (an inline element that only inherits `white-space:pre` stays text
+  instead of an atomic box). Preserved spaces inside links are no longer
+  lost. A line of no-break or ideographic spaces beside a `<br>` is a line
+  of text, not an empty line. Under `pre-line` a line break at the start
+  of a block starts it with an empty line.
 - **Performance:** facts about each element's subtree (text, images, tables,
   floats, links...) are computed once per document instead of by repeated
   subtree walks, and the ancestor lookups of auto-linking are memoized.

@@ -450,6 +450,7 @@ class StyleResolver {
       cellTextAlign: has('text-align') ? null : hints.cellTextAlign,
       verticalAlign: has('vertical-align') ? null : hints.verticalAlign,
       float: has('float') ? null : hints.float,
+      listStyleType: has('list-style-type') ? null : hints.listStyleType,
       width: has('width') ? null : hints.width,
       height: has('height') ? null : hints.height,
       margin: margin == null || !any(sides.map((side) => 'margin-$side'))
@@ -620,6 +621,7 @@ class StyleResolver {
       tag,
       parentFontSize: parentFontSize,
       inherited: inherited,
+      direction: _ownDirection(element, tag, inherited),
     );
     final parentCellAlignment = _parentCellAlignment(element, tag);
     final declarations = computedDeclarationsFor(element);
@@ -856,6 +858,25 @@ class StyleResolver {
   }
 
   final _roots = <dom.Element, dom.Element>{};
+
+  /// [element]'s direction for the logical edges of its user-agent style:
+  /// its author `direction`, else its `dir` attribute, else the inherited
+  /// direction.
+  TextDirection _ownDirection(
+    dom.Element element,
+    String tag,
+    HtmlStyle inherited,
+  ) {
+    switch (computedDeclarationsFor(element)['direction']?.toLowerCase()) {
+      case 'rtl':
+        return TextDirection.rtl;
+      case 'ltr':
+        return TextDirection.ltr;
+    }
+    return BidiDirection.of(element, tag) ??
+        inherited.textDirection ??
+        TextDirection.ltr;
+  }
 
   /// The scheme the system colours of [element] use: dark only when the
   /// view is dark and the element's `color-scheme` allows dark.
@@ -1196,6 +1217,32 @@ class StyleResolver {
     }
     if (tag == 'body') color = LegacyHtmlValues.color(attrs['text']);
 
+    // `ul[type]`, `li[type]` (disc, circle, square, none; any case) and
+    // `ol[type]`, `li[type]` (1, a, A, i, I; exact case).
+    String? listStyleType;
+    if (tag == 'ul' || tag == 'ol' || tag == 'li') {
+      final type = attrs['type']?.trim();
+      if (type != null) {
+        listStyleType = switch (type) {
+          '1' when tag != 'ul' => 'decimal',
+          'a' when tag != 'ul' => 'lower-alpha',
+          'A' when tag != 'ul' => 'upper-alpha',
+          'i' when tag != 'ul' => 'lower-roman',
+          'I' when tag != 'ul' => 'upper-roman',
+          _ when tag != 'ol' => switch (type.toLowerCase()) {
+            final keyword
+                when keyword == 'disc' ||
+                    keyword == 'circle' ||
+                    keyword == 'square' ||
+                    keyword == 'none' =>
+              keyword,
+            _ => null,
+          },
+          _ => null,
+        };
+      }
+    }
+
     if (tag == 'font') {
       color = LegacyHtmlValues.color(attrs['color']);
       final face = attrs['face'];
@@ -1277,6 +1324,7 @@ class StyleResolver {
       height: height,
       margin: margin,
       borders: borders,
+      listStyleType: listStyleType,
     );
   }
 

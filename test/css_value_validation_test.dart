@@ -50,7 +50,10 @@ void main() {
       ('display', 'block', true),
       ('display', 'flow-root', true),
       ('display', '-webkit-box', false),
-      ('display', 'grid', false), // drawn
+      // Accepted, laid out as a block (a new formatting context); see
+      // the @supports test below, which stays false.
+      ('display', 'grid', true),
+      ('display', 'inline-flex', true),
       ('margin-left', 'auto', true),
       ('margin-left', '-1.5em', true),
       ('margin', '0cm 0cm 0cm 0cm', true),

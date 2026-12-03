@@ -190,8 +190,15 @@ class InlineFlow {
     // A boxed span sits in a WidgetSpan; past the box budget it stays a
     // plain (wrapping, undecorated) text span.
     final needsBox = inlineNeedsBox(ctx.style);
+    // A span that turns wrapping off itself (`white-space:nowrap` inside
+    // wrapping text) keeps its text on one line as an atomic box. One that
+    // only inherits a non-wrapping white-space (`<b>` in a `<pre>`) is text
+    // of a line that does not wrap anyway, and stays text: a box would make
+    // it one column for tab stops and a unit for selection.
     final boxed =
-        (needsBox || ctx.style.preventsWrapping) && session.canNestBox;
+        (needsBox ||
+            (ctx.style.preventsWrapping && _setsOwnWhiteSpace(element))) &&
+        session.canNestBox;
     // Plain horizontal padding becomes spacer WidgetSpans around the
     // span's text. Each padded level nests a TextSpan with placeholders,
     // which Flutter walks recursively (and, with many levels, at a
@@ -274,6 +281,14 @@ class InlineFlow {
     return [
       InlineResult(TextSpan(children: [...before, span, ...after])),
     ];
+  }
+
+  /// Whether [element] sets its own `white-space` (author CSS, or the
+  /// user-agent `nobr { white-space: nowrap }`) rather than inheriting it.
+  bool _setsOwnWhiteSpace(dom.Element element) {
+    if ((element.localName ?? '').toLowerCase() == 'nobr') return true;
+    final value = session.owner.authoredValueFor(element, 'white-space');
+    return value != null && value != 'inherit' && value != 'unset';
   }
 
   /// A `display:inline-block` element without a handler.

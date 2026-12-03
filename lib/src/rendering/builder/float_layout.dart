@@ -1,10 +1,12 @@
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../../css/css_length.dart';
 import '../../css/html_style.dart';
 import '../html_build_result.dart';
 import '../html_render_context.dart';
 import '../layout/float_flow.dart';
+import '../layout/vertical_align_box.dart';
 import 'build_session.dart';
 
 /// CSS floats and the column rows of percent-width inline-blocks and legacy
@@ -44,7 +46,64 @@ class FloatLayout {
         ),
       ];
     }
+    final outer = _outerWidth(ctx.style);
+    final available = session.availableWidth;
+    if (outer != null && available.isFinite && available > 0) {
+      // A float of a fixed width is a float column: the blocks after it
+      // flow beside it when it leaves them most of the line, and it does
+      // not separate the margins of the blocks around it.
+      final side = ctx.style.float!;
+      return [
+        ColumnResult(
+          FillWidth(
+            child: Align(
+              alignment: side == 'right'
+                  ? Alignment.topRight
+                  : Alignment.topLeft,
+              heightFactor: 1,
+              child: session.blocks.buildBlock(element, ctx),
+            ),
+          ),
+          (outer / available * 100).clamp(1.0, 100.0),
+          float: side,
+          floatWidth: outer,
+        ),
+      ];
+    }
     return [BlockResult(session.blocks.buildBlock(element, ctx))];
+  }
+
+  /// The margin-box width of a float with a px [style] width, or null.
+  double? _outerWidth(HtmlStyle style) {
+    final width = style.width;
+    if (width == null || width.isAuto || width.hasPercentage) return null;
+    final fontSize = style.resolvedFontSize;
+    final rootFontSize = session.rootStyle.resolvedFontSize;
+    final px = width.resolve(fontSize: fontSize, rootFontSize: rootFontSize);
+    if (px == null || !px.isFinite || px <= 0) return null;
+    double side(CssLength? length) {
+      if (length == null || length.isAuto || length.hasPercentage) return 0;
+      final value = length.resolve(
+        fontSize: fontSize,
+        rootFontSize: rootFontSize,
+      );
+      return value != null && value.isFinite && value > 0 ? value : 0;
+    }
+
+    double border(CssBorderSide? side) =>
+        side == null ||
+            side.style.isNone ||
+            !side.width.isFinite ||
+            side.width <= 0
+        ? 0
+        : side.width;
+    final box = style.boxSizing == CssBoxSizing.borderBox
+        ? 0.0
+        : side(style.padding?.left) +
+              side(style.padding?.right) +
+              border(style.borders?.left) +
+              border(style.borders?.right);
+    return px + box + side(style.margin?.left) + side(style.margin?.right);
   }
 
   /// A lone legacy float column (`<table align="left">` around an image) of

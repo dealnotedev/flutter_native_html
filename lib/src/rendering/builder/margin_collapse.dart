@@ -116,7 +116,8 @@ class MarginRun {
 
   /// Collapses [top] (the top margin of the box about to be placed, zero
   /// for a line box) with the margins pending above it and returns the
-  /// space to leave before the box. Before the run's first box the margin
+  /// space to leave before the box (negative: the box overlaps the one
+  /// above it). Before the run's first box the margin
   /// becomes the run's [leading] margin instead, and the space is zero.
   double place([HtmlCollapsedMargin top = HtmlCollapsedMargin.zero]) {
     final margin = _pending.collapseWith(top);
@@ -126,10 +127,9 @@ class MarginRun {
       _leading = margin;
       return 0;
     }
-    final size = margin.size;
-    // A negative collapsed margin would overlap the boxes; the flow cannot
-    // draw that, so the boxes touch instead.
-    return size > 0 ? size : 0;
+    // A negative collapsed margin overlaps the boxes: the flow draws the
+    // next box that much higher.
+    return margin.size;
   }
 
   /// Records [bottom], the bottom margin of the box just placed.

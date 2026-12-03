@@ -614,9 +614,11 @@ final class _StylesheetBuilder {
       final declaration = _declaration(_t, inner[0], close);
       if (declaration != null) {
         return CssPropertyRegistry.isValidValue(
-          declaration.name,
-          declaration.value,
-        );
+              declaration.name,
+              declaration.value,
+            ) &&
+            (cssAsciiLowerCase(declaration.name) != 'display' ||
+                CssValues.renderedAsDisplayed(declaration.value));
       }
     }
     // Anything else is general-enclosed: not supported.

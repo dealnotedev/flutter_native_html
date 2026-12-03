@@ -61,7 +61,11 @@ class ParagraphAssembler {
         .where((result) => hasInlineContent(result.span))
         .toList();
     final plain = meaningful.map((r) => r.span.toPlainText()).join();
-    if (!preserveWs && plain.contains('\n') && plain.trim().isEmpty) {
+    // Only ASCII white space collapses: a line of no-break or ideographic
+    // spaces next to a `<br>` is a line of text.
+    if (!preserveWs &&
+        plain.contains('\n') &&
+        isCollapsibleWhitespaceOnly(plain)) {
       // A BR-only block creates one empty CSS line per break. Flutter's
       // empty rich paragraph can combine fallback metrics with the strut,
       // so measure a normal line and reserve its space without extra text.
@@ -89,7 +93,11 @@ class ParagraphAssembler {
     // `white-space:pre*`, and a non-breaking space is never stripped.
     if (!preserveWs) {
       collapseAdjacentSpaces(spans);
-      spans[0] = trimSpanWhitespace(spans.first, start: true);
+      spans[0] = trimSpanWhitespace(
+        spans.first,
+        start: true,
+        preserveNewlines: containerStyle.preservesNewlines,
+      );
     }
     // Preserved tabs advance to the next tab stop; Flutter would draw each
     // as one space.

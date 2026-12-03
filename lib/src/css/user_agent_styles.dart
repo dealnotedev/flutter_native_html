@@ -14,6 +14,7 @@ typedef _Ua = ({
   dom.Element element,
   double parentFontSize,
   HtmlStyle inherited,
+  TextDirection direction,
 });
 
 /// The user-agent style sheet, as one table of rules keyed by tag name plus
@@ -49,17 +50,23 @@ typedef _Ua = ({
 abstract final class UserAgentStyles {
   /// The user-agent style of [element] (tag name [tag], lower case), whose
   /// parent has font size [parentFontSize] and passes down [inherited].
+  ///
+  /// [direction] is the element's own direction: the logical edges of the
+  /// rules (`padding-inline-start` of a list, `margin-inline-start` of a
+  /// `dd`) are on its right in a right-to-left element.
   static HtmlStyle of(
     dom.Element element,
     String tag, {
     required double parentFontSize,
     required HtmlStyle inherited,
+    TextDirection? direction,
   }) {
     final rule = _rules[tag];
     final ua = (
       element: element,
       parentFontSize: parentFontSize,
       inherited: inherited,
+      direction: direction ?? inherited.textDirection ?? TextDirection.ltr,
     );
     var style = rule == null ? HtmlStyle.empty : rule(ua);
     final attributes = element.attributes;
@@ -144,12 +151,43 @@ abstract final class UserAgentStyles {
   static const _listTags = {'ul', 'ol', 'menu', 'dir', 'dl'};
 
   /// `ul`, `ol`, `menu`, `dir`: `margin-block: 1em; padding-inline-start:
-  /// 40px`, without the vertical margins inside another list.
-  static HtmlStyle _list(_Ua ua) => HtmlStyle(
-    display: CssDisplay.block,
-    margin: _nestedList(ua.element) ? _zeroBlockMargins : _blockMargins,
-    padding: const CssEdges(left: _px40),
-  );
+  /// 40px`, without the vertical margins inside another list. An unordered
+  /// list nested in one list is `circle`, in two or more `square`:
+  /// `:is(dir,menu,ol,ul) :is(dir,menu,ul) { list-style-type: circle }`.
+  static HtmlStyle _list(_Ua ua) {
+    final tag = (ua.element.localName ?? '').toLowerCase();
+    final depth = tag == 'ol' ? 0 : _listDepth(ua.element);
+    return HtmlStyle(
+      display: CssDisplay.block,
+      margin: _nestedList(ua.element) ? _zeroBlockMargins : _blockMargins,
+      padding: _inlineStart(ua, _px40),
+      listStyleType: depth == 0
+          ? null
+          : depth == 1
+          ? 'circle'
+          : 'square',
+    );
+  }
+
+  /// [length] on the inline-start side of [ua]'s element.
+  static CssEdges _inlineStart(_Ua ua, CssLength length) =>
+      ua.direction == TextDirection.rtl
+      ? CssEdges(right: length)
+      : CssEdges(left: length);
+
+  static const _markerListTags = {'ul', 'ol', 'menu', 'dir'};
+
+  /// How many `dir`, `menu`, `ol` or `ul` elements [element] is nested in,
+  /// up to 2.
+  static int _listDepth(dom.Element element) {
+    var depth = 0;
+    for (var p = element.parent; p != null && depth < 2; p = p.parent) {
+      if (_markerListTags.contains((p.localName ?? '').toLowerCase())) {
+        depth++;
+      }
+    }
+    return depth;
+  }
 
   static const _zeroBlockMargins = CssEdges(
     top: CssLength.zero,
@@ -289,12 +327,8 @@ abstract final class UserAgentStyles {
       margin: _nestedList(ua.element) ? _zeroBlockMargins : _blockMargins,
     ),
     'dt': _fixed(_block),
-    'dd': _fixed(
-      const HtmlStyle(
-        display: CssDisplay.block,
-        margin: CssEdges(left: _px40),
-      ),
-    ),
+    'dd': (ua) =>
+        HtmlStyle(display: CssDisplay.block, margin: _inlineStart(ua, _px40)),
     'li': _fixed(const HtmlStyle(display: CssDisplay.listItem)),
     // Forms kept for their fallback content.
     'fieldset': _fixed(

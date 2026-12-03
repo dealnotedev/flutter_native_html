@@ -196,12 +196,16 @@ abstract final class CssValues {
   // --- Keyword properties ---
 
   /// `display`, or null for a value the renderer does not support (it is
-  /// then dropped, so an earlier fallback applies).
+  /// then dropped, so an earlier fallback applies). A grid container is
+  /// laid out as a block (an inline one, and an inline flex container, as
+  /// an inline-block): its items stack, but it keeps the box behaviour of
+  /// its display type (a new formatting context, an atomic inline). See
+  /// [renderedAsDisplayed] for `@supports`.
   static CssDisplay? display(String value) => switch (keyword(value)) {
     'none' => CssDisplay.none,
     'inline' => CssDisplay.inline,
-    'inline-block' => CssDisplay.inlineBlock,
-    'block' || 'flow-root' => CssDisplay.block,
+    'inline-block' || 'inline-flex' || 'inline-grid' => CssDisplay.inlineBlock,
+    'block' || 'flow-root' || 'grid' => CssDisplay.block,
     'flex' => CssDisplay.flex,
     'list-item' => CssDisplay.listItem,
     'table' => CssDisplay.table,
@@ -214,6 +218,15 @@ abstract final class CssValues {
     'table-footer-group' => CssDisplay.tableRowGroup,
     'table-cell' => CssDisplay.tableCell,
     _ => null,
+  };
+
+  /// Whether a valid `display` [value] is also laid out the way it asks
+  /// for: false for grid containers and inline flex containers, which are
+  /// accepted but laid out as blocks and inline-blocks (so
+  /// `@supports (display: grid)` is false).
+  static bool renderedAsDisplayed(String value) => switch (keyword(value)) {
+    'grid' || 'inline-grid' || 'inline-flex' => false,
+    _ => true,
   };
 
   /// `text-align`. `start` and `end` stay logical: the style resolver

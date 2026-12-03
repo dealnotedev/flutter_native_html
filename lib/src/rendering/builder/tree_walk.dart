@@ -5,6 +5,7 @@ import '../../css/html_style.dart';
 import '../html_build_result.dart';
 import '../html_render_context.dart';
 import 'build_session.dart';
+import 'margin_collapse.dart';
 import 'predicates.dart';
 
 /// Recursion over the DOM: builds nodes into [HtmlBuildResult]s and
@@ -23,13 +24,58 @@ class TreeWalk {
     final style = resolver.resolve(body, parentStyle.inheritedOnly());
     if (style.display == CssDisplay.none) return const SizedBox.shrink();
     final ctx = session.contexts.withStyle(body, style);
-    // The body keeps its children's margins inside its box: a browser
-    // paints the body's background over the whole canvas, margins
-    // included, so they must not fall outside the painted body here.
     final results = buildBoxChildren(body, ctx, boxed: !isBareBox(style));
-    return session.blocks
-        .flowBlock(body, style, results, formattingRoot: true)
-        .widget;
+    // The root element, not the body, is the formatting root: the body's
+    // margins collapse with its first and last children's (CSS 2.1
+    // §8.3.1). A browser paints the body's background over the whole
+    // canvas, margins included, so the collapsed margins are drawn inside
+    // the body's box, where its background covers them; a margin kept
+    // apart by a border or padding stays outside.
+    final blocks = session.blocks;
+    final flowed = blocks.flowContent(results, style);
+    final run = flowed.margins;
+    final own = ownMarginsOf(style, session.rootStyle.resolvedFontSize);
+    final shares = !blocks.establishesFormattingContext(body);
+    double positive(HtmlCollapsedMargin margin) =>
+        margin.size > 0 ? margin.size : 0;
+    Widget content;
+    var insideTop = 0.0;
+    var insideBottom = 0.0;
+    var outsideTop = 0.0;
+    var outsideBottom = 0.0;
+    if (shares && run.isEmpty && canCollapseThrough(style)) {
+      content = flowed.widget(top: false, bottom: false);
+      insideTop = positive(
+        own.top.collapseWith(own.bottom).collapseWith(run.leading),
+      );
+    } else {
+      final passTop = shares && passesTopMargin(style);
+      final passBottom =
+          shares && passesBottomMargin(style) && !(run.isEmpty && passTop);
+      content = flowed.widget(top: !passTop, bottom: !passBottom);
+      if (passTop) {
+        insideTop = positive(own.top.collapseWith(run.leading));
+      } else {
+        outsideTop = positive(own.top);
+      }
+      if (passBottom) {
+        insideBottom = positive(own.bottom.collapseWith(run.trailing));
+      } else {
+        outsideBottom = positive(own.bottom);
+      }
+    }
+    if (insideTop > 0 || insideBottom > 0) {
+      content = Padding(
+        padding: EdgeInsets.only(top: insideTop, bottom: insideBottom),
+        child: content,
+      );
+    }
+    final box = session.boxes.decorate(content, style, verticalMargins: false);
+    if (outsideTop == 0 && outsideBottom == 0) return box;
+    return Padding(
+      padding: EdgeInsets.only(top: outsideTop, bottom: outsideBottom),
+      child: box,
+    );
   }
 
   /// Builds all child nodes of [element] into a flat result list. [inherited]
