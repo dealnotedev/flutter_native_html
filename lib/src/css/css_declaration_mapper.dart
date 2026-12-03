@@ -605,15 +605,9 @@ class CssDeclarationMapper {
             if (length != null) wordSpacingLength = length;
           }
         case 'text-shadow':
-          // The registry does not check these values: an invalid one is
-          // dropped here, so an earlier valid declaration applies.
-          if (_textShadows(
-                value,
-                (text) => CssColor.tryParse(text),
-                const Color(0xff000000),
-                _anyLength,
-              ) !=
-              null) {
+          // Checked by the registry too; an invalid value is dropped here
+          // as well, so an earlier valid declaration applies.
+          if (CssBackgroundParser.textShadows(value) != null) {
             textShadowRaw = value;
           }
         case 'text-indent':
@@ -908,16 +902,6 @@ class CssDeclarationMapper {
         backgroundColor = parsed;
       }
     }
-    if (textShadowRaw case final raw?) {
-      textShadows =
-          _textShadows(
-            raw,
-            (text) => parseColor(text, currentColor),
-            currentColor ?? const Color(0xff000000),
-            resolveOwn,
-          ) ??
-          textShadows;
-    }
     if (textDecorationColorRaw != null) {
       textDecorationColor =
           parseColor(textDecorationColorRaw!, currentColor) ??
@@ -1023,7 +1007,8 @@ class CssDeclarationMapper {
       currentColor: currentColor ?? const Color(0xff000000),
       colorScheme:
           mentionsSystemColor(backgroundImagesRaw) ||
-              mentionsSystemColor(boxShadowRaw)
+              mentionsSystemColor(boxShadowRaw) ||
+              mentionsSystemColor(textShadowRaw)
           ? scheme
           : Brightness.light,
     );
@@ -1070,6 +1055,11 @@ class CssDeclarationMapper {
     );
     if (boxShadowRaw case final value?) {
       boxShadows = CssBackgroundParser.boxShadows(value, paintContext);
+    }
+    if (textShadowRaw case final raw?) {
+      textShadows =
+          _flutterShadows(CssBackgroundParser.textShadows(raw, paintContext)) ??
+          textShadows;
     }
     CssOutline? outline;
     if (outlineSet) {
@@ -1338,47 +1328,23 @@ class CssDeclarationMapper {
     return CssTextIndent(length, hanging: hanging, eachLine: eachLine);
   }
 
-  /// `text-shadow`: `none`, or comma-separated shadows of two or three
-  /// lengths (x, y, blur) and an optional colour (the text colour when
-  /// absent).
-  static List<Shadow>? _textShadows(
-    String value,
-    Color? Function(String text) color,
-    Color currentColor,
-    double? Function(CssLength? length, {double? percentBase}) resolve,
-  ) {
-    if (CssValues.keyword(value) == 'none') return const [];
-    final shadows = <Shadow>[];
-    for (final group in CssValues.commaGroups(value)) {
-      final lengths = <double>[];
-      Color? shadowColor;
-      for (final component in group) {
-        final length = CssValues.length(component, percentages: false);
-        if (length != null) {
-          final px = resolve(length);
-          if (px == null || lengths.length == 3) return null;
-          lengths.add(px);
-          continue;
-        }
-        if (shadowColor != null) return null;
-        shadowColor = color(value.substring(component.start, component.end));
-        if (shadowColor == null) return null;
-      }
-      if (lengths.length < 2) return null;
-      final blur = lengths.length == 3 ? lengths[2] : 0.0;
-      if (blur < 0) return null;
-      shadows.add(
-        Shadow(
-          color: shadowColor ?? currentColor,
-          offset: Offset(lengths[0], lengths[1]),
-          // CSS blurs with a standard deviation of half the radius; Flutter
-          // derives the deviation from its radius as 0.57735 * r + 0.5.
-          blurRadius: blur <= 1 ? 0 : (blur / 2 - 0.5) / 0.57735,
-        ),
-      );
-    }
-    return shadows;
-  }
+  /// The `text-shadow` [shadows] as Flutter draws them.
+  static List<Shadow>? _flutterShadows(List<CssBoxShadow>? shadows) =>
+      shadows == null
+      ? null
+      : [
+          for (final shadow in shadows)
+            Shadow(
+              color: shadow.color,
+              offset: shadow.offset,
+              // CSS blurs with a standard deviation of half the radius;
+              // Flutter derives the deviation from its radius as
+              // 0.57735 * r + 0.5.
+              blurRadius: shadow.blur <= 1
+                  ? 0
+                  : (shadow.blur / 2 - 0.5) / 0.57735,
+            ),
+        ];
 
   static TextDecoration? _textDecoration(String value) {
     final decorations = <TextDecoration>[];

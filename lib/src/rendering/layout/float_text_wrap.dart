@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show IterableProperty, listEquals;
@@ -8,6 +9,8 @@ import 'package:flutter/widgets.dart';
 import '../text_wrapping.dart' show copyTextSpan;
 import 'dry_baseline.dart';
 import 'float_flow.dart';
+import 'inline_box_fragments.dart' show InlineBoxSpan;
+import 'inline_selection.dart' show SelectionRun;
 
 /// A paragraph whose line boxes are shortened next to the floats beside it
 /// and take the full width below them (CSS 2.1 §9.5), line by line.
@@ -48,8 +51,15 @@ class FloatWrapText extends RenderObjectWidget {
     return _FloatTextRuns(
       runs: plan,
       children: [
-        for (final run in plan)
-          _segment(sliceInlineSpan(span, run.start, run.end)),
+        for (var i = 0; i < plan.length; i++)
+          // A selection copies the runs as one paragraph.
+          SelectionRun(
+            paragraph: plan,
+            index: i,
+            // The forced break that ended the run before is not in either.
+            breakBefore: i > 0 && plan[i].start > plan[i - 1].end,
+            child: _segment(sliceInlineSpan(span, plan[i].start, plan[i].end)),
+          ),
       ],
     );
   }
@@ -153,6 +163,15 @@ InlineSpan sliceInlineSpan(InlineSpan span, int start, int end) {
       }
       if (same) return node;
       if (kept == null && keptChildren == null) return null;
+      if (node is InlineBoxSpan) {
+        // A piece of an inline box: the edges cut off are not drawn
+        // (`box-decoration-break: slice`).
+        return node.copy(
+          box: node.box.withEdges(start: start <= from, end: end >= position),
+          text: kept ?? '',
+          children: keptChildren ?? const [],
+        );
+      }
       return copyTextSpan(
         node,
         text: kept ?? '',
@@ -195,23 +214,33 @@ class _FloatWrapTextElement extends RenderObjectElement {
   bool _deferredCallbackScheduled = false;
   void _scheduleRebuild() {
     if (_deferredCallbackScheduled) return;
-    final defer = switch (SchedulerBinding.instance.schedulerPhase) {
-      SchedulerPhase.idle || SchedulerPhase.postFrameCallbacks => true,
-      SchedulerPhase.transientCallbacks ||
-      SchedulerPhase.midFrameMicrotasks ||
-      SchedulerPhase.persistentCallbacks => false,
-    };
-    if (!defer) {
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    if (phase == SchedulerPhase.persistentCallbacks) {
+      // Dirtied while the tree builds or lays out: the layout callback
+      // rebuilds them.
       renderObject.scheduleLayoutCallback();
       return;
     }
     _deferredCallbackScheduled = true;
-    SchedulerBinding.instance.scheduleFrameCallback(_frameCallback);
+    if (phase == SchedulerPhase.idle ||
+        phase == SchedulerPhase.postFrameCallbacks) {
+      SchedulerBinding.instance.scheduleFrameCallback(_frameCallback);
+    } else {
+      // Before this frame's build: still in this frame.
+      scheduleMicrotask(() => _frameCallback(Duration.zero));
+    }
   }
 
   void _frameCallback(Duration timestamp) {
     _deferredCallbackScheduled = false;
-    if (mounted) renderObject.scheduleLayoutCallback();
+    if (!mounted) return;
+    // Dirty descendants (an image that has loaded) rebuild before layout:
+    // an ancestor that measures this paragraph's intrinsic size before
+    // laying it out (a table sizing its columns) then measures them as
+    // they are. Rebuilt during this box's layout, they would change its
+    // size after the ancestor has used it.
+    owner!.buildScope(this);
+    renderObject.scheduleLayoutCallback();
   }
 
   @override

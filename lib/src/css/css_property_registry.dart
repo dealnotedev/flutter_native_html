@@ -199,6 +199,7 @@ abstract final class CssPropertyRegistry {
       ],
     ),
     CssPropertyInfo('letter-spacing', inherited: true, initial: 'normal'),
+    CssPropertyInfo('text-shadow', inherited: true, initial: 'none'),
     CssPropertyInfo('text-align', inherited: true, initial: 'start'),
     CssPropertyInfo('text-transform', inherited: true, initial: 'none'),
     CssPropertyInfo('text-decoration-line', inherited: false, initial: 'none'),
@@ -399,6 +400,7 @@ abstract final class CssPropertyRegistry {
     'background-clip': (v) =>
         CssBackgroundParser.boxList(v, clip: true) != null,
     'box-shadow': (v) => CssBackgroundParser.boxShadows(v) != null,
+    'text-shadow': (v) => CssBackgroundParser.textShadows(v) != null,
     'outline-style': (v) => CssBackgroundParser.outlineStyle(v) != null,
     'outline-width': (v) => CssValues.borderWidthOf(v) != null,
     'outline-offset': (v) => CssValues.lengthOf(v, percentages: false) != null,

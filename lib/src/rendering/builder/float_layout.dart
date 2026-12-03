@@ -10,6 +10,7 @@ import '../html_render_context.dart';
 import '../layout/block_column.dart';
 import '../layout/float_flow.dart';
 import '../layout/float_text_wrap.dart';
+import '../layout/inline_box_fragments.dart' show InlineBoxDecorations;
 import '../layout/paragraph_min_width.dart';
 import '../layout/vertical_align_box.dart';
 import '../text_wrapping.dart' show SoftBreakSelection;
@@ -308,22 +309,41 @@ class FloatLayout {
 
   /// [paragraph], as built by a [ParagraphAssembler], with its lines
   /// wrapping around the floats beside it; unchanged when its text cannot
-  /// be split (tab stops, blank lines).
+  /// be split (tab stops, a first-line or hanging `text-indent` that moves
+  /// the lines, blank lines).
   static Widget wrappingParagraph(Widget paragraph) {
     Widget? node = paragraph;
-    Widget Function(Widget)? rewrap;
+    var softBreaks = false;
+    var inlineBoxes = false;
     if (node is ParagraphMinWidth) node = node.child;
     if (node is SoftBreakSelection) {
-      rewrap = _softBreaks;
+      softBreaks = true;
       node = node.child;
     }
     if (node is ParagraphMinWidth) node = node.child;
+    // Each run of lines draws the fragments of the inline boxes it holds.
+    if (node is InlineBoxDecorations) {
+      inlineBoxes = true;
+      node = node.child;
+    }
     if (node is! Text) return paragraph;
-    return FloatWrapText(paragraph: paragraph, text: node, wrapSegment: rewrap);
+    return FloatWrapText(
+      paragraph: paragraph,
+      text: node,
+      wrapSegment: switch ((softBreaks, inlineBoxes)) {
+        (false, false) => null,
+        (true, false) => _softBreaks,
+        (false, true) => _inlineBoxes,
+        (true, true) => (segment) => _softBreaks(_inlineBoxes(segment)),
+      },
+    );
   }
 
   static Widget _softBreaks(Widget segment) =>
       SoftBreakSelection(child: segment);
+
+  static Widget _inlineBoxes(Widget segment) =>
+      InlineBoxDecorations(child: segment);
 
   /// Flows [results] top to bottom into a float flow, collapsing the
   /// margins between the blocks; the margins at the run's edges are left
@@ -463,6 +483,9 @@ class FloatLayout {
           buffer.add(result);
         case ColumnResult():
           flushInline();
+          // The text after a block does not start the block's first line
+          // (`text-indent`); a float does not end it.
+          paragraphs.noteBlock();
           if (result.float == null) placeContent();
           out.addColumn(result);
         case FloatResult():
@@ -470,6 +493,7 @@ class FloatLayout {
         case BlockResult():
           flushInline();
           flushColumns();
+          paragraphs.noteBlock();
           placeBlock(result);
       }
     }

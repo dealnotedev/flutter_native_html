@@ -100,6 +100,16 @@ class HtmlSelectionDelegate extends StaticSelectionContainerDelegate {
   /// What separates the text of [before] from the text of [after] that
   /// follows it in reading order.
   static String separatorBetween(Selectable before, Selectable after) {
+    // Runs of lines of one paragraph laid out apart (beside floats): the
+    // lines continue, unless a forced break ended the run before.
+    final run = _SelectionRunState._runs[before]?.widget;
+    final next = _SelectionRunState._runs[after]?.widget;
+    if (run != null &&
+        next != null &&
+        identical(run.paragraph, next.paragraph) &&
+        run.index != next.index) {
+      return next.index > run.index && next.breakBefore ? '\n' : '';
+    }
     final beforeTransform = before.getTransformTo(null);
     final afterTransform = after.getTransformTo(null);
     // The runs of one paragraph (split by its inline boxes) share its
@@ -121,5 +131,86 @@ class HtmlSelectionDelegate extends StaticSelectionContainerDelegate {
       return '\n\n';
     }
     return '\n';
+  }
+}
+
+/// Marks the text of [child] as run [index] of the lines of [paragraph],
+/// a paragraph laid out in separate pieces (the lines beside a float and
+/// below it): [HtmlSelectionStructure] joins the copied text of its runs
+/// without a separator, as one paragraph, or with a line feed when a
+/// forced line break ended the run before ([breakBefore]).
+class SelectionRun extends StatefulWidget {
+  /// Marks [child] as run [index] of [paragraph].
+  const SelectionRun({
+    super.key,
+    required this.paragraph,
+    required this.index,
+    this.breakBefore = false,
+    required this.child,
+  });
+
+  /// The paragraph the run belongs to: the same object for all its runs.
+  final Object paragraph;
+
+  /// The run's place in the paragraph.
+  final int index;
+
+  /// Whether a forced line break ends the run before this one.
+  final bool breakBefore;
+
+  /// The run's text.
+  final Widget child;
+
+  @override
+  State<SelectionRun> createState() => _SelectionRunState();
+}
+
+class _SelectionRunState extends State<SelectionRun> {
+  /// The run each selectable registered through a [SelectionRun] is in.
+  static final _runs = Expando<_SelectionRunState>('SelectionRun');
+
+  SelectionRegistrar? _parent;
+
+  // A new registrar object when the parent changes, so the selectables
+  // register again (with the new parent).
+  _RunRegistrar? _registrar;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final parent = SelectionContainer.maybeOf(context);
+    if (!identical(parent, _parent)) {
+      _parent = parent;
+      _registrar = parent == null ? null : _RunRegistrar(this, parent);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final registrar = _registrar;
+    if (registrar == null) return widget.child;
+    return SelectionRegistrarScope(registrar: registrar, child: widget.child);
+  }
+}
+
+/// Registers selectables with [parent], marking them as in [run].
+class _RunRegistrar implements SelectionRegistrar {
+  _RunRegistrar(this.run, this.parent);
+
+  final _SelectionRunState run;
+  final SelectionRegistrar parent;
+
+  @override
+  void add(Selectable selectable) {
+    _SelectionRunState._runs[selectable] = run;
+    parent.add(selectable);
+  }
+
+  @override
+  void remove(Selectable selectable) {
+    if (identical(_SelectionRunState._runs[selectable], run)) {
+      _SelectionRunState._runs[selectable] = null;
+    }
+    parent.remove(selectable);
   }
 }

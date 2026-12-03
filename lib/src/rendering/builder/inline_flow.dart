@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
 import '../../config/html_render_config.dart';
+import '../../css/css_background_values.dart' show CssBoxShadow;
 import '../../css/css_length.dart';
 import '../../css/html_style.dart';
 import '../html_build_result.dart';
@@ -674,15 +675,29 @@ class InlineFlow {
     };
     final opacity = (style.opacity ?? 1).clamp(0.0, 1.0);
     final background = hidden ? null : style.backgroundColor;
+    CssBorderStyle styleOf(CssBorderSide? side) =>
+        side?.style ?? CssBorderStyle.solid;
     final box = InlineBoxStyle(
       color: background?.withValues(alpha: background.a * opacity),
       top: side(borders?.top),
       bottom: side(borders?.bottom),
       left: left,
       right: right,
+      topStyle: styleOf(borders?.top),
+      rightStyle: styleOf(borders?.right),
+      bottomStyle: styleOf(borders?.bottom),
+      leftStyle: styleOf(borders?.left),
       radius: radius,
       paddingTop: padding.top,
       paddingBottom: padding.bottom,
+      shadows: hidden
+          ? const []
+          : [
+              for (final shadow in style.boxShadows ?? const <CssBoxShadow>[])
+                shadow.mapColor(
+                  (color) => color.withValues(alpha: color.a * opacity),
+                ),
+            ],
     );
     InlineSpan spacer(double width) =>
         InlineSpacerSpan(child: SizedBox(width: width, height: 0));
@@ -990,6 +1005,7 @@ class InlineFlow {
         hasMargin ||
         hasBorder ||
         style.backgroundImage != null ||
+        (style.boxShadows?.isNotEmpty ?? false) ||
         ((style.backgroundColor != null || hasBorder) && hasRadius) ||
         style.opacity != null ||
         style.overflowHidden == true;

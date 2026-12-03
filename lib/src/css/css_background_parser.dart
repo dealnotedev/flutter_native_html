@@ -33,7 +33,10 @@ final class CssBackgroundContext {
   });
 
   /// A context for grammar checks: any sizes resolve the units.
-  static const syntax = CssBackgroundContext();
+  static const syntax = CssBackgroundContext(
+    viewportWidth: 100,
+    viewportHeight: 100,
+  );
 
   /// The element's font size, for `em`.
   final double fontSize;
@@ -876,7 +879,21 @@ abstract final class CssBackgroundParser {
   static List<CssBoxShadow>? boxShadows(
     String value, [
     CssBackgroundContext context = CssBackgroundContext.syntax,
-  ]) {
+  ]) => _shadows(value, context, box: true);
+
+  /// `text-shadow`: `none` (an empty list) or a comma list of shadows, each
+  /// `<length>{2,3} && <color>?` (no spread, no `inset`). Null when
+  /// invalid.
+  static List<CssBoxShadow>? textShadows(
+    String value, [
+    CssBackgroundContext context = CssBackgroundContext.syntax,
+  ]) => _shadows(value, context, box: false);
+
+  static List<CssBoxShadow>? _shadows(
+    String value,
+    CssBackgroundContext context, {
+    required bool box,
+  }) {
     final groups = CssValues.commaGroups(value);
     if (groups.length == 1 &&
         groups.single.length == 1 &&
@@ -885,7 +902,7 @@ abstract final class CssBackgroundParser {
     }
     final result = <CssBoxShadow>[];
     for (final group in groups) {
-      final shadow = _shadow(group, context);
+      final shadow = _shadow(group, context, box: box);
       if (shadow == null) return null;
       result.add(shadow);
     }
@@ -894,15 +911,16 @@ abstract final class CssBackgroundParser {
 
   static CssBoxShadow? _shadow(
     List<CssComponentValue> words,
-    CssBackgroundContext context,
-  ) {
+    CssBackgroundContext context, {
+    required bool box,
+  }) {
     if (words.isEmpty) return null;
     var inset = false;
     Color? color;
     final lengths = <double>[];
     var lengthsDone = false;
     for (final word in words) {
-      if (CssValues.ident(word) == 'inset') {
+      if (box && CssValues.ident(word) == 'inset') {
         if (inset) return null;
         inset = true;
         if (lengths.isNotEmpty) lengthsDone = true;
@@ -910,7 +928,7 @@ abstract final class CssBackgroundParser {
       }
       final length = CssValues.length(word, percentages: false);
       if (length != null) {
-        if (lengthsDone || lengths.length >= 4) return null;
+        if (lengthsDone || lengths.length >= (box ? 4 : 3)) return null;
         final px = context.px(length);
         if (px == null) return null;
         lengths.add(px);

@@ -5,8 +5,13 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
+import '../../css/css_background_values.dart';
+import '../../css/html_style.dart';
 import '../html_build_result.dart';
 import '../link_gestures.dart';
+import '../paint/box_geometry.dart';
+import '../paint/css_border_painter.dart';
+import '../paint/css_shadow_painter.dart';
 import '../text_wrapping.dart';
 import 'inline_advances.dart';
 
@@ -85,23 +90,37 @@ class InlineBoxStyle {
     this.right = BorderSide.none,
     this.bottom = BorderSide.none,
     this.left = BorderSide.none,
+    this.topStyle = CssBorderStyle.solid,
+    this.rightStyle = CssBorderStyle.solid,
+    this.bottomStyle = CssBorderStyle.solid,
+    this.leftStyle = CssBorderStyle.solid,
     this.radius = BorderRadius.zero,
     this.paddingTop = 0,
     this.paddingBottom = 0,
+    this.shadows = const [],
     this.lines = const [],
   });
 
   /// The background colour, or null for none.
   final Color? color;
 
-  /// The border sides (drawn solid).
+  /// The widths and colours of the border sides.
   final BorderSide top, right, bottom, left;
+
+  /// The styles of the border sides: a side that is not solid (dashed,
+  /// dotted, double or a shaded 3D style) is drawn by the CSS border
+  /// painter, as on a block.
+  final CssBorderStyle topStyle, rightStyle, bottomStyle, leftStyle;
 
   /// The corner radii of the whole box (sliced with it).
   final BorderRadius radius;
 
   /// The vertical padding, drawn outside the content area.
   final double paddingTop, paddingBottom;
+
+  /// The box shadows (`box-shadow`), drawn around (or, `inset`, inside)
+  /// each fragment.
+  final List<CssBoxShadow> shadows;
 
   /// Decoration lines drawn over the box's text.
   final List<InlineDecorationLine> lines;
@@ -110,7 +129,53 @@ class InlineBoxStyle {
   bool get isVisible =>
       (color != null && color!.a > 0) ||
       lines.isNotEmpty ||
+      shadows.any((shadow) => shadow.color.a > 0) ||
       [top, right, bottom, left].any((side) => side.width > 0);
+
+  /// A copy with the given fields replaced.
+  InlineBoxStyle copyWith({
+    Color? color,
+    BorderSide? top,
+    BorderSide? right,
+    BorderSide? bottom,
+    BorderSide? left,
+    BorderRadius? radius,
+    List<CssBoxShadow>? shadows,
+    List<InlineDecorationLine>? lines,
+  }) => InlineBoxStyle(
+    color: color ?? this.color,
+    top: top ?? this.top,
+    right: right ?? this.right,
+    bottom: bottom ?? this.bottom,
+    left: left ?? this.left,
+    topStyle: topStyle,
+    rightStyle: rightStyle,
+    bottomStyle: bottomStyle,
+    leftStyle: leftStyle,
+    radius: radius ?? this.radius,
+    paddingTop: paddingTop,
+    paddingBottom: paddingBottom,
+    shadows: shadows ?? this.shadows,
+    lines: lines ?? this.lines,
+  );
+
+  /// This box, or the piece of it that lacks its start edge (unless
+  /// [start]) or its end edge (unless [end]): the border and the rounded
+  /// corners of a missing edge are not drawn (`box-decoration-break:
+  /// slice`). As in the fragments, the start edge is the left one.
+  InlineBoxStyle withEdges({required bool start, required bool end}) {
+    if (start && end) return this;
+    return copyWith(
+      left: start ? left : BorderSide.none,
+      right: end ? right : BorderSide.none,
+      radius: radius.copyWith(
+        topLeft: start ? radius.topLeft : Radius.zero,
+        bottomLeft: start ? radius.bottomLeft : Radius.zero,
+        topRight: end ? radius.topRight : Radius.zero,
+        bottomRight: end ? radius.bottomRight : Radius.zero,
+      ),
+    );
+  }
 
   @override
   bool operator ==(Object other) =>
@@ -120,9 +185,14 @@ class InlineBoxStyle {
       other.right == right &&
       other.bottom == bottom &&
       other.left == left &&
+      other.topStyle == topStyle &&
+      other.rightStyle == rightStyle &&
+      other.bottomStyle == bottomStyle &&
+      other.leftStyle == leftStyle &&
       other.radius == radius &&
       other.paddingTop == paddingTop &&
       other.paddingBottom == paddingBottom &&
+      listEquals(other.shadows, shadows) &&
       listEquals(other.lines, lines);
 
   @override
@@ -132,9 +202,11 @@ class InlineBoxStyle {
     right,
     bottom,
     left,
+    Object.hash(topStyle, rightStyle, bottomStyle, leftStyle),
     radius,
     paddingTop,
     paddingBottom,
+    Object.hashAll(shadows),
     Object.hashAll(lines),
   );
 }
@@ -170,13 +242,14 @@ class InlineBoxSpan extends WrappingTextSpan {
 
   /// A copy with the given fields replaced (see `copyTextSpan`).
   InlineBoxSpan copy({
+    InlineBoxStyle? box,
     String? text,
     List<InlineSpan>? children,
     GestureRecognizer? recognizer,
     MouseCursor? cursor,
     String? semanticsLabel,
   }) => InlineBoxSpan(
-    box: box,
+    box: box ?? this.box,
     unbreakable: unbreakable,
     wrapping: wrapping,
     preserveWhitespace: preserveWhitespace,
@@ -237,15 +310,16 @@ InlineSpan fadedSpan(InlineSpan span, double opacity) {
   if (span is InlineBoxSpan) {
     final box = span.box;
     return InlineBoxSpan(
-      box: InlineBoxStyle(
+      box: box.copyWith(
         color: fade(box.color),
         top: box.top.copyWith(color: fade(box.top.color)),
         right: box.right.copyWith(color: fade(box.right.color)),
         bottom: box.bottom.copyWith(color: fade(box.bottom.color)),
         left: box.left.copyWith(color: fade(box.left.color)),
-        radius: box.radius,
-        paddingTop: box.paddingTop,
-        paddingBottom: box.paddingBottom,
+        shadows: [
+          for (final shadow in box.shadows)
+            shadow.mapColor((color) => fade(color)!),
+        ],
         lines: [
           for (final line in box.lines)
             InlineDecorationLine(
@@ -651,8 +725,48 @@ class RenderInlineBoxDecorations extends RenderProxyBox {
       bottomRight: last ? box.radius.bottomRight : Radius.zero,
     );
     final rrect = radius.toRRect(rect);
+    final left = first ? box.left : BorderSide.none;
+    final right = last ? box.right : BorderSide.none;
+    if (box.shadows.isNotEmpty) paintOuterShadows(canvas, rrect, box.shadows);
     if (box.color case final color? when color.a > 0) {
       canvas.drawRRect(rrect, Paint()..color = color);
+    }
+    if (box.shadows.any((shadow) => shadow.inset)) {
+      final paddingBox = deflateRRect(
+        rrect,
+        EdgeInsets.fromLTRB(
+          left.width,
+          box.top.width,
+          right.width,
+          box.bottom.width,
+        ),
+      );
+      paintInsetShadows(canvas, paddingBox, box.shadows);
+    }
+    bool patterned(BorderSide side, CssBorderStyle style) =>
+        side.width > 0 &&
+        side.style != BorderStyle.none &&
+        style != CssBorderStyle.solid;
+    if (patterned(box.top, box.topStyle) ||
+        patterned(box.bottom, box.bottomStyle) ||
+        patterned(left, box.leftStyle) ||
+        patterned(right, box.rightStyle)) {
+      // Dashed, dotted, double and 3D sides: the painter of block borders.
+      CssBorderSide? css(BorderSide side, CssBorderStyle style) =>
+          side.width <= 0 || side.style == BorderStyle.none
+          ? null
+          : CssBorderSide(width: side.width, color: side.color, style: style);
+      paintCssBorders(
+        canvas,
+        rrect,
+        CssBorders(
+          top: css(box.top, box.topStyle),
+          right: css(right, box.rightStyle),
+          bottom: css(box.bottom, box.bottomStyle),
+          left: css(left, box.leftStyle),
+        ),
+      );
+      return;
     }
     void edge(BorderSide side, Rect band) {
       if (side.width <= 0 || side.style == BorderStyle.none) return;
