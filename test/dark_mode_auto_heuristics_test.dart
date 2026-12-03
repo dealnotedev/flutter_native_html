@@ -141,6 +141,10 @@ void main() {
       '<p>Body</p><img src="cid:banner" width="600" height="300" alt="">',
       // A background image.
       '<div style="background:url(cid:paper)"><p>Body</p></div>',
+      // Flex layouts, inline and legacy ones included.
+      '<div style="display:flex"><div>Left</div><div>Right</div></div>',
+      '<p>Body <span style="display:inline-flex">Badge</span></p>',
+      '<div style="display:-webkit-box"><div>Left</div></div>',
     ]) {
       final decision = await _decide(tester, html);
       expect(

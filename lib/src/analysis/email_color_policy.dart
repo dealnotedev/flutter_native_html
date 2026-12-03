@@ -360,7 +360,8 @@ bool _simpleStyle(HtmlStyle style, HtmlStyle base) {
       HSLColor.fromColor(background).saturation >= 0.15) {
     return false;
   }
-  if (style.display == CssDisplay.flex) return false;
+  // Any flex container: `flex`, `inline-flex` and the legacy WebKit boxes.
+  if (style.isFlexContainer) return false;
   bool small(CssLength? length) {
     if (length == null || length.isAuto) return true;
     if (length.unit == CssLengthUnit.percent) return true;
