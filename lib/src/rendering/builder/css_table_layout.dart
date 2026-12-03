@@ -27,17 +27,10 @@ import 'subtree_facts.dart';
 /// What [CssTableLayout.buildTableGrid] built.
 class CssTableGridResult {
   /// Creates a result.
-  CssTableGridResult({
-    required this.widget,
-    required this.empty,
-    required this.collapsed,
-  });
+  CssTableGridResult({required this.widget, required this.collapsed});
 
   /// The captions and the grid.
   final Widget widget;
-
-  /// Whether the table has no rows.
-  final bool empty;
 
   /// Whether the grid draws the table's borders itself (collapsing border
   /// model), so the table's box must not draw them again.
@@ -325,15 +318,14 @@ class CssTableLayout {
     if (rows.isEmpty) {
       return CssTableGridResult(
         widget: withCaptions(const SizedBox.shrink()),
-        empty: true,
         collapsed: false,
       );
     }
     // Row groups bound row spans.
     for (var end = rows.length; end > 0;) {
-      final group = rows[end - 1].groupKey;
+      final group = rows[end - 1].group;
       var start = end - 1;
-      while (start > 0 && identical(rows[start - 1].groupKey, group)) {
+      while (start > 0 && identical(rows[start - 1].group, group)) {
         start--;
       }
       for (var i = start; i < end; i++) {
@@ -358,7 +350,6 @@ class CssTableLayout {
       // A grid beyond the layout budget: the rows stack.
       return CssTableGridResult(
         widget: withCaptions(_stackRows(rows, ctx)),
-        empty: false,
         collapsed: false,
       );
     }
@@ -483,7 +474,6 @@ class CssTableLayout {
       percentInset: sizing.percentInset,
       minWidth: sizing.minWidth,
       minWidthPercent: sizing.minWidthPercent,
-      maxWidth: sizing.maxWidth,
       height: sizing.height,
       heightPercent: sizing.heightPercent,
       horizontalSpacing: spacing.h,
@@ -506,11 +496,7 @@ class CssTableLayout {
       squeezeToFit: session.config.fitToWidth,
       children: children,
     );
-    return CssTableGridResult(
-      widget: withCaptions(grid),
-      empty: false,
-      collapsed: collapse,
-    );
+    return CssTableGridResult(widget: withCaptions(grid), collapsed: collapse);
   }
 
   HtmlRenderContext _context(dom.Element element, HtmlRenderContext parent) =>
@@ -741,7 +727,6 @@ class CssTableLayout {
     double percentInset,
     double? minWidth,
     double? minWidthPercent,
-    double? maxWidth,
     double? height,
     double? heightPercent,
   })
@@ -814,7 +799,6 @@ class CssTableLayout {
       minWidthPercent: style.minWidth?.unit == CssLengthUnit.percent
           ? style.minWidth!.value
           : null,
-      maxWidth: null,
       height: height == null
           ? null
           : math.max(0.0, height - (borderBox ? verticalInset : 0)),
@@ -1353,7 +1337,7 @@ class CssTableLayout {
     for (var start = 0; start < rows.length;) {
       var end = start + 1;
       while (end < rows.length &&
-          identical(rows[end].groupKey, rows[start].groupKey)) {
+          identical(rows[end].group, rows[start].group)) {
         end++;
       }
       final group = rows[start].group;
@@ -1479,8 +1463,6 @@ class _TableRow {
   final _GroupKind kind;
   final cells = <_TableCell>[];
   int groupEnd = 0;
-
-  Object? get groupKey => group;
 }
 
 class _TableCell {
