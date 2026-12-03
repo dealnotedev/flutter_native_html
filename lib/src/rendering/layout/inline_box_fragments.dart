@@ -475,7 +475,9 @@ const wordJoinerCharacter = '\u2060';
 /// that glyph instead). No line break on either side, except before it
 /// with [breakBefore] (the start edge of a box: a zero-width space first,
 /// as the text engine broke before the inline boxes it used to be).
-/// Copied and read as nothing.
+/// Copied and read as nothing; its plain text keeps its characters (not an
+/// empty semantics label), so text offsets taken from the plain text
+/// match the paragraph's.
 ///
 /// Text, unlike an inline box per edge, keeps the paragraph linear in
 /// the text engine, which lays out many inline boxes super-linearly.
@@ -487,7 +489,7 @@ InlineSpan inlineSpace(double width, {bool breakBefore = false}) => TextSpan(
       CopyAsTextSpan(
         copyText: '',
         text: wordJoinerCharacter,
-        semanticsLabel: '',
+        silent: true,
         style: TextStyle(letterSpacing: width),
       ),
   ],
@@ -496,13 +498,13 @@ InlineSpan inlineSpace(double width, {bool breakBefore = false}) => TextSpan(
 const InlineSpan _plainJoiner = CopyAsTextSpan(
   copyText: '',
   text: wordJoinerCharacter,
-  semanticsLabel: '',
+  silent: true,
 );
 
 const InlineSpan _zeroWidthSpace = CopyAsTextSpan(
   copyText: '',
   text: '\u200b',
-  semanticsLabel: '',
+  silent: true,
 );
 
 /// Whether [span] holds an [InlineBoxSpan].

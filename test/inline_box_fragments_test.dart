@@ -170,6 +170,40 @@ void main() {
     });
   });
 
+  group('the edges of an inline box', () {
+    testWidgets('keep the offsets of the plain text those of the paragraph', (
+      tester,
+    ) async {
+      // The margin before a button is text of the paragraph; read as
+      // nothing, its plain text still has its characters, so a selection
+      // of the whole plain text covers the buttons.
+      await _pump(
+        tester,
+        '<div style="text-align:right"><span style="margin-left:8px"><a '
+        'href="https://example.com" style="display:inline-block;padding:12px '
+        '20px">Label</a></span></div>',
+      );
+      final paragraph = tester
+          .renderObjectList<RenderParagraph>(find.byType(RichText))
+          .firstWhere((p) => p.text.toPlainText().contains('￼'));
+      final plain = paragraph.text.toPlainText();
+      expect(
+        plain.length,
+        paragraph.text.toPlainText(includeSemanticsLabels: false).length,
+      );
+      final boxes = paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: 0, extentOffset: plain.length),
+      );
+      final width = boxes.fold<double>(0, (w, box) => w + box.right - box.left);
+      expect(width, greaterThan(50));
+      // Screen readers read the button, not the spacer characters.
+      final semantics = tester.getSemantics(
+        find.text('Label', findRichText: true),
+      );
+      expect(semantics.label, isNot(contains('⁠')));
+    });
+  });
+
   group('many decorated inline boxes', () {
     testWidgets('lay out in linear time, without inline boxes', (tester) async {
       // The text engine lays out a paragraph with thousands of inline
