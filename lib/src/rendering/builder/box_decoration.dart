@@ -124,8 +124,8 @@ class BoxDecorator {
         side == null ||
             side.width <= 0 ||
             !side.width.isFinite ||
-            side.style == CssBorderStyle.none ||
-            side.style == CssBorderStyle.solid
+            side.style.isNone ||
+            side.style.paintsSolid
         ? 0
         : side.width;
     final patternedInsets = style.borders == null

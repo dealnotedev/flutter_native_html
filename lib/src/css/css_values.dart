@@ -1,0 +1,962 @@
+/// Property value parsing on the component values of the CSS tokenizer.
+///
+/// [CssValues] holds the pieces every value grammar shares (CSS-wide
+/// keywords, splitting a value into words and comma groups, lengths and
+/// numbers with their range restrictions) and the typed parsers of the
+/// keyword and composite values the renderer understands. The property
+/// registry validates declarations with them and the declaration mapper
+/// turns the cascaded values into an `HtmlStyle` with the same functions,
+/// so a value is accepted exactly when it is rendered.
+///
+/// Internal to the package.
+library;
+
+import 'dart:math' as math;
+
+import 'package:flutter/widgets.dart';
+
+import 'css_color.dart';
+import 'css_length.dart';
+import 'css_math.dart';
+import 'css_tokenizer.dart';
+import 'html_style.dart';
+
+/// Shared value parsers.
+abstract final class CssValues {
+  /// The CSS-wide keywords, valid for every property.
+  static const Set<String> wideKeywords = {
+    'inherit',
+    'initial',
+    'unset',
+    'revert',
+    'revert-layer',
+  };
+
+  /// The CSS-wide keyword [value] is (lower case), or null.
+  static String? wideKeyword(String value) {
+    final trimmed = value.trim();
+    if (trimmed.length < 5 || trimmed.length > 12) return null;
+    final lower = cssAsciiLowerCase(trimmed);
+    return wideKeywords.contains(lower) ? lower : null;
+  }
+
+  /// Whether [value] references a custom property (`var(`, any case).
+  static bool hasVar(String value) {
+    for (var i = value.indexOf('('); i >= 3; i = value.indexOf('(', i + 1)) {
+      if (cssEqualsIgnoreCase(value.substring(i - 3, i), 'var')) return true;
+    }
+    return false;
+  }
+
+  /// The top-level component values of [value] without whitespace.
+  static List<CssComponentValue> words(String value) => [
+    for (final component in parseComponentValues(value))
+      if (!isWhitespace(component)) component,
+  ];
+
+  /// The top-level comma-separated groups of [value], each without
+  /// whitespace. A group is empty for `a,,b` or a trailing comma.
+  static List<List<CssComponentValue>> commaGroups(String value) =>
+      splitCommas(parseComponentValues(value));
+
+  /// [values] split at top-level commas, whitespace dropped.
+  static List<List<CssComponentValue>> splitCommas(
+    List<CssComponentValue> values,
+  ) {
+    final groups = <List<CssComponentValue>>[[]];
+    for (final value in values) {
+      if (value is CssToken && value.type == CssTokenType.comma) {
+        groups.add([]);
+      } else if (!isWhitespace(value)) {
+        groups.last.add(value);
+      }
+    }
+    return groups;
+  }
+
+  /// Whether [value] is a whitespace token.
+  static bool isWhitespace(CssComponentValue value) =>
+      value is CssToken && value.isWhitespace;
+
+  /// The identifier [value] is, lower case, or null.
+  static String? ident(CssComponentValue value) =>
+      value is CssIdentToken ? cssAsciiLowerCase(value.value) : null;
+
+  /// The single identifier [value] consists of, lower case, or null.
+  static String? keyword(String value) {
+    final trimmed = value.trim();
+    // Fast path: a plain ASCII keyword without escapes or comments.
+    var plain = trimmed.isNotEmpty;
+    for (var i = 0; i < trimmed.length && plain; i++) {
+      final c = trimmed.codeUnitAt(i) | 0x20;
+      plain =
+          (c >= 0x61 && c <= 0x7a) ||
+          (i > 0 && (c == 0x2d || (c >= 0x30 && c <= 0x39))) ||
+          (i == 0 && c == 0x2d && trimmed.length > 1);
+    }
+    if (plain) {
+      final first = trimmed.codeUnitAt(0);
+      // `-1` is a number and `--x` is not a keyword the grammars use.
+      if (first != 0x2d ||
+          (trimmed.length > 1 &&
+              !(trimmed.codeUnitAt(1) >= 0x30 &&
+                  trimmed.codeUnitAt(1) <= 0x39))) {
+        return cssAsciiLowerCase(trimmed);
+      }
+    }
+    final all = words(value);
+    return all.length == 1 ? ident(all.single) : null;
+  }
+
+  /// The single component value of [value], or null when it has none or
+  /// more than one.
+  static CssComponentValue? single(String value) {
+    final all = words(value);
+    return all.length == 1 ? all.single : null;
+  }
+
+  // --- Numbers and lengths ---
+
+  /// A `<length>` or `<length-percentage>` (with [percentages]) from one
+  /// component value: a dimension, a percentage, unitless zero or a math
+  /// function. With [negative] false, a negative literal is invalid; a
+  /// negative math result is clamped where it is used.
+  static CssLength? length(
+    CssComponentValue value, {
+    bool percentages = true,
+    bool negative = true,
+  }) {
+    if (value is CssIdentToken) return null; // `auto` is not a <length>
+    final length = CssLength.fromComponent(value);
+    if (length == null) return null;
+    if (!percentages) {
+      if (length.unit == CssLengthUnit.percent) return null;
+      if (length.isCalc) {
+        // Reparse as a pure <length>: `calc(10% + 1px)` is invalid here.
+        if (CssMathExpression.tryParse(value, CssMathType.length) == null) {
+          return null;
+        }
+      }
+    }
+    if (!negative && !length.isCalc && length.value < 0) return null;
+    return length;
+  }
+
+  /// [length] of a whole declaration value.
+  static CssLength? lengthOf(
+    String value, {
+    bool percentages = true,
+    bool negative = true,
+  }) {
+    final component = single(value);
+    return component == null
+        ? null
+        : length(component, percentages: percentages, negative: negative);
+  }
+
+  /// A `<number>` from one component value: a number token or a math
+  /// function computing to a number. Null when not finite or below [min].
+  static double? number(CssComponentValue value, {double? min}) {
+    double? result;
+    if (value is CssNumberToken) {
+      result = value.value;
+    } else if (value is CssFunction) {
+      result = CssMathExpression.tryParse(
+        value,
+        CssMathType.number,
+      )?.evaluate();
+    }
+    if (result == null || !result.isFinite) return null;
+    if (min != null && result < min) return null;
+    return result;
+  }
+
+  /// [number] of a whole declaration value.
+  static double? numberOf(String value, {double? min}) {
+    final component = single(value);
+    return component == null ? null : number(component, min: min);
+  }
+
+  /// A `<number>` or a `<percentage>` as a fraction (`50%` is 0.5).
+  static double? numberOrPercent(CssComponentValue value) {
+    if (value is CssPercentageToken) {
+      return value.value.isFinite ? value.value / 100 : null;
+    }
+    if (value is CssFunction) {
+      final expression = CssMathExpression.tryParse(
+        value,
+        CssMathType.numberPercentage,
+      );
+      final result = expression?.evaluate(percentBase: 1);
+      return result != null && result.isFinite ? result : null;
+    }
+    return number(value);
+  }
+
+  // --- Keyword properties ---
+
+  /// `display`, or null for a value the renderer does not support (it is
+  /// then dropped, so an earlier fallback applies).
+  static CssDisplay? display(String value) => switch (keyword(value)) {
+    'none' => CssDisplay.none,
+    'inline' => CssDisplay.inline,
+    'inline-block' => CssDisplay.inlineBlock,
+    'block' || 'flow-root' => CssDisplay.block,
+    'flex' => CssDisplay.flex,
+    'list-item' => CssDisplay.listItem,
+    'table' => CssDisplay.table,
+    // An inline-level table flows in line with siblings (treated like
+    // inline-block: content-sized, horizontal flow).
+    'inline-table' => CssDisplay.inlineBlock,
+    'table-row' => CssDisplay.tableRow,
+    'table-row-group' ||
+    'table-header-group' ||
+    'table-footer-group' => CssDisplay.tableRowGroup,
+    'table-cell' => CssDisplay.tableCell,
+    _ => null,
+  };
+
+  /// `text-align`.
+  static TextAlign? textAlign(String value) => switch (keyword(value)) {
+    'left' || 'start' || '-webkit-left' => TextAlign.left,
+    'right' || 'end' || '-webkit-right' => TextAlign.right,
+    'center' || '-webkit-center' => TextAlign.center,
+    'justify' => TextAlign.justify,
+    _ => null,
+  };
+
+  /// `text-transform`.
+  static CssTextTransform? textTransform(String value) =>
+      switch (keyword(value)) {
+        'none' => CssTextTransform.none,
+        'uppercase' => CssTextTransform.uppercase,
+        'lowercase' => CssTextTransform.lowercase,
+        'capitalize' => CssTextTransform.capitalize,
+        _ => null,
+      };
+
+  /// `white-space`.
+  static CssWhiteSpace? whiteSpace(String value) => switch (keyword(value)) {
+    'normal' => CssWhiteSpace.normal,
+    'nowrap' => CssWhiteSpace.nowrap,
+    'pre' => CssWhiteSpace.pre,
+    'pre-wrap' || 'break-spaces' => CssWhiteSpace.preWrap,
+    'pre-line' => CssWhiteSpace.preLine,
+    _ => null,
+  };
+
+  /// `word-break`.
+  static CssWordBreak? wordBreak(String value) => switch (keyword(value)) {
+    'normal' || 'auto-phrase' => CssWordBreak.normal,
+    'break-all' => CssWordBreak.breakAll,
+    'break-word' => CssWordBreak.breakWord,
+    'keep-all' => CssWordBreak.keepAll,
+    _ => null,
+  };
+
+  /// `overflow-wrap` (and its alias `word-wrap`).
+  static CssOverflowWrap? overflowWrap(String value) =>
+      switch (keyword(value)) {
+        'normal' => CssOverflowWrap.normal,
+        'break-word' => CssOverflowWrap.breakWord,
+        'anywhere' => CssOverflowWrap.anywhere,
+        _ => null,
+      };
+
+  /// `border-*-style`: every CSS style is kept as a distinct value.
+  static CssBorderStyle? borderStyle(String value) =>
+      borderStyleKeyword(keyword(value));
+
+  /// [borderStyle] of a lower-case keyword.
+  static CssBorderStyle? borderStyleKeyword(String? keyword) =>
+      switch (keyword) {
+        'none' => CssBorderStyle.none,
+        'hidden' => CssBorderStyle.hidden,
+        'solid' => CssBorderStyle.solid,
+        'dashed' => CssBorderStyle.dashed,
+        'dotted' => CssBorderStyle.dotted,
+        'double' => CssBorderStyle.doubleLine,
+        'groove' => CssBorderStyle.groove,
+        'ridge' => CssBorderStyle.ridge,
+        'inset' => CssBorderStyle.inset,
+        'outset' => CssBorderStyle.outset,
+        _ => null,
+      };
+
+  /// `border-*-width` from one component value: `thin` (1px), `medium`
+  /// (3px), `thick` (5px) or a non-negative length.
+  static CssLength? borderWidth(CssComponentValue value) =>
+      switch (ident(value)) {
+        'thin' => const CssLength(1, CssLengthUnit.px),
+        'medium' => const CssLength(3, CssLengthUnit.px),
+        'thick' => const CssLength(5, CssLengthUnit.px),
+        null => length(value, percentages: false, negative: false),
+        _ => null,
+      };
+
+  /// [borderWidth] of a whole declaration value.
+  static CssLength? borderWidthOf(String value) {
+    final component = single(value);
+    return component == null ? null : borderWidth(component);
+  }
+
+  /// `font-style`: `normal`, `italic`, or `oblique` with an optional angle.
+  static FontStyle? fontStyle(String value) {
+    final all = words(value);
+    if (all.isEmpty || all.length > 2) return null;
+    final first = ident(all.first);
+    if (all.length == 2) {
+      final angle = all[1];
+      final valid =
+          first == 'oblique' &&
+          ((angle is CssDimensionToken &&
+                  const {
+                    'deg',
+                    'rad',
+                    'grad',
+                    'turn',
+                  }.contains(cssAsciiLowerCase(angle.unit))) ||
+              CssMathExpression.tryParse(angle, CssMathType.angle) != null);
+      return valid ? FontStyle.italic : null;
+    }
+    return switch (first) {
+      'normal' => FontStyle.normal,
+      'italic' || 'oblique' => FontStyle.italic,
+      _ => null,
+    };
+  }
+
+  /// `font-weight` against the [parent] weight: `normal`, `bold`, a number
+  /// in 1..1000, or `bolder`/`lighter` relative to [parent] per the CSS
+  /// Fonts table.
+  static FontWeight? fontWeight(String value, {required FontWeight parent}) {
+    final component = single(value);
+    return component == null ? null : fontWeightOf(component, parent: parent);
+  }
+
+  /// [fontWeight] from one component value.
+  static FontWeight? fontWeightOf(
+    CssComponentValue value, {
+    required FontWeight parent,
+  }) {
+    switch (ident(value)) {
+      case 'normal':
+        return FontWeight.normal;
+      case 'bold':
+        return FontWeight.bold;
+      case 'bolder':
+        return bolder(parent);
+      case 'lighter':
+        return lighter(parent);
+      case null:
+        final weight = number(value);
+        if (weight == null || weight < 1 || weight > 1000) return null;
+        return FontWeight(weight.round().clamp(1, 1000));
+    }
+    return null;
+  }
+
+  /// The `bolder` weight relative to [parent] (CSS Fonts 4, 2.2.1).
+  static FontWeight bolder(FontWeight parent) {
+    final w = parent.value;
+    if (w < 350) return FontWeight.w400;
+    if (w < 550) return FontWeight.w700;
+    if (w < 900) return FontWeight.w900;
+    return parent;
+  }
+
+  /// The `lighter` weight relative to [parent] (CSS Fonts 4, 2.2.1).
+  static FontWeight lighter(FontWeight parent) {
+    final w = parent.value;
+    if (w < 100) return parent;
+    if (w < 550) return FontWeight.w100;
+    if (w < 750) return FontWeight.w400;
+    return FontWeight.w700;
+  }
+
+  /// The ratio of each absolute font-size keyword to `medium` (CSS Fonts 4,
+  /// 2.5.1).
+  static const Map<String, double> fontSizeKeywords = {
+    'xx-small': 3 / 5,
+    'x-small': 3 / 4,
+    'small': 8 / 9,
+    'medium': 1,
+    'large': 6 / 5,
+    'x-large': 3 / 2,
+    'xx-large': 2,
+    'xxx-large': 3,
+  };
+
+  /// The ratio of `larger` (and inverse of `smaller`) to the parent size.
+  static const double relativeFontSizeRatio = 1.2;
+
+  /// `font-size` in px: an absolute keyword relative to [medium], `smaller`
+  /// and `larger` relative to [parent], a non-negative length (`em` and
+  /// percentages relative to [parent], `rem` to [root]) or a math function.
+  /// Null for an invalid value.
+  static double? fontSize(
+    String value, {
+    required double parent,
+    required double root,
+    required double medium,
+    double? viewportWidth,
+    double? viewportHeight,
+  }) {
+    final component = single(value);
+    return component == null
+        ? null
+        : fontSizeOf(
+            component,
+            parent: parent,
+            root: root,
+            medium: medium,
+            viewportWidth: viewportWidth,
+            viewportHeight: viewportHeight,
+          );
+  }
+
+  /// [fontSize] from one component value.
+  static double? fontSizeOf(
+    CssComponentValue value, {
+    required double parent,
+    required double root,
+    required double medium,
+    double? viewportWidth,
+    double? viewportHeight,
+  }) {
+    final name = ident(value);
+    if (name != null) {
+      if (fontSizeKeywords[name] case final ratio?) return medium * ratio;
+      return switch (name) {
+        'smaller' => parent / relativeFontSizeRatio,
+        'larger' => parent * relativeFontSizeRatio,
+        _ => null,
+      };
+    }
+    final size = length(value, negative: false);
+    if (size == null) return null;
+    final px = size.resolve(
+      fontSize: parent,
+      rootFontSize: root,
+      percentBase: parent,
+      viewportWidth: viewportWidth,
+      viewportHeight: viewportHeight,
+    );
+    if (px == null || px.isNaN) return null;
+    // A math result below zero is clamped, as for any non-negative property.
+    return px.clamp(0.0, CssMathExpression.maxMagnitude);
+  }
+
+  /// The family names of a `font-family` value, quotes removed and
+  /// identifier sequences joined by single spaces, or null when it is not a
+  /// valid family list. Results are cached by value string: real messages
+  /// repeat one long stack on thousands of elements.
+  static List<String>? fontFamilies(String value) {
+    final cached = _familyCache[value];
+    if (cached != null || _familyCache.containsKey(value)) return cached;
+    final result = _parseFamilies(value);
+    if (_familyCache.length >= _familyCacheLimit) _familyCache.clear();
+    _familyCache[value] = result;
+    return result;
+  }
+
+  static const int _familyCacheLimit = 512;
+  static final Map<String, List<String>?> _familyCache = {};
+
+  static List<String>? _parseFamilies(String value) {
+    final families = <String>[];
+    for (final group in commaGroups(value)) {
+      final family = familyName(group);
+      if (family == null) return null;
+      families.add(family);
+    }
+    return families.isEmpty ? null : List.unmodifiable(families);
+  }
+
+  /// One family of a family list: a string, or a sequence of identifiers
+  /// (`Segoe UI`). CSS-wide keywords and `default` cannot be family names.
+  static String? familyName(List<CssComponentValue> words) {
+    if (words.isEmpty) return null;
+    if (words.length == 1 && words.single is CssStringToken) {
+      final name = (words.single as CssStringToken).value.trim();
+      return name.isEmpty ? null : name;
+    }
+    final parts = <String>[];
+    for (final word in words) {
+      if (word is! CssIdentToken) return null;
+      parts.add(word.value);
+    }
+    if (parts.length == 1) {
+      final lower = cssAsciiLowerCase(parts.single);
+      if (wideKeywords.contains(lower) || lower == 'default') return null;
+    }
+    return parts.join(' ');
+  }
+
+  /// `font-stretch` as a percentage: a keyword or a non-negative
+  /// percentage.
+  static double? fontStretch(String value) {
+    final component = single(value);
+    return component == null ? null : fontStretchOf(component);
+  }
+
+  /// The `font-stretch` keywords and their percentages.
+  static const Map<String, double> fontStretchKeywords = {
+    'ultra-condensed': 50,
+    'extra-condensed': 62.5,
+    'condensed': 75,
+    'semi-condensed': 87.5,
+    'normal': 100,
+    'semi-expanded': 112.5,
+    'expanded': 125,
+    'extra-expanded': 150,
+    'ultra-expanded': 200,
+  };
+
+  /// [fontStretch] from one component value.
+  static double? fontStretchOf(CssComponentValue value) {
+    if (ident(value) case final name?) return fontStretchKeywords[name];
+    if (value is CssPercentageToken) {
+      return value.value.isFinite && value.value >= 0 ? value.value : null;
+    }
+    return null;
+  }
+
+  /// `font-variant-caps`.
+  static CssFontVariantCaps? fontVariantCaps(String value) =>
+      fontVariantCapsKeyword(keyword(value));
+
+  /// [fontVariantCaps] of a lower-case keyword.
+  static CssFontVariantCaps? fontVariantCapsKeyword(String? keyword) =>
+      switch (keyword) {
+        'normal' => CssFontVariantCaps.normal,
+        'small-caps' => CssFontVariantCaps.smallCaps,
+        'all-small-caps' => CssFontVariantCaps.allSmallCaps,
+        'petite-caps' => CssFontVariantCaps.petiteCaps,
+        'all-petite-caps' => CssFontVariantCaps.allPetiteCaps,
+        'unicase' => CssFontVariantCaps.unicase,
+        'titling-caps' => CssFontVariantCaps.titlingCaps,
+        _ => null,
+      };
+
+  /// `font-variant-numeric`: `normal` or at most one keyword of each group.
+  static CssFontVariantNumeric? fontVariantNumeric(String value) {
+    final all = words(value);
+    if (all.isEmpty) return null;
+    final keywords = [for (final word in all) ident(word)];
+    if (keywords.length == 1 && keywords.single == 'normal') {
+      return CssFontVariantNumeric.normal;
+    }
+    return fontVariantNumericKeywords(keywords);
+  }
+
+  /// [fontVariantNumeric] of lower-case keywords (no `normal`).
+  static CssFontVariantNumeric? fontVariantNumericKeywords(
+    List<String?> keywords,
+  ) {
+    CssNumericFigure? figure;
+    CssNumericSpacing? spacing;
+    CssNumericFraction? fraction;
+    var ordinal = false;
+    var slashedZero = false;
+    for (final keyword in keywords) {
+      switch (keyword) {
+        case 'lining-nums' || 'oldstyle-nums' when figure == null:
+          figure = keyword == 'lining-nums'
+              ? CssNumericFigure.lining
+              : CssNumericFigure.oldstyle;
+        case 'proportional-nums' || 'tabular-nums' when spacing == null:
+          spacing = keyword == 'tabular-nums'
+              ? CssNumericSpacing.tabular
+              : CssNumericSpacing.proportional;
+        case 'diagonal-fractions' || 'stacked-fractions' when fraction == null:
+          fraction = keyword == 'stacked-fractions'
+              ? CssNumericFraction.stacked
+              : CssNumericFraction.diagonal;
+        case 'ordinal' when !ordinal:
+          ordinal = true;
+        case 'slashed-zero' when !slashedZero:
+          slashedZero = true;
+        default:
+          return null;
+      }
+    }
+    return CssFontVariantNumeric(
+      figure: figure,
+      spacing: spacing,
+      fraction: fraction,
+      ordinal: ordinal,
+      slashedZero: slashedZero,
+    );
+  }
+
+  /// `list-style-type`: a counter style name or a string marker. The
+  /// renderer draws the common styles; another name is kept as written.
+  static String? listStyleType(String value) {
+    final component = single(value);
+    if (component is CssStringToken) return component.value;
+    final name = component == null ? null : ident(component);
+    if (name == null || wideKeywords.contains(name) || name == 'default') {
+      return null;
+    }
+    return name;
+  }
+
+  /// `vertical-align`: a keyword or a length-percentage, lower case.
+  static String? verticalAlign(String value) {
+    final component = single(value);
+    if (component == null) return null;
+    if (ident(component) case final name?) {
+      return const {
+            'baseline',
+            'sub',
+            'super',
+            'text-top',
+            'text-bottom',
+            'middle',
+            'top',
+            'bottom',
+          }.contains(name)
+          ? name
+          : null;
+    }
+    return length(component) == null ? null : cssAsciiLowerCase(value.trim());
+  }
+
+  /// `background-repeat`: one or two repeat keywords.
+  static CssBackgroundRepeat? backgroundRepeat(String value) {
+    final all = words(value);
+    if (all.isEmpty || all.length > 2) return null;
+    final keywords = [for (final word in all) ident(word)];
+    if (keywords.length == 1) return backgroundRepeatKeyword(keywords.single);
+    bool repeats(String? k) => k == 'repeat' || k == 'space' || k == 'round';
+    final (x, y) = (keywords[0], keywords[1]);
+    if (!repeats(x) && x != 'no-repeat') return null;
+    if (!repeats(y) && y != 'no-repeat') return null;
+    return switch ((repeats(x), repeats(y))) {
+      (true, true) => CssBackgroundRepeat.repeat,
+      (true, false) => CssBackgroundRepeat.repeatX,
+      (false, true) => CssBackgroundRepeat.repeatY,
+      (false, false) => CssBackgroundRepeat.noRepeat,
+    };
+  }
+
+  /// [backgroundRepeat] of one lower-case keyword.
+  static CssBackgroundRepeat? backgroundRepeatKeyword(String? keyword) =>
+      switch (keyword) {
+        'repeat' || 'space' || 'round' => CssBackgroundRepeat.repeat,
+        'repeat-x' => CssBackgroundRepeat.repeatX,
+        'repeat-y' => CssBackgroundRepeat.repeatY,
+        'no-repeat' => CssBackgroundRepeat.noRepeat,
+        _ => null,
+      };
+
+  /// `object-fit`.
+  static BoxFit? objectFit(String value) => switch (keyword(value)) {
+    'fill' => BoxFit.fill,
+    'contain' => BoxFit.contain,
+    'cover' => BoxFit.cover,
+    'none' => BoxFit.none,
+    'scale-down' => BoxFit.scaleDown,
+    _ => null,
+  };
+
+  /// `box-sizing`.
+  static CssBoxSizing? boxSizing(String value) => switch (keyword(value)) {
+    'content-box' => CssBoxSizing.contentBox,
+    'border-box' => CssBoxSizing.borderBox,
+    _ => null,
+  };
+
+  /// `align-items`. `normal` behaves as `stretch` for flex items.
+  static CrossAxisAlignment? alignItems(String value) =>
+      switch (keyword(value)) {
+        'normal' || 'stretch' => CrossAxisAlignment.stretch,
+        'center' => CrossAxisAlignment.center,
+        'start' || 'flex-start' || 'self-start' => CrossAxisAlignment.start,
+        'end' || 'flex-end' || 'self-end' => CrossAxisAlignment.end,
+        'baseline' => CrossAxisAlignment.baseline,
+        _ => null,
+      };
+
+  /// `justify-content`. `normal` behaves as `flex-start` in a flex row.
+  static MainAxisAlignment? justifyContent(String value) =>
+      switch (keyword(value)) {
+        'normal' ||
+        'start' ||
+        'flex-start' ||
+        'left' ||
+        'stretch' => MainAxisAlignment.start,
+        'center' => MainAxisAlignment.center,
+        'end' || 'flex-end' || 'right' => MainAxisAlignment.end,
+        'space-between' => MainAxisAlignment.spaceBetween,
+        'space-around' => MainAxisAlignment.spaceAround,
+        'space-evenly' => MainAxisAlignment.spaceEvenly,
+        _ => null,
+      };
+
+  /// A `<url>`: the URL of a `url(...)` token or of the `url("...")`
+  /// function, or null.
+  static String? url(CssComponentValue value) {
+    if (value is CssUrlToken) return value.value;
+    if (value is CssFunction && cssEqualsIgnoreCase(value.name, 'url')) {
+      final args = [
+        for (final argument in value.arguments)
+          if (!isWhitespace(argument)) argument,
+      ];
+      if (args.length == 1 && args.single is CssStringToken) {
+        return (args.single as CssStringToken).value;
+      }
+    }
+    return null;
+  }
+
+  /// Whether [value] is an image the renderer draws: `url()` or
+  /// `linear-gradient()`.
+  static bool isRenderedImage(CssComponentValue value) =>
+      url(value) != null ||
+      (value is CssFunction &&
+          cssEqualsIgnoreCase(value.name, 'linear-gradient'));
+
+  /// Whether [value] is a colour (`currentColor` and system colours
+  /// included).
+  static bool isColor(String value) => CssColor.isValid(value);
+
+  // --- Background ---
+
+  /// `background-position`: one to four keywords and length-percentages.
+  /// The image is aligned in the space left after sizing it, then shifted
+  /// by fixed offsets: a third or fourth part offsets from a named edge.
+  /// Null for an invalid value.
+  static ({Alignment alignment, Offset offset})? backgroundPosition(
+    String value, {
+    required double fontSize,
+    required double rootFontSize,
+    double? viewportWidth,
+    double? viewportHeight,
+  }) {
+    final all = words(value);
+    if (all.isEmpty || all.length > 4) return null;
+    final tokens = <Object>[
+      for (final word in all)
+        if (ident(word) case final name?)
+          name
+        else if (length(word) case final length?)
+          length
+        else
+          false,
+    ];
+    if (tokens.contains(false)) return null;
+    bool isKeyword(Object token) =>
+        token is String &&
+        const {'left', 'right', 'top', 'bottom', 'center'}.contains(token);
+    if (tokens.any((token) => token is String && !isKeyword(token))) {
+      return null;
+    }
+    if (tokens.length == 1) tokens.add('center');
+
+    final split = tokens.length > 2 && !isKeyword(tokens[1]) ? 2 : 1;
+    var x = tokens.sublist(0, split);
+    var y = tokens.sublist(split);
+    if (x.first == 'top' ||
+        x.first == 'bottom' ||
+        y.first == 'left' ||
+        y.first == 'right') {
+      if (!isKeyword(x.first) || !isKeyword(y.first)) return null;
+      (x, y) = (y, x);
+    }
+
+    ({double anchor, double shift})? axis(List<Object> values, Axis axis) {
+      final edge = switch ((axis, values.first)) {
+        (_, 'center') => 0.0,
+        (Axis.horizontal, 'left') || (Axis.vertical, 'top') => -1.0,
+        (Axis.horizontal, 'right') || (Axis.vertical, 'bottom') => 1.0,
+        _ => null,
+      };
+      if (values.length == 1 && edge != null) {
+        return (anchor: edge, shift: 0);
+      }
+      if (values.length > 2 ||
+          (values.length == 2 && (edge == null || edge == 0))) {
+        return null;
+      }
+      final length = values.last;
+      if (length is! CssLength) return null;
+      final anchor = edge ?? -1.0;
+      final sign = anchor == 1 ? -1.0 : 1.0;
+      if (length.unit == CssLengthUnit.percent) {
+        return (anchor: anchor + sign * length.value / 50, shift: 0);
+      }
+      final pixels = length.resolve(
+        fontSize: fontSize,
+        rootFontSize: rootFontSize,
+        viewportWidth: viewportWidth,
+        viewportHeight: viewportHeight,
+        percentBase: length.isCalc ? 0 : null,
+      );
+      return pixels != null && pixels.isFinite
+          ? (anchor: anchor, shift: sign * pixels)
+          : null;
+    }
+
+    final horizontal = axis(x, Axis.horizontal);
+    final vertical = axis(y, Axis.vertical);
+    if (horizontal == null || vertical == null) return null;
+    return (
+      alignment: Alignment(horizontal.anchor, vertical.anchor),
+      offset: Offset(horizontal.shift, vertical.shift),
+    );
+  }
+
+  /// Normalises `background-size` to a value the renderer draws: `cover`,
+  /// `contain`, `100%` (scale to the box width), or a px width like `16px`
+  /// (a sized sprite, e.g. an image bullet). Other values draw the image at
+  /// its natural size (null).
+  static String? backgroundSize(
+    String value, {
+    double fontSize = 16,
+    double rootFontSize = 16,
+  }) {
+    final all = words(value);
+    if (all.isEmpty || all.length > 2) return null;
+    final first = all.first;
+    final name = ident(first);
+    if (all.length == 1 && (name == 'cover' || name == 'contain')) {
+      return name;
+    }
+    final width = length(first, negative: false);
+    if (width == null) return null;
+    // `100%` or `100% 100%` / `100% auto`: treat as full-width scale.
+    if (width.unit == CssLengthUnit.percent) {
+      return width.value == 100 ? '100%' : null;
+    }
+    final px = width.isCalc
+        ? null
+        : width.resolve(fontSize: fontSize, rootFontSize: rootFontSize);
+    return px == null || !px.isFinite ? null : '${_trim(px)}px';
+  }
+
+  static String _trim(double value) => value == value.roundToDouble()
+      ? value.toInt().toString()
+      : value.toString();
+
+  // --- Border radius ---
+
+  /// One `border-*-radius` longhand: one or two non-negative
+  /// length-percentages (horizontal, vertical).
+  static (CssLength, CssLength)? cornerRadius(String value) {
+    final all = words(value);
+    if (all.isEmpty || all.length > 2) return null;
+    final horizontal = length(all[0], negative: false);
+    final vertical = all.length == 2
+        ? length(all[1], negative: false)
+        : horizontal;
+    if (horizontal == null || vertical == null) return null;
+    return (horizontal, vertical);
+  }
+}
+
+/// Per-corner, possibly elliptical border radii whose lengths may be
+/// percentages of the box (or `em`/`calc()` lengths): resolved against the
+/// border box in [toRRect], so they also work in intrinsically sized table
+/// cells. Overlapping radii are scaled down together as CSS requires.
+@immutable
+class CssCornerRadii extends BorderRadius {
+  /// Creates radii from `(horizontal, vertical)` lengths per corner.
+  const CssCornerRadii({
+    required this.topLeftRadii,
+    required this.topRightRadii,
+    required this.bottomRightRadii,
+    required this.bottomLeftRadii,
+    required this.fontSize,
+  }) : super.all(Radius.zero);
+
+  /// The top-left corner's horizontal and vertical radius.
+  final (CssLength, CssLength) topLeftRadii;
+
+  /// The top-right corner's horizontal and vertical radius.
+  final (CssLength, CssLength) topRightRadii;
+
+  /// The bottom-right corner's horizontal and vertical radius.
+  final (CssLength, CssLength) bottomRightRadii;
+
+  /// The bottom-left corner's horizontal and vertical radius.
+  final (CssLength, CssLength) bottomLeftRadii;
+
+  /// The element's font size, for `em` radii.
+  final double fontSize;
+
+  Radius _radius((CssLength, CssLength) radii, Size size) {
+    double resolve(CssLength length, double base) {
+      final value = length.resolve(
+        fontSize: fontSize,
+        rootFontSize: fontSize,
+        percentBase: base,
+        fallback: 0,
+      );
+      return value == null || !value.isFinite || value < 0 ? 0 : value;
+    }
+
+    return Radius.elliptical(
+      resolve(radii.$1, size.width),
+      resolve(radii.$2, size.height),
+    );
+  }
+
+  @override
+  RRect toRRect(Rect rect) {
+    final size = rect.size;
+    var tl = _radius(topLeftRadii, size);
+    var tr = _radius(topRightRadii, size);
+    var br = _radius(bottomRightRadii, size);
+    var bl = _radius(bottomLeftRadii, size);
+    // CSS Backgrounds 3, 5.5: scale every radius by the smallest ratio of a
+    // side's length to the sum of the radii along it, when that is below 1.
+    var factor = 1.0;
+    void limit(double length, double sum) {
+      if (sum > 0 && length < sum) factor = math.min(factor, length / sum);
+    }
+
+    limit(size.width, tl.x + tr.x);
+    limit(size.width, bl.x + br.x);
+    limit(size.height, tl.y + bl.y);
+    limit(size.height, tr.y + br.y);
+    if (factor < 1) {
+      tl *= factor;
+      tr *= factor;
+      br *= factor;
+      bl *= factor;
+    }
+    return RRect.fromRectAndCorners(
+      rect,
+      topLeft: tl,
+      topRight: tr,
+      bottomRight: br,
+      bottomLeft: bl,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is CssCornerRadii &&
+      other.topLeftRadii == topLeftRadii &&
+      other.topRightRadii == topRightRadii &&
+      other.bottomRightRadii == bottomRightRadii &&
+      other.bottomLeftRadii == bottomLeftRadii &&
+      other.fontSize == fontSize;
+
+  @override
+  int get hashCode => Object.hash(
+    CssCornerRadii,
+    topLeftRadii,
+    topRightRadii,
+    bottomRightRadii,
+    bottomLeftRadii,
+    fontSize,
+  );
+
+  @override
+  String toString() =>
+      'CssCornerRadii($topLeftRadii, $topRightRadii, $bottomRightRadii, '
+      '$bottomLeftRadii)';
+}

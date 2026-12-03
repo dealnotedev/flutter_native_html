@@ -1,11 +1,11 @@
 import 'dart:math' as math;
 
 import 'css_declaration_expander.dart';
-import 'css_declaration_mapper.dart';
 import 'css_property_registry.dart';
 import 'css_selector.dart';
 import 'css_stylesheet.dart';
 import 'css_tokenizer.dart';
+import 'css_values.dart';
 
 /// The stylesheet and declaration parser: CSS Syntax Level 3 rule and
 /// declaration parsing on the tokens of [CssTokenizer].
@@ -81,26 +81,28 @@ class CssParser {
     for (final (:name, :value, important: hadImportant) in entries) {
       final lower = name.startsWith('--') ? name : cssAsciiLowerCase(name);
       final prop = lower == 'word-wrap' ? 'overflow-wrap' : lower;
-      // Nonzero CSS widths require a unit. Ignore invalid declarations before
-      // replacing an earlier valid value; numeric HTML width attributes are
-      // parsed separately and must retain their legacy pixel semantics.
-      if (prop == 'width') {
-        final unitless = double.tryParse(value);
-        if (unitless != null && unitless != 0) continue;
+      // Shorthands expand to longhands here; a value that does not match its
+      // property's grammar (registry) is dropped, so an earlier valid value
+      // still applies. A value with `var()` is checked after substitution:
+      // a shorthand is then kept whole for each longhand and expanded later.
+      final Map<String, String>? declarations;
+      var deferred = false;
+      if (!prop.startsWith('--') && CssValues.hasVar(value)) {
+        final longhands = prop == 'all'
+            ? CssPropertyRegistry.allLonghands
+            : CssPropertyRegistry.lookup(prop)?.longhands ?? const <String>[];
+        deferred = longhands.isNotEmpty;
+        declarations = deferred
+            ? {for (final longhand in longhands) longhand: value}
+            : {prop: value};
+      } else {
+        declarations = CssDeclarationExpander.expand(prop, value);
       }
+      if (declarations == null) continue;
       // Within one block, `!important` beats a later normal declaration of the
       // same property regardless of source order (`color:red!important;
       // color:blue` stays red), matching the cascade.
-      final longhands = CssDeclarationMapper.shorthandLonghands[prop];
-      final deferred = longhands != null && value.contains('var(');
-      final declarations = deferred
-          ? {for (final longhand in longhands) longhand: value}
-          : longhands != null
-          ? CssDeclarationMapper.expandShorthand(prop, value) ??
-                const <String, String>{}
-          : CssDeclarationExpander.expand(prop, value);
       for (final entry in declarations.entries) {
-        if (!CssDeclarationMapper.accepts(entry.key, entry.value)) continue;
         if (!hadImportant && important.contains(entry.key)) continue;
         // Reinsertion also preserves order for overlapping supported properties
         // that haven't been expanded (for example font and font-size).

@@ -1,104 +1,131 @@
-import 'css_scanner.dart';
+import 'css_color.dart';
+import 'css_length.dart';
+import 'css_property_registry.dart';
+import 'css_tokenizer.dart';
+import 'css_values.dart';
 
-/// Expands box shorthands before specificity and !important are compared.
-/// Every generated longhand keeps the priority of its original declaration.
+/// Expands shorthands into their longhands and validates declarations, on
+/// the component values of the CSS tokenizer.
+///
+/// [expand] runs when a declaration block is parsed, so the cascade compares
+/// longhands (each keeping the priority of its declaration), and again after
+/// `var()` substitution for a shorthand whose value referenced a custom
+/// property. A value that does not match the property's grammar expands to
+/// null and the declaration is dropped, so an earlier valid declaration of
+/// the same property still applies.
 class CssDeclarationExpander {
   const CssDeclarationExpander._();
 
-  static Map<String, String> expand(String property, String value) {
-    if (property == 'border-radius') {
-      final tokens = _tokens(value);
-      if (tokens.length == 1 && _length.hasMatch(tokens.single)) {
-        // Keep the uniform/percentage representation, while resetting corner
-        // longhands from an earlier, lower-priority multi-value shorthand.
-        return {
-          property: value,
-          for (final corner in _corners) 'border-$corner-radius': 'initial',
-        };
-      }
-      // Preserve percentage radii for the box-size-aware uniform path. Expand
-      // absolute corner radii before the cascade so longhands retain priority.
-      if (tokens.every(
-        (token) => _length.hasMatch(token) && !token.endsWith('%'),
-      )) {
-        final radii = _four(tokens);
-        if (radii != null) {
-          return {
-            for (var i = 0; i < _corners.length; i++)
-              'border-${_corners[i]}-radius': radii[i],
-          };
-        }
-      }
+  /// The longhands `property: value` sets, or null when the value is invalid
+  /// for a supported property.
+  ///
+  /// A longhand maps to itself once its value is valid; a CSS-wide keyword
+  /// sets every longhand of a shorthand; `all` sets every supported longhand
+  /// but `direction`. Properties the renderer does not know (and custom
+  /// properties) map to themselves unvalidated, so handlers can still read
+  /// them. [property] must be lower case.
+  static Map<String, String>? expand(String property, String value) {
+    if (property.startsWith('--')) return {property: value};
+    final info = CssPropertyRegistry.lookup(property);
+    if (info == null) {
+      if (property != 'all') return {property: value};
+      final keyword = CssValues.wideKeyword(value);
+      return keyword == null
+          ? null
+          : {
+              for (final longhand in CssPropertyRegistry.allLonghands)
+                longhand: keyword,
+            };
     }
+    if (value.trim().isEmpty) return null;
+    final keyword = CssValues.wideKeyword(value);
+    if (!info.isShorthand) {
+      return keyword != null ||
+              CssPropertyRegistry.isValidLonghand(property, value)
+          ? {property: value}
+          : null;
+    }
+    if (keyword != null) {
+      return {for (final longhand in info.longhands) longhand: keyword};
+    }
+    final source = _Source(value);
+    final words = source.words;
+    if (words.isEmpty) return null;
     final side = property.startsWith('border-')
         ? property.substring('border-'.length)
         : '';
-    if (property == 'border' || _sides.contains(side)) {
-      var width = 'medium', style = 'none', color = 'currentcolor';
-      for (final token in _tokens(value)) {
-        if (_borderStyles.contains(token.toLowerCase())) {
-          style = token;
-        } else if (_length.hasMatch(token) ||
-            const {'thin', 'medium', 'thick'}.contains(token.toLowerCase())) {
-          width = token;
-        } else {
-          color = token;
+    switch (property) {
+      case 'margin' || 'padding':
+        return _boxSides(source, property, (word) {
+          final length = property == 'margin'
+              ? CssLength.fromComponent(word)
+              : CssValues.length(word, negative: false);
+          return length != null;
+        });
+      case 'border-width':
+        return _sides(source, 'border-%-width', _isBorderWidth);
+      case 'border-style':
+        return _sides(source, 'border-%-style', _isBorderStyle);
+      case 'border-color':
+        return _sides(source, 'border-%-color', CssColor.isValidComponent);
+      case 'border':
+        return _border(source, _sideNames);
+      case 'border-radius':
+        return _borderRadius(source);
+      case 'flex':
+        return _flex(source);
+      case 'font':
+        return _font(source);
+      case 'background':
+        return _background(source);
+      case 'list-style':
+        return _listStyle(source);
+      case 'overflow':
+        if (words.length > 2) return null;
+        final keywords = [for (final word in words) CssValues.ident(word)];
+        if (!keywords.every(_overflowKeywords.contains)) return null;
+        return {'overflow-x': keywords.first!, 'overflow-y': keywords.last!};
+      case 'text-decoration':
+        return _textDecoration(source);
+      case 'font-variant':
+        return _fontVariant(source);
+      case 'gap':
+        if (words.length > 2) return null;
+        final texts = [for (final word in words) source.text(word)];
+        if (!texts.every(
+          (text) => CssPropertyRegistry.isValidLonghand('row-gap', text),
+        )) {
+          return null;
         }
-      }
-      return {
-        for (final edge in property == 'border' ? _sides : [side]) ...{
-          'border-$edge-width': width,
-          'border-$edge-style': style,
-          'border-$edge-color': color,
-        },
-      };
+        return {'row-gap': texts.first, 'column-gap': texts.last};
     }
-    if (const {'width', 'style', 'color'}.contains(side)) {
-      final values = _four(_tokens(value));
-      return values == null
-          ? const {}
-          : {
-              for (var i = 0; i < _sides.length; i++)
-                'border-${_sides[i]}-$side': values[i],
-            };
-    }
-    if (property != 'margin' && property != 'padding') {
-      return {property: value};
-    }
-    final tokens = value.trim().split(_whitespaceRun);
-    if (tokens.isEmpty || tokens.length > 4) return const {};
-    // An invalid shorthand must not partially overwrite an earlier value.
-    if (tokens.any(
-      (token) =>
-          !_length.hasMatch(token) &&
-          !(property == 'margin' && token.toLowerCase() == 'auto'),
-    )) {
-      return const {};
-    }
-    final values = _four(tokens)!;
-    return {
-      for (var i = 0; i < _sides.length; i++)
-        '$property-${_sides[i]}': values[i],
-    };
+    if (_sideNames.contains(side)) return _border(source, [side]);
+    return null;
   }
 
-  static const _sides = ['top', 'right', 'bottom', 'left'];
+  static const _sideNames = ['top', 'right', 'bottom', 'left'];
   static const _corners = [
     'top-left',
     'top-right',
     'bottom-right',
     'bottom-left',
   ];
-  static const _borderStyles = {
-    'none',
+  static const _overflowKeywords = {
+    'visible',
     'hidden',
-    'solid',
-    'dashed',
-    'dotted',
-    'double',
+    'clip',
+    'scroll',
+    'auto',
   };
 
-  static List<String>? _four(List<String> tokens) {
+  static bool _isBorderWidth(CssComponentValue word) =>
+      CssValues.borderWidth(word) != null;
+
+  static bool _isBorderStyle(CssComponentValue word) =>
+      CssValues.borderStyleKeyword(CssValues.ident(word)) != null;
+
+  /// The four sides from one to four words (top, right, bottom, left).
+  static List<T>? _four<T>(List<T> tokens) {
     if (tokens.isEmpty || tokens.length > 4) return null;
     final top = tokens[0];
     final right = tokens.length > 1 ? tokens[1] : top;
@@ -110,25 +137,616 @@ class CssDeclarationExpander {
     ];
   }
 
-  static List<String> _tokens(String value) {
-    final result = <String>[];
-    var start = 0, depth = 0;
-    for (var i = 0; i <= value.length; i++) {
-      final c = i < value.length ? value.codeUnitAt(i) : -1;
-      if (c == 0x28) depth++;
-      if (c == 0x29) depth--;
-      if (c < 0 || (depth == 0 && isRegExpSpace(c))) {
-        if (i > start) result.add(value.substring(start, i));
-        start = i + 1;
-      }
-    }
-    return result;
+  static Map<String, String>? _boxSides(
+    _Source source,
+    String property,
+    bool Function(CssComponentValue) valid,
+  ) => _sides(source, '$property-%', valid);
+
+  /// Expands one to four words into `pattern` with `%` replaced by each side.
+  static Map<String, String>? _sides(
+    _Source source,
+    String pattern,
+    bool Function(CssComponentValue) valid,
+  ) {
+    final words = source.words;
+    // An invalid shorthand must not partially overwrite an earlier value.
+    if (!words.every(valid)) return null;
+    final values = _four([for (final word in words) source.text(word)]);
+    if (values == null) return null;
+    return {
+      for (var i = 0; i < _sideNames.length; i++)
+        pattern.replaceFirst('%', _sideNames[i]): values[i],
+    };
   }
 
-  /// One or more whitespace characters, for splitting space-separated values.
-  static final _whitespaceRun = RegExp(r'\s+');
-  static final _length = RegExp(
-    r'^-?(?:\d*\.)?\d+(?:px|pt|em|rem|%)?$',
-    caseSensitive: false,
-  );
+  /// `border` and `border-<side>`: a width, a style and a colour in any
+  /// order, each at most once; omitted parts are reset to their initial
+  /// values. Anything else makes the declaration invalid.
+  static Map<String, String>? _border(_Source source, List<String> sides) {
+    String? width, style, color;
+    for (final word in source.words) {
+      if (style == null && _isBorderStyle(word)) {
+        style = CssValues.ident(word);
+      } else if (width == null && _isBorderWidth(word)) {
+        width = source.text(word);
+      } else if (color == null && CssColor.isValidComponent(word)) {
+        color = source.text(word);
+      } else {
+        return null;
+      }
+    }
+    return {
+      for (final side in sides) ...{
+        'border-$side-width': width ?? 'medium',
+        'border-$side-style': style ?? 'none',
+        'border-$side-color': color ?? 'currentcolor',
+      },
+    };
+  }
+
+  /// `border-radius: <lp>{1,4} [ / <lp>{1,4} ]?`: each corner gets its
+  /// horizontal and (when it differs) vertical radius.
+  static Map<String, String>? _borderRadius(_Source source) {
+    final horizontal = <String>[];
+    final vertical = <String>[];
+    var slash = false;
+    for (final word in source.words) {
+      if (word is CssDelimToken && word.value == '/') {
+        if (slash || horizontal.isEmpty) return null;
+        slash = true;
+        continue;
+      }
+      if (CssValues.length(word, negative: false) == null) return null;
+      (slash ? vertical : horizontal).add(source.text(word));
+    }
+    if (slash && vertical.isEmpty) return null;
+    final h = _four(horizontal);
+    final v = slash ? _four(vertical) : h;
+    if (h == null || v == null) return null;
+    return {
+      for (var i = 0; i < _corners.length; i++)
+        'border-${_corners[i]}-radius': h[i] == v[i] ? h[i] : '${h[i]} ${v[i]}',
+    };
+  }
+
+  /// `flex: none | auto | [<grow> <shrink>? || <basis>]`.
+  static Map<String, String>? _flex(_Source source) {
+    final words = source.words;
+    if (words.length == 1) {
+      switch (CssValues.ident(words.single)) {
+        case 'none':
+          return {'flex-grow': '0', 'flex-shrink': '0', 'flex-basis': 'auto'};
+        case 'auto':
+          return {'flex-grow': '1', 'flex-shrink': '1', 'flex-basis': 'auto'};
+      }
+    }
+    if (words.length > 3) return null;
+    String? grow, shrink, basis;
+    bool isFactor(CssComponentValue word) =>
+        CssValues.number(word, min: 0) != null;
+    bool isBasis(CssComponentValue word) {
+      final name = CssValues.ident(word);
+      if (name != null) return name == 'auto' || name == 'content';
+      return CssValues.length(word, negative: false) != null;
+    }
+
+    var i = 0;
+    // The basis can go before or after the two consecutive factors.
+    if (i < words.length && !isFactor(words[i]) && isBasis(words[i])) {
+      basis = source.text(words[i++]);
+    }
+    if (i < words.length && isFactor(words[i])) {
+      grow = source.text(words[i++]);
+      if (i < words.length && isFactor(words[i])) {
+        shrink = source.text(words[i++]);
+      }
+    }
+    if (basis == null && i < words.length && isBasis(words[i])) {
+      basis = source.text(words[i++]);
+    }
+    if (i != words.length || (grow == null && basis == null)) return null;
+    return {
+      'flex-grow': grow ?? '1',
+      'flex-shrink': shrink ?? '1',
+      // `flex: 1` is `1 1 0%`; a lone basis keeps the factors at 1.
+      'flex-basis': basis ?? '0%',
+    };
+  }
+
+  /// The system font keywords of the `font` shorthand. They expand to the
+  /// platform UI font at the size browsers use for form controls.
+  static const _systemFonts = {
+    'caption',
+    'icon',
+    'menu',
+    'message-box',
+    'small-caption',
+    'status-bar',
+  };
+
+  /// `font`: `[style || variant || weight || stretch]? size [/ line-height]?
+  /// family#`, or a system font keyword. Every font longhand is set,
+  /// omitted ones to their initial values.
+  static Map<String, String>? _font(_Source source) {
+    final words = source.words;
+    if (words.length == 1) {
+      final name = CssValues.ident(words.single);
+      if (_systemFonts.contains(name)) {
+        return _fontLonghands(
+          size: '13.333333px',
+          family: 'system-ui',
+          weight: 'normal',
+        );
+      }
+    }
+    String? style, caps, weight, stretch;
+    var normals = 0;
+    var i = 0;
+    for (; i < words.length; i++) {
+      final word = words[i];
+      final name = CssValues.ident(word);
+      if (name == 'normal') {
+        normals++;
+      } else if (style == null && _isFontStyle(source, words, i)) {
+        style = name;
+        // `oblique 10deg`
+        if (name == 'oblique' &&
+            i + 1 < words.length &&
+            CssValues.fontStyle('oblique ${source.text(words[i + 1])}') !=
+                null &&
+            words[i + 1] is! CssIdentToken) {
+          style = 'oblique ${source.text(words[++i])}';
+        }
+      } else if (caps == null && name == 'small-caps') {
+        caps = name;
+      } else if (weight == null && _isFontWeight(word)) {
+        weight = source.text(word);
+      } else if (stretch == null &&
+          name != null &&
+          CssValues.fontStretchKeywords.containsKey(name)) {
+        stretch = name;
+      } else {
+        break;
+      }
+      final count =
+          normals +
+          (style == null ? 0 : 1) +
+          (caps == null ? 0 : 1) +
+          (weight == null ? 0 : 1) +
+          (stretch == null ? 0 : 1);
+      if (count > 4) return null;
+    }
+    // The size is required.
+    if (i >= words.length) return null;
+    final sizeWord = words[i++];
+    if (!_isFontSize(sizeWord)) {
+      // A number before the size was a weight when the size follows.
+      return null;
+    }
+    String? lineHeight;
+    if (i < words.length && words[i] is CssDelimToken) {
+      if ((words[i] as CssDelimToken).value != '/') return null;
+      if (i + 1 >= words.length) return null;
+      final lineWord = words[i + 1];
+      lineHeight = source.text(lineWord);
+      if (!CssPropertyRegistry.isValidLonghand('line-height', lineHeight)) {
+        return null;
+      }
+      i += 2;
+    }
+    if (i >= words.length) return null;
+    final familyStart = words[i].start;
+    final family = source.value.substring(familyStart).trim();
+    if (CssValues.fontFamilies(family) == null) return null;
+    return _fontLonghands(
+      style: style,
+      caps: caps,
+      weight: weight,
+      stretch: stretch,
+      size: source.text(sizeWord),
+      lineHeight: lineHeight,
+      family: family,
+    );
+  }
+
+  static Map<String, String> _fontLonghands({
+    String? style,
+    String? caps,
+    String? weight,
+    String? stretch,
+    required String size,
+    String? lineHeight,
+    required String family,
+  }) => {
+    'font-style': style ?? 'normal',
+    'font-variant-caps': caps ?? 'normal',
+    'font-variant-numeric': 'normal',
+    'font-weight': weight ?? 'normal',
+    'font-stretch': stretch ?? 'normal',
+    'font-size': size,
+    'line-height': lineHeight ?? 'normal',
+    'font-family': family,
+  };
+
+  static bool _isFontStyle(
+    _Source source,
+    List<CssComponentValue> words,
+    int i,
+  ) {
+    final name = CssValues.ident(words[i]);
+    return name == 'italic' || name == 'oblique';
+  }
+
+  static bool _isFontWeight(CssComponentValue word) {
+    final name = CssValues.ident(word);
+    if (name != null) {
+      return name == 'bold' || name == 'bolder' || name == 'lighter';
+    }
+    final number = CssValues.number(word);
+    return number != null && number >= 1 && number <= 1000;
+  }
+
+  static bool _isFontSize(CssComponentValue word) {
+    final name = CssValues.ident(word);
+    if (name != null) {
+      return CssValues.fontSizeKeywords.containsKey(name) ||
+          name == 'smaller' ||
+          name == 'larger';
+    }
+    return CssValues.length(word, negative: false) != null;
+  }
+
+  /// `font-variant`: `normal`, `none`, or keywords of its sub-properties.
+  /// Caps and numeric keywords set those longhands; ligature, east-asian,
+  /// alternate, position and emoji keywords are valid but not rendered.
+  static Map<String, String>? _fontVariant(_Source source) {
+    final words = source.words;
+    final keywords = [for (final word in words) CssValues.ident(word)];
+    if (keywords.contains(null)) return null;
+    if (keywords.length == 1 &&
+        (keywords.single == 'normal' || keywords.single == 'none')) {
+      return {'font-variant-caps': 'normal', 'font-variant-numeric': 'normal'};
+    }
+    String? caps;
+    final numeric = <String>[];
+    for (final keyword in keywords) {
+      if (CssValues.fontVariantCapsKeyword(keyword) != null &&
+          keyword != 'normal') {
+        if (caps != null) return null;
+        caps = keyword;
+      } else if (_numericKeywords.contains(keyword)) {
+        numeric.add(keyword!);
+      } else if (!_otherVariantKeywords.contains(keyword)) {
+        return null;
+      }
+    }
+    if (numeric.isNotEmpty &&
+        CssValues.fontVariantNumericKeywords(numeric) == null) {
+      return null;
+    }
+    return {
+      'font-variant-caps': caps ?? 'normal',
+      'font-variant-numeric': numeric.isEmpty ? 'normal' : numeric.join(' '),
+    };
+  }
+
+  static const _numericKeywords = {
+    'lining-nums',
+    'oldstyle-nums',
+    'proportional-nums',
+    'tabular-nums',
+    'diagonal-fractions',
+    'stacked-fractions',
+    'ordinal',
+    'slashed-zero',
+  };
+
+  static const _otherVariantKeywords = {
+    'common-ligatures',
+    'no-common-ligatures',
+    'discretionary-ligatures',
+    'no-discretionary-ligatures',
+    'historical-ligatures',
+    'no-historical-ligatures',
+    'contextual',
+    'no-contextual',
+    'jis78',
+    'jis83',
+    'jis90',
+    'jis04',
+    'simplified',
+    'traditional',
+    'full-width',
+    'proportional-width',
+    'ruby',
+    'historical-forms',
+    'sub',
+    'super',
+    'emoji',
+    'text',
+    'unicode',
+  };
+
+  /// `list-style: <type> || <position> || <image>`.
+  static Map<String, String>? _listStyle(_Source source) {
+    String? type;
+    var position = false, image = false;
+    var nones = 0;
+    for (final word in source.words) {
+      final name = CssValues.ident(word);
+      if (name == 'none') {
+        nones++;
+      } else if (!position && (name == 'inside' || name == 'outside')) {
+        position = true;
+      } else if (!image && CssValues.url(word) != null) {
+        image = true;
+      } else if (type == null &&
+          CssValues.listStyleType(source.text(word)) != null) {
+        type = CssValues.listStyleType(source.text(word));
+      } else {
+        return null;
+      }
+    }
+    // `none` sets whichever of the type and image is not otherwise given.
+    final free = (type == null ? 1 : 0) + (image ? 0 : 1);
+    if (nones > free) return null;
+    if (type == null && nones > 0 && (image ? nones >= 1 : nones >= 1)) {
+      type = 'none';
+    }
+    return {'list-style-type': type ?? 'disc'};
+  }
+
+  /// `text-decoration: <line> || <style> || <color> || <thickness>`.
+  static Map<String, String>? _textDecoration(_Source source) {
+    final lines = <String>{};
+    var none = false, style = false, thickness = false;
+    String? color;
+    for (final word in source.words) {
+      final name = CssValues.ident(word);
+      if (name == 'none' && lines.isEmpty && !none) {
+        none = true;
+      } else if (!none &&
+          const {
+            'underline',
+            'overline',
+            'line-through',
+            'blink',
+          }.contains(name) &&
+          lines.add(name!)) {
+        // A line keyword.
+      } else if (!style &&
+          const {
+            'solid',
+            'double',
+            'dotted',
+            'dashed',
+            'wavy',
+          }.contains(name)) {
+        style = true;
+      } else if (!thickness &&
+          (name == 'auto' ||
+              name == 'from-font' ||
+              (name == null &&
+                  CssValues.length(word, negative: false) != null))) {
+        thickness = true;
+      } else if (color == null && CssColor.isValidComponent(word)) {
+        color = source.text(word);
+      } else {
+        return null;
+      }
+    }
+    return {
+      'text-decoration-line': lines.isEmpty ? 'none' : lines.join(' '),
+      'text-decoration-color': color ?? 'currentcolor',
+    };
+  }
+
+  /// `background`: layers separated by commas, the colour only in the last.
+  /// The renderer draws the first layer's image; a gradient it cannot draw
+  /// contributes its first colour stop as the fallback colour.
+  static Map<String, String>? _background(_Source source) {
+    final layers = CssValues.splitCommas(source.components);
+    if (layers.any((layer) => layer.isEmpty)) return null;
+    _BackgroundLayer? first;
+    String? color;
+    for (var l = 0; l < layers.length; l++) {
+      final layer = _BackgroundLayer.parse(
+        source,
+        layers[l],
+        allowColor: l == layers.length - 1,
+      );
+      if (layer == null) return null;
+      first ??= layer;
+      if (l == layers.length - 1) color = layer.color;
+    }
+    final image = first!.image;
+    final drawable = image != null && first.imageIsDrawn;
+    var fallbackColor = color;
+    if (fallbackColor == null && image != null) {
+      final stop = firstGradientColor(image);
+      if (stop != null) fallbackColor = stop;
+    }
+    return {
+      'background-image': drawable ? image : 'none',
+      // An omitted colour is the initial `transparent`; `initial` lets the
+      // mapper drop lower-priority colours (an HTML `bgcolor`) instead of
+      // painting a transparent fill.
+      'background-color': fallbackColor ?? 'initial',
+      'background-position': first.position ?? '0% 0%',
+      'background-repeat': first.repeat ?? 'repeat',
+      'background-size': first.size ?? 'auto',
+    };
+  }
+
+  /// The first colour in a gradient image, as CSS text, or null: the solid
+  /// fallback for gradients the renderer cannot draw, and for templates that
+  /// declare a solid `background` and then a gradient. The search is depth
+  /// first and visits at most [_maxGradientNodes] component values.
+  static String? firstGradientColor(String image) {
+    final component = CssValues.single(image);
+    if (component is! CssFunction ||
+        !cssAsciiLowerCase(component.name).endsWith('gradient')) {
+      return null;
+    }
+    final pending = <CssComponentValue>[...component.arguments.reversed];
+    for (
+      var visited = 0;
+      pending.isNotEmpty && visited < _maxGradientNodes;
+      visited++
+    ) {
+      final value = pending.removeLast();
+      if (CssValues.isWhitespace(value)) continue;
+      if (CssColor.isValidComponent(value)) {
+        return image.substring(value.start, value.end);
+      }
+      final children = switch (value) {
+        CssFunction(:final arguments) => arguments,
+        CssSimpleBlock(:final content) => content,
+        _ => const <CssComponentValue>[],
+      };
+      pending.addAll(children.reversed);
+    }
+    return null;
+  }
+
+  static const int _maxGradientNodes = 100000;
+}
+
+/// A declaration value with its component values, so expansions can hand
+/// on the author's text of each part.
+final class _Source {
+  _Source(this.value) : components = parseComponentValues(value);
+
+  final String value;
+  final List<CssComponentValue> components;
+
+  late final List<CssComponentValue> words = [
+    for (final component in components)
+      if (!CssValues.isWhitespace(component)) component,
+  ];
+
+  String text(CssComponentValue component) =>
+      value.substring(component.start, component.end);
+}
+
+/// One layer of the `background` shorthand.
+final class _BackgroundLayer {
+  String? image;
+  bool imageIsDrawn = false;
+  String? position;
+  String? size;
+  String? repeat;
+  String? color;
+
+  static _BackgroundLayer? parse(
+    _Source source,
+    List<CssComponentValue> words, {
+    required bool allowColor,
+  }) {
+    final layer = _BackgroundLayer();
+    var hasImage = false, hasAttachment = false, boxes = 0;
+    final repeats = <String>[];
+    List<String>? position;
+    var i = 0;
+    while (i < words.length) {
+      final word = words[i];
+      final name = CssValues.ident(word);
+      if (!hasImage && (name == 'none' || _isImage(word))) {
+        hasImage = true;
+        if (name != 'none') {
+          layer.image = source.text(word);
+          layer.imageIsDrawn = CssValues.isRenderedImage(word);
+        }
+        i++;
+      } else if (repeats.isEmpty &&
+          CssValues.backgroundRepeatKeyword(name) != null) {
+        repeats.add(name!);
+        if (name != 'repeat-x' && name != 'repeat-y' && i + 1 < words.length) {
+          final next = CssValues.ident(words[i + 1]);
+          if (const {'repeat', 'space', 'round', 'no-repeat'}.contains(next)) {
+            repeats.add(next!);
+            i++;
+          }
+        }
+        i++;
+      } else if (!hasAttachment &&
+          const {'scroll', 'fixed', 'local'}.contains(name)) {
+        hasAttachment = true;
+        i++;
+      } else if (boxes < 2 &&
+          const {
+            'border-box',
+            'padding-box',
+            'content-box',
+            'text',
+          }.contains(name)) {
+        boxes++;
+        i++;
+      } else if (position == null && _isPositionPart(word)) {
+        position = [];
+        while (i < words.length &&
+            position.length < 4 &&
+            _isPositionPart(words[i])) {
+          position.add(source.text(words[i++]));
+        }
+        if (i < words.length &&
+            words[i] is CssDelimToken &&
+            (words[i] as CssDelimToken).value == '/') {
+          i++;
+          final size = <String>[];
+          while (i < words.length && size.length < 2 && _isSizePart(words[i])) {
+            size.add(source.text(words[i++]));
+          }
+          if (size.isEmpty) return null;
+          final text = size.join(' ');
+          if (!CssPropertyRegistry.isValidLonghand('background-size', text)) {
+            return null;
+          }
+          layer.size = text;
+        }
+      } else if (allowColor &&
+          layer.color == null &&
+          CssColor.isValidComponent(word)) {
+        layer.color = source.text(word);
+        i++;
+      } else {
+        return null;
+      }
+    }
+    if (position != null) {
+      final text = position.join(' ');
+      if (!CssPropertyRegistry.isValidLonghand('background-position', text)) {
+        return null;
+      }
+      layer.position = text;
+    }
+    if (repeats.isNotEmpty) layer.repeat = repeats.join(' ');
+    return layer;
+  }
+
+  static bool _isImage(CssComponentValue word) {
+    if (CssValues.url(word) != null) return true;
+    if (word is! CssFunction) return false;
+    final name = cssAsciiLowerCase(word.name);
+    return name.endsWith('gradient') ||
+        name == 'image-set' ||
+        name == '-webkit-image-set';
+  }
+
+  static bool _isPositionPart(CssComponentValue word) {
+    final name = CssValues.ident(word);
+    if (name != null) {
+      return const {'left', 'right', 'top', 'bottom', 'center'}.contains(name);
+    }
+    return CssValues.length(word) != null;
+  }
+
+  static bool _isSizePart(CssComponentValue word) {
+    final name = CssValues.ident(word);
+    if (name != null) {
+      return name == 'auto' || name == 'cover' || name == 'contain';
+    }
+    return CssValues.length(word, negative: false) != null;
+  }
 }

@@ -1,4 +1,4 @@
-import 'package:flutter_native_html/src/css/css_declaration_mapper.dart';
+import 'package:flutter_native_html/src/css/css_declaration_expander.dart';
 import 'package:flutter_native_html/src/css/css_property_registry.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -35,14 +35,38 @@ void main() {
       },
     );
 
-    test('agrees with the shorthands the mapper expands', () {
-      CssDeclarationMapper.shorthandLonghands.forEach((shorthand, longhands) {
+    test('agrees with the longhands the expander sets', () {
+      const samples = {
+        'background': '#fff url(a.png) no-repeat center / cover',
+        'font': 'italic small-caps bold condensed 12px/1.5 Arial, serif',
+        'font-variant': 'small-caps tabular-nums',
+        'text-decoration': 'underline red',
+        'list-style': 'square inside',
+        'margin': '1px 2px',
+        'padding': '1px',
+        'border': '1px solid red',
+        'border-top': '1px solid red',
+        'border-right': '1px solid red',
+        'border-bottom': '1px solid red',
+        'border-left': '1px solid red',
+        'border-width': '1px',
+        'border-style': 'solid',
+        'border-color': 'red',
+        'border-radius': '1px 2px / 3px',
+        'overflow': 'hidden auto',
+        'flex': '1 1 0%',
+        'gap': '4px 8px',
+      };
+      for (final info in CssPropertyRegistry.all) {
+        if (!info.isShorthand) continue;
+        final sample = samples[info.name];
+        expect(sample, isNotNull, reason: 'no sample for ${info.name}');
         expect(
-          CssPropertyRegistry.lookup(shorthand)?.longhands.toSet(),
-          longhands.toSet(),
-          reason: shorthand,
+          CssDeclarationExpander.expand(info.name, sample!)?.keys.toSet(),
+          info.longhands.toSet(),
+          reason: info.name,
         );
-      });
+      }
     });
 
     test('covers every property the mapper maps', () {
