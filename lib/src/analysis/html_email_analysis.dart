@@ -1429,12 +1429,15 @@ final class _DocumentWalk {
   void _anchor(dom.Element anchor, HtmlElementState state, int index) {
     final href = anchor.attributes['href']!;
     final last = order.lastOf(index);
-    final text = extractPlainText(
+    final hidden = state.notRendered || state.hidden;
+    var text = extractPlainText(
       context,
       const HtmlPlainTextOptions(),
       from: index,
       to: last,
     ).text;
+    // A hidden link has no rendered text; report what it would show.
+    if (hidden && text.isEmpty) text = anchor.text;
     final info = HtmlLinkInfo.fromHref(
       href,
       text: text,
@@ -1448,7 +1451,6 @@ final class _DocumentWalk {
         break;
       }
     }
-    final hidden = state.notRendered || state.hidden;
     final position = HtmlDomOrder.pack(index, 0);
     if (!hidden) _content(position);
     final normalized = HtmlNormalizedUrl.parse(href);

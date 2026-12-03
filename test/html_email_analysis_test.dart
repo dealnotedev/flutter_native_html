@@ -4,11 +4,6 @@ import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:html/dom.dart' as dom;
 
-HtmlResourceReference _only(HtmlEmailAnalysis analysis) {
-  expect(analysis.resources, hasLength(1), reason: '${analysis.resources}');
-  return analysis.resources.single;
-}
-
 /// Taps the middle of [text] inside the paragraph that renders it.
 Future<void> _tapText(WidgetTester tester, String text) async {
   for (final element in find.byType(RichText).evaluate()) {

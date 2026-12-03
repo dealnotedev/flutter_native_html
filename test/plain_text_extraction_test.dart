@@ -144,7 +144,12 @@ void main() {
     test('no bidi controls are inserted', () {
       final text = _text('<p dir="rtl">שלום</p><p>Hello</p>');
       expect(text, 'שלום\n\nHello');
-      expect(text.contains(RegExp('[‎‏‪-‮⁦-⁩]')), isFalse);
+      // LRM, RLM, the embeddings and overrides, and the isolates.
+      const controls = {
+        0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, //
+        0x2066, 0x2067, 0x2068, 0x2069,
+      };
+      expect(text.codeUnits.where(controls.contains), isEmpty);
     });
   });
 
