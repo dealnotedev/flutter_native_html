@@ -281,22 +281,33 @@ class RenderCssInlineBlockBaseline extends RenderProxyBox {
   static double? _lastBaseline(
     RenderBox box,
     TextBaseline baseline,
-    int depth,
-  ) {
+    int depth, {
+    bool outsideBaseline = false,
+  }) {
     if (depth > 64) return null;
-    if (box is RenderParagraph) return _lastLineBaseline(box, baseline);
+    // Asked outside a baseline computation (by a flex container laying
+    // out its items), a box's own baseline is asked with the public call.
+    double? baselineOf(RenderBox box) => outsideBaseline
+        ? box.getDistanceToBaseline(baseline, onlyReal: true)
+        : box.getDistanceToActualBaseline(baseline);
+    if (box is RenderParagraph) {
+      return _lastLineBaseline(box, baseline, baselineOf(box));
+    }
     // A flex container has a baseline of its own, its first line's: an
     // inline-flex box sits on the line by its first item (CSS Flexbox
     // §8.5).
-    if (box is RenderCssFlexBox) {
-      return box.getDistanceToActualBaseline(baseline);
-    }
+    if (box is RenderCssFlexBox) return baselineOf(box);
     // A clipping or absolutely sized descendant still has its line boxes;
     // the last one in paint order wins.
     double? result;
     box.visitChildren((child) {
       if (child is! RenderBox) return;
-      final inner = _lastBaseline(child, baseline, depth + 1);
+      final inner = _lastBaseline(
+        child,
+        baseline,
+        depth + 1,
+        outsideBaseline: outsideBaseline,
+      );
       if (inner == null) return;
       final data = child.parentData;
       final dy = data is BoxParentData ? data.offset.dy : 0.0;
@@ -316,8 +327,8 @@ class RenderCssInlineBlockBaseline extends RenderProxyBox {
   static double? _lastLineBaseline(
     RenderParagraph paragraph,
     TextBaseline baseline,
+    double? first,
   ) {
-    final first = paragraph.getDistanceToActualBaseline(baseline);
     if (first == null) return null;
     final length = paragraph.text
         .toPlainText(includeSemanticsLabels: false)
@@ -385,6 +396,32 @@ class RenderCssInlineBlockBaseline extends RenderProxyBox {
     final descent = _clipsOverflow ? null : _dryDescent;
     return (descent == null ? height : (height - descent).clamp(0, height)) +
         _shift;
+  }
+}
+
+/// The baseline of the last line box in the laid-out [box], from its top,
+/// or null without one (a flex container's is its first line's).
+double? cssLastLineBaseline(RenderBox box, TextBaseline baseline) {
+  // The descendants' baselines are read outside a baseline computation;
+  // debug builds allow that only while intrinsics are checked.
+  var outermost = false;
+  assert(() {
+    outermost = !RenderObject.debugCheckingIntrinsics;
+    RenderObject.debugCheckingIntrinsics = true;
+    return true;
+  }());
+  try {
+    return RenderCssInlineBlockBaseline._lastBaseline(
+      box,
+      baseline,
+      0,
+      outsideBaseline: true,
+    );
+  } finally {
+    assert(() {
+      if (outermost) RenderObject.debugCheckingIntrinsics = false;
+      return true;
+    }());
   }
 }
 

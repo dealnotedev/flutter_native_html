@@ -505,6 +505,7 @@ class FlexLayout {
     // The items' percentage margins and padding refer to the container's
     // content box.
     return CssContainingBlock(
+      shrinkWrap: shrinkWrap,
       child: CssFlexBox(spec: spec, items: specs, children: children),
     );
   }

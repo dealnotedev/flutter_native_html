@@ -867,6 +867,54 @@ void main() {
     });
   });
 
+  group('last baseline', () {
+    testWidgets('aligns the baselines of the last lines of the items', (
+      tester,
+    ) async {
+      // Chrome: Cc's last line on the baseline of "Bb", above the 20px
+      // padding: Cc top 20.
+      await _pump(
+        tester,
+        '<div style="display:flex;align-items:last baseline"><div '
+        'style="padding-bottom:20px">Aa<br>Bb</div><div>Cc</div></div>'
+        '<p style="margin:0">Dd</p>',
+      );
+      expect(_at(tester, 'Cc'), const Offset(32, 20));
+      expect(_at(tester, 'Dd'), const Offset(0, 60));
+      // Chrome: align-self:last baseline on two items of a flex-start row:
+      // Ee top 10, on the baseline of the padded Cc.
+      await _pump(
+        tester,
+        '<div style="display:flex;align-items:flex-start"><div style="'
+        'font-size:32px;line-height:40px">Aa</div><div style="align-self:'
+        'last baseline;padding-bottom:10px">Cc</div><div style="align-self:'
+        'last baseline">Ee</div></div>',
+      );
+      expect(_at(tester, 'Ee').dy, 10);
+    });
+  });
+
+  group('percentages in an inline-flex box', () {
+    testWidgets('resolve against the box, not the line', (tester) async {
+      // Chrome: 10% of the 32px box (3.2px) above Aa; with padding-left:50%
+      // of the 64px box, Aa at x=80 and Bb at 112 after "Hi ".
+      await _pump(
+        tester,
+        '<p style="margin:0">Hi <span style="display:inline-flex"><span '
+        'style="padding-top:10%">Aa</span></span></p>'
+        '<p style="margin:0">Dd</p>',
+      );
+      expect(_at(tester, 'Dd').dy, closeTo(23.2, 0.5));
+      await _pump(
+        tester,
+        '<p style="margin:0">Hi <span style="display:inline-flex"><span '
+        'style="padding-left:50%">Aa</span><span>Bb</span></span></p>',
+      );
+      expect(_rect(tester, 'Bb').left, closeTo(112, 0.01));
+      expect(_rect(tester, 'Aa').left, closeTo(80, 0.01));
+    });
+  });
+
   group('anonymous items and display:contents', () {
     // The top-left corner of the glyphs of [text] (any paragraph).
     Offset glyphs(WidgetTester tester, String text) {

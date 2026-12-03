@@ -9,6 +9,7 @@ import '../../css/css_flex_values.dart';
 import '../../css/css_length.dart';
 import '../../css/html_style.dart';
 import 'dry_baseline.dart';
+import 'inline_vertical_align.dart' show cssLastLineBaseline;
 import 'vertical_align_box.dart';
 
 /// The container properties of a [CssFlexBox]: its axis, wrapping,
@@ -209,6 +210,10 @@ abstract class _Sizer {
 
   /// The child's first baseline under [constraints], after [size].
   double? baseline(RenderBox child, BoxConstraints constraints);
+
+  /// The baseline of the child's last line under [constraints], after
+  /// [size], or null when it is not known.
+  double? lastBaseline(RenderBox child, BoxConstraints constraints);
 }
 
 class _DrySizer implements _Sizer {
@@ -221,6 +226,10 @@ class _DrySizer implements _Sizer {
   @override
   double? baseline(RenderBox child, BoxConstraints constraints) =>
       cssDryBaselineOf(child, constraints, TextBaseline.alphabetic);
+
+  // A dry layout has no line boxes: the items are aligned at the end.
+  @override
+  double? lastBaseline(RenderBox child, BoxConstraints constraints) => null;
 }
 
 class _LayoutSizer implements _Sizer {
@@ -262,6 +271,12 @@ class _LayoutSizer implements _Sizer {
       ..baselineMeasured = true;
     return value;
   }
+
+  @override
+  double? lastBaseline(RenderBox child, BoxConstraints constraints) {
+    size(child, constraints);
+    return cssLastLineBaseline(child, TextBaseline.alphabetic);
+  }
 }
 
 /// A flex item during one layout.
@@ -295,6 +310,9 @@ class _Item {
   // Cross axis (border box).
   double cross = 0;
   double? baseline;
+
+  /// The baseline of the last line of a `last baseline` item.
+  double? lastBaseline;
   BoxConstraints measure = const BoxConstraints();
   BoxConstraints? placed;
 
@@ -314,6 +332,10 @@ class _Line {
   final List<_Item> items;
   double cross = 0;
   double ascent = 0;
+
+  /// How far below the shared last baseline of the `last baseline` items
+  /// their margin boxes reach.
+  double lastDescent = 0;
   double position = 0;
 }
 
@@ -569,6 +591,7 @@ class RenderCssFlexBox extends RenderBox
     // Hypothetical cross sizes: each item laid out at its used width.
     for (final line in lines) {
       var ascent = 0.0, descent = 0.0, outer = 0.0;
+      var lastAscent = 0.0, lastDescent = 0.0;
       for (final item in line.items) {
         final minHeight = item.minHeight ?? 0;
         final maxHeight = math.max(
@@ -600,13 +623,32 @@ class RenderCssFlexBox extends RenderBox
             descent,
             item.cross - baseline + item.marginBottom,
           );
+        } else if ((item.align.keyword == CssBoxAlignKeyword.lastBaseline &&
+                    !item.autoTop &&
+                    !item.autoBottom
+                ? sizer.lastBaseline(item.child, item.measure)
+                : null)
+            case final last?) {
+          // `last baseline`: the last lines' baselines in a row, the items
+          // hanging from the line's end (§8.3).
+          item.lastBaseline = last;
+          lastAscent = math.max(lastAscent, item.marginTop + last);
+          lastDescent = math.max(
+            lastDescent,
+            item.cross - last + item.marginBottom,
+          );
         } else {
+          item.lastBaseline = null;
           outer = math.max(outer, item.cross + margins);
         }
       }
       line
-        ..cross = math.max(outer, ascent + descent)
-        ..ascent = ascent;
+        ..cross = math.max(
+          math.max(outer, ascent + descent),
+          lastAscent + lastDescent,
+        )
+        ..ascent = ascent
+        ..lastDescent = lastDescent;
     }
     // The line cross sizes and the container's height.
     final double height;
@@ -1022,7 +1064,12 @@ class RenderCssFlexBox extends RenderBox
       CssBoxAlignKeyword.center => free / 2,
       CssBoxAlignKeyword.baseline when !column && item.baseline != null =>
         line.ascent - item.marginTop - item.baseline!,
-      // `last baseline` aligns the items' last lines at the cross end.
+      // `last baseline`: the items' last baselines on the line's shared
+      // one, as near the cross end as they all fit.
+      CssBoxAlignKeyword.lastBaseline
+          when !column && item.lastBaseline != null && !crossStartFlipped =>
+        line.cross - line.lastDescent - item.marginTop - item.lastBaseline!,
+      // Without line boxes, the items' ends.
       CssBoxAlignKeyword.lastBaseline => crossStartFlipped ? 0 : free,
       _ => crossStartFlipped ? free : 0,
     };

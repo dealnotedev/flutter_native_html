@@ -421,17 +421,45 @@ class PercentMathSides {
 /// refer to although the container lays each item out at its own width.
 class CssContainingBlock extends SingleChildRenderObjectWidget {
   /// Creates the containing block of [child].
-  const CssContainingBlock({super.key, required super.child});
+  const CssContainingBlock({
+    super.key,
+    this.shrinkWrap = false,
+    required super.child,
+  });
+
+  /// Whether the block is as wide as its content (an inline-flex box): its
+  /// width is measured with the percentages inside it as zero, and they
+  /// then resolve against that width, as in Chrome.
+  final bool shrinkWrap;
 
   @override
   RenderCssContainingBlock createRenderObject(BuildContext context) =>
-      RenderCssContainingBlock();
+      RenderCssContainingBlock(shrinkWrap: shrinkWrap);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    RenderCssContainingBlock renderObject,
+  ) {
+    renderObject.shrinkWrap = shrinkWrap;
+  }
 }
 
 /// The render object of a [CssContainingBlock].
 class RenderCssContainingBlock extends RenderProxyBox {
   /// Creates the containing block.
-  RenderCssContainingBlock() : super(null);
+  RenderCssContainingBlock({bool shrinkWrap = false})
+    : _shrinkWrap = shrinkWrap, // ignore: prefer_initializing_formals
+      super(null);
+
+  bool _shrinkWrap;
+
+  /// See [CssContainingBlock.shrinkWrap].
+  set shrinkWrap(bool value) {
+    if (value == _shrinkWrap) return;
+    _shrinkWrap = value;
+    markNeedsLayout();
+  }
 
   /// The width of the containing block at its last layout, or null before
   /// it (or when unbounded).
@@ -442,20 +470,35 @@ class RenderCssContainingBlock extends RenderProxyBox {
   // again (and drop their cached intrinsic sizes) when it changes.
   final _dependents = <RenderBox>{};
 
+  void _useWidth(double? width) {
+    if (width == _width) return;
+    _width = width;
+    if (_dependents.isNotEmpty) {
+      invokeLayoutCallback<BoxConstraints>((_) {
+        for (final dependent in _dependents.toList()) {
+          dependent.markNeedsLayout();
+        }
+      });
+    }
+  }
+
   @override
   void performLayout() {
-    final width = constraints.maxWidth.isFinite ? constraints.maxWidth : null;
-    if (width != _width) {
-      _width = width;
-      if (_dependents.isNotEmpty) {
-        invokeLayoutCallback<BoxConstraints>((_) {
-          for (final dependent in _dependents.toList()) {
-            dependent.markNeedsLayout();
-          }
-        });
-      }
+    final child = this.child;
+    if (!_shrinkWrap || child == null) {
+      _useWidth(constraints.maxWidth.isFinite ? constraints.maxWidth : null);
+      super.performLayout();
+      return;
     }
-    super.performLayout();
+    // A shrink-to-fit block: its width with the percentages as zero, then
+    // the percentages of that width.
+    _useWidth(0);
+    child.layout(constraints, parentUsesSize: true);
+    if (_dependents.isNotEmpty) {
+      _useWidth(child.size.width);
+      child.layout(constraints, parentUsesSize: true);
+    }
+    size = constraints.constrain(child.size);
   }
 }
 

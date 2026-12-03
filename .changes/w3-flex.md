@@ -11,7 +11,8 @@
   `space-around`, `space-evenly`, with `safe`), `align-items` and
   `align-self` (`stretch`, `flex-start`/`flex-end`, `start`/`end`,
   `self-start`/`self-end`, `center`, `baseline`, `first baseline`;
-  `last baseline` aligns the items at the cross end), `align-content` for
+  `last baseline` aligns the baselines of the items' last lines in a row,
+  as near the cross end as they all fit), `align-content` for
   wrapped lines, auto margins (`margin:auto` centres an item in both axes,
   `margin-left:auto` pushes it to the end), the min-content floor of
   `min-width:auto` (an item no longer shrinks below its longest word),
@@ -92,3 +93,7 @@
 - `HtmlRenderContext.buildChildren(element)` called for a flex container
   returns a single `BlockResult` holding the children laid out as flex
   items, instead of the children themselves.
+- **Fixed: percentages in inline-flex boxes.** The percentage padding of
+  the items of an `inline-flex` box resolves against the box's own width
+  (measured with those percentages as zero), not against the line around
+  it, which made the box far too large.
