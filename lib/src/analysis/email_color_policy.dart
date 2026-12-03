@@ -41,12 +41,16 @@ class EmailColorPolicy {
 /// exhausted the policy falls back to the light presentation (or to the
 /// adapted dark one when dark mode is forced), so dark mode never rejects a
 /// message that light mode renders.
+///
+/// [media] supplies the host's media features (its width is replaced by
+/// [width]); without it, only [HtmlRenderConfig.mediaFeatures] is known.
 EmailColorPolicy resolveEmailColorPolicy(
   ParsedEmail document, {
   required double width,
   required HtmlRenderConfig config,
   Brightness brightness = Brightness.light,
   CssMatchContext? matchContext,
+  CssMediaEnvironment? media,
 }) {
   final preferred = switch (config.colorMode) {
     HtmlEmailColorMode.original => Brightness.light,
@@ -71,6 +75,12 @@ EmailColorPolicy resolveEmailColorPolicy(
       adapted: adapted,
       matchContext:
           matchContext ?? CssMatchContext(maxVisits: config.maxCssMatchVisits),
+      media:
+          media ??
+          CssMediaEnvironment.resolve(
+            width: width,
+            overrides: config.mediaFeatures,
+          ),
     );
   } on CssMatchLimitException {
     return force ? adapted : const EmailColorPolicy(Brightness.light);
@@ -78,14 +88,15 @@ EmailColorPolicy resolveEmailColorPolicy(
 }
 
 /// Whether [stylesheet] has a rule that applies only to a dark scheme at
-/// [width]. Without one, no element can carry dark-only styles.
-bool hasDarkOnlyRules(CssStylesheet stylesheet, double width) =>
-    stylesheet.rules.any((rule) {
-      final media = rule.media;
-      return media != null &&
-          media.matches(width, brightness: Brightness.dark) &&
-          !media.matches(width, brightness: Brightness.light);
-    });
+/// [width] (in [environment], when given). Without one, no element can carry
+/// dark-only styles. Constant time after the first call per environment.
+bool hasDarkOnlyRules(
+  CssStylesheet stylesheet,
+  double width, {
+  CssMediaEnvironment? environment,
+}) => stylesheet.hasDarkOnlyRules(
+  (environment ?? CssMediaEnvironment.fallback(width)).copyWith(width: width),
+);
 
 EmailColorPolicy _resolveDarkPolicy(
   ParsedEmail document, {
@@ -94,6 +105,7 @@ EmailColorPolicy _resolveDarkPolicy(
   required bool force,
   required EmailColorPolicy adapted,
   required CssMatchContext matchContext,
+  required CssMediaEnvironment media,
 }) {
   final dark = EmailColorPolicy(
     Brightness.dark,
@@ -110,6 +122,7 @@ EmailColorPolicy _resolveDarkPolicy(
     availableWidth: width,
     brightness: Brightness.dark,
     matchContext: matchContext,
+    media: media,
   );
   final scheme =
       (resolver.colorSchemeFor(document.root) ?? document.colorScheme ?? '')
@@ -127,7 +140,11 @@ EmailColorPolicy _resolveDarkPolicy(
   // Chrome keeps it white). Such rules often only swap a logo or even set
   // `color:#000`, which a dark canvas would make unreadable.
   const mediaOnly = EmailColorPolicy(Brightness.dark, text: Color(0xff000000));
-  final darkRules = hasDarkOnlyRules(document.stylesheet, width);
+  final darkRules = hasDarkOnlyRules(
+    document.stylesheet,
+    width,
+    environment: media,
+  );
   var simple = config.handlers.isEmpty;
   var hasText = false;
   final html = document.root.parent;

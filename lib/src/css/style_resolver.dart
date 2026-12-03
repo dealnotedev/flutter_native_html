@@ -27,8 +27,14 @@ class StyleResolver {
     this.canvasColor = const Color(0xffffffff),
     this.colorTransform,
     CssMatchContext? matchContext,
+    CssMediaEnvironment? media,
   }) : rootFontSize = rootStyle.resolvedFontSize,
-       _matches = matchContext ?? CssMatchContext();
+       _matches = matchContext ?? CssMatchContext(),
+       mediaEnvironment =
+           (media ?? CssMediaEnvironment.fallback(availableWidth)).copyWith(
+             width: availableWidth,
+             colorScheme: brightness,
+           );
 
   /// The smallest positive computed font size, in logical px.
   static const double minFontSize = 1;
@@ -44,10 +50,15 @@ class StyleResolver {
   final EmailColorTransform? colorTransform;
   final CssMatchContext _matches;
 
+  /// The environment `@media` rules are evaluated in: [availableWidth],
+  /// [brightness] and the host's other media features.
+  final CssMediaEnvironment mediaEnvironment;
+
   bool hasDarkStylesFor(dom.Element element) => stylesheet.hasDarkStylesFor(
     element,
     availableWidth,
     matchContext: _matches,
+    environment: mediaEnvironment,
   );
 
   HtmlStyle documentParentStyle(dom.Element body) {
@@ -68,10 +79,9 @@ class StyleResolver {
     element,
     () => stylesheet.isEmpty
         ? CssDecls.empty
-        : stylesheet.declarationsFor(
+        : stylesheet.declarationsIn(
             element,
-            availableWidth,
-            brightness: brightness,
+            mediaEnvironment,
             matchContext: _matches,
           ),
   );
@@ -89,6 +99,7 @@ class StyleResolver {
     availableWidth: availableWidth,
     brightness: brightness,
     matchContext: _matches,
+    media: mediaEnvironment,
   );
 
   HtmlStyle _sourceStyleFor(dom.Element element) =>

@@ -150,7 +150,9 @@ void main() {
           '${'[' * 20000}{color:red} p{color:blue}',
         ),
       );
-      expect(sheet.rules.length, 1);
+      // CSS Syntax: an unclosed `[` block runs to the end of the
+      // stylesheet, so Chrome drops `p{color:blue}` too.
+      expect(sheet.rules, isEmpty);
       _withinBudget('tryParse', () => CssSelector.tryParse('[' * 20000));
     });
 
@@ -167,17 +169,20 @@ void main() {
     test('hundreds of near-limit selectors stay linear', () {
       // Below the length cap the scanner itself must be linear: each of
       // these took the former expressions quadratic time in its length.
-      final css = StringBuffer();
-      for (var i = 0; i < 100; i++) {
-        css
-          ..write('${'[' * 1000}{color:red}\n')
-          ..write('[a${' ' * 1000}!]{color:red}\n')
-          ..write('td:not(${'(' * 1000}){color:red}\n')
-          ..write('.a${'[x]' * 30}{color:red}\n');
-      }
+      // One `<style>` block per kind: an unclosed `[` or `(` swallows the
+      // rest of its own block (CSS Syntax, as in Chrome), not later blocks.
+      final blocks = [
+        for (final line in [
+          '${'[' * 1000}{color:red}\n',
+          '[a${' ' * 1000}!]{color:red}\n',
+          'td:not(${'(' * 1000}){color:red}\n',
+          '.a${'[x]' * 30}{color:red}\n',
+        ])
+          (line * 100, null),
+      ];
       final sheet = _withinBudget(
         'parse',
-        () => CssParser.parseStylesheet(css.toString()),
+        () => CssParser.parseStyleBlocks(blocks),
       );
       expect(sheet.rules.length, 100);
     });
@@ -233,12 +238,16 @@ void main() {
     test('media prelude with 20k unclosed parentheses', () {
       final sheet = _withinBudget(
         'parse',
-        () => CssParser.parseStylesheet(
-          '@media screen and ${'(' * 20000}{p{color:red}} '
-          '@media ${'(max-width:600px)' * 2000}{p{color:blue}}',
-        ),
+        () => CssParser.parseStyleBlocks([
+          ('@media screen and ${'(' * 20000}{p{color:red}}', null),
+          ('@media ${'(max-width:600px)' * 2000}{p{color:blue}}', null),
+        ]),
       );
-      expect(sheet.rules.length, 2);
+      // The unclosed parentheses swallow the rest of their block (CSS
+      // Syntax); the second query lacks `and`, so it is `not all`.
+      expect(sheet.rules.length, 1);
+      final p = html_parser.parse('<p>x</p>').querySelector('p')!;
+      expect(sheet.declarationsFor(p, 500).isEmpty, isTrue);
     });
   });
 
@@ -377,6 +386,20 @@ void main() {
       '|',
       '=',
       'é',
+      ':is(',
+      ':where(.a, ',
+      ':has(> p)',
+      ':has(+ .b)',
+      ':nth-child(2n of .a)',
+      ':nth-last-of-type(-n+2)',
+      '[x="y" i]',
+      '[x|="y" s]',
+      ':lang(en)',
+      ':dir(rtl)',
+      ':empty',
+      '::marker',
+      '*|',
+      r'\31 ',
     ];
     const properties = [
       'color',
@@ -482,10 +505,16 @@ void main() {
       for (var i = random.nextInt(30); i > 0; i--) {
         final rule =
             '${pick(random, selectorParts, 5)}{${declarations(random)}}';
-        css.write(switch (random.nextInt(6)) {
+        css.write(switch (random.nextInt(10)) {
           0 => '@media (max-width:${random.nextInt(900)}px){$rule}',
           1 => '@media (prefers-color-scheme:dark){$rule}',
           2 => '${pick(random, valueParts, 3)}$rule',
+          3 => '@media (${random.nextInt(900)}px < width){$rule}',
+          4 =>
+            '@supports (${properties[random.nextInt(properties.length)]}'
+                ':${pick(random, valueParts, 2)}){$rule}',
+          5 => '@layer l${random.nextInt(3)}{$rule}',
+          6 => '@layer l2, l1;@container (min-width:1px){$rule}$rule',
           _ => rule,
         });
       }

@@ -1,66 +1,92 @@
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart';
+
 import '../css/css_stylesheet.dart';
 
-/// The width breakpoints of a stylesheet's `@media` rules.
+/// The media conditions of a stylesheet that depend on its environment.
 ///
-/// Two widths with equal [signature]s select exactly the same width-dependent
-/// `@media` rules, so the CSS cascade (and everything derived from it alone)
-/// is identical at both widths. Internal to the package.
+/// Two environments with equal [signature]s select exactly the same `@media`
+/// rules, so the CSS cascade (and everything derived from it alone) is
+/// identical in both. The signature covers every environment-dependent
+/// condition, size-dependent ones included (range syntax, `aspect-ratio`,
+/// `orientation`, `device-*`), under both color schemes. Internal to the
+/// package.
 class HtmlMediaBreakpoints {
-  HtmlMediaBreakpoints._(this._mins, this._maxes);
+  HtmlMediaBreakpoints._(this._queries, this.dependencies);
 
   /// The (cached) breakpoints of [stylesheet].
   factory HtmlMediaBreakpoints.of(CssStylesheet stylesheet) =>
-      _cache[stylesheet] ??= _collect(stylesheet);
+      _cache[stylesheet] ??= HtmlMediaBreakpoints._([
+        for (final query in stylesheet.mediaQueries)
+          if (query.dependencies != 0) query,
+      ], stylesheet.mediaDependencies);
 
   static final _cache = Expando<HtmlMediaBreakpoints>('HtmlMediaBreakpoints');
 
-  static HtmlMediaBreakpoints _collect(CssStylesheet stylesheet) {
-    final mins = <double>{};
-    final maxes = <double>{};
-    final seen = Set<CssMediaQuery>.identity();
-    for (final rule in stylesheet.rules) {
-      final media = rule.media;
-      if (media == null || !seen.add(media)) continue;
-      for (final clause in media.clauses) {
-        if (clause.minWidth case final min?) mins.add(min);
-        if (clause.maxWidth case final max?) maxes.add(max);
+  final List<CssMediaQuery> _queries;
+
+  /// The [CssMediaDependency] bits the stylesheet's media conditions read.
+  final int dependencies;
+
+  /// Whether no `@media` rule depends on the environment.
+  bool get isEmpty => _queries.isEmpty;
+
+  /// Whether some media condition reads one of the [CssMediaDependency]
+  /// [bits].
+  bool dependsOn(int bits) => dependencies & bits != 0;
+
+  /// A value-comparable key of the results of every environment-dependent
+  /// media condition in [environment], under both color schemes.
+  HtmlMediaSignature signature(CssMediaEnvironment environment) {
+    final bits = Uint32List((_queries.length * 2 + 31) >> 5);
+    final light = environment.copyWith(colorScheme: Brightness.light);
+    final dark = environment.copyWith(colorScheme: Brightness.dark);
+    for (var k = 0; k < _queries.length; k++) {
+      final query = _queries[k];
+      final schemeDependent =
+          query.dependencies & CssMediaDependency.colorScheme != 0;
+      final results = schemeDependent
+          ? [query.matches(light), query.matches(dark)]
+          : [query.matches(environment)];
+      for (var r = 0; r < results.length; r++) {
+        if (results[r]) {
+          final bit = 2 * k + r;
+          bits[bit >> 5] |= 1 << (bit & 31);
+        }
       }
     }
-    return HtmlMediaBreakpoints._(
-      mins.toList()..sort(),
-      maxes.toList()..sort(),
-    );
+    return HtmlMediaSignature._(bits);
   }
+}
 
-  final List<double> _mins;
-  final List<double> _maxes;
+/// The media condition results of one environment (see
+/// [HtmlMediaBreakpoints.signature]).
+@immutable
+class HtmlMediaSignature {
+  const HtmlMediaSignature._(this._bits);
 
-  /// Whether the stylesheet has no width-dependent `@media` rule.
-  bool get isEmpty => _mins.isEmpty && _maxes.isEmpty;
-
-  /// A value-comparable key of the `@media` interval that contains [width].
-  ///
-  /// `min-width: m` matches when `width >= m` and `max-width: m` when
-  /// `width <= m`, so the interval is fully described by how many minimums
-  /// are at most [width] and how many maximums are below it.
-  (int, int) signature(double width) => (
-    _countWhere(_mins, (m) => m <= width),
-    _countWhere(_maxes, (m) => m < width),
+  /// The signature of a build whose environment is unknown (an unbounded
+  /// width); it equals no computed signature.
+  static final HtmlMediaSignature none = HtmlMediaSignature._(
+    Uint32List.fromList(const [0xffffffff]),
   );
 
-  /// Counts the prefix of the sorted [values] that satisfies [test] (which is
-  /// monotonic over a sorted list) with a binary search.
-  static int _countWhere(List<double> values, bool Function(double) test) {
-    var low = 0;
-    var high = values.length;
-    while (low < high) {
-      final mid = (low + high) >> 1;
-      if (test(values[mid])) {
-        low = mid + 1;
-      } else {
-        high = mid;
-      }
+  final Uint32List _bits;
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! HtmlMediaSignature || other._bits.length != _bits.length) {
+      return false;
     }
-    return low;
+    if (identical(other, none) || identical(this, none)) return false;
+    for (var k = 0; k < _bits.length; k++) {
+      if (other._bits[k] != _bits[k]) return false;
+    }
+    return true;
   }
+
+  @override
+  int get hashCode => Object.hashAll(_bits);
 }

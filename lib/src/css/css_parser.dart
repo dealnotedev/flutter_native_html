@@ -1,23 +1,31 @@
 import 'dart:math' as math;
-import 'dart:ui' show Brightness;
 
+import 'css_declaration_expander.dart';
 import 'css_declaration_mapper.dart';
-import 'css_scanner.dart';
+import 'css_property_registry.dart';
 import 'css_selector.dart';
 import 'css_stylesheet.dart';
-import 'css_declaration_expander.dart';
+import 'css_tokenizer.dart';
 
-/// A small, dependency-free CSS parser tuned for the email subset.
+/// The stylesheet and declaration parser: CSS Syntax Level 3 rule and
+/// declaration parsing on the tokens of [CssTokenizer].
 ///
-/// It tokenizes only as much as it needs to: it strips comments, splits rule
-/// blocks brace-aware, expands comma-separated selector groups, and parses
-/// `prop: value` declarations. Width and `prefers-color-scheme` media queries
-/// (including nested queries) are evaluated at render time; other at-rules (`@font-face`,
-/// `@import`, …) are skipped.
+/// Error recovery follows the specification and browsers:
 ///
-/// It is deliberately hidden behind [CssStylesheet]/[parseInlineDeclarations]
-/// so the implementation can be swapped for a fuller engine later without
-/// touching callers.
+/// * A bad string (a newline inside quotes) or a bad URL invalidates only
+///   the declaration it is in; the rest of the block and the stylesheet
+///   still apply.
+/// * An invalid declaration is skipped up to the next `;`; something that
+///   is not a declaration (a nested rule, an IE hack such as `*zoom:1`) is
+///   skipped up to the next `;` or past its first `{}` block.
+/// * A rule whose selector list is invalid is dropped with its block;
+///   unknown at-rules are skipped with their block; blocks still open at
+///   the end of the input are closed there.
+///
+/// `@media` (nested anywhere), `@supports`, `@layer` (cascade layers) and
+/// `@font-face` (collected for a font loader) are understood; `@container`
+/// never matches; `@import`, `@namespace`, `@charset`, `@page`,
+/// `@keyframes` and unknown at-rules are consumed without effect.
 class CssParser {
   const CssParser._();
 
@@ -25,191 +33,54 @@ class CssParser {
   static CssStylesheet parseStylesheet(String css) =>
       parseStyleBlocks([(css, null)]);
 
+  /// Parses `<style>` blocks, each with its `media` attribute, into one
+  /// stylesheet. Parsing stops once more than [maxRules] rules exist.
   static CssStylesheet parseStyleBlocks(
     Iterable<(String, String?)> blocks, {
     int? maxRules,
   }) {
-    final rules = <CssRule>[];
-    final order = _Counter();
+    final builder = _StylesheetBuilder(maxRules);
     for (final (css, media) in blocks) {
-      _parseRules(
-        _stripComments(css),
-        rules,
-        order,
-        media == null || media.trim().isEmpty ? null : _parseMedia(media),
-        maxRules: maxRules,
-      );
-      if (maxRules != null && rules.length > maxRules) break;
+      final query = media == null || media.trim().isEmpty
+          ? null
+          : CssMediaQuery.parse(media);
+      builder.parse(css, query);
+      if (builder.full) break;
     }
-    return CssStylesheet(rules);
+    return builder.build();
   }
 
-  /// Parses the rules in [css] into [rules]. [media] is applied to every rule
-  /// found (for the body of an `@media` block); top-level calls pass null.
-  static void _parseRules(
-    String css,
-    List<CssRule> rules,
-    _Counter order,
-    CssMediaQuery? media, {
-    int depth = 0,
-    int? maxRules,
-  }) {
-    if (depth >= 32) return;
-    var i = 0;
-    while (i < css.length) {
-      final braceOpen = css.indexOf('{', i);
-      if (braceOpen < 0) break;
-
-      var prelude = css.substring(i, braceOpen);
-      // Statement at-rules (`@import …;`) and stray semicolons end at a
-      // top-level `;` and carry no block; drop everything up to the last one so
-      // an `@import` doesn't swallow the rule that follows it.
-      final semi = _lastTopLevelSemicolon(prelude);
-      if (semi >= 0) prelude = prelude.substring(semi + 1);
-      prelude = prelude.trim();
-
-      final braceClose = _matchBrace(css, braceOpen);
-      if (braceClose < 0) break;
-      final body = css.substring(braceOpen + 1, braceClose);
-
-      if (prelude.startsWith('@')) {
-        final lower = prelude.toLowerCase();
-        if (lower.startsWith('@media')) {
-          final condition = _parseMedia(prelude);
-          _parseRules(
-            body,
-            rules,
-            order,
-            media?.and(condition) ?? condition,
-            depth: depth + 1,
-            maxRules: maxRules,
-          );
-          if (maxRules != null && rules.length > maxRules) return;
-        }
-        // Other at-rules (@font-face, @supports, @keyframes, …) are skipped.
-        i = braceClose + 1;
-        continue;
-      }
-
-      final declarations = parseInlineDeclarations(body);
-      if (!declarations.isEmpty) {
-        for (final selectorText in _splitTopLevelCommas(prelude)) {
-          final selector = CssSelector.tryParse(selectorText);
-          if (selector != null) {
-            rules.add(
-              CssRule(
-                selector: selector,
-                declarations: declarations,
-                order: order.next(),
-                media: media,
-              ),
-            );
-            if (maxRules != null && rules.length > maxRules) return;
-          }
-        }
-      }
-      i = braceClose + 1;
-    }
-  }
-
-  /// Parses an `@media` prelude into a [CssMediaQuery]. The prelude is a
-  /// comma-separated list of alternatives (CSS treats the comma as OR); each
-  /// alternative is an AND of `(...)` features. Recognizes color schemes and width
-  /// (`max-width`/`min-width` and their deprecated `*-device-width` forms,
-  /// which we treat as the viewport width); any other feature (orientation,
-  /// hover, …) or a `print` type makes THAT alternative non-applicable, so it
-  /// never matches — but its siblings still can. A bare `@media screen` with no
-  /// width feature is always-on.
-  static CssMediaQuery _parseMedia(String prelude) {
-    return CssMediaQuery([
-      for (final part in _splitTopLevelCommas(prelude)) _parseMediaClause(part),
-    ]);
-  }
-
-  static CssMediaClause _parseMediaClause(String prelude) {
-    final lower = prelude.toLowerCase();
-    if (lower.contains('print') ||
-        lower.contains('speech') ||
-        lower.contains('not screen')) {
-      return const CssMediaClause(applicable: false);
-    }
-    final mediaType = replaceParenthesizedGroups(
-      lower,
-    ).replaceFirst('@media', ' ').replaceAll(_mediaTypeWords, ' ').trim();
-    if (mediaType.isNotEmpty) {
-      return const CssMediaClause(applicable: false);
-    }
-    double? maxWidth;
-    double? minWidth;
-    Brightness? brightness;
-    var applicable = true;
-    for (final (open, close) in parenthesizedGroups(prelude)) {
-      final feature = prelude.substring(open + 1, close).trim();
-      final colorScheme = _colorSchemeFeature.firstMatch(feature);
-      if (colorScheme != null) {
-        final requested = colorScheme.group(1)!.toLowerCase() == 'dark'
-            ? Brightness.dark
-            : Brightness.light;
-        if (brightness != null && brightness != requested) applicable = false;
-        brightness = requested;
-        continue;
-      }
-      final m = _widthFeature.firstMatch(feature);
-      if (m == null) {
-        applicable = false; // a feature we don't understand
-        continue;
-      }
-      var value = double.tryParse(m.group(2)!);
-      if (value != null) {
-        final unit = m.group(3)!.toLowerCase();
-        if (unit == 'em' || unit == 'rem') value *= 16;
-      }
-      if (value == null || !value.isFinite) {
-        applicable = false;
-      } else if (m.group(1)!.toLowerCase().startsWith('max')) {
-        maxWidth = math.min(maxWidth ?? double.infinity, value);
-      } else {
-        minWidth = math.max(minWidth ?? 0, value);
-      }
-    }
-    return CssMediaClause(
-      minWidth: minWidth,
-      maxWidth: maxWidth,
-      brightness: brightness,
-      applicable: applicable,
-    );
-  }
-
-  static final RegExp _mediaTypeWords = RegExp(r'\b(only|screen|all|and)\b');
-  static final RegExp _colorSchemeFeature = RegExp(
-    r'^prefers-color-scheme\s*:\s*(light|dark)$',
-    caseSensitive: false,
-  );
-  static final RegExp _widthFeature = RegExp(
-    r'^(max-width|min-width|max-device-width|min-device-width)\s*:\s*([0-9.]+)\s*(px|em|rem)$',
-    caseSensitive: false,
-  );
-
-  /// Parses a declaration block (`color:red; font-weight:bold !important`) into
-  /// values + the set of `!important` properties.
+  /// Parses a declaration block (`color:red; font-weight:bold !important`,
+  /// a `style` attribute) into values and the set of `!important`
+  /// properties.
   static CssDecls parseInlineDeclarations(String text) {
+    if (text.isEmpty) return CssDecls.empty;
+    final tokens = CssTokenList(text);
+    return declarationBlock(tokens, 0, tokens.length);
+  }
+
+  /// Parses [text] into component values (see [parseComponentValues] in
+  /// `css_tokenizer.dart`), the input of the value parsers.
+  static List<CssComponentValue> componentValues(String text) =>
+      parseComponentValues(text);
+
+  /// Parses the declarations in tokens `[start, end)`.
+  static CssDecls declarationBlock(CssTokenList tokens, int start, int end) {
+    final entries = <_Declaration>[];
+    _declarationList(tokens, start, end, entries.add);
+    return _expand(entries);
+  }
+
+  /// Expands shorthands, validates values and applies `!important` within
+  /// one block.
+  static CssDecls _expand(List<_Declaration> entries) {
+    if (entries.isEmpty) return CssDecls.empty;
     final values = <String, String>{};
     final important = <String>{};
     final pending = <String, String>{};
-    for (final part in _splitDeclarations(text)) {
-      final colon = part.indexOf(':');
-      if (colon <= 0) continue;
-      final name = part.substring(0, colon).trim();
-      final lower = name.startsWith('--') ? name : name.toLowerCase();
+    for (final (:name, :value, important: hadImportant) in entries) {
+      final lower = name.startsWith('--') ? name : cssAsciiLowerCase(name);
       final prop = lower == 'word-wrap' ? 'overflow-wrap' : lower;
-      var value = part.substring(colon + 1).trim();
-      if (prop.isEmpty || value.isEmpty) continue;
-      final withoutFlag = withoutImportant(value);
-      final hadImportant = withoutFlag != null;
-      if (withoutFlag != null) {
-        value = withoutFlag;
-        if (value.isEmpty) continue;
-      }
       // Nonzero CSS widths require a unit. Ignore invalid declarations before
       // replacing an earlier valid value; numeric HTML width attributes are
       // parsed separately and must retain their legacy pixel semantics.
@@ -245,171 +116,446 @@ class CssParser {
     }
     return CssDecls(values, important, pending);
   }
+}
 
-  /// Splits a declaration block on `;`, but not on semicolons inside
-  /// parentheses (e.g. data URIs) or quotes.
-  static List<String> _splitDeclarations(String text) {
-    // Slices instead of a per-character buffer: this runs for every inline
-    // style attribute and stylesheet block.
-    final parts = <String>[];
-    var start = 0;
-    var depth = 0;
-    int? quote;
-    for (var i = 0; i < text.length; i++) {
-      final c = text.codeUnitAt(i);
-      if (quote != null) {
-        if (c == quote) quote = null;
-        continue;
-      }
-      switch (c) {
-        case 0x22 || 0x27: // " '
-          quote = c;
-        case 0x28: // (
-          depth++;
-        case 0x29: // )
-          if (depth > 0) depth--;
-        case 0x3b: // ;
-          if (depth == 0) {
-            parts.add(text.substring(start, i));
-            start = i + 1;
-          }
-      }
-    }
-    if (start < text.length) parts.add(text.substring(start));
-    return parts;
-  }
+/// One declaration as written: its name, value text (without `!important`)
+/// and importance.
+typedef _Declaration = ({String name, String value, bool important});
 
-  /// Index of the last `;` that sits outside parentheses and quotes, or -1.
-  static int _lastTopLevelSemicolon(String s) {
-    var depth = 0;
-    String? quote;
-    var last = -1;
-    for (var i = 0; i < s.length; i++) {
-      final ch = s[i];
-      if (quote != null) {
-        if (ch == quote) quote = null;
-        continue;
-      }
-      switch (ch) {
-        case '"':
-        case "'":
-          quote = ch;
-          break;
-        case '(':
-          depth++;
-          break;
-        case ')':
-          if (depth > 0) depth--;
-          break;
-        case ';':
-          if (depth == 0) last = i;
-          break;
-      }
-    }
-    return last;
-  }
-
-  static List<String> _splitTopLevelCommas(String text) {
-    final result = <String>[];
-    final buffer = StringBuffer();
-    var squareDepth = 0;
-    var roundDepth = 0;
-    String? quote;
-    for (var i = 0; i < text.length; i++) {
-      final ch = text[i];
-      if (quote != null) {
-        buffer.write(ch);
-        if (ch == quote && (i == 0 || text[i - 1] != r'\')) quote = null;
-        continue;
-      }
-      if (ch == '"' || ch == "'") {
-        quote = ch;
-      } else if (ch == '[') {
-        squareDepth++;
-      } else if (ch == ']') {
-        if (squareDepth > 0) squareDepth--;
-      } else if (ch == '(') {
-        roundDepth++;
-      } else if (ch == ')') {
-        if (roundDepth > 0) roundDepth--;
-      } else if (ch == ',' && squareDepth == 0 && roundDepth == 0) {
-        result.add(buffer.toString());
-        buffer.clear();
-        continue;
-      }
-      buffer.write(ch);
-    }
-    result.add(buffer.toString());
-    return result;
-  }
-
-  static String _stripComments(String css) {
-    final out = StringBuffer();
-    String? quote;
-    var i = 0;
-    while (i < css.length) {
-      final ch = css[i];
-      if (quote != null) {
-        out.write(ch);
-        if (ch == quote && (i == 0 || css[i - 1] != r'\')) quote = null;
-        i++;
-        continue;
-      }
-      if (ch == '"' || ch == "'") {
-        quote = ch;
-        out.write(ch);
-        i++;
-        continue;
-      }
-      if (ch == '/' && i + 1 < css.length && css[i + 1] == '*') {
-        final end = css.indexOf('*/', i + 2);
-        i = end < 0 ? css.length : end + 2;
-        continue;
-      }
-      // CDO/CDC markers (`<!--` / `-->`) from `<style><!-- … --></style>`
-      // wrappers are ignored tokens per the CSS spec — drop them so they don't
-      // poison the first/last rule's selector.
-      if (ch == '<' && css.startsWith('<!--', i)) {
-        i += 4;
-        continue;
-      }
-      if (ch == '-' && css.startsWith('-->', i)) {
-        i += 3;
-        continue;
-      }
-      out.write(ch);
+/// Consumes the declarations of a block (CSS Syntax "consume a block's
+/// contents"), handing each valid one to [add].
+void _declarationList(
+  CssTokenList t,
+  int start,
+  int end,
+  void Function(_Declaration) add,
+) {
+  var i = start;
+  while (i < end) {
+    final token = t[i];
+    final type = token.type;
+    if (type == CssTokenType.whitespace || type == CssTokenType.semicolon) {
       i++;
+      continue;
     }
-    return out.toString();
-  }
-
-  /// Returns the index of the `}` matching the `{` at [open], handling nesting
-  /// (for `@media`). Returns -1 if unbalanced.
-  static int _matchBrace(String text, int open) {
-    var depth = 0;
-    String? quote;
-    for (var i = open; i < text.length; i++) {
-      final ch = text[i];
-      if (quote != null) {
-        if (ch == quote && text[i - 1] != r'\') quote = null;
+    if (type == CssTokenType.atKeyword) {
+      i = _skipAtRule(t, i, end);
+      continue;
+    }
+    if (token is CssIdentToken) {
+      var j = i;
+      while (j < end && t[j].type != CssTokenType.semicolon) {
+        j = t.skip(j);
+      }
+      final declaration = _declaration(t, i, math.min(j, end));
+      if (declaration != null) {
+        add(declaration);
+        i = j + 1;
         continue;
       }
-      if (ch == '"' || ch == "'") {
-        quote = ch;
-        continue;
-      }
-      if (ch == '{') {
-        depth++;
-      } else if (ch == '}') {
-        depth--;
-        if (depth == 0) return i;
-      }
     }
-    return -1;
+    // Not a declaration: a nested rule or junk, which ends at a top-level
+    // `;` (left for the loop to discard) or after its first `{}` block.
+    var k = i;
+    while (k < end) {
+      final kind = t[k].type;
+      if (kind == CssTokenType.semicolon) break;
+      k = t.skip(k);
+      if (kind == CssTokenType.leftBrace) break;
+    }
+    i = k;
   }
 }
 
-class _Counter {
-  int _value = 0;
-  int next() => _value++;
+/// The end of the at-rule at [i]: past its `;` or its block.
+int _skipAtRule(CssTokenList t, int i, int end) {
+  var j = i + 1;
+  while (j < end &&
+      t[j].type != CssTokenType.semicolon &&
+      t[j].type != CssTokenType.leftBrace) {
+    j = t.skip(j);
+  }
+  if (j < end && t[j].type == CssTokenType.leftBrace) {
+    return math.min(t.skip(j), end);
+  }
+  return math.min(j + 1, end);
+}
+
+/// The declaration in `[start, end)` (which starts with an identifier), or
+/// null when it is invalid.
+_Declaration? _declaration(CssTokenList t, int start, int end) {
+  final name = (t[start] as CssIdentToken).value;
+  final colon = t.skipWhitespace(start + 1, end);
+  if (colon >= end || t[colon].type != CssTokenType.colon) return null;
+  final valueStart = t.skipWhitespace(colon + 1, end);
+  var valueEnd = t.trimEnd(valueStart, end);
+  var important = false;
+  final last = valueEnd - 1;
+  if (last > valueStart) {
+    final flag = t[last];
+    if (flag is CssIdentToken && cssEqualsIgnoreCase(flag.value, 'important')) {
+      final bang = t.trimEnd(valueStart, last);
+      final mark = bang > valueStart ? t[bang - 1] : null;
+      if (mark is CssDelimToken && mark.value == '!') {
+        important = true;
+        valueEnd = t.trimEnd(valueStart, bang - 1);
+      }
+    }
+  }
+  if (valueStart >= valueEnd) return null;
+  for (var k = valueStart; k < valueEnd; k++) {
+    switch (t[k].type) {
+      // A bad string or URL can never be part of a valid value.
+      case CssTokenType.badString || CssTokenType.badUrl:
+        return null;
+      case CssTokenType.rightParen ||
+              CssTokenType.rightBracket ||
+              CssTokenType.rightBrace
+          when t.matching[k] < 0:
+        return null;
+      default:
+        break;
+    }
+  }
+  if (!name.startsWith('--')) {
+    // A `{}` block is never part of a supported property's value.
+    for (var k = valueStart; k < valueEnd; k = t.skip(k)) {
+      if (t[k].type == CssTokenType.leftBrace) return null;
+    }
+  }
+  return (
+    name: name,
+    value: t.text(valueStart, valueEnd),
+    important: important,
+  );
+}
+
+/// A cascade layer (CSS Cascade 5 `@layer`), with its sublayers in the
+/// order they were first declared.
+final class _Layer {
+  _Layer();
+
+  final children = <_Layer>[];
+  final _named = <String, _Layer>{};
+  int rank = 0;
+
+  _Layer named(String name) => _named[name] ??= anonymous();
+
+  _Layer anonymous() {
+    final child = _Layer();
+    children.add(child);
+    return child;
+  }
+}
+
+typedef _PendingRule = ({
+  CssSelector selector,
+  CssDecls declarations,
+  int order,
+  CssMediaQuery? media,
+  _Layer layer,
+});
+
+final class _StylesheetBuilder {
+  _StylesheetBuilder(this.maxRules);
+
+  final int? maxRules;
+  final _rules = <_PendingRule>[];
+  final _fontFaces = <CssFontFaceRule>[];
+  final _root = _Layer();
+  var _order = 0;
+  late CssTokenList _t;
+
+  /// Deepest nesting of conditional at-rules that is parsed.
+  static const int _maxDepth = 32;
+
+  /// Most dot-separated parts of one layer name.
+  static const int _maxLayerNameParts = 32;
+
+  bool get full => maxRules != null && _rules.length > maxRules!;
+
+  void parse(String css, CssMediaQuery? media) {
+    _t = CssTokenList(css);
+    _ruleList(0, _t.length, media, _root, 0, topLevel: true);
+  }
+
+  CssStylesheet build() {
+    // Sublayers come before their parent's own rules, layers in the order
+    // they were first declared, and unlayered rules last.
+    var rank = 0;
+    final pending = <(_Layer, bool)>[(_root, false)];
+    while (pending.isNotEmpty) {
+      final (layer, visited) = pending.removeLast();
+      if (visited) {
+        layer.rank = rank++;
+        continue;
+      }
+      pending.add((layer, true));
+      for (final child in layer.children.reversed) {
+        pending.add((child, false));
+      }
+    }
+    _root.rank = CssRule.unlayered;
+    return CssStylesheet([
+      for (final rule in _rules)
+        CssRule(
+          selector: rule.selector,
+          declarations: rule.declarations,
+          order: rule.order,
+          media: rule.media,
+          layer: rule.layer.rank,
+        ),
+    ], fontFaces: List.unmodifiable(_fontFaces));
+  }
+
+  /// Consumes a list of rules in tokens `[start, end)`.
+  void _ruleList(
+    int start,
+    int end,
+    CssMediaQuery? media,
+    _Layer layer,
+    int depth, {
+    bool topLevel = false,
+  }) {
+    var i = start;
+    while (i < end && !full) {
+      switch (_t[i].type) {
+        case CssTokenType.whitespace:
+          i++;
+        // `<!--` and `-->` around a stylesheet are ignored at the top level.
+        case CssTokenType.cdo || CssTokenType.cdc when topLevel:
+          i++;
+        case CssTokenType.atKeyword:
+          i = _atRule(i, end, media, layer, depth);
+        default:
+          i = _qualifiedRule(i, end, media, layer);
+      }
+    }
+  }
+
+  int _qualifiedRule(int start, int end, CssMediaQuery? media, _Layer layer) {
+    var j = start;
+    while (j < end && _t[j].type != CssTokenType.leftBrace) {
+      j = _t.skip(j);
+    }
+    // A prelude without a block is dropped.
+    if (j >= end) return end;
+    final blockEnd = math.min(_t.closeOf(j), end);
+    final next = math.min(blockEnd + 1, end);
+    final selectors = CssSelector.parseList(_t, start, j);
+    if (selectors == null || selectors.isEmpty) return next;
+    final declarations = CssParser.declarationBlock(_t, j + 1, blockEnd);
+    if (declarations.isEmpty) return next;
+    for (final selector in selectors) {
+      // Valid but never matching (`a:hover`, `p::before`): nothing to apply.
+      if (selector.neverMatches) continue;
+      _rules.add((
+        selector: selector,
+        declarations: declarations,
+        order: _order++,
+        media: media,
+        layer: layer,
+      ));
+      if (full) return end;
+    }
+    return next;
+  }
+
+  int _atRule(
+    int start,
+    int end,
+    CssMediaQuery? media,
+    _Layer layer,
+    int depth,
+  ) {
+    final name = cssAsciiLowerCase((_t[start] as CssAtKeywordToken).value);
+    var j = start + 1;
+    while (j < end &&
+        _t[j].type != CssTokenType.semicolon &&
+        _t[j].type != CssTokenType.leftBrace) {
+      j = _t.skip(j);
+    }
+    final preludeEnd = math.min(j, end);
+    final hasBlock = j < end && _t[j].type == CssTokenType.leftBrace;
+    if (!hasBlock) {
+      // Statement at-rules: `@layer a, b;` declares layer order; `@import`,
+      // `@namespace` and `@charset` have no effect here.
+      if (name == 'layer') _declareLayers(start + 1, preludeEnd, layer);
+      return math.min(j + 1, end);
+    }
+    final blockStart = j + 1;
+    final blockEnd = math.min(_t.closeOf(j), end);
+    final next = math.min(blockEnd + 1, end);
+    if (depth >= _maxDepth) return next;
+    switch (name) {
+      case 'media':
+        final query = CssMediaQueryList.parseTokens(_t, start + 1, preludeEnd);
+        _ruleList(
+          blockStart,
+          blockEnd,
+          media == null ? query : media.and(query),
+          layer,
+          depth + 1,
+        );
+      case 'supports':
+        if (_supports(start + 1, preludeEnd)) {
+          _ruleList(blockStart, blockEnd, media, layer, depth + 1);
+        }
+      case 'layer':
+        final target = _blockLayer(start + 1, preludeEnd, layer);
+        if (target != null) {
+          _ruleList(blockStart, blockEnd, media, target, depth + 1);
+        }
+      case 'font-face':
+        final descriptors = <String, String>{};
+        _declarationList(_t, blockStart, blockEnd, (declaration) {
+          descriptors[cssAsciiLowerCase(declaration.name)] = declaration.value;
+        });
+        if (descriptors.isNotEmpty) {
+          _fontFaces.add(
+            CssFontFaceRule(Map.unmodifiable(descriptors), media: media),
+          );
+        }
+      // `@container` is treated as never matching; `@page`, `@keyframes`
+      // and unknown at-rules hold nothing for the message's elements.
+      default:
+        break;
+    }
+    return next;
+  }
+
+  // --- @layer ---
+
+  /// The dot-separated layer name in `[start, end)`, or null when invalid.
+  List<String>? _layerName(int start, int end) {
+    final s = _t.skipWhitespace(start, end);
+    final e = _t.trimEnd(s, end);
+    if (s >= e) return null;
+    final parts = <String>[];
+    for (var i = s; i < e; i += 2) {
+      final part = _t[i];
+      if (part is! CssIdentToken) return null;
+      parts.add(part.value);
+      if (parts.length > _maxLayerNameParts) return null;
+      if (i + 1 < e) {
+        final dot = _t[i + 1];
+        if (dot is! CssDelimToken || dot.value != '.' || i + 2 >= e) {
+          return null;
+        }
+      }
+    }
+    return parts;
+  }
+
+  _Layer _descend(_Layer layer, List<String> path) {
+    var current = layer;
+    for (final part in path) {
+      current = current.named(part);
+    }
+    return current;
+  }
+
+  /// The layer of an `@layer` block: a named one, or a new anonymous one.
+  _Layer? _blockLayer(int start, int end, _Layer parent) {
+    if (_t.skipWhitespace(start, end) >= end) return parent.anonymous();
+    final path = _layerName(start, end);
+    return path == null ? null : _descend(parent, path);
+  }
+
+  void _declareLayers(int start, int end, _Layer parent) {
+    final paths = <List<String>>[];
+    var partStart = start;
+    while (true) {
+      var j = partStart;
+      while (j < end && _t[j].type != CssTokenType.comma) {
+        j = _t.skip(j);
+      }
+      final path = _layerName(partStart, math.min(j, end));
+      if (path == null) return; // an invalid statement declares nothing
+      paths.add(path);
+      if (j >= end) break;
+      partStart = j + 1;
+    }
+    for (final path in paths) {
+      _descend(parent, path);
+    }
+  }
+
+  // --- @supports ---
+
+  bool _supports(int start, int end) {
+    final units = _units(start, end);
+    return _supportsCondition(units, 0) ?? false;
+  }
+
+  List<int> _units(int start, int end) => [
+    for (var i = start; i < end; i = _t.skip(i))
+      if (!_t[i].isWhitespace) i,
+  ];
+
+  String? _ident(int index) {
+    final token = _t[index];
+    return token is CssIdentToken ? cssAsciiLowerCase(token.value) : null;
+  }
+
+  /// A `<supports-condition>`, or null on a syntax error.
+  bool? _supportsCondition(List<int> units, int depth) {
+    if (units.isEmpty) return null;
+    if (_ident(units[0]) == 'not') {
+      if (units.length != 2) return null;
+      final inner = _supportsInParens(units[1], depth);
+      return inner == null ? null : !inner;
+    }
+    final first = _supportsInParens(units[0], depth);
+    if (first == null) return null;
+    if (units.length == 1) return first;
+    final op = _ident(units[1]);
+    if (op != 'and' && op != 'or') return null;
+    var result = first;
+    for (var k = 1; k < units.length; k += 2) {
+      if (k + 1 >= units.length || _ident(units[k]) != op) return null;
+      final next = _supportsInParens(units[k + 1], depth);
+      if (next == null) return null;
+      result = op == 'and' ? result && next : result || next;
+    }
+    return result;
+  }
+
+  bool? _supportsInParens(int index, int depth) {
+    final token = _t[index];
+    if (token is CssFunctionToken) {
+      if (!cssEqualsIgnoreCase(token.name, 'selector')) return false;
+      final close = _t.closeOf(index);
+      return CssSelector.parseComplex(
+            _t,
+            index + 1,
+            math.min(close, _t.length),
+            strict: true,
+          ) !=
+          null;
+    }
+    if (token.type != CssTokenType.leftParen) return null;
+    if (depth >= _maxDepth) return false;
+    final close = math.min(_t.closeOf(index), _t.length);
+    final inner = _units(index + 1, close);
+    if (inner.isEmpty) return false;
+    if (_t[inner[0]].type == CssTokenType.leftParen ||
+        _t[inner[0]].type == CssTokenType.function ||
+        _ident(inner[0]) == 'not') {
+      final condition = _supportsCondition(inner, depth + 1);
+      if (condition != null) return condition;
+    }
+    // A declaration test: `(property: value)`.
+    if (_t[inner[0]] is CssIdentToken) {
+      final declaration = _declaration(_t, inner[0], close);
+      if (declaration != null) {
+        return CssPropertyRegistry.isValidValue(
+          declaration.name,
+          declaration.value,
+        );
+      }
+    }
+    // Anything else is general-enclosed: not supported.
+    return false;
+  }
 }
