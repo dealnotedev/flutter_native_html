@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
+import 'dry_baseline.dart';
+
 /// A CSS float with the block content after it, at block granularity: the
 /// first child is the float, and each following block sits beside it while
 /// it starts above the float's bottom, then takes the full width below it.
@@ -244,7 +246,7 @@ class RenderFloatFlow extends RenderBox
           placements.add((child, y, childConstraints)),
     );
     for (final (child, y, childConstraints) in placements) {
-      final result = child.getDryBaseline(childConstraints, baseline);
+      final result = cssDryBaselineOf(child, childConstraints, baseline);
       if (result != null) return result + y;
     }
     return null;

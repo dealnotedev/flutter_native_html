@@ -4,6 +4,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../../css/bidi_direction.dart';
 import '../../css/css_length.dart';
 import '../../css/html_style.dart';
 import '../../parsing/html_table_attributes.dart';
@@ -16,6 +17,7 @@ import '../layout/css_table/collapsed_borders.dart';
 import '../layout/css_table/column_widths.dart';
 import '../layout/css_table/render_css_table.dart';
 import '../layout/css_table/row_heights.dart';
+import '../layout/css_table/table_captions.dart';
 import '../layout/css_table/table_grid.dart';
 import '../layout/css_table/table_kind.dart';
 import '../layout/layout_nesting.dart';
@@ -162,23 +164,21 @@ class CssTableLayout {
   }
 
   /// Positions a table box that is narrower than its container: by its
-  /// auto margins or `align` attribute, else at the start.
+  /// auto margins or `align` attribute, else at the start of its
+  /// container's line.
   Widget alignTable(Widget table, HtmlRenderContext ctx, dom.Element element) {
     final style = ctx.style;
     final align = (element.attributes['align'] ?? '').toLowerCase();
-    final autoMargins =
-        (style.margin?.left?.isAuto ?? false) &&
-        (style.margin?.right?.isAuto ?? false);
-    final AlignmentGeometry alignment =
-        autoMargins || align == 'center' || align == 'middle'
+    final AlignmentGeometry alignment = align == 'center' || align == 'middle'
         ? Alignment.topCenter
         : align == 'right'
         ? Alignment.topRight
         : align == 'left'
         ? Alignment.topLeft
-        : style.textDirection == TextDirection.rtl
-        ? Alignment.topRight
-        : Alignment.topLeft;
+        : autoMarginAlignment(style) ??
+              (containerDirectionOf(element, style) == TextDirection.rtl
+                  ? Alignment.topRight
+                  : Alignment.topLeft);
     // As wide as the container in block flow; as wide as the table when
     // offered a loose width (inside a shrink-to-fit inline-block).
     return Align(
@@ -188,6 +188,44 @@ class CssTableLayout {
       child: table,
     );
   }
+
+  /// Where a block-level table with an `auto` horizontal margin sits in
+  /// its container (CSS 2.1 §10.3.3): centred between two auto margins,
+  /// pushed to the right by an auto left margin and to the left by an auto
+  /// right margin. Null without an auto margin.
+  static Alignment? autoMarginAlignment(HtmlStyle style) {
+    final left = style.margin?.left?.isAuto ?? false;
+    final right = style.margin?.right?.isAuto ?? false;
+    if (left && right) return Alignment.topCenter;
+    if (left) return Alignment.topRight;
+    if (right) return Alignment.topLeft;
+    return null;
+  }
+
+  /// The direction of the block that contains [element], whose own computed
+  /// [style] may set a different one (`<table dir="rtl">` in a left-to-right
+  /// message still starts at the left of its container's line).
+  TextDirection containerDirectionOf(dom.Element element, HtmlStyle style) {
+    final own = style.textDirection ?? TextDirection.ltr;
+    if (!_setsDirection(element)) return own;
+    for (var node = element.parent; node != null; node = node.parent) {
+      if (!_setsDirection(node)) continue;
+      switch (session.owner.authoredValueFor(node, 'direction')) {
+        case 'rtl':
+          return TextDirection.rtl;
+        case 'ltr':
+          return TextDirection.ltr;
+      }
+      final dir = BidiDirection.of(node, node.localName ?? '');
+      if (dir != null) return dir;
+    }
+    return session.rootStyle.textDirection ?? TextDirection.ltr;
+  }
+
+  bool _setsDirection(dom.Element element) =>
+      element.attributes.containsKey('dir') ||
+      element.localName == 'bdi' ||
+      session.owner.authoredValueFor(element, 'direction') != null;
 
   /// The table's own box (margins, padding, background, borders, radius)
   /// without the sizes the table engine applies itself. An HTML table
@@ -217,7 +255,8 @@ class CssTableLayout {
         : html
         ? _thinTableBorders(style)
         : style.borders,
-    maxWidth: style.maxWidth,
+    // The table engine applies a px `max-width` itself (see [_sizing]).
+    maxWidth: style.maxWidth?.isCalc ?? false ? style.maxWidth : null,
     textAlign: style.textAlign,
   );
 
@@ -286,7 +325,7 @@ class CssTableLayout {
     final captionsBottom = <Widget>[];
     for (final caption in model.captions) {
       final captionCtx = _context(caption, ctx);
-      final side = session.owner.authoredValueFor(caption, 'caption-side');
+      final side = _captionSide(caption);
       final built = session.blocks.flow(
         session.walk.buildCustomElement(caption, captionCtx) ??
             [
@@ -305,14 +344,13 @@ class CssTableLayout {
             ],
         captionCtx.style,
       );
-      (side?.trim().toLowerCase() == 'bottom' ? captionsBottom : captionsTop)
-          .add(built);
+      (side == 'bottom' ? captionsBottom : captionsTop).add(built);
     }
     Widget withCaptions(Widget grid) =>
         captionsTop.isEmpty && captionsBottom.isEmpty
         ? grid
-        : Column(
-            mainAxisSize: MainAxisSize.min,
+        : CssTableWithCaptions(
+            top: captionsTop.length,
             children: [...captionsTop, grid, ...captionsBottom],
           );
     if (rows.isEmpty) {
@@ -474,6 +512,7 @@ class CssTableLayout {
       percentInset: sizing.percentInset,
       minWidth: sizing.minWidth,
       minWidthPercent: sizing.minWidthPercent,
+      maxWidth: sizing.maxWidth,
       height: sizing.height,
       heightPercent: sizing.heightPercent,
       horizontalSpacing: spacing.h,
@@ -727,6 +766,7 @@ class CssTableLayout {
     double percentInset,
     double? minWidth,
     double? minWidthPercent,
+    double? maxWidth,
     double? height,
     double? heightPercent,
   })
@@ -809,6 +849,9 @@ class CssTableLayout {
       minWidthPercent: style.minWidth?.unit == CssLengthUnit.percent
           ? style.minWidth!.value
           : null,
+      // A px `max-width` caps the grid; the table box itself stays as wide
+      // as the table (a box with only `max-width` would fill its container).
+      maxWidth: grid(_px(style.maxWidth, style)),
       height: height == null
           ? null
           : math.max(0.0, height - (borderBox ? verticalInset : 0)),
@@ -820,6 +863,29 @@ class CssTableLayout {
           ? h.value
           : null,
     );
+  }
+
+  /// The `caption-side` of [caption]: its own author value, else the
+  /// `align` attribute (`caption[align=bottom i] { caption-side: bottom }`
+  /// in the HTML user-agent styles), else the value it inherits from its
+  /// table and the table's ancestors; `top` when none is set.
+  String _captionSide(dom.Element caption) {
+    String? keyword(String? value) =>
+        value == 'top' || value == 'bottom' ? value : null;
+    final own = session.owner.authoredValueFor(caption, 'caption-side');
+    if (own != null && own != 'inherit' && own != 'unset') {
+      return keyword(own) ?? 'top';
+    }
+    if (own == null) {
+      final align = keyword(caption.attributes['align']?.trim().toLowerCase());
+      if (align != null) return align;
+    }
+    for (var node = caption.parent; node != null; node = node.parent) {
+      final value = session.owner.authoredValueFor(node, 'caption-side');
+      if (value == null || value == 'inherit' || value == 'unset') continue;
+      return keyword(value) ?? 'top';
+    }
+    return 'top';
   }
 
   /// A row's height: its own `height`, and a percentage height of one of
@@ -836,16 +902,25 @@ class CssTableLayout {
         fixed = _px(height, row.ctx.style);
       }
     }
+    var constrained = false;
     for (final cell in row.cells) {
       if (cell.element == null || cell.rowSpan != 1) continue;
       final cellHeight = cell.ctx.style.height;
-      if (cellHeight?.unit == CssLengthUnit.percent &&
-          cellHeight!.value > (percent ?? 0)) {
-        percent = cellHeight.value;
+      if (cellHeight == null || cellHeight.isAuto) continue;
+      if (cellHeight.unit == CssLengthUnit.percent) {
+        if (cellHeight.value > (percent ?? 0)) percent = cellHeight.value;
+      } else if ((_px(cellHeight, cell.ctx.style) ?? 0) > 0) {
+        constrained = true;
       }
     }
-    if (fixed == null && percent == null) return CssTableRowHeight.auto;
-    return CssTableRowHeight(fixed: fixed, percent: percent);
+    if (fixed == null && percent == null && !constrained) {
+      return CssTableRowHeight.auto;
+    }
+    return CssTableRowHeight(
+      fixed: fixed,
+      percent: percent,
+      constrained: constrained,
+    );
   }
 
   // --- Cells ---
@@ -922,10 +997,11 @@ class CssTableLayout {
       );
     }
 
-    // `<td nowrap>` keeps its text on one line unless the cell has a fixed
-    // width (HTML rendering rules).
+    // `<td nowrap>` keeps its text on one line, whatever the cell's width
+    // (Chrome, in standards and quirks mode alike); author CSS
+    // `white-space` overrides the presentational hint.
     if (element.attributes.containsKey('nowrap') &&
-        _px(style.width, style) == null) {
+        session.owner.authoredValueFor(element, 'white-space') == null) {
       ctx = session.contexts.withStyle(
         element,
         style.merge(const HtmlStyle(whiteSpace: CssWhiteSpace.nowrap)),
@@ -1035,6 +1111,17 @@ class CssTableLayout {
     }
     final images = _imageSizing(element, ctx);
     final maxWidthPx = _px(style.maxWidth, style);
+    // A px `min-width` is the cell's least border-box width, like the
+    // widest unbreakable content (Chrome).
+    final minWidthPx = _px(style.minWidth, style);
+    final minWidth = math.max(
+      images.hard > 0 ? images.hard + horizontalExtra : 0.0,
+      minWidthPx == null || minWidthPx <= 0
+          ? 0.0
+          : boxSizing
+          ? minWidthPx + collapsedInsets.horizontal
+          : minWidthPx + horizontalExtra,
+    );
     final width = style.width;
     double? fixedWidth;
     double? percentWidth;
@@ -1058,7 +1145,7 @@ class CssTableLayout {
       columnSpan: placed.columnSpan,
       fixedWidth: fixedWidth,
       percentWidth: percentWidth,
-      minWidth: images.hard > 0 ? images.hard + horizontalExtra : null,
+      minWidth: minWidth > 0 ? minWidth : null,
       softMinWidth: images.soft > 0 ? images.soft + horizontalExtra : null,
       maxWidth: maxWidthPx == null
           ? null
@@ -1069,6 +1156,10 @@ class CssTableLayout {
       fixedIsMinimum: fixedIsMinimum(facts),
       verticalAlign: verticalAlign,
       header: header,
+      contentBottomInset:
+          math.max(0.0, padding.bottom) +
+          side(borders?.bottom) +
+          collapsedInsets.bottom,
       child: decorated,
     );
   }

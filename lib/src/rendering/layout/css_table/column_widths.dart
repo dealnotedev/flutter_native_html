@@ -215,10 +215,29 @@ List<CssTableColumnMeasure> measureCssTableColumns({
     for (var i = 0; i < span.length; i++) {
       span[i].min = math.max(span[i].min, mins[i]);
     }
-    final maxes = distributeCssTableWidth(span, cellMax, percentBase: cellMax);
+    // Only a spanning cell with a width of its own widens fixed columns
+    // beyond their widths by its max-content width; an auto-width cell's
+    // max-content goes to the auto columns, else the cell wraps (Chrome).
+    final maxes = distributeCssTableWidth(
+      span,
+      cellMax,
+      percentBase: cellMax,
+      growConstrained: cell.fixed != null,
+    );
     for (var i = 0; i < span.length; i++) {
       span[i].max = math.max(span[i].max, math.max(maxes[i], span[i].min));
     }
+  }
+  // Percentages beyond 100% in total are cut back in column order: a column
+  // gets what the columns before it left, and one that gets nothing is
+  // sized like an auto column (Chrome, CSS Tables 3).
+  var remaining = 100.0;
+  for (final column in columns) {
+    final percent = column.percent;
+    if (percent == null || percent <= 0) continue;
+    final clamped = math.min(percent, remaining);
+    column.percent = clamped > 0 ? clamped : null;
+    remaining = math.max(0.0, remaining - clamped);
   }
   return columns;
 }
@@ -260,11 +279,15 @@ void _distributeSpanPercent(List<CssTableColumnMeasure> span, double percent) {
 /// max-content widths (equally when those are all zero), else to the fixed
 /// columns, else to the percentage columns by their percentages. A target
 /// below the min-content guess leaves every column at its minimum (the
-/// table is then wider than the target).
+/// table is then wider than the target). Without [growConstrained], width
+/// beyond the max-content guess never goes to the fixed columns (it is
+/// dropped when there are only fixed columns): how a spanning cell without
+/// a width of its own distributes its max-content width.
 List<double> distributeCssTableWidth(
   List<CssTableColumnMeasure> columns,
   double target, {
   double? percentBase,
+  bool growConstrained = true,
 }) {
   final count = columns.length;
   if (count == 0) return const [];
@@ -344,6 +367,8 @@ List<double> distributeCssTableWidth(
   ];
   if (auto.isNotEmpty) {
     give(auto, (i) => maxes[i]);
+  } else if (fixed.isNotEmpty && !growConstrained) {
+    // The spanning cell wraps instead.
   } else if (fixed.isNotEmpty) {
     give(fixed, (i) => maxes[i]);
   } else if (percent.isNotEmpty) {

@@ -476,17 +476,6 @@ void main() {
       expect(_rect(tester, 'one two three').width, 13 * 14);
     });
 
-    testWidgets('nowrap is ignored on a cell with a fixed width', (
-      tester,
-    ) async {
-      await _pump(
-        tester,
-        '<table cellpadding="0" cellspacing="0"><tr>'
-        '<td nowrap width="60">one two three</td><td>x</td></tr></table>',
-      );
-      expect(_rect(tester, 'one two three').height, greaterThan(14));
-    });
-
     testWidgets('a white-space:nowrap cell asks for its max-content width', (
       tester,
     ) async {

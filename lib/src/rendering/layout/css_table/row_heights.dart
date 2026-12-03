@@ -10,7 +10,7 @@ import 'package:flutter/foundation.dart';
 class CssTableRowHeight {
   /// Creates a row height: a minimum in px, a percentage of the table's
   /// height, or neither.
-  const CssTableRowHeight({this.fixed, this.percent});
+  const CssTableRowHeight({this.fixed, this.percent, this.constrained = false});
 
   /// A row without a specified height.
   static const auto = CssTableRowHeight();
@@ -22,14 +22,25 @@ class CssTableRowHeight {
   /// applies when the table has a definite height.
   final double? percent;
 
+  /// Whether one of the row's cells has a specified height in px (a
+  /// `<td height>` or CSS `height`), which makes the row constrained like a
+  /// [fixed] row height does: extra height goes to unconstrained rows
+  /// first.
+  final bool constrained;
+
+  /// Whether the row has a specified px height, its own or a cell's.
+  bool get isConstrained =>
+      constrained || (fixed != null && fixed!.isFinite && fixed! > 0);
+
   @override
   bool operator ==(Object other) =>
       other is CssTableRowHeight &&
       other.fixed == fixed &&
-      other.percent == percent;
+      other.percent == percent &&
+      other.constrained == constrained;
 
   @override
-  int get hashCode => Object.hash(fixed, percent);
+  int get hashCode => Object.hash(fixed, percent, constrained);
 }
 
 /// A laid-out cell's contribution to the heights of the rows it spans.
@@ -83,14 +94,18 @@ class CssTableRowLayout {
 /// A row is as tall as its tallest single-row cell, its [rows] minimum, and
 /// the space its baseline-aligned cells need once their baselines line up.
 /// A cell spanning several rows that is taller than those rows (and the
-/// [spacing] between them) makes them taller: rows with content grow in
-/// proportion to their height, and rows that are all empty grow equally.
+/// [spacing] between them) makes them taller.
 ///
 /// A [tableHeight] (the grid height the table's `height` asks for,
 /// spacing included) that exceeds the rows gives the extra to the rows:
 /// first to rows with a percentage height up to that percentage of the
-/// table height, then to the other rows with content in proportion to their
-/// heights (or equally when they are all empty).
+/// table height, then to the other rows.
+///
+/// Extra height goes, as in Chrome, to the unconstrained rows (rows without
+/// a specified px height, see [CssTableRowHeight.isConstrained]) while there
+/// are any, so a row with a specified height keeps it: rows with content in
+/// proportion to their heights, or equally when they are all empty. Only
+/// when every row is constrained do the constrained rows grow.
 CssTableRowLayout computeCssTableRowHeights({
   required int rowCount,
   List<CssTableRowHeight> rows = const [],
@@ -136,7 +151,9 @@ CssTableRowLayout computeCssTableRowHeights({
     }
     final missing = cell.height - current;
     if (missing <= 0) continue;
-    _grow(heights, [for (var r = cell.row; r < end; r++) r], missing);
+    _distribute(heights, rows, [
+      for (var r = cell.row; r < end; r++) r,
+    ], missing);
   }
   final target = tableHeight;
   if (target != null && target.isFinite && rowCount > 0) {
@@ -173,8 +190,9 @@ CssTableRowLayout computeCssTableRowHeights({
           for (var r = 0; r < rowCount; r++)
             if (!isPercent(r)) r,
         ];
-        _grow(
+        _distribute(
           heights,
+          rows,
           others.isEmpty ? [for (var r = 0; r < rowCount; r++) r] : others,
           extra,
         );
@@ -182,6 +200,21 @@ CssTableRowLayout computeCssTableRowHeights({
     }
   }
   return CssTableRowLayout(heights: heights, baselines: ascents);
+}
+
+/// Adds [extra] to the rows at [indexes], to their unconstrained rows when
+/// there are any (see [computeCssTableRowHeights]).
+void _distribute(
+  List<double> heights,
+  List<CssTableRowHeight> rows,
+  List<int> indexes,
+  double extra,
+) {
+  final unconstrained = [
+    for (final r in indexes)
+      if (r >= rows.length || !rows[r].isConstrained) r,
+  ];
+  _grow(heights, unconstrained.isEmpty ? indexes : unconstrained, extra);
 }
 
 /// Adds [extra] to the rows at [indexes]: in proportion to their heights

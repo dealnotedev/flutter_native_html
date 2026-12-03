@@ -171,7 +171,10 @@ class TableHandler extends HtmlElementHandler {
     }
     final content = context.builder.flow(context.buildChildren(element), style);
     final box = tag == 'table'
-        ? _tables(context).tableBoxStyle(style, includeBorders: true)
+        ? _tables(context)
+              .tableBoxStyle(style, includeBorders: true)
+              // Without the table engine the box caps the width itself.
+              .merge(HtmlStyle(maxWidth: style.maxWidth))
         : HtmlStyle(
             backgroundColor: style.visibilityHidden == true
                 ? null
@@ -342,20 +345,23 @@ class TableHandler extends HtmlElementHandler {
         .trim()
         .toLowerCase();
     final tableAlign = (element.attributes['align'] ?? '').toLowerCase();
-    final autoMargins =
-        (style.margin?.left?.isAuto ?? false) &&
-        (style.margin?.right?.isAuto ?? false);
     bool isCenter(String align) => align == 'center' || align == 'middle';
     final blockAlign = style.blockAlign;
+    final tables = _tables(context);
+    // Auto margins place the table whatever its container's alignment
+    // (Chrome applies `-webkit-center` and friends only to a child without
+    // auto margins).
+    final autoMargins = CssTableLayout.autoMarginAlignment(style);
     final AlignmentGeometry alignment;
     if (tableAlign == 'right') {
       alignment = Alignment.topRight;
     } else if (tableAlign == 'left') {
       alignment = Alignment.topLeft;
-    } else if (isCenter(tableAlign) ||
-        autoMargins ||
-        isCenter(parentAlign) ||
-        blockAlign == TextAlign.center) {
+    } else if (isCenter(tableAlign)) {
+      alignment = Alignment.topCenter;
+    } else if (autoMargins != null) {
+      alignment = autoMargins;
+    } else if (isCenter(parentAlign) || blockAlign == TextAlign.center) {
       alignment = Alignment.topCenter;
     } else if (parentAlign == 'right' || blockAlign == TextAlign.right) {
       alignment = Alignment.topRight;
@@ -364,8 +370,9 @@ class TableHandler extends HtmlElementHandler {
     } else if (_insideCenter(element)) {
       alignment = Alignment.topCenter;
     } else {
-      // The start of the line in the table's own (inherited) direction.
-      alignment = style.textDirection == TextDirection.rtl
+      // The start of the line in its container's direction.
+      alignment =
+          tables.containerDirectionOf(element, style) == TextDirection.rtl
           ? Alignment.topRight
           : Alignment.topLeft;
     }

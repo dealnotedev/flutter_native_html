@@ -16,7 +16,12 @@
   thirds that wrap the description); `colspan` cells distribute only the
   width they need beyond their columns; percentage, fixed and auto columns
   mix as in Chrome; a table without a width shrinks to its content; a
-  table is never narrower than its content's min-content width.
+  table is never narrower than its content's min-content width. An
+  auto-width `colspan` cell (a long heading) never widens fixed-width
+  columns by its max-content width: it wraps. Percentages that add up to
+  more than 100% are cut back in column order (two `<td width="100%">`
+  cells: the first takes the table, the second its min-content width). A
+  cell's px `min-width` is its least width.
   `table-layout:fixed` takes its widths from `<col>` and the first row.
   Column widths no longer jump when `cellspacing` is set or a single
   `colspan` row is present.
@@ -24,8 +29,13 @@
   height; a table's `height` (or a percentage height inside a stretched
   cell) is shared by its rows, first by percentage rows such as an empty
   `<td height="100%">` spacer; `rowspan` cells grow the rows they span.
+  Extra height goes to the rows without a specified height (`<tr height>`,
+  `<td height>` or a CSS px height) while there are any, so those rows
+  keep their height, as in Chrome.
 - **Fixed: vertical alignment.** `vertical-align` top, middle, bottom and
-  baseline (baseline cells of a row share one baseline); `valign` on a
+  baseline (baseline cells of a row share one baseline; a cell without a
+  line of text has its baseline at the bottom of its content box, above
+  its bottom padding); `valign` on a
   `<tr>`, `<tbody>`, `<thead>` or `<tfoot>` is inherited by its cells, as
   browsers' `td { vertical-align: inherit }`. `display:table-cell` boxes
   default to baseline alignment, `<td>` to middle.
@@ -37,28 +47,42 @@
   every cell, including `rowspan`/`colspan` cells. The `rules` and
   `frame` attributes are supported.
 - **Fixed: direction and order.** Columns run right to left in a
-  right-to-left table, and a narrower table sits at the start of a
-  right-to-left line. `<thead>` renders first and `<tfoot>` last whatever
-  their source order; `caption-side:bottom` puts a caption below the table.
-- **Fixed: `nowrap`.** `<td nowrap>` keeps its text on one line (unless the
-  cell has a fixed width), and `white-space:nowrap` cells ask for their
-  whole line.
+  right-to-left table, and a narrower table sits at the start of its
+  container's line (a `<table dir="rtl">` in a left-to-right message
+  starts at the left). `<thead>` renders first and `<tfoot>` last whatever
+  their source order; `caption-side:bottom` (inherited from the table or
+  set on the caption) and `<caption align="bottom">` put a caption below
+  the table. A caption wider than an auto-width table wraps at the table's
+  width, or at its own min-content width when that is wider.
+- **Fixed: `nowrap`.** `<td nowrap>` keeps its text on one line, also in a
+  cell with a fixed width (as Chrome does), unless author CSS sets
+  `white-space`; `white-space:nowrap` cells ask for their whole line.
 - **Fixed: placement of nested tables.** A table is centred by its own
   `align="center"`/auto margins or by an `align` on its parent cell or
-  block (browsers' `-webkit-center`); CSS `text-align` on an ancestor no
-  longer moves a table, only its inline content.
+  block (browsers' `-webkit-center`); a lone `margin-left:auto` pushes it
+  to the right and a lone `margin-right:auto` to the left; CSS
+  `text-align` on an ancestor no longer moves a table, only its inline
+  content. A px `max-width` caps the table itself, so
+  `width:90%;max-width:700px;margin:auto` stays a centred 90%.
 - **Fixed: accessibility.** Each table cell is one node in reading order,
   so a cell's paragraphs stay separate nodes (a heading no longer turns a
   whole cell into a heading) and layout tables read column by column.
   Data tables (a caption or `summary`, or header cells beside data cells;
   at least two columns; no nested table; not `role="presentation"`)
   expose table, row, cell and column-header roles; layout tables expose
-  none.
+  none. The table, row and cell nodes keep their geometry and reading
+  order when the table is laid out again (a rotation, a rebuild).
 - **Fixed: `hasNoHtmlPageLayout`** decides whether a table is a data table
   from its own rows and cells only: a layout wrapper around a receipt's
   item table, or Foundation's `th.columns` grids, now count as page
   layout. A data table's own width, background or cellpadding count as
   page design.
+- **Fixed: rebuilt tables.** A table rebuilt with a different
+  `min-width` percentage (a `@media` rule that stops applying after a
+  rotation) takes the new value.
+- **Fixed: baselines.** Asking a table (or a flex row or float) for its
+  dry baseline no longer aborts layout in debug builds when a cell holds
+  no text, only a linked image or an empty bordered box.
 - **Fixed: bulletproof buttons.** A line holding an inline-block link
   around a button table is as tall as the button.
 - **Fixed: `max-width` boxes.** An auto-width box with `max-width` (an

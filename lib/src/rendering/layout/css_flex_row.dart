@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../css/css_length.dart';
 import '../../css/html_style.dart';
+import 'dry_baseline.dart';
 import 'vertical_align_box.dart';
 
 /// A horizontal flex container with CSS sizes resolved at layout time, so a
@@ -324,7 +325,7 @@ class _RenderCssFlexRow extends RenderBox
         if (dry) {
           size = child.getDryLayout(measure);
           baseline = baselineAligned
-              ? child.getDryBaseline(measure, TextBaseline.alphabetic)
+              ? cssDryBaselineOf(child, measure, TextBaseline.alphabetic)
               : null;
         } else {
           final data = child.parentData! as _FlexParentData;
@@ -481,7 +482,8 @@ class _RenderCssFlexRow extends RenderBox
     // Mirrors defaultComputeDistanceToFirstActualBaseline: the first child,
     // in child order, that has a baseline.
     for (final placement in _compute(constraints, dry: true).placements) {
-      final result = placement.child.getDryBaseline(
+      final result = cssDryBaselineOf(
+        placement.child,
         placement.constraints,
         baseline,
       );

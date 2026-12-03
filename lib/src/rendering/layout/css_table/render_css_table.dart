@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
+import '../dry_baseline.dart';
 import '../vertical_align_box.dart';
 import 'collapsed_borders.dart';
 import 'column_widths.dart';
@@ -107,6 +108,12 @@ class CssTableCellParentData extends ContainerBoxParentData<RenderBox> {
   /// baseline meets the row's.
   double baselineShift = 0;
 
+  /// The cell's bottom padding and border: a baseline-aligned cell without
+  /// a line box has its baseline at the bottom of its content box, this far
+  /// above its bottom edge (used by dry layout, which cannot see where the
+  /// content ends).
+  double contentBottomInset = 0;
+
   RenderCssTableCellContent? _content;
 
   @override
@@ -137,6 +144,7 @@ class CssTableCell extends ParentDataWidget<CssTableCellParentData> {
     this.fixedIsMinimum = false,
     this.verticalAlign = CssTableVerticalAlign.middle,
     this.header = false,
+    this.contentBottomInset = 0,
     required super.child,
   });
 
@@ -181,6 +189,9 @@ class CssTableCell extends ParentDataWidget<CssTableCellParentData> {
   /// Whether the cell is a column header (`<th>`) of a data table.
   final bool header;
 
+  /// See [CssTableCellParentData.contentBottomInset].
+  final double contentBottomInset;
+
   @override
   void applyParentData(RenderObject renderObject) {
     final data = renderObject.parentData! as CssTableCellParentData;
@@ -196,7 +207,8 @@ class CssTableCell extends ParentDataWidget<CssTableCellParentData> {
         data.fillsColumn == fillsColumn &&
         data.fixedIsMinimum == fixedIsMinimum &&
         data.verticalAlign == verticalAlign &&
-        data.header == header) {
+        data.header == header &&
+        data.contentBottomInset == contentBottomInset) {
       return;
     }
     data
@@ -212,7 +224,8 @@ class CssTableCell extends ParentDataWidget<CssTableCellParentData> {
       ..fillsColumn = fillsColumn
       ..fixedIsMinimum = fixedIsMinimum
       ..verticalAlign = verticalAlign
-      ..header = header;
+      ..header = header
+      ..contentBottomInset = contentBottomInset;
     final parent = renderObject.parent;
     if (parent is RenderObject) parent.markNeedsLayout();
   }
@@ -385,6 +398,7 @@ class CssTable extends MultiChildRenderObjectWidget {
       ..percentBasisExtra = percentBasisExtra
       ..percentInset = percentInset
       ..minWidth = minWidth
+      ..minWidthPercent = minWidthPercent
       ..maxWidth = maxWidth
       ..height = height
       ..heightPercent = heightPercent
@@ -1001,8 +1015,8 @@ class RenderCssTable extends RenderBox
       double? baseline;
       if (data.verticalAlign == CssTableVerticalAlign.baseline) {
         baseline =
-            child.getDryBaseline(cellConstraints, TextBaseline.alphabetic) ??
-            size.height;
+            cssDryBaselineOf(child, cellConstraints, TextBaseline.alphabetic) ??
+            math.max(0.0, size.height - data.contentBottomInset);
         baselines[child] = baseline;
       }
       cells.add(
@@ -1062,7 +1076,8 @@ class RenderCssTable extends RenderBox
     ) {
       final data = _data(child);
       if (!_inGrid(data)) continue;
-      final result = child.getDryBaseline(
+      final result = cssDryBaselineOf(
+        child,
         stretchedCellConstraints(
           _spanWidth(data, grid.columns, grid.spacing),
           _spanHeight(data, grid.rows.heights),
@@ -1244,9 +1259,11 @@ class RenderCssTable extends RenderBox
       return cell.size.height;
     }
     try {
+      // The content's height as it recorded it: the table is not the
+      // content's parent, so it may not read its size (debug builds assert).
       return MatrixUtils.transformPoint(
         content.getTransformTo(cell),
-        Offset(0, content.size.height),
+        Offset(0, content._laidOutHeight),
       ).dy;
     } on Object {
       return cell.size.height;
@@ -1461,7 +1478,11 @@ class RenderCssTable extends RenderBox
       super.assembleSemanticsNode(node, config, children);
       return;
     }
-    // Group the cells' nodes by the row their top edge falls in.
+    // Group the cells' nodes by the row their top edge falls in. The cells
+    // keep the table-relative geometry the semantics compiler gave them:
+    // the row nodes share the table's coordinate system (no transform, a
+    // rect at the row's place), so a node reused by a later update needs no
+    // correction.
     final byRow = <int, List<SemanticsNode>>{};
     for (final child in children) {
       final rect = _rectOf(child);
@@ -1479,18 +1500,10 @@ class RenderCssTable extends RenderBox
         final order = _rectOf(a).left.compareTo(_rectOf(b).left);
         return _rtl ? -order : order;
       });
-      final top = _rowTops[r];
-      final rowHeight = _rowHeightsLaidOut[r];
       final rowNode = _rowNodes[r] ??= SemanticsNode();
       final cellNodes = <SemanticsNode>[];
       for (var i = 0; i < cells.length; i++) {
         var cell = cells[i];
-        // The cells' geometry is relative to the table; the row node is
-        // offset by the row's top. A node kept from an earlier update may
-        // already be relative to the row.
-        if (_rectOf(cell).bottom > rowHeight + precisionErrorTolerance) {
-          _shiftNode(cell, -top);
-        }
         final role = cell.getSemanticsData().role;
         if (role != SemanticsRole.cell && role != SemanticsRole.columnHeader) {
           final wrapper = _cellNodes[(r, i)] ??= SemanticsNode();
@@ -1507,8 +1520,13 @@ class RenderCssTable extends RenderBox
         cellNodes.add(cell);
       }
       rowNode
-        ..transform = Matrix4.translationValues(0, top, 0)
-        ..rect = Rect.fromLTWH(0, 0, size.width, rowHeight)
+        ..transform = null
+        ..rect = Rect.fromLTWH(
+          0,
+          _rowTops[r],
+          size.width,
+          _rowHeightsLaidOut[r],
+        )
         ..updateWith(
           config: SemanticsConfiguration()
             ..indexInParent = r
@@ -1526,14 +1544,6 @@ class RenderCssTable extends RenderBox
   static Rect _rectOf(SemanticsNode node) => node.transform == null
       ? node.rect
       : MatrixUtils.transformRect(node.transform!, node.rect);
-
-  static void _shiftNode(SemanticsNode node, double dy) {
-    final previous = node.transform;
-    final offset =
-        (previous == null ? null : MatrixUtils.getAsTranslation(previous)) ??
-        Offset.zero;
-    node.transform = Matrix4.translationValues(offset.dx, offset.dy + dy, 0);
-  }
 
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
@@ -1642,6 +1652,9 @@ class RenderCssTableCellContent extends RenderShiftedBox {
     super.markNeedsLayout();
   }
 
+  /// The height of this box's last layout; see [RenderCssTable._contentBottom].
+  double _laidOutHeight = 0;
+
   CssTableCellParentData? _cell() {
     RenderObject? node = this;
     for (var i = 0; node != null && i < _maxCellDistance; i++) {
@@ -1711,7 +1724,7 @@ class RenderCssTableCellContent extends RenderShiftedBox {
     final child = this.child;
     if (child == null) return null;
     final childConstraints = _childConstraints(constraints);
-    final result = child.getDryBaseline(childConstraints, baseline);
+    final result = cssDryBaselineOf(child, childConstraints, baseline);
     if (result == null) return null;
     final childSize = child.getDryLayout(childConstraints);
     final shift = constraints.hasBoundedHeight
@@ -1729,6 +1742,7 @@ class RenderCssTableCellContent extends RenderShiftedBox {
     _mayHaveChanged = false;
     if (child == null) {
       size = constraints.smallest;
+      _laidOutHeight = size.height;
       return;
     }
     final childConstraints = _childConstraints(constraints);
@@ -1753,6 +1767,7 @@ class RenderCssTableCellContent extends RenderShiftedBox {
       _measuredChildSize = childSize;
     }
     size = _sizeFor(constraints, childSize);
+    _laidOutHeight = size.height;
     // A measurement with an unbounded height ignores the baseline shift, so
     // the table reads the content's own baseline.
     final shift = constraints.hasBoundedHeight ? cell?.baselineShift ?? 0 : 0.0;
