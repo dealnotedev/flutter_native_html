@@ -513,6 +513,26 @@ void main() {
       );
       final (paragraph, _) = _glyph(tester, 'x');
       expect(paragraph.text.toPlainText(), 'xM');
+      // The span's own inline box is aligned, not what it holds: a 20px
+      // image in a font-size:0 middle-aligned span sits on the span's
+      // baseline, raised to the middle of the parent text (3.5px above
+      // its baseline), as in Chrome; it is not centred there.
+      await _pump(
+        tester,
+        '<p style="margin:0">x<span style="vertical-align:middle;'
+        'font-size:0"><img width="20" height="20"></span></p>',
+      );
+      // The span's box, as tall as the image, is the line's second
+      // placeholder after "x".
+      final (outer, _) = _glyph(tester, 'x');
+      final span = outer
+          .getBoxesForSelection(
+            const TextSelection(baseOffset: 1, extentOffset: 2),
+          )
+          .single;
+      expect(span.bottom - span.top, closeTo(20, 0.01));
+      final imageBottom = outer.localToGlobal(Offset(0, span.bottom)).dy;
+      expect(imageBottom, closeTo(_baseline(tester, 'x', 14) - 3.5, 0.6));
     });
 
     testWidgets('inline images: lengths, percentages, sub and super', (

@@ -150,6 +150,29 @@ double ascentShare(TextStyle style) {
 
 final Map<TextStyle, double> _ascentShares = {};
 
+/// The ascent and descent, in px, of a line of text with [style] laid out
+/// with even leading: with its line height (`height`), the box CSS gives
+/// an inline element (half the leading above, half below); without one,
+/// the font's own content area.
+({double ascent, double descent}) lineMetrics(TextStyle style) {
+  final known = _lineMetrics[style];
+  if (known != null) return known;
+  final probe = TextPainter(
+    text: TextSpan(text: 'x', style: style),
+    textDirection: TextDirection.ltr,
+    textHeightBehavior: const TextHeightBehavior(
+      leadingDistribution: TextLeadingDistribution.even,
+    ),
+  )..layout();
+  final ascent = probe.computeDistanceToActualBaseline(TextBaseline.alphabetic);
+  final metrics = (ascent: ascent, descent: probe.height - ascent);
+  probe.dispose();
+  if (_lineMetrics.length > 256) _lineMetrics.clear();
+  return _lineMetrics[style] = metrics;
+}
+
+final Map<TextStyle, ({double ascent, double descent})> _lineMetrics = {};
+
 /// Whether every run in [span] has the font metrics of [base] (so the
 /// paragraph needs no separate strut).
 bool hasUniformTextMetrics(

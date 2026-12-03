@@ -439,9 +439,8 @@ class InlineFlow {
     // `vertical-align: super | sub | <length> | <percentage>` moves the
     // span's baseline, which only an atomic inline box can do in Flutter:
     // the shift then also raises the line, as in a browser.
-    final shifted =
-        _shiftsBaseline(style.verticalAlign) ||
-        _movedByParentText(style, element);
+    final textShift = _parentTextShift(style, element);
+    final shifted = _shiftsBaseline(style.verticalAlign) || textShift != null;
     final boxed = ((needsBox && !fragments) || shifted) && session.canNestBox;
     // Each decorated level nests a TextSpan with placeholders, which
     // Flutter walks recursively (and, with many levels, at a super-linear
@@ -601,7 +600,7 @@ class InlineFlow {
       final box = needsBox
           ? session.boxes.decorate(content, style, inline: true)
           : content;
-      return [_inlineBlock(wrapBox(box), element, style)];
+      return [_inlineBlock(wrapBox(box), element, style, textShift: textShift)];
     }
     return [InlineResult(inline(children))];
   }
@@ -833,40 +832,50 @@ class InlineFlow {
     return length != null && length.value != 0;
   }
 
-  /// Whether `vertical-align: text-top | middle | text-bottom` moves the
-  /// text of an inline element with [style] off the parent's baseline by
-  /// half a pixel or more: its font size differs from its parent's, or
-  /// (`text-top`, `text-bottom`) its line height gives it half-leading.
-  /// Such a span is an atomic inline box placed by the text engine's top,
-  /// middle and bottom alignments against the parent's font, as for
-  /// inline-blocks; a span the value would not move stays text (and keeps
-  /// wrapping).
-  bool _movedByParentText(HtmlStyle style, dom.Element element) {
+  /// How far `vertical-align: text-top | middle | text-bottom` raises the
+  /// baseline of an inline element with [style] above its parent's (in px,
+  /// negative lowers it), or null when the value is another one or moves
+  /// the element by less than half a pixel. The element's inline box (its
+  /// font's ascent and descent with half its leading, whatever it holds)
+  /// is aligned with the parent's text: its top with the top of that text
+  /// (`text-top`), its bottom with its bottom (`text-bottom`), its middle
+  /// with its middle (`middle`, where Chrome uses half the x-height above
+  /// the baseline; the text engine has no x-height, and images and
+  /// inline-blocks are centred on the same point). Such an element is an
+  /// atomic inline box on the shifted baseline; one the value would not
+  /// move stays text (and keeps wrapping).
+  double? _parentTextShift(HtmlStyle style, dom.Element element) {
     final value = style.verticalAlign;
     if (value != 'text-top' && value != 'middle' && value != 'text-bottom') {
-      return false;
+      return null;
     }
     final fontSize = style.resolvedFontSize;
     final parentFontSize = session.resolver.parentFontSizeOf(element);
-    if (!fontSize.isFinite || !parentFontSize.isFinite) return false;
-    // The font's share of its content area above the baseline, as if the
-    // parent's text used the same font.
-    final share = ascentShare(style.toTextStyle());
-    final lineHeight =
-        style.lineHeightPx ??
-        (style.lineHeight == null ? null : style.lineHeight! * fontSize);
-    final halfLeading = lineHeight == null || !lineHeight.isFinite
-        ? 0.0
-        : (lineHeight - fontSize) / 2;
-    final moved = switch (value) {
-      // The box's top (with its half-leading) on the parent's text top.
-      'text-top' => share * (fontSize - parentFontSize) + halfLeading,
-      // Its bottom on the parent's text bottom.
-      'text-bottom' => (1 - share) * (fontSize - parentFontSize) + halfLeading,
-      // Its middle on the middle of the parent's text.
-      _ => (2 * share - 1) * (fontSize - parentFontSize) / 2,
+    if (!fontSize.isFinite || !parentFontSize.isFinite || parentFontSize <= 0) {
+      return null;
+    }
+    final text = paragraphBaseStyle(style);
+    // The element's inline box: zero high at font size 0.
+    final box = fontSize <= 0 ? (ascent: 0.0, descent: 0.0) : lineMetrics(text);
+    // The parent's text: the content area of the same font (font families
+    // are inherited) at the parent's size.
+    final parent = lineMetrics(
+      TextStyle(
+        inherit: false,
+        fontSize: parentFontSize,
+        fontFamily: text.fontFamily,
+        fontFamilyFallback: text.fontFamilyFallback,
+        fontWeight: text.fontWeight,
+        fontStyle: text.fontStyle,
+      ),
+    );
+    final shift = switch (value) {
+      'text-top' => parent.ascent - box.ascent,
+      'text-bottom' => box.descent - parent.descent,
+      _ =>
+        (parent.ascent - parent.descent) / 2 - (box.ascent - box.descent) / 2,
     };
-    return moved.abs() >= 0.5;
+    return shift.isFinite && shift.abs() >= 0.5 ? shift : null;
   }
 
   /// Whether [element] sets its own `white-space` (author CSS, or the
@@ -995,12 +1004,24 @@ class InlineFlow {
   /// [box], the box of [element] with [style], as an atomic inline box
   /// placed by its `vertical-align` (the CSS default `baseline` puts the
   /// baseline of its last line on the line's baseline).
+  ///
+  /// A span shifted by `text-top`, `middle` or `text-bottom` sits on its
+  /// baseline raised by [textShift] (see [_parentTextShift]).
   InlineBlockResult _inlineBlock(
     Widget box,
     dom.Element element,
-    HtmlStyle style,
-  ) {
+    HtmlStyle style, {
+    double? textShift,
+  }) {
     final verticalAlign = style.verticalAlign;
+    if (textShift != null) {
+      return InlineBlockResult(
+        box,
+        shift: textShift,
+        clipsOverflow: clipsInlineOverflow(style),
+        dryDescent: _dryDescent(style),
+      );
+    }
     return InlineBlockResult(
       box,
       verticalAlign: verticalAlign,
