@@ -390,7 +390,12 @@ void main() {
         _host(
           '<p>Above</p><table><tr><td style="padding:30px;background:#cccccc">'
           '<a href="https://example.com/cta">Go</a></td></tr></table>',
-          HtmlRenderConfig(links: HtmlLinkCallbacks(onHover: hovers.add)),
+          // Opt-in: the whole button cell is its link (not Chrome, which
+          // hovers the cell, not the link, in the cell's padding).
+          HtmlRenderConfig(
+            linkHitArea: HtmlLinkHitArea.buttonCells,
+            links: HtmlLinkCallbacks(onHover: hovers.add),
+          ),
         ),
       );
       final go = _textRect(tester, 'Go');
@@ -408,6 +413,36 @@ void main() {
       expect(hovers.map((h) => h?.url), ['https://example.com/cta']);
 
       await mouse.moveTo(_textRect(tester, 'Above').center);
+      await tester.pump();
+      expect(hovers.map((h) => h?.url), ['https://example.com/cta', null]);
+    });
+
+    testWidgets('by default the padding of a button cell is not its link', (
+      tester,
+    ) async {
+      // Chrome: the cell's padding hovers the TD; only the link text (its
+      // border box) hovers the link.
+      final hovers = <HtmlLinkInfo?>[];
+      await tester.pumpWidget(
+        _host(
+          '<p>Above</p><table><tr><td style="padding:30px;background:#cccccc">'
+          '<a href="https://example.com/cta">Go</a></td></tr></table>',
+          HtmlRenderConfig(links: HtmlLinkCallbacks(onHover: hovers.add)),
+        ),
+      );
+      final go = _textRect(tester, 'Go');
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer(location: _textRect(tester, 'Above').center);
+      await tester.pump();
+
+      await mouse.moveTo(go.centerLeft - const Offset(15, 0)); // padding
+      await tester.pump();
+      expect(hovers, isEmpty);
+      await mouse.moveTo(go.center); // the link text
+      await tester.pump();
+      expect(hovers.map((h) => h?.url), ['https://example.com/cta']);
+      await mouse.moveTo(go.centerRight + const Offset(15, 0)); // padding
       await tester.pump();
       expect(hovers.map((h) => h?.url), ['https://example.com/cta', null]);
     });
@@ -455,6 +490,8 @@ void main() {
           '<a href="https://example.com/cta">Go</a></td></tr></table>',
           HtmlRenderConfig(
             enableTextSelection: false,
+            // Opt-in: the whole button cell is its link (not Chrome).
+            linkHitArea: HtmlLinkHitArea.buttonCells,
             links: HtmlLinkCallbacks(onTap: taps.add),
           ),
         ),
@@ -473,6 +510,32 @@ void main() {
       expect(taps.last.url, 'https://example.com/cta');
       expect(taps, hasLength(2));
     });
+
+    testWidgets(
+      'by default a tap in the padding of a button cell reports nothing',
+      (tester) async {
+        // Chrome: a click in the cell's padding hits the TD, not the link;
+        // a click on the link text follows it.
+        final taps = <HtmlLinkInfo>[];
+        await tester.pumpWidget(
+          _host(
+            '<table><tr><td style="padding:30px;background:#cccccc">'
+            '<a href="https://example.com/cta">Go</a></td></tr></table>',
+            HtmlRenderConfig(
+              enableTextSelection: false,
+              links: HtmlLinkCallbacks(onTap: taps.add),
+            ),
+          ),
+        );
+        final go = _textRect(tester, 'Go');
+        await tester.tapAt(go.centerLeft - const Offset(15, 0));
+        await tester.pump();
+        expect(taps, isEmpty);
+        await tester.tapAt(go.center);
+        await tester.pump();
+        expect(taps.single.url, 'https://example.com/cta');
+      },
+    );
   });
 
   test('the README shows the link callbacks, not the deprecated onLinkTap', () {

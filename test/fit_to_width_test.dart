@@ -232,7 +232,11 @@ void main() {
       ),
     );
     await tester.pump();
-    await tester.tap(find.text('Open'));
+    // On the link's glyphs: the rest of the cell is not the link (Chrome
+    // hits the TD there).
+    await tester.tapAt(
+      tester.getTopLeft(find.text('Open')) + const Offset(3, 3),
+    );
     expect(tapped, 'https://example.test');
   });
 

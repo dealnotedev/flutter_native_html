@@ -342,8 +342,9 @@ class _LinkDetails {
           ? null
           : uri.scheme.toLowerCase() {
     final scheme = this.scheme;
-    if (uri != null && scheme == 'mailto')
+    if (uri != null && scheme == 'mailto') {
       mailto = HtmlMailtoInfo.tryParse(uri);
+    }
     if (uri != null && scheme == 'tel') tel = HtmlTelInfo.tryParse(uri);
   }
 

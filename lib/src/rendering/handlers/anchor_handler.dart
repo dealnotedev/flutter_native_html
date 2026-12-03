@@ -225,8 +225,9 @@ class AnchorHandler extends HtmlElementHandler {
               ),
             );
       var box = context.builder.decorate(content, boxStyle, inline: true);
-      if (link != null)
+      if (link != null) {
         box = HtmlLinkBox(target: link, ownBox: true, child: box);
+      }
       // Placed in the line by its `vertical-align`, like any inline-block:
       // the baseline of its last line on the line's baseline by default.
       return [session.inline.inlineBlockOf(box, element, context.style)];
