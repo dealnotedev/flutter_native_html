@@ -1,4 +1,4 @@
-import 'dart:ui' show Rect;
+import 'dart:ui' show Color, Rect;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show BuildContext, Widget;
@@ -48,6 +48,8 @@ class HtmlImageInfo {
     this.height,
     this.linkHref,
     this.globalRect,
+    this.backdropColor,
+    this.textColor,
   });
 
   /// The image source, normalized like a link target (see
@@ -78,6 +80,23 @@ class HtmlImageInfo {
   /// callbacks; null for builders, which run before layout.
   final Rect? globalRect;
 
+  /// The opaque colour the image is painted over, as the message shows it:
+  /// the surface it sits on or the canvas, after any dark adaptation. A
+  /// placeholder builder can match the message's scheme with it (in auto
+  /// mode a complex message stays light inside a dark app, so the app's
+  /// theme is the wrong signal). Null when unknown.
+  final Color? backdropColor;
+
+  /// The text colour at the image, after any dark adaptation. Null when
+  /// unknown.
+  final Color? textColor;
+
+  /// Whether [backdropColor] is dark (null when it is unknown).
+  bool? get onDarkBackdrop {
+    final color = backdropColor;
+    return color == null ? null : color.computeLuminance() < 0.18;
+  }
+
   /// Returns a copy with [globalRect] replaced.
   HtmlImageInfo withGlobalRect(Rect? globalRect) => HtmlImageInfo(
     src: src,
@@ -87,6 +106,8 @@ class HtmlImageInfo {
     height: height,
     linkHref: linkHref,
     globalRect: globalRect,
+    backdropColor: backdropColor,
+    textColor: textColor,
   );
 
   @override
@@ -98,7 +119,9 @@ class HtmlImageInfo {
       other.width == width &&
       other.height == height &&
       other.linkHref == linkHref &&
-      other.globalRect == globalRect;
+      other.globalRect == globalRect &&
+      other.backdropColor == backdropColor &&
+      other.textColor == textColor;
 
   @override
   int get hashCode => Object.hash(
@@ -111,6 +134,8 @@ class HtmlImageInfo {
     height,
     linkHref,
     globalRect,
+    backdropColor,
+    textColor,
   );
 
   @override

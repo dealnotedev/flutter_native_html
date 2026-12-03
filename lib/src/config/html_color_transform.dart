@@ -647,7 +647,8 @@ class HtmlDarkImageTreatment {
       other.photoDimming == photoDimming;
 
   @override
-  int get hashCode => Object.hash(backplateColor, backplateRadius, photoDimming);
+  int get hashCode =>
+      Object.hash(backplateColor, backplateRadius, photoDimming);
 
   @override
   String toString() =>
