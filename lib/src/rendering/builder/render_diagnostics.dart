@@ -11,6 +11,7 @@ import 'package:flutter/scheduler.dart';
 
 import '../../analysis/html_render_report.dart';
 import '../../config/html_color_transform.dart';
+import '../../config/html_image_report.dart';
 import '../../parsing/html_content_limit.dart';
 import '../../parsing/html_document_facts.dart';
 
@@ -63,8 +64,12 @@ final class RenderDiagnostics {
   }
 
   /// The report of this build, laid out at [contentSize] and
-  /// [layoutWidth].
-  HtmlRenderReport report({Size? contentSize, double? layoutWidth}) {
+  /// [layoutWidth], with the view's current [images].
+  HtmlRenderReport report({
+    Size? contentSize,
+    double? layoutWidth,
+    HtmlImageReport? images,
+  }) {
     final rendered = outcome == HtmlRenderOutcome.rendered;
     return HtmlRenderReport(
       outcome: outcome,
@@ -78,6 +83,7 @@ final class RenderDiagnostics {
       unsupportedFeatures: unsupportedFeatures,
       nodeCount: nodeCount,
       colorDecision: rendered ? colorDecision : null,
+      images: rendered ? images : null,
       timings: HtmlRenderTimings(
         parse: parse,
         build: build,
@@ -91,11 +97,15 @@ final class RenderDiagnostics {
 /// Internal to the package.
 @internal
 final class RenderReportRecorder {
-  /// A recorder that hands each report to [deliver].
-  RenderReportRecorder(this.deliver);
+  /// A recorder that hands each report to [deliver]. [images] reads the
+  /// view's current image report when a report is made.
+  RenderReportRecorder(this.deliver, {this.images});
 
   /// Delivers a report (the view calls the host's current callback).
   final void Function(HtmlRenderReport report) deliver;
+
+  /// The view's current image report (`HtmlRenderReport.images`).
+  final HtmlImageReport Function()? images;
 
   /// The parse time of the current message.
   Duration parseTime = Duration.zero;
@@ -170,7 +180,11 @@ final class RenderReportRecorder {
       if (_disposed) return;
       final build = _build;
       if (build == null) return;
-      final report = build.report(contentSize: _size, layoutWidth: _width);
+      final report = build.report(
+        contentSize: _size,
+        layoutWidth: _width,
+        images: images?.call(),
+      );
       if (!_force && report == _last) return;
       _force = false;
       _last = report;

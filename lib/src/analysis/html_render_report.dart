@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart' show Size;
 
 import '../config/html_color_transform.dart';
+import '../config/html_image_report.dart';
 import '../parsing/html_content_limit.dart';
 import '../parsing/html_document_facts.dart';
 
@@ -61,7 +62,8 @@ class HtmlRenderTimings {
 }
 
 /// What the view did with a message: whether it rendered, its laid-out
-/// size, the limits that changed it, its colour decision and timings.
+/// size, the limits that changed it, its colour decision, its images and
+/// timings.
 ///
 /// Delivered to `HtmlRenderConfig.onRenderReport` after the frame that
 /// shows the result, so the host may call `setState`.
@@ -80,6 +82,7 @@ class HtmlRenderReport {
     this.unsupportedFeatures = const [],
     this.nodeCount = 0,
     this.colorDecision,
+    this.images,
     this.timings = const HtmlRenderTimings(),
   });
 
@@ -129,6 +132,15 @@ class HtmlRenderReport {
   /// receives it; null unless rendered.
   final HtmlEmailColorDecision? colorDecision;
 
+  /// The message's images (blocked images and backgrounds, trackers,
+  /// blocked hosts, missing attachments, loading state, decoded bytes) as
+  /// they were when the report was made; null unless rendered.
+  ///
+  /// Images keep loading after the first layout, so their loading state
+  /// here is a snapshot: `HtmlRenderConfig.onImageReport` follows every
+  /// change.
+  final HtmlImageReport? images;
+
   /// Where the time went.
   final HtmlRenderTimings timings;
 
@@ -146,6 +158,7 @@ class HtmlRenderReport {
       listEquals(other.unsupportedFeatures, unsupportedFeatures) &&
       other.nodeCount == nodeCount &&
       other.colorDecision == colorDecision &&
+      other.images == images &&
       other.timings == timings;
 
   @override
@@ -161,6 +174,7 @@ class HtmlRenderReport {
     Object.hashAll(unsupportedFeatures),
     nodeCount,
     colorDecision,
+    images,
     timings,
   );
 
@@ -173,5 +187,7 @@ class HtmlRenderReport {
       '${naturalWidth == null ? '' : ', natural width: $naturalWidth'}'
       '${limitsApplied.isEmpty ? '' : ', limits: ${limitsApplied.map((l) => l.name).join('+')}'}'
       '${error == null ? '' : ', error: ${error.runtimeType}'}'
-      ', nodes: $nodeCount, $timings)';
+      ', nodes: $nodeCount'
+      '${images == null ? '' : ', $images'}'
+      ', $timings)';
 }

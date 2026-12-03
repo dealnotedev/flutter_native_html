@@ -556,7 +556,10 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
   @override
   Widget build(BuildContext context) {
     if (widget.config.onRenderReport != null) {
-      _reports ??= RenderReportRecorder(_deliverReport);
+      _reports ??= RenderReportRecorder(
+        _deliverReport,
+        images: () => _images.recorder.report,
+      );
     } else if (_reports != null) {
       _reports!.dispose();
       _reports = null;
