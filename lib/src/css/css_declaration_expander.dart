@@ -488,11 +488,12 @@ class CssDeclarationExpander {
     return {'list-style-type': type ?? 'disc'};
   }
 
-  /// `text-decoration: <line> || <style> || <color> || <thickness>`.
+  /// `text-decoration: <line> || <style> || <color> || <thickness>`. Every
+  /// longhand the value omits is set to its initial value.
   static Map<String, String>? _textDecoration(_Source source) {
     final lines = <String>{};
-    var none = false, style = false, thickness = false;
-    String? color;
+    var none = false;
+    String? style, color, thickness;
     for (final word in source.words) {
       final name = CssValues.ident(word);
       if (name == 'none' && lines.isEmpty && !none) {
@@ -506,7 +507,7 @@ class CssDeclarationExpander {
           }.contains(name) &&
           lines.add(name!)) {
         // A line keyword.
-      } else if (!style &&
+      } else if (style == null &&
           const {
             'solid',
             'double',
@@ -514,13 +515,13 @@ class CssDeclarationExpander {
             'dashed',
             'wavy',
           }.contains(name)) {
-        style = true;
-      } else if (!thickness &&
+        style = name;
+      } else if (thickness == null &&
           (name == 'auto' ||
               name == 'from-font' ||
               (name == null &&
                   CssValues.length(word, negative: false) != null))) {
-        thickness = true;
+        thickness = source.text(word);
       } else if (color == null && CssColor.isValidComponent(word)) {
         color = source.text(word);
       } else {
@@ -529,7 +530,9 @@ class CssDeclarationExpander {
     }
     return {
       'text-decoration-line': lines.isEmpty ? 'none' : lines.join(' '),
+      'text-decoration-style': style ?? 'solid',
       'text-decoration-color': color ?? 'currentcolor',
+      'text-decoration-thickness': thickness ?? 'auto',
     };
   }
 

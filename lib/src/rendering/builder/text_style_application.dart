@@ -24,7 +24,8 @@ TextStyle paragraphBaseStyle(HtmlStyle containerStyle) =>
 /// The container's line-height as a [StrutStyle] floor for a [TextSpan]
 /// paragraph, so an inline child with a smaller line-height can't collapse
 /// the line box (matches CSS: the line box is at least the block's
-/// line-height). Returns null when the block sets no line-height.
+/// line-height, the "strut"). For `line-height: normal` the floor is the
+/// height of the block's font from its metrics.
 StrutStyle? strutFor(HtmlStyle style, TextLeadingDistribution distribution) {
   final fontSize = style.resolvedFontSize;
   if (fontSize <= 0) return null;
@@ -34,7 +35,8 @@ StrutStyle? strutFor(HtmlStyle style, TextLeadingDistribution distribution) {
   } else if (style.lineHeight != null) {
     height = style.lineHeight;
   } else {
-    return null;
+    // `normal`: the font's own ascent, descent and line gap.
+    height = null;
   }
   final font = style.toTextStyle();
   return StrutStyle(

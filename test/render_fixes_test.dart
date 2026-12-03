@@ -1387,11 +1387,13 @@ void main() {
     expect(span.mouseCursor, SystemMouseCursors.click);
   });
 
-  testWidgets('link colour wins over p{color} for a block inside the link', (
+  testWidgets('p{color} applies to a block inside a link, as in Chrome', (
     tester,
   ) async {
-    // A `<p>` inside an `<a>` shows the link colour, not the generic
-    // `p{color:#666}` rule (Apple's "News and Updates" icon links).
+    // The link's colour is inherited like any colour, so the generic
+    // `p{color:#666}` rule matching the `<p>` inside the `<a>` wins
+    // (Chrome: rgb(102, 102, 102)). The renderer used to force the link
+    // colour onto it.
     await tester.pumpWidget(
       _host(
         '<html><head><style>p{color:#666666}</style></head><body>'
@@ -1400,7 +1402,10 @@ void main() {
       ),
     );
     final span = _spanWithText(tester, 'News and Updates')!;
-    expect(span.style?.color, const Color(0xFF0088CC));
+    expect(span.style?.color, const Color(0xFF666666));
+    // The link's underline still runs under it, in the link's colour.
+    expect(span.style?.decoration, TextDecoration.underline);
+    expect(span.style?.decorationColor, const Color(0xFF0088CC));
   });
 
   testWidgets('a descendant inline colour still beats the link colour', (
@@ -2266,14 +2271,14 @@ void main() {
   testWidgets('heading UA font-size is relative to the parent font-size', (
     tester,
   ) async {
-    // An `<h6>` inside a `font-size:24px` block is 0.75x24 = 18px, not
-    // 0.75x root — UA heading `em` sizes follow the parent (Binance subject
-    // heading wrapped in a 24px div).
+    // An `<h6>` inside a `font-size:24px` block is 0.67x24 = 16.08px (Chrome's
+    // `h6 { font-size: 0.67em }`), not 0.67x root — UA heading `em` sizes
+    // follow the parent (Binance subject heading wrapped in a 24px div).
     await tester.pumpWidget(
       _host('<div style="font-size:24px"><h6>Margin Call</h6></div>'),
     );
     final span = _spanWithText(tester, 'Margin Call')!;
-    expect(span.style!.fontSize, closeTo(18, 0.1));
+    expect(span.style!.fontSize, closeTo(16.08, 0.1));
   });
 
   testWidgets('em line-height resolves against the element own font-size', (
@@ -4676,14 +4681,15 @@ void main() {
         width: 400,
       ),
     );
-    // The rule's box is 4px tall and painted red.
+    // The rule's box is 4px tall and painted red (its background; the rule
+    // is an empty box drawn by its borders and background).
     final box = tester
-        .widgetList<Container>(find.byType(Container))
+        .widgetList<DecoratedBox>(find.byType(DecoratedBox))
         .firstWhere(
-          (c) => c.color == const Color(0xFFFF0000),
-          orElse: () => Container(),
+          (c) =>
+              c.decoration is BoxDecoration &&
+              (c.decoration as BoxDecoration).color == const Color(0xFFFF0000),
         );
-    expect(box.color, const Color(0xFFFF0000));
     expect(tester.getSize(find.byWidget(box)).height, closeTo(4, 0.5));
   });
 

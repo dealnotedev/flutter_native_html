@@ -216,10 +216,15 @@ abstract final class CssValues {
     _ => null,
   };
 
-  /// `text-align`.
+  /// `text-align`. `start` and `end` stay logical: the style resolver
+  /// resolves them against the element's direction (and `match-parent`
+  /// against the parent's; the `-webkit-` values also align block children
+  /// there).
   static TextAlign? textAlign(String value) => switch (keyword(value)) {
-    'left' || 'start' || '-webkit-left' => TextAlign.left,
-    'right' || 'end' || '-webkit-right' => TextAlign.right,
+    'left' || '-webkit-left' => TextAlign.left,
+    'right' || '-webkit-right' => TextAlign.right,
+    'start' || 'match-parent' => TextAlign.start,
+    'end' => TextAlign.end,
     'center' || '-webkit-center' => TextAlign.center,
     'justify' => TextAlign.justify,
     _ => null,

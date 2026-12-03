@@ -34,10 +34,23 @@ class TreeWalk {
 
   /// Builds all child nodes of [element] into a flat result list. [inherited]
   /// is the inherited-only style children should start from.
+  ///
+  /// The user-agent generated content of [element] (the quotation marks of
+  /// a `<q>`) is added around them.
   List<HtmlBuildResult> buildChildNodes(
     dom.Element element,
     HtmlStyle inherited,
-  ) => buildNodes(element.nodes, inherited);
+  ) {
+    final results = buildNodes(element.nodes, inherited);
+    final quotes = session.resolver.quotesFor(element, inherited);
+    if (quotes == null) return results;
+    final style = inherited.toTextStyle();
+    return [
+      InlineResult(TextSpan(text: quotes.$1, style: style)),
+      ...results,
+      InlineResult(TextSpan(text: quotes.$2, style: style)),
+    ];
+  }
 
   /// Builds [element]'s children, one box level deeper when [boxed] and the
   /// budget allows it.

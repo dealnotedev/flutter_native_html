@@ -163,6 +163,10 @@ void main() {
     body.write('</table>');
     final html = body.toString();
 
+    // Each render gets a fresh document: rebuilds of one document in the
+    // same media interval reuse its cascade and match no selector at all,
+    // which would make every budget after the first sufficient.
+    var renders = 0;
     Future<bool> rendersAuthorCss(
       int budget,
       HtmlEmailColorMode mode, {
@@ -171,7 +175,7 @@ void main() {
       var limited = false;
       await _pump(
         tester,
-        html,
+        '$html<!-- render ${renders++} -->',
         HtmlRenderConfig(
           maxCssMatchVisits: budget,
           colorMode: mode,

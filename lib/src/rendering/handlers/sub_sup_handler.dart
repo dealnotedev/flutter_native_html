@@ -47,7 +47,9 @@ class SubSupHandler extends HtmlElementHandler {
       ];
     }
     final content = builder.flow(results, context.style);
-    final size = context.style.resolvedFontSize;
+    // Chrome shifts the baseline by the parent's font size: down by a fifth
+    // plus 1px for `sub`, up by a third plus 1px for `super`.
+    final parentSize = builder.session.resolver.parentFontSizeOf(element);
     final isSub = (element.localName ?? '').toLowerCase() == 'sub';
     return [
       InlineResult(
@@ -55,7 +57,10 @@ class SubSupHandler extends HtmlElementHandler {
           alignment: PlaceholderAlignment.baseline,
           baseline: TextBaseline.alphabetic,
           child: Transform.translate(
-            offset: Offset(0, isSub ? size * 0.25 : -size * 0.3),
+            offset: Offset(
+              0,
+              isSub ? parentSize / 5 + 1 : -(parentSize / 3 + 1),
+            ),
             child: content,
           ),
         ),

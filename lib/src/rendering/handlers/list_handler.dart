@@ -7,15 +7,18 @@ import '../html_build_result.dart';
 import '../html_render_context.dart';
 
 /// Renders `<ul>`/`<ol>` and their `<li>` items with markers (bullets or
-/// numbers). Nested lists are handled recursively because each `<li>`'s content
+/// numbers). `<menu>` and the obsolete `<dir>` are unordered lists like
+/// `<ul>`. Nested lists are handled recursively because each `<li>`'s content
 /// is built through the normal pipeline.
 class ListHandler extends HtmlElementHandler {
   const ListHandler();
 
   static final _blank = RegExp(r'^[\t\n\f\r ]*$');
 
+  static const _lists = {'ul', 'ol', 'menu', 'dir'};
+
   @override
-  Set<String> get tags => const {'ul', 'ol', 'li'};
+  Set<String> get tags => const {'ul', 'ol', 'menu', 'dir', 'li'};
 
   @override
   List<HtmlBuildResult> build(dom.Element element, HtmlRenderContext context) {
@@ -103,7 +106,7 @@ class ListHandler extends HtmlElementHandler {
         if (childCtx.style.display == CssDisplay.none) continue;
         flushInlineItems();
         flushFloated();
-        if (localName == 'ul' || localName == 'ol') {
+        if (_lists.contains(localName)) {
           for (final r in build(node, childCtx)) {
             if (r is BlockResult) rows.add(r.widget);
           }

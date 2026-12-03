@@ -796,7 +796,8 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       color: config.defaultColor ?? colors.text,
       fontFamilies: rootFontFamily != null ? [rootFontFamily] : null,
       fallbackFontFamily: config.fallbackFontFamily,
-      lineHeight: 1.35,
+      // CSS `normal` (font metrics) unless the host asks for another.
+      lineHeight: config.defaultLineHeight,
     );
     final resolver = StyleResolver(
       stylesheet: parsed.stylesheet,
@@ -809,6 +810,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       colorTransform: colors.adapt
           ? EmailColorTransform(darkBackgroundColor: colors.canvas)
           : null,
+      linkColor: config.linkColor,
     );
 
     final builder = HtmlTreeBuilder(
@@ -826,6 +828,11 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       // Keep only the link registry; the builder and its style caches are
       // released with this frame.
       _recognizers = List.of(builder.recognizers);
+    }
+    // A pathological stylesheet spent the selector budget: the resolver
+    // kept the rules matched so far and inline styles for the rest.
+    if (resolver.matchLimitReached case final limit?) {
+      _report(limit, StackTrace.current, flutterError: false);
     }
     Widget rendered = switch (config.overflow) {
       // On a narrow viewport, present an oversized (non-responsive) email

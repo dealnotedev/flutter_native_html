@@ -75,6 +75,19 @@ final class CssSelector {
   /// must carry.
   final Int32List _ancestorBits;
 
+  /// Whether the selector can match one of two siblings with the same tag,
+  /// attributes and parent but not the other: it uses a sibling combinator
+  /// or a pseudo-class that depends on the element's position or content
+  /// (`:nth-*`, `:first-*`, `:last-*`, `:only-*`, `:empty`, `:has()`).
+  /// Style sharing between such siblings is safe only without them.
+  late final bool dependsOnPositionOrContent =
+      _combinators.any(
+        (c) =>
+            c == CssCombinator.adjacentSibling ||
+            c == CssCombinator.generalSibling,
+      ) ||
+      _compounds.any((c) => c.rest.any((s) => s.dependsOnPositionOrContent));
+
   /// The specificity packed into one comparable integer.
   late final int specificityKey =
       (specificity.$1.clamp(0, 1023) << 20) |
@@ -367,6 +380,9 @@ sealed class _Simple {
   bool matches(CssElementData e, CssMatchContext c);
 
   (int, int, int) get specificity => (0, 1, 0);
+
+  /// See [CssSelector.dependsOnPositionOrContent].
+  bool get dependsOnPositionOrContent => false;
 }
 
 /// A valid pseudo-class or pseudo-element that a static message never
@@ -478,6 +494,11 @@ final class _Logical extends _Simple {
       : _maxSpecificity(selectors);
 
   @override
+  late final bool dependsOnPositionOrContent = selectors.any(
+    (s) => s.dependsOnPositionOrContent,
+  );
+
+  @override
   bool matches(CssElementData e, CssMatchContext c) {
     var any = false;
     for (final selector in selectors) {
@@ -510,6 +531,9 @@ final class _Has extends _Simple {
   late final (int, int, int) specificity = _maxSpecificity(selectors);
 
   @override
+  bool get dependsOnPositionOrContent => true;
+
+  @override
   bool matches(CssElementData e, CssMatchContext c) {
     for (final selector in selectors) {
       if (c._hasMatches(selector, e)) return true;
@@ -536,6 +560,9 @@ final class _Nth extends _Simple {
   };
 
   @override
+  bool get dependsOnPositionOrContent => true;
+
+  @override
   bool matches(CssElementData e, CssMatchContext c) {
     final index = c._nthIndex(e, kind, of);
     if (index <= 0) return false;
@@ -553,6 +580,9 @@ final class _Only extends _Simple {
   final bool ofType;
 
   @override
+  bool get dependsOnPositionOrContent => true;
+
+  @override
   bool matches(CssElementData e, CssMatchContext c) {
     final siblings = c._siblings(e);
     return ofType ? siblings.typeCounts[e.tag] == 1 : siblings.list.length == 1;
@@ -561,6 +591,9 @@ final class _Only extends _Simple {
 
 final class _Empty extends _Simple {
   const _Empty();
+
+  @override
+  bool get dependsOnPositionOrContent => true;
 
   @override
   bool matches(CssElementData e, CssMatchContext c) {

@@ -123,6 +123,8 @@ EmailColorPolicy _resolveDarkPolicy(
     brightness: Brightness.dark,
     matchContext: matchContext,
     media: media,
+    // A policy decided on partial styles is not trusted: fall back below.
+    degradeOnMatchLimit: false,
   );
   final scheme =
       (resolver.colorSchemeFor(document.root) ?? document.colorScheme ?? '')

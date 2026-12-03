@@ -182,9 +182,24 @@ abstract final class CssPropertyRegistry {
       initial: 'currentcolor',
     ),
     CssPropertyInfo(
+      'text-decoration-style',
+      inherited: false,
+      initial: 'solid',
+    ),
+    CssPropertyInfo(
+      'text-decoration-thickness',
+      inherited: false,
+      initial: 'auto',
+    ),
+    CssPropertyInfo(
       'text-decoration',
       inherited: false,
-      longhands: ['text-decoration-line', 'text-decoration-color'],
+      longhands: [
+        'text-decoration-line',
+        'text-decoration-style',
+        'text-decoration-color',
+        'text-decoration-thickness',
+      ],
     ),
     CssPropertyInfo('text-overflow', inherited: false, initial: 'clip'),
     CssPropertyInfo('white-space', inherited: true, initial: 'normal'),
@@ -384,6 +399,10 @@ abstract final class CssPropertyRegistry {
     'text-align': (v) => CssValues.textAlign(v) != null,
     'text-transform': (v) => CssValues.textTransform(v) != null,
     'text-decoration-line': _textDecorationLine,
+    'text-decoration-style': (v) => _keywordIn(v, _textDecorationStyles),
+    'text-decoration-thickness': (v) =>
+        _keywordIn(v, const {'auto', 'from-font'}) ||
+        CssValues.lengthOf(v, negative: false) != null,
     'text-overflow': (v) => _keywordIn(v, const {'clip', 'ellipsis'}),
     'white-space': (v) => CssValues.whiteSpace(v) != null,
     'word-break': (v) => CssValues.wordBreak(v) != null,
@@ -465,6 +484,15 @@ abstract final class CssPropertyRegistry {
       name: (v) =>
           CssValues.keyword(v) == 'normal' ||
           CssValues.lengthOf(v, negative: false) != null,
+  };
+
+  /// The `text-decoration-style` keywords.
+  static const _textDecorationStyles = {
+    'solid',
+    'double',
+    'dotted',
+    'dashed',
+    'wavy',
   };
 
   static bool _keywordIn(String value, Set<String> keywords) =>

@@ -202,11 +202,14 @@ void main() {
     test('works in every colour property', () {
       final style = _target(
         '<div id="t" style="color:#ff0000;background-color:currentColor;'
-        'text-decoration-color:currentColor;border:1px solid currentColor">'
-        'x</div>',
+        'text-decoration-line:underline;text-decoration-color:currentColor;'
+        'border:1px solid currentColor">x</div>',
       );
       expect(style.backgroundColor, const Color(0xffff0000));
-      expect(style.textDecorationColor, const Color(0xffff0000));
+      // The decoration colour stays `currentcolor` (null) in the style and
+      // takes the element's colour when drawn.
+      expect(style.textDecorationColor, isNull);
+      expect(style.ownDecoration?.color, const Color(0xffff0000));
       expect(style.borders?.top?.color, const Color(0xffff0000));
     });
 
