@@ -268,6 +268,27 @@ void main() {
   });
 
   group('render boxes', () {
+    testWidgets('a message with positioned boxes passes the intrinsic size '
+        'checks', (tester) async {
+      debugCheckIntrinsicSizes = true;
+      try {
+        await _pump(
+          tester,
+          '<div style="position:relative;top:4px;z-index:3">Alpha</div>'
+          '<div style="position:relative;height:80px;padding:4px">'
+          '<img align=left width=60 height=30>Bravo Charlie Delta'
+          '<div style="position:absolute;right:0;bottom:0">Echo</div>'
+          '<div style="position:absolute;left:-9999px">Foxtrot</div></div>'
+          '<table cellspacing=0><tr><td style="position:relative">'
+          '<span style="position:relative;left:3px;display:inline-block">'
+          'Golf</span></td></tr></table>',
+        );
+        expect(tester.takeException(), isNull);
+      } finally {
+        debugCheckIntrinsicSizes = false;
+      }
+    });
+
     testWidgets('report intrinsic sizes and dry baselines consistent with '
         'their layout', (tester) async {
       debugCheckIntrinsicSizes = true;

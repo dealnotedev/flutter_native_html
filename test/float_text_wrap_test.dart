@@ -405,6 +405,27 @@ void main() {
       }
     }
 
+    testWidgets('a message with floats passes the intrinsic size checks', (
+      tester,
+    ) async {
+      await withIntrinsicChecks(() async {
+        for (final width in [400.0, 220.0]) {
+          await _pump(
+            tester,
+            '<table cellspacing=0><tr><td>'
+            '<p><img align=left width=100 height=40>Alpha Bravo Charlie '
+            'Delta Echo</p><div style="padding-left:20px">Foxtrot Golf</div>'
+            '</td><td><div style="float:right;width:30%">India</div>Juliet '
+            'Kilo Lima</td></tr></table>'
+            '<div><img align=right width=80 height=60><p>Mike November '
+            'Oscar Papa Quebec</p></div><p style="clear:both">Romeo</p>',
+            width: width,
+          );
+          expect(tester.takeException(), isNull);
+        }
+      });
+    });
+
     testWidgets('report intrinsic sizes and dry baselines consistent with '
         'their layout', (tester) async {
       await withIntrinsicChecks(() async {

@@ -405,6 +405,33 @@ void main() {
   });
 
   group('render boxes', () {
+    testWidgets('a message with floats passes the intrinsic size checks', (
+      tester,
+    ) async {
+      debugCheckIntrinsicSizes = true;
+      try {
+        for (final width in [400.0, 260.0]) {
+          await _pump(
+            tester,
+            '<div style="float:left;width:50%">Alpha</div>'
+            '<div style="float:right;width:30%;margin-bottom:-10px">Bravo'
+            '</div><p style="margin:16px 0">Charlie Delta Echo</p>'
+            '<div style="overflow:hidden">Foxtrot</div>'
+            '<p style="clear:left">Golf</p>'
+            '<div><div style="float:left;width:100px;height:50px;'
+            'margin-top:5px"></div><p style="margin:0">Hotel</p></div>'
+            '<blockquote>India Juliet Kilo</blockquote>'
+            '<div style="display:inline-block;width:150px">'
+            '<div style="float:right">Lima</div>Mike</div>',
+            width: width,
+          );
+          expect(tester.takeException(), isNull);
+        }
+      } finally {
+        debugCheckIntrinsicSizes = false;
+      }
+    });
+
     testWidgets('a float overhanging a block is hit and painted over the '
         'blocks after it', (tester) async {
       var taps = 0;

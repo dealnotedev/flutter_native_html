@@ -800,30 +800,34 @@ class RenderFloatFlow extends RenderBox
           // The box reaches down to its floats; the flow goes on below
           // its last block.
           height = child.size.height - target.floatOverhang;
-          final carried = target.carriedFloats;
-          if (carried.isNotEmpty) {
-            final at = Offset(0, y) + _offsetIn(target, child);
+        } else {
+          // As laid out with the floats set at the last layout.
+          place?.call(child, Offset(0, y), constraints);
+          height =
+              child.getDryLayout(constraints).height - target.floatOverhang;
+        }
+        // The floats placed inside it are floats of this flow.
+        final carried = target.carriedFloats;
+        if (carried.isNotEmpty) {
+          final at = Offset(0, y) + _offsetIn(target, child);
+          if (layout) {
             carriers.add((
               child,
               [for (final f in carried) f.area.rect.shift(at)],
             ));
-            for (final float in carried) {
-              final moved = float.shift(at);
-              floats.add(
-                _Placed(
-                  moved.area.rect,
-                  moved.area.side,
-                  sized: true,
-                  carried: moved,
-                ),
-              );
-              floatTop = math.max(floatTop, moved.area.rect.top);
-            }
           }
-        } else {
-          place?.call(child, Offset(0, y), constraints);
-          height =
-              child.getDryLayout(constraints).height - target.floatOverhang;
+          for (final float in carried) {
+            final moved = float.shift(at);
+            floats.add(
+              _Placed(
+                moved.area.rect,
+                moved.area.side,
+                sized: true,
+                carried: moved,
+              ),
+            );
+            floatTop = math.max(floatTop, moved.area.rect.top);
+          }
         }
         y += height;
         continue;
