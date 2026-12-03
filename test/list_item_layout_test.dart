@@ -377,6 +377,23 @@ void main() {
       expect(_bullet(tester).left, 26.5);
     });
 
+    testWidgets('a floated item is a float with its marker', (tester) async {
+      await _pump(
+        tester,
+        '<ul style="margin:0"><li style="float:left;width:100px">A</li>'
+        '<li style="float:left">B</li></ul>'
+        '<ol style="margin:0;clear:both"><li style="float:left;width:100px">'
+        'C</li><li style="float:left">D</li></ol>',
+      );
+      // Chrome 156: the items sit side by side, each with its marker
+      // hanging before it (over the float before it): B at 140 with its
+      // disc 13.5px before it, D's "2. " ending at D.
+      expect(_glyphs(tester, 'B').left, 140);
+      expect(_glyphs(tester, 'B').top, _glyphs(tester, 'A').top);
+      expect(_bullet(tester, 1).left, 126.5);
+      expect(_rect(tester, '2. ').right, _glyphs(tester, 'D').left);
+    });
+
     testWidgets('a hidden item takes no space', (tester) async {
       await _pump(
         tester,

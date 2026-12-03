@@ -89,11 +89,14 @@ class FloatLayout {
     }
   }
 
-  /// A floated element without a handler.
+  /// A floated element without a handler. [wrapContent] wraps the
+  /// float's content inside its box (a floated list item's marker beside
+  /// it).
   List<HtmlBuildResult> buildFloatElement(
     dom.Element element,
-    HtmlRenderContext ctx,
-  ) {
+    HtmlRenderContext ctx, {
+    Widget Function(Widget content)? wrapContent,
+  }) {
     final style = ctx.style;
     final width = style.width;
     if ((width == null || width.isAuto) && !session.canNestBox) {
@@ -111,11 +114,15 @@ class FloatLayout {
       return [
         FloatColumnResult(
           session.boxes.decorate(
-            session.blocks.flow(
-              session.nestBox(
-                () => session.walk.buildChildNodes(element, ctx.childInherited),
+            _wrapped(
+              session.blocks.flow(
+                session.nestBox(
+                  () =>
+                      session.walk.buildChildNodes(element, ctx.childInherited),
+                ),
+                style,
               ),
-              style,
+              wrapContent,
             ),
             style,
             inline: true,
@@ -130,7 +137,19 @@ class FloatLayout {
       // A float of a fixed width: the blocks after it flow beside it while
       // there is room, and it does not separate the margins of the blocks
       // around it.
-      final block = session.blocks.buildBlockResult(element, ctx);
+      final block = wrapContent == null
+          ? session.blocks.buildBlockResult(element, ctx)
+          : session.blocks.flowBlock(
+              element,
+              style,
+              session.walk.buildBoxChildren(
+                element,
+                ctx,
+                boxed: !isBareBox(style),
+              ),
+              formattingRoot: ctx.formattingRoot,
+              wrapContent: wrapContent,
+            );
       final (box, top, bottom) = _verticalMargins(block);
       return [
         FloatColumnResult(
@@ -167,6 +186,7 @@ class FloatLayout {
         full,
         results,
         formattingRoot: ctx.formattingRoot,
+        wrapContent: wrapContent,
       );
       final (box, top, bottom) = _verticalMargins(block);
       return [
@@ -183,6 +203,11 @@ class FloatLayout {
     }
     return [BlockResult(session.blocks.buildBlock(element, ctx))];
   }
+
+  static Widget _wrapped(
+    Widget content,
+    Widget Function(Widget content)? wrapContent,
+  ) => wrapContent == null ? content : wrapContent(content);
 
   /// A floated image [box] (its margins included) on [side]: [width] px
   /// wide, [widthFactor] of the line, or its own width.

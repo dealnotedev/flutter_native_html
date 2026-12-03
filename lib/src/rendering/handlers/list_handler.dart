@@ -34,7 +34,8 @@ import 'list_item_ordinals.dart';
 /// Numbers come from the item's list ([ListItemOrdinals]: `start`,
 /// `reversed`, `value`). An `<li>` of another `display` (`inline`,
 /// `inline-block`, `block`, `flex`, ...) is laid out like any element of
-/// that display, without a marker, and a floated item without its marker.
+/// that display, without a marker. A floated item is a float with its
+/// outside marker hanging beside it (an inside marker is not drawn).
 ///
 /// A marker is not copied with the text (Chrome copies neither bullets nor
 /// numbers); screen readers read a number with the item's text.
@@ -84,11 +85,24 @@ class ListHandler extends HtmlElementHandler {
       // Only `display: list-item` has a marker.
       return session.walk.buildGeneric(element, ctx);
     }
-    if (style.float != null) {
-      // A float: its marker is not drawn.
-      return session.floats.buildFloatElement(element, ctx);
-    }
     final marker = _ItemMarker.of(element, ctx);
+    if (style.float != null) {
+      // A float: an outside marker hangs beside its content (an inside
+      // marker is not drawn).
+      return session.floats.buildFloatElement(
+        element,
+        ctx,
+        wrapContent:
+            marker == null ||
+                style.listStylePosition == CssListStylePosition.inside
+            ? null
+            : (content) => _OutsideMarkerItem(
+                style: style,
+                marker: marker,
+                content: content,
+              ),
+      );
+    }
     if (marker == null) {
       // `list-style: none`: a block like any other.
       return session.blocks.buildBlockElement(element, ctx);

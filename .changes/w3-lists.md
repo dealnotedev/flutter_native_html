@@ -62,7 +62,9 @@
   the items on lines of their own without their bullets or numbers.
 - **New API:** `HtmlStyle.listStylePosition` (`CssListStylePosition`) and
   `HtmlStyle.listStyleImage`.
-- **Known limitation:** the marker of a floated list item is not drawn.
+- **Fixed: floated list items** are laid out as floats (side by side), each
+  with its outside marker hanging before it as in Chrome, instead of being
+  stacked as blocks. An inside marker of a floated item is not drawn.
 - **Breaking changes:**
   - `HtmlStyle.listStyleType` keeps a string marker in its double quotes
     (`"→ "`), so that it is never read as a counter style name.
