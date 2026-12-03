@@ -648,6 +648,33 @@ void main() {
     });
   });
 
+  test('the public layout estimates honour mediaFeatures', () {
+    final document = HtmlEmailParser().parse(
+      '<style>@media (min-resolution: 2dppx) '
+      '{ div { padding: 30px } }</style><div>Hello</div>',
+    );
+    HtmlRenderConfig at(double ratio) => HtmlRenderConfig(
+      mediaFeatures: HtmlMediaFeatures(devicePixelRatio: ratio),
+    );
+    EdgeInsets? insets(HtmlRenderConfig config) => estimateHtmlDocumentInsets(
+      document,
+      availableWidth: 360,
+      config: config,
+    ).insets;
+    expect(insets(const HtmlRenderConfig()), EdgeInsets.zero);
+    expect(insets(at(1)), EdgeInsets.zero);
+    expect(insets(at(2)), const EdgeInsets.all(30));
+    // An authored gutter is a page layout.
+    expect(
+      hasNoHtmlPageLayout(document, availableWidth: 360, config: at(1)),
+      isTrue,
+    );
+    expect(
+      hasNoHtmlPageLayout(document, availableWidth: 360, config: at(2)),
+      isFalse,
+    );
+  });
+
   test('nested @media conditions all apply', () {
     final sheet = CssParser.parseStylesheet(
       '@media screen { @media (max-width: 600px) { p { color: red } } }',
