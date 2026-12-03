@@ -2042,23 +2042,112 @@ final class _AppleMailQuote extends HtmlQuoteDetector {
 
   @override
   HtmlSectionMatch? matchLines(List<HtmlTextLine> lines, int index) {
-    final texts = [for (final line in lines) line.text];
-    final forward = HtmlQuoteText.isForwardSeparator(texts[index]);
-    final length = forward ? 1 : HtmlQuoteText.attributionLength(texts, index);
-    if (length == 0 || index + length != lines.length) return null;
-    final last = lines[index + length - 1];
+    final forward = HtmlQuoteText.isForwardSeparator(lines[index].text);
+    final attribution = forward
+        ? (last: lines[index], text: lines[index].text)
+        : _attributionAt(lines, index);
+    if (attribution == null) return null;
+    final last = attribution.last;
     final next = _nextContentAfter(last.endNode, last.endOffset);
     if (next is! dom.Element || !_isCiteBlockquote(next)) return null;
     final parent = next.parentNode!;
+    final end = parent.nodes.indexOf(next) + 1;
+    final (startNode, startOffset) = _rangeStart(lines, index, parent, end);
     return HtmlSectionMatch.range(
-      startNode: lines[index].startNode,
-      startOffset: lines[index].startOffset,
+      startNode: startNode,
+      startOffset: startOffset,
       endNode: parent,
-      endOffset: parent.nodes.indexOf(next) + 1,
-      attribution: texts.sublist(index, index + length).join(' '),
+      endOffset: end,
+      attribution: attribution.text,
       isForward: forward,
     );
   }
+}
+
+/// The attribution that starts at line [index] of a block's [lines]: one
+/// line, two lines of the block, or (Gmail wraps the address) a last line
+/// continued by the first line after the block. Null when there is none,
+/// or when other text of the block follows it.
+({HtmlTextLine last, String text})? _attributionAt(
+  List<HtmlTextLine> lines,
+  int index,
+) {
+  final texts = [for (final line in lines) line.text];
+  final length = HtmlQuoteText.attributionLength(texts, index);
+  if (length > 0) {
+    for (var i = index + length; i < lines.length; i++) {
+      if (!lines[i].isBlank) return null;
+    }
+    return (
+      last: lines[index + length - 1],
+      text: texts.sublist(index, index + length).join(' '),
+    );
+  }
+  if (index != lines.length - 1 || texts[index].isEmpty) return null;
+  final line = lines[index];
+  final next = _linesAfter(line.endNode, line.endOffset).firstOrNull;
+  if (next == null || next.isBlank) return null;
+  if (HtmlQuoteText.attributionLength([texts[index], next.text], 0) != 2) {
+    return null;
+  }
+  return (last: next, text: '${texts[index]} ${next.text}');
+}
+
+/// Where a section introduced by line [index] of [lines] and ending at
+/// ([endNode], [endOffset]) starts: before the line's block when the block
+/// starts with the attribution and the section reaches the block's end, so
+/// the whole block belongs to the section; otherwise at the line.
+(dom.Node, int) _rangeStart(
+  List<HtmlTextLine> lines,
+  int index,
+  dom.Node endNode,
+  int endOffset,
+) {
+  final line = lines[index];
+  final block = _blockOf(line.startNode);
+  final parent = block?.parentNode;
+  if (block == null || parent is! dom.Element || block.localName == 'body') {
+    return (line.startNode, line.startOffset);
+  }
+  for (var i = 0; i < index; i++) {
+    if (!lines[i].isBlank) return (line.startNode, line.startOffset);
+  }
+  final (first, _) = _firstContentIn(block);
+  final startNode = line.startNode;
+  if (!identical(first, startNode) ||
+      (startNode is dom.Text &&
+          !isBlankText(startNode.data.substring(0, line.startOffset)))) {
+    return (line.startNode, line.startOffset);
+  }
+  if (!_endsAfterContentOf(block, endNode, endOffset)) {
+    return (line.startNode, line.startOffset);
+  }
+  return (parent, parent.nodes.indexOf(block));
+}
+
+/// Whether the point ([node], [offset]) lies after all content of [block]:
+/// outside it, or inside it with only blank text, comments and `<br>`
+/// after it.
+bool _endsAfterContentOf(dom.Element block, dom.Node node, int offset) {
+  if (identical(node, block)) {
+    final children = block.nodes;
+    for (var i = offset; i < children.length; i++) {
+      final child = children[i];
+      if (child is dom.Text && isBlankText(child.data)) continue;
+      if (child is dom.Element && child.localName == 'br') continue;
+      if (child is dom.Comment) continue;
+      return false;
+    }
+    return true;
+  }
+  for (
+    dom.Node? current = node;
+    current != null;
+    current = current.parentNode
+  ) {
+    if (identical(current, block)) return false;
+  }
+  return true;
 }
 
 final class _ThunderbirdQuote extends HtmlQuoteDetector {
@@ -2168,39 +2257,53 @@ final class _PlainTextQuote extends HtmlQuoteDetector {
       return null;
     }
     final texts = [for (final line in lines) line.text];
-    final length = HtmlQuoteText.attributionLength(texts, index);
-    if (length == 0) return null;
-    final attribution = texts.sublist(index, index + length).join(' ');
-    final last = lines[index + length - 1];
-    if (index + length == lines.length) {
-      final next = _nextContentAfter(last.endNode, last.endOffset);
-      if (next is dom.Element && next.localName == 'blockquote') {
-        final parent = next.parentNode!;
-        return HtmlSectionMatch.range(
-          startNode: line.startNode,
-          startOffset: line.startOffset,
-          endNode: parent,
-          endOffset: parent.nodes.indexOf(next) + 1,
-          attribution: attribution,
-        );
-      }
+    var length = HtmlQuoteText.attributionLength(texts, index);
+    // Within a block, quoted lines may follow the attribution directly.
+    ({HtmlTextLine last, String text})? attribution;
+    if (length > 0) {
+      attribution = (
+        last: lines[index + length - 1],
+        text: texts.sublist(index, index + length).join(' '),
+      );
+    } else {
+      attribution = _attributionAt(lines, index);
+      length = 1;
+    }
+    if (attribution == null) return null;
+    final last = attribution.last;
+    final next = _nextContentAfter(last.endNode, last.endOffset);
+    if (next is dom.Element && next.localName == 'blockquote') {
+      final parent = next.parentNode!;
+      final end = parent.nodes.indexOf(next) + 1;
+      final (startNode, startOffset) = _rangeStart(lines, index, parent, end);
+      return HtmlSectionMatch.range(
+        startNode: startNode,
+        startOffset: startOffset,
+        endNode: parent,
+        endOffset: end,
+        attribution: attribution.text,
+      );
     }
     // Quoted lines, possibly after blank lines.
     HtmlTextLine? quoted;
-    var sawQuoted = false;
-    for (final next in _following(lines, index + length - 1)) {
-      if (next.isBlank) continue;
-      if (HtmlQuoteText.quoteDepth(next.text) == 0) break;
-      sawQuoted = true;
-      quoted = next;
+    for (final following in _linesAfter(last.endNode, last.endOffset)) {
+      if (following.isBlank) continue;
+      if (HtmlQuoteText.quoteDepth(following.text) == 0) break;
+      quoted = following;
     }
-    if (!sawQuoted || quoted == null) return null;
+    if (quoted == null) return null;
+    final (startNode, startOffset) = _rangeStart(
+      lines,
+      index,
+      quoted.endNode,
+      quoted.endOffset,
+    );
     return HtmlSectionMatch.range(
-      startNode: line.startNode,
-      startOffset: line.startOffset,
+      startNode: startNode,
+      startOffset: startOffset,
       endNode: quoted.endNode,
       endOffset: quoted.endOffset,
-      attribution: attribution,
+      attribution: attribution.text,
     );
   }
 
