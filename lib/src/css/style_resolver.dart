@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
@@ -7,6 +9,7 @@ import 'css_parser.dart';
 import 'css_selector.dart';
 import 'css_stylesheet.dart';
 import 'css_variables.dart';
+import '../analysis/media_breakpoints.dart';
 import 'bidi_direction.dart';
 import 'email_color_transform.dart';
 import 'html_style.dart';
@@ -32,6 +35,7 @@ class StyleResolver {
     this.canvasColor = const Color(0xffffffff),
     this.colorTransform,
     this.linkColor,
+    this.degradeOnMatchLimit = true,
     CssMatchContext? matchContext,
     CssMediaEnvironment? media,
   }) : rootFontSize = rootStyle.resolvedFontSize,
@@ -41,6 +45,12 @@ class StyleResolver {
              width: availableWidth,
              colorScheme: brightness,
            );
+
+  /// Whether an exhausted selector budget degrades the cascade (the
+  /// default, see [matchLimitReached]) rather than throwing the
+  /// [CssMatchLimitException]. An analysis that must not decide on partial
+  /// styles (the dark-mode colour policy) asks for the exception.
+  final bool degradeOnMatchLimit;
 
   /// The smallest positive computed font size, in logical px.
   static const double minFontSize = 1;
@@ -66,12 +76,39 @@ class StyleResolver {
   /// [brightness] and the host's other media features.
   final CssMediaEnvironment mediaEnvironment;
 
-  bool hasDarkStylesFor(dom.Element element) => stylesheet.hasDarkStylesFor(
-    element,
-    availableWidth,
-    matchContext: _matches,
-    environment: mediaEnvironment,
-  );
+  /// Whether a dark-scheme-only rule sets a theme property on [element]
+  /// (see [CssStylesheet.hasDarkStylesFor]). False once the match budget
+  /// is spent ([matchLimitReached]).
+  bool hasDarkStylesFor(dom.Element element) {
+    if (_matchLimit != null) return false;
+    try {
+      return stylesheet.hasDarkStylesFor(
+        element,
+        availableWidth,
+        matchContext: _matches,
+        environment: mediaEnvironment,
+      );
+    } on CssMatchLimitException catch (error) {
+      _matchLimit = error;
+      if (!degradeOnMatchLimit) rethrow;
+      return false;
+    }
+  }
+
+  /// The exception of the selector match budget, once a match exhausted
+  /// it; null while the budget lasts.
+  ///
+  /// The resolver degrades instead of throwing: the elements matched before
+  /// keep their stylesheet declarations, every later element gets its
+  /// inline styles only, and no further selector is matched. The view
+  /// reports it to `HtmlRenderConfig.onError`.
+  CssMatchLimitException? get matchLimitReached =>
+      _matchLimit ?? _source?.matchLimitReached;
+  CssMatchLimitException? _matchLimit;
+
+  /// Counters of the work this resolver did and saved, for benchmarks and
+  /// tests.
+  final StyleResolverStats stats = StyleResolverStats();
 
   HtmlStyle documentParentStyle(dom.Element body) {
     final inherited = rootStyle.inheritedOnly();
@@ -85,18 +122,95 @@ class StyleResolver {
   final double availableWidth;
 
   /// Author-stylesheet declarations for [element] at the current
-  /// [availableWidth] (media queries resolved). Exposed for the auto-link
-  /// styling, which treats a detected URL as a synthetic `<a>`.
-  CssDecls sheetDeclarationsFor(dom.Element element) => _sheetCache.putIfAbsent(
-    element,
-    () => stylesheet.isEmpty
-        ? CssDecls.empty
-        : stylesheet.declarationsIn(
-            element,
-            mediaEnvironment,
-            matchContext: _matches,
-          ),
+  /// [availableWidth] (media queries resolved).
+  ///
+  /// Matching selectors is the expensive part of the cascade, so it is
+  /// avoided where the result is known:
+  /// - the declarations of an element are shared by every resolver of the
+  ///   same stylesheet whose media environment selects the same `@media`
+  ///   rules (the same breakpoint interval and colour scheme), so a
+  ///   rebuild at another width inside the interval matches nothing;
+  /// - siblings with the same tag and attributes and no `id` share one
+  ///   match when no selector depends on position or content
+  ///   ([CssStylesheet.dependsOnPositionOrContent]).
+  CssDecls sheetDeclarationsFor(dom.Element element) =>
+      _sheetCache[element] ??= _matchSheet(element, shared: true);
+
+  CssDecls _matchSheet(dom.Element element, {required bool shared}) {
+    if (stylesheet.isEmpty) return CssDecls.empty;
+    final snapshot = shared ? _snapshot : null;
+    final known = snapshot?.declarations[element];
+    if (known != null) {
+      stats.reusedCascades++;
+      return known;
+    }
+    final shareKey = _shareKeyOf(element);
+    if (shareKey != null) {
+      final sibling = _siblingDeclarations[shareKey];
+      if (sibling != null) {
+        stats.sharedDeclarations++;
+        snapshot?.declarations[element] = sibling;
+        return sibling;
+      }
+    }
+    // Past the budget, an element keeps its inline styles only.
+    if (_matchLimit != null) return CssDecls.empty;
+    final CssDecls declarations;
+    try {
+      stats.selectorMatches++;
+      declarations = stylesheet.declarationsIn(
+        element,
+        mediaEnvironment,
+        matchContext: _matches,
+      );
+    } on CssMatchLimitException catch (error) {
+      _matchLimit = error;
+      if (!degradeOnMatchLimit) rethrow;
+      return CssDecls.empty;
+    }
+    if (shareKey != null) _siblingDeclarations[shareKey] = declarations;
+    snapshot?.declarations[element] = declarations;
+    return declarations;
+  }
+
+  /// The cascade shared with the other resolvers of [stylesheet] in the
+  /// same media interval; null for an unbounded width.
+  late final _CascadeSnapshot? _snapshot = _CascadeSnapshot.of(
+    stylesheet,
+    mediaEnvironment,
+    brightness,
   );
+
+  /// The key under which [element] shares its declarations and style with
+  /// its siblings, or null when it must be matched on its own: it has an
+  /// `id`, its direction depends on its text, or a selector depends on
+  /// position or content.
+  _ShareKey? _shareKeyOf(dom.Element element) {
+    if (_shareKeys.containsKey(element)) return _shareKeys[element];
+    _ShareKey? key;
+    final parent = element.parent;
+    final tag = (element.localName ?? '').toLowerCase();
+    final attributes = element.attributes;
+    if (parent != null &&
+        !stylesheet.dependsOnPositionOrContent &&
+        !attributes.containsKey('id') &&
+        !BidiDirection.dependsOnContent(element, tag)) {
+      final buffer = StringBuffer();
+      attributes.forEach((name, value) {
+        buffer
+          ..write(name)
+          ..write('\u0000')
+          ..write(value)
+          ..write('\u0001');
+      });
+      key = (parent: parent, tag: tag, attributes: buffer.toString());
+    }
+    return _shareKeys[element] = key;
+  }
+
+  final _shareKeys = <dom.Element, _ShareKey?>{};
+  final _siblingDeclarations = <_ShareKey, CssDecls>{};
+  final _siblingStyles = <(_ShareKey, Object), _Resolved>{};
 
   final _sheetCache = <dom.Element, CssDecls>{};
   final _inlineCache = <dom.Element, CssDecls>{};
@@ -105,15 +219,17 @@ class StyleResolver {
   final _backgrounds = <dom.Element, Color>{};
   final _imageBackgrounds = <dom.Element, _BitmapBackdrop>{};
   final _sourceStyles = <dom.Element, HtmlStyle>{};
-  late final _sourceResolver = StyleResolver(
+  StyleResolver get _sourceResolver => _source ??= StyleResolver(
     stylesheet: stylesheet,
     rootStyle: rootStyle.merge(const HtmlStyle(color: Color(0xff000000))),
     availableWidth: availableWidth,
     brightness: brightness,
     linkColor: linkColor,
+    degradeOnMatchLimit: degradeOnMatchLimit,
     matchContext: _matches,
     media: mediaEnvironment,
   );
+  StyleResolver? _source;
 
   HtmlStyle _sourceStyleFor(dom.Element element) =>
       _sourceStyles.putIfAbsent(element, () {
@@ -163,11 +279,26 @@ class StyleResolver {
   );
 
   /// Substitution is done after the cascade, against computed inherited tokens.
+  ///
+  /// Memoized per element (the declarations do not depend on the inherited
+  /// style); the map is read-only.
   Map<String, String> computedDeclarationsFor(dom.Element element) =>
-      _substitute(_cascade(element), _variablesFor(element));
+      _computedCache[element] ??= Map.unmodifiable(
+        _substitute(_cascade(element), _variablesFor(element)),
+      );
 
-  Map<String, String> resolvedSheetDeclarationsFor(dom.Element element) =>
-      _substitute(sheetDeclarationsFor(element), _variablesFor(element));
+  final _computedCache = <dom.Element, Map<String, String>>{};
+
+  /// The author-stylesheet declarations of [element] after `var()`
+  /// substitution, without its inline style. Used for the synthetic `<a>`
+  /// of an auto-detected link, which is kept out of the shared cascade
+  /// because it is not part of the document.
+  Map<String, String> resolvedSheetDeclarationsFor(dom.Element element) {
+    if (!_sheetCache.containsKey(element)) {
+      _sheetCache[element] = _matchSheet(element, shared: false);
+    }
+    return _substitute(sheetDeclarationsFor(element), _variablesFor(element));
+  }
 
   Map<String, String> _substitute(
     CssDecls declarations,
@@ -250,13 +381,18 @@ class StyleResolver {
     return UserAgentStyles.quotesFor(element, tag, childInherited.locale);
   }
 
-  /// Per-instance memo of resolved styles. A [StyleResolver] is created fresh
-  /// per build at a fixed [availableWidth], so an element always resolves to the
-  /// same style given the same [inherited]. The table handler resolves the same
-  /// cells repeatedly (column-width detectors re-walk each cell's subtree), so
-  /// caching removes a large amount of redundant cascade work. Guarded by
-  /// identity of [inherited] so a different inherited context never hits.
-  final Map<dom.Element, ({HtmlStyle inherited, HtmlStyle result})> _cache = {};
+  /// Per-instance memo of resolved styles: a few entries per element, each
+  /// for one inherited style. A [StyleResolver] is created fresh per build
+  /// at a fixed [availableWidth], so an element always resolves to the same
+  /// style given the same inherited values. The table handler resolves the
+  /// same cells repeatedly (column-width detectors re-walk each cell's
+  /// subtree) and handlers derive inherited styles of their own, so an
+  /// entry matches an identical inherited style or, for styles made by
+  /// [HtmlStyle.inheritedOnly], one with equal values.
+  final _cache = <dom.Element, List<_Resolved>>{};
+
+  /// The entries kept per element; the oldest is dropped beyond it.
+  static const int _entriesPerElement = 4;
 
   /// The computed font size of [element]'s parent (the root font size for
   /// the root).
@@ -266,7 +402,7 @@ class StyleResolver {
   HtmlStyle? _resolveParentStyle(dom.Element element) {
     final parent = element.parent;
     if (parent == null) return null;
-    return _cache[parent]?.result ??
+    return _cache[parent]?.last.result ??
         resolve(
           parent,
           (_resolveParentStyle(parent) ?? rootStyle).inheritedOnly(),
@@ -275,16 +411,82 @@ class StyleResolver {
 
   /// Computes the full style for [element] given its parent's [inherited]
   /// (inherited-only) style.
+  ///
+  /// Memoized per element and inherited values; siblings with the same
+  /// tag, attributes and inherited style share one computation, as in a
+  /// browser's style sharing (see [sheetDeclarationsFor] for when).
   HtmlStyle resolve(dom.Element element, HtmlStyle inherited) {
     // The public rendering root is body, but :root/html still supplies inherited
     // typography and tokens. Never mutate or reparent the prepared document.
     if (element.localName == 'body' && element.parent?.localName == 'html') {
       inherited = documentParentStyle(element).inheritedOnly();
     }
-    final cached = _cache[element];
-    if (cached != null && identical(cached.inherited, inherited)) {
-      return cached.result;
+    final entries = _cache[element];
+    Object? key;
+    if (entries != null) {
+      for (final entry in entries) {
+        if (identical(entry.inherited, inherited)) {
+          stats.cacheHits++;
+          return _restore(element, entry);
+        }
+      }
+      key = inherited.inheritedValueKey;
+      if (key != null) {
+        for (final entry in entries) {
+          if (entry.key == key) {
+            stats.cacheHits++;
+            return _restore(element, entry);
+          }
+        }
+      }
+    } else {
+      key = inherited.inheritedValueKey;
     }
+    final shareKey = _shareKeyOf(element);
+    final siblingKey = shareKey == null ? null : (shareKey, key ?? inherited);
+    final shared = siblingKey == null ? null : _siblingStyles[siblingKey];
+    final _Resolved entry;
+    if (shared != null) {
+      stats.sharedStyles++;
+      entry = _Resolved(
+        inherited,
+        key,
+        shared.result,
+        shared.background,
+        shared.bitmap,
+      );
+      _restore(element, entry);
+    } else {
+      stats.computedStyles++;
+      final result = _compute(element, inherited);
+      entry = _Resolved(
+        inherited,
+        key,
+        result,
+        _backgrounds[element]!,
+        _imageBackgrounds[element],
+      );
+      if (siblingKey != null) _siblingStyles[siblingKey] = entry;
+    }
+    final list = _cache[element] ??= [];
+    if (list.length >= _entriesPerElement) list.removeAt(0);
+    list.add(entry);
+    return entry.result;
+  }
+
+  /// Makes [entry]'s side tables current for [element] and returns its
+  /// style.
+  HtmlStyle _restore(dom.Element element, _Resolved entry) {
+    _backgrounds[element] = entry.background;
+    if (entry.bitmap == null) {
+      _imageBackgrounds.remove(element);
+    } else {
+      _imageBackgrounds[element] = entry.bitmap!;
+    }
+    return entry.result;
+  }
+
+  HtmlStyle _compute(dom.Element element, HtmlStyle inherited) {
     final tag = (element.localName ?? '').toLowerCase();
     final parentFontSize = inherited.fontSize ?? rootFontSize;
 
@@ -426,7 +628,6 @@ class StyleResolver {
     if (colorTransform != null && !hasImage) {
       result = colorTransform!.apply(result, background);
     }
-    _cache[element] = (inherited: inherited, result: result);
     return result;
   }
 
@@ -911,5 +1112,96 @@ class StyleResolver {
             value.value > 1000000
         ? null
         : value;
+  }
+}
+
+/// Counters of a [StyleResolver]'s work, for benchmarks and tests.
+class StyleResolverStats {
+  /// Elements whose selectors were matched against the stylesheet.
+  int selectorMatches = 0;
+
+  /// Elements whose declarations came from another resolver of the same
+  /// stylesheet in the same media interval.
+  int reusedCascades = 0;
+
+  /// Elements whose declarations were shared with a sibling.
+  int sharedDeclarations = 0;
+
+  /// Styles computed by the cascade.
+  int computedStyles = 0;
+
+  /// Styles shared with a sibling instead of computed.
+  int sharedStyles = 0;
+
+  /// [StyleResolver.resolve] calls answered from the memo.
+  int cacheHits = 0;
+
+  @override
+  String toString() =>
+      'StyleResolverStats(selectorMatches: $selectorMatches, '
+      'reusedCascades: $reusedCascades, '
+      'sharedDeclarations: $sharedDeclarations, '
+      'computedStyles: $computedStyles, sharedStyles: $sharedStyles, '
+      'cacheHits: $cacheHits)';
+}
+
+/// What siblings sharing a style have in common: the parent, the tag and
+/// every attribute (`style` and `class` included).
+typedef _ShareKey = ({dom.Element parent, String tag, String attributes});
+
+/// One memoized [StyleResolver.resolve] result and its side tables.
+final class _Resolved {
+  _Resolved(
+    this.inherited,
+    this.key,
+    this.result,
+    this.background,
+    this.bitmap,
+  );
+
+  final HtmlStyle inherited;
+
+  /// [HtmlStyle.inheritedValueKey] of [inherited], if it has one.
+  final Object? key;
+  final HtmlStyle result;
+  final Color background;
+  final _BitmapBackdrop? bitmap;
+}
+
+/// The author declarations of the elements of one document in one media
+/// interval, shared by every resolver of its stylesheet whose environment
+/// selects the same `@media` rules ([HtmlMediaBreakpoints.signature]) in
+/// the same colour scheme. A rebuild at another width inside a breakpoint
+/// interval reuses the whole cascade instead of matching selectors again.
+final class _CascadeSnapshot {
+  final declarations = HashMap<dom.Element, CssDecls>.identity();
+
+  static final _stores =
+      Expando<List<(HtmlMediaSignature, Brightness, _CascadeSnapshot)>>(
+        'cascade snapshots',
+      );
+
+  /// The intervals remembered per stylesheet; the oldest is dropped.
+  static const int _intervalsPerStylesheet = 3;
+
+  /// The snapshot of [stylesheet] in [environment], or null when the
+  /// environment is unbounded.
+  static _CascadeSnapshot? of(
+    CssStylesheet stylesheet,
+    CssMediaEnvironment environment,
+    Brightness brightness,
+  ) {
+    if (stylesheet.isEmpty || !environment.width.isFinite) return null;
+    final signature = HtmlMediaBreakpoints.of(
+      stylesheet,
+    ).signature(environment);
+    final store = _stores[stylesheet] ??= [];
+    for (final (known, scheme, snapshot) in store) {
+      if (scheme == brightness && known == signature) return snapshot;
+    }
+    final snapshot = _CascadeSnapshot();
+    if (store.length >= _intervalsPerStylesheet) store.removeAt(0);
+    store.add((signature, brightness, snapshot));
+    return snapshot;
   }
 }

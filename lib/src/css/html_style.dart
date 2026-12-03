@@ -490,7 +490,18 @@ class HtmlStyle {
   /// This element's own text decoration ([textDecoration] with its colour,
   /// style and thickness) is not inherited: it is appended to the
   /// [propagatedDecorations] the children receive ([decorationsForText]).
-  HtmlStyle inheritedOnly() => _inheritedStyles[this] ??= HtmlStyle(
+  HtmlStyle inheritedOnly() => _inheritedStyles[this] ??= _inheritedCopy();
+
+  /// The inherited-only copy, marked as its own [inheritedOnly] result (so
+  /// it is recognised by [inheritedValueKey], and `inheritedOnly()` of it is
+  /// itself). Keep [_InheritedKey] in sync with the fields copied here.
+  HtmlStyle _inheritedCopy() {
+    final copy = _inheritedFields();
+    _inheritedStyles[copy] = copy;
+    return copy;
+  }
+
+  HtmlStyle _inheritedFields() => HtmlStyle(
     resets: {
       if (resets.contains('line-height')) 'line-height',
       if (resets.contains('letter-spacing')) 'letter-spacing',
@@ -519,6 +530,22 @@ class HtmlStyle {
     textDirection: textDirection,
     listStyleType: listStyleType,
   );
+
+  static final _inheritedOnlyKeys = Expando<_InheritedKey>();
+
+  /// A key that compares the inherited properties by value, for a style
+  /// returned by [inheritedOnly]; null for any other style. Two such
+  /// styles with equal keys hand down the same values, so a resolved style
+  /// computed under one is valid under the other. Internal to the package.
+  @internal
+  Object? get inheritedValueKey {
+    final known = _inheritedOnlyKeys[this];
+    if (known != null) return known;
+    // Only styles made by inheritedOnly() carry nothing else; they are the
+    // values of _inheritedStyles, which records them as their own.
+    if (!identical(_inheritedStyles[this], this)) return null;
+    return _inheritedOnlyKeys[this] = _InheritedKey(this);
+  }
 
   /// This element's own decoration as an [HtmlTextDecoration] (its colour
   /// defaulting to [color]), or null when it draws none.
@@ -806,4 +833,55 @@ class HtmlStyle {
       'Noto Color Emoji',
     }.toList();
   }
+}
+
+/// The inherited properties of an [HtmlStyle.inheritedOnly] style, compared
+/// by value (lists element by element).
+@immutable
+final class _InheritedKey {
+  _InheritedKey(HtmlStyle s)
+    : _values = [
+        (s.resets.toList()..sort()).join(','),
+        s.color,
+        s.fontSize,
+        s.fontWeight,
+        s.fontStyle,
+        s.fallbackFontFamily,
+        s.locale,
+        s.lineHeight,
+        s.lineHeightPx,
+        s.letterSpacing,
+        s.textAlign,
+        s.logicalTextAlign,
+        s.legacyTextAlign,
+        s.textTransform,
+        s.whiteSpace,
+        s.wordBreak,
+        s.overflowWrap,
+        s.visibilityHidden,
+        s.pointerEventsNone,
+        s.textDirection,
+        s.listStyleType,
+      ],
+      _families = s.fontFamilies,
+      _decorations = s.propagatedDecorations;
+
+  final List<Object?> _values;
+  final List<String>? _families;
+  final List<HtmlTextDecoration>? _decorations;
+
+  @override
+  late final int hashCode = Object.hash(
+    Object.hashAll(_values),
+    _families == null ? null : Object.hashAll(_families),
+    _decorations == null ? null : Object.hashAll(_decorations),
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is _InheritedKey &&
+      other.hashCode == hashCode &&
+      listEquals(other._values, _values) &&
+      listEquals(other._families, _families) &&
+      listEquals(other._decorations, _decorations);
 }

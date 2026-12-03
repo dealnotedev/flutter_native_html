@@ -595,9 +595,12 @@ class HtmlRenderConfig {
   final int maxCssRules;
 
   /// Work budget for matching `<style>` selectors in one render pass. When a
-  /// pathological stylesheet exhausts it, the message is rendered with its
-  /// inline styles only (and [onError] is told) instead of being refused. The
-  /// dark-mode colour analysis has a budget of its own.
+  /// pathological stylesheet exhausts it, the message still renders
+  /// (and [onError] is told a `CssMatchLimitException`): the elements
+  /// styled before the budget ran out keep their stylesheet rules, and the
+  /// rest get their inline styles only. Elements sharing a parent, tag and
+  /// attributes share one match, so a long list of identical rows costs
+  /// one. The dark-mode colour analysis has a budget of its own.
   final int maxCssMatchVisits;
 
   /// How many layout containers (tables, `display:table` boxes and

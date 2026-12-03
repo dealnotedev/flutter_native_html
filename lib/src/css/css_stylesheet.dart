@@ -167,6 +167,14 @@ class CssStylesheet {
   /// Whether any rule is inside an `@layer`.
   final bool hasLayers;
 
+  /// Whether a selector depends on an element's position among its
+  /// siblings or on its content (`CssSelector.dependsOnPositionOrContent`).
+  /// Without one, siblings with the same tag and attributes match the same
+  /// rules, so they can share their declarations.
+  late final bool dependsOnPositionOrContent = rules.any(
+    (rule) => rule.selector.dependsOnPositionOrContent,
+  );
+
   static final CssStylesheet empty = CssStylesheet(const []);
 
   bool get isEmpty => rules.isEmpty;

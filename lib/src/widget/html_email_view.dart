@@ -829,6 +829,11 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       // released with this frame.
       _recognizers = List.of(builder.recognizers);
     }
+    // A pathological stylesheet spent the selector budget: the resolver
+    // kept the rules matched so far and inline styles for the rest.
+    if (resolver.matchLimitReached case final limit?) {
+      _report(limit, StackTrace.current, flutterError: false);
+    }
     Widget rendered = switch (config.overflow) {
       // On a narrow viewport, present an oversized (non-responsive) email
       // whole by scaling it to fit, like a mobile mail client. Responsive
