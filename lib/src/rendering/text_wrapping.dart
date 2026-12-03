@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
+import 'layout/inline_advances.dart';
 import 'link_gestures.dart';
 
 enum TextWrapping { breakAll, anywhere }
@@ -170,12 +171,34 @@ final _nonJoiningLetter = RegExp(
   unicode: true,
 );
 
+/// Whether the cluster [start]..[end] of [text] is white space or a
+/// character that prevents a break around it (`_nonBreaking`).
+bool _isNonBreaking(String text, int start, int end) {
+  if (end - start == 1) {
+    final unit = text.codeUnitAt(start);
+    if (unit < 0x80) return unit == 0x20 || (unit >= 0x09 && unit <= 0x0d);
+  }
+  return _nonBreaking.hasMatch(text.substring(start, end));
+}
+
+/// Whether the cluster [start]..[end] of [text] starts with a letter of a
+/// script whose letters do not join, or a digit (`_nonJoiningLetter`).
+bool _isNonJoiningLetter(String text, int start, int end) {
+  final unit = text.codeUnitAt(start);
+  if (unit < 0x80) {
+    return (unit >= 0x30 && unit <= 0x39) ||
+        (unit >= 0x41 && unit <= 0x5a) ||
+        (unit >= 0x61 && unit <= 0x7a);
+  }
+  return _nonJoiningLetter.hasMatch(text.substring(start, end));
+}
+
 class ParagraphWrap {
   ParagraphWrap(TextSpan source) : text = source {
     final layoutBreaks = <int>[];
     final intrinsicBreaks = <int>[];
     var offset = 0;
-    String? previous;
+    ({bool breaking, bool nonJoining})? previous;
     TextWrapping? previousWrapping;
     var authoredSoftBreak = false;
     source.visitChildren((span) {
@@ -192,23 +215,28 @@ class ParagraphWrap {
         offset += run.length;
         previous = null;
       } else {
-        for (final cluster in run.characters) {
+        // One pass over the clusters; ASCII ones are classified by their
+        // code unit, without a regular expression.
+        final base = offset;
+        forEachCluster(run, (start, end) {
           final before = previous;
-          if (before != null &&
-              !_nonBreaking.hasMatch(before) &&
-              !_nonBreaking.hasMatch(cluster)) {
+          final breaking = !_isNonBreaking(run, start, end);
+          if (before != null && before.breaking && breaking) {
             final visual =
                 wrapping == TextWrapping.breakAll &&
                 previousWrapping == TextWrapping.breakAll &&
-                _nonJoiningLetter.hasMatch(before) &&
-                _nonJoiningLetter.hasMatch(cluster);
-            if (visual) layoutBreaks.add(offset);
-            intrinsicBreaks.add(offset);
+                before.nonJoining &&
+                _isNonJoiningLetter(run, start, end);
+            if (visual) layoutBreaks.add(base + start);
+            intrinsicBreaks.add(base + start);
           }
-          previous = cluster;
+          previous = (
+            breaking: breaking,
+            nonJoining: breaking && _isNonJoiningLetter(run, start, end),
+          );
           previousWrapping = wrapping;
-          offset += cluster.length;
-        }
+        });
+        offset += run.length;
       }
       return true;
     });

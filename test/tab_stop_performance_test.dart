@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
+import 'package:flutter_native_html/src/rendering/layout/inline_advances.dart';
 import 'package:flutter_native_html/src/rendering/layout/tab_stops.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -79,11 +80,18 @@ void main() {
   });
 
   testWidgets('cluster advances are measured once per style', (tester) async {
-    await tester.pumpWidget(_app(_table(500), 600));
-    final tabStops = tester.renderObject<RenderTabStops>(find.byType(TabStops));
+    // A text scale no other test uses: nothing is cached for it yet.
+    final before = ClusterAdvances.debugMeasureCount;
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(textScaler: TextScaler.linear(1.37)),
+        child: _app(_table(500), 600),
+      ),
+    );
+    expect(find.byType(TabStops), findsOneWidget);
     // One measurement per distinct character (and the space and the tab),
-    // not one per character or per tab.
-    expect(tabStops.debugMeasureCount, lessThan(60));
+    // not one per character or per tab: 2000 tabs, about 30 characters.
+    expect(ClusterAdvances.debugMeasureCount - before, lessThan(60));
   });
 
   testWidgets('a tab-heavy table copies with its tabs', (tester) async {

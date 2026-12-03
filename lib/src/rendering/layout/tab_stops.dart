@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../css/html_style.dart';
 import '../text_wrapping.dart';
+import 'inline_advances.dart';
 
 /// A preserved tab character (`white-space: pre`, `pre-wrap`) of a
 /// paragraph laid out by [TabStops].
@@ -94,7 +95,6 @@ class RenderTabStops extends RenderProxyBox {
   set textScaler(TextScaler value) {
     if (value == _textScaler) return;
     _textScaler = value;
-    _advances.clear();
     _invalidate();
   }
 
@@ -104,37 +104,12 @@ class RenderTabStops extends RenderProxyBox {
     markNeedsLayout();
   }
 
-  /// Advances of grapheme clusters, per text style, at [_textScaler].
-  final Map<TextStyle, _Advances> _advances = {};
-
-  /// The number of text layouts made to measure cluster advances (for
-  /// tests that bound the work of a layout).
-  @visibleForTesting
-  int debugMeasureCount = 0;
-
-  double _measure(TextStyle style, String text) {
-    debugMeasureCount++;
-    final painter = TextPainter(
-      text: TextSpan(text: text, style: style),
-      textDirection: TextDirection.ltr,
-      textScaler: _textScaler,
-    )..layout();
-    // The selection boxes count trailing white space, which the painter's
-    // width leaves out.
-    var width = 0.0;
-    for (final box in painter.getBoxesForSelection(
-      TextSelection(baseOffset: 0, extentOffset: text.length),
-    )) {
-      width += box.right - box.left;
-    }
-    painter.dispose();
-    return width;
-  }
+  ClusterAdvances get _advances => ClusterAdvances.of(_textScaler);
 
   double? _space;
 
   /// The advance of a space in the block's font, letter spacing included.
-  double get _spaceAdvance => _space ??= _measure(_style, ' ');
+  double get _spaceAdvance => _space ??= _advances.forStyle(_style).of(' ');
 
   /// The distance between two tab stops.
   double get _interval {
@@ -189,10 +164,11 @@ class RenderTabStops extends RenderProxyBox {
     }
     final interval = _interval;
     final space = _spaceAdvance;
+    final cache = _advances;
     var x = 0.0;
     // At the start of a line, or right after an inline box.
     var fresh = true;
-    void advance(_Advances advances, String text) {
+    void advance(StyleAdvances advances, String text) {
       if (text.isEmpty) return;
       x = advances.advance(text, x);
       fresh = text.endsWith('\n');
@@ -222,10 +198,7 @@ class RenderTabStops extends RenderProxyBox {
       final style = span.style == null
           ? inherited
           : inherited.merge(span.style);
-      final advances = _advances.putIfAbsent(
-        style,
-        () => _Advances(style, _measure),
-      );
+      final advances = cache.forStyle(style);
       final text = span.text;
       List<InlineSpan>? pieces;
       String? head;
@@ -522,66 +495,4 @@ class _TabFill extends CopyAsTextSpan {
         onEnter: span.onEnter,
         onExit: span.onExit,
       );
-}
-
-/// The advances of the grapheme clusters of one text style.
-class _Advances {
-  _Advances(this.style, this._measure);
-
-  final TextStyle style;
-  final double Function(TextStyle style, String text) _measure;
-
-  /// ASCII advances by code unit.
-  final List<double?> _ascii = List<double?>.filled(128, null);
-
-  /// Other clusters.
-  final Map<String, double> _clusters = {};
-
-  /// The advance of one cluster.
-  double of(String cluster) {
-    if (cluster.length == 1) {
-      final unit = cluster.codeUnitAt(0);
-      if (unit < 128) return _ascii[unit] ??= _measure(style, cluster);
-    }
-    return _clusters[cluster] ??= _measure(style, cluster);
-  }
-
-  static bool _asciiCluster(String text, int i) =>
-      text.codeUnitAt(i) < 0x80 &&
-      (i + 1 >= text.length || text.codeUnitAt(i + 1) < 0x80);
-
-  /// The position after [text] drawn from [x]; a line feed starts a new
-  /// line at zero.
-  double advance(String text, double x) {
-    final length = text.length;
-    var i = 0;
-    while (i < length) {
-      final unit = text.codeUnitAt(i);
-      if (unit == 0x0a) {
-        x = 0;
-        i++;
-        continue;
-      }
-      if (_asciiCluster(text, i)) {
-        x += _ascii[unit] ??= _measure(style, String.fromCharCode(unit));
-        i++;
-        continue;
-      }
-      // A run up to the next ASCII character that starts a cluster of its
-      // own (the boundary before such a character is a cluster boundary).
-      var j = i + 1;
-      while (j < length && !_asciiCluster(text, j)) {
-        j++;
-      }
-      for (final cluster in text.substring(i, j).characters) {
-        if (cluster.contains('\n')) {
-          x = 0;
-          continue;
-        }
-        x += of(cluster);
-      }
-      i = j;
-    }
-    return x;
-  }
 }
