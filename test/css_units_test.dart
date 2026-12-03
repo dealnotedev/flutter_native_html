@@ -138,6 +138,23 @@ void main() {
       expect(style.margin?.left, const CssLength(10, CssLengthUnit.px));
     });
 
+    test('rem from a custom property or an escaped unit uses the root', () {
+      // The resolver looks up the root element only when a declaration may
+      // use rem; a var() reference and an escape both hide the unit.
+      final viaVar = _resolve(
+        '<p style="--gap:1rem;margin-left:var(--gap)">x</p>',
+        css: 'html{font-size:10px}',
+        tag: 'p',
+      );
+      expect(viaVar.margin?.left, const CssLength(10, CssLengthUnit.px));
+      final escaped = _resolve(
+        r'<p style="margin-left:2r\65 m">x</p>',
+        css: 'html{font-size:10px}',
+        tag: 'p',
+      );
+      expect(escaped.margin?.left, const CssLength(20, CssLengthUnit.px));
+    });
+
     test('rem on the root element is relative to the initial size', () {
       final style = _resolve(
         '<p>x</p>',

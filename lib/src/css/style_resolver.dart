@@ -654,8 +654,9 @@ class StyleResolver {
   }
 
   /// [_remBaseFor] when one of [declarations] may use `rem`, else
-  /// [rootFontSize] (unused then). The check is a cheap superset, so an
-  /// element without `rem` never resolves the root element's style.
+  /// [rootFontSize] (unused then). The check is a cheap superset (any `rem`
+  /// in the text, or an escape that could spell it), so an element without
+  /// `rem` never resolves the root element's style.
   double _remBaseIfUsed(dom.Element element, Map<String, String> declarations) {
     for (final value in declarations.values) {
       if (_remText.hasMatch(value)) return _remBaseFor(element);
@@ -663,7 +664,7 @@ class StyleResolver {
     return rootFontSize;
   }
 
-  static final _remText = RegExp('rem', caseSensitive: false);
+  static final _remText = RegExp(r'rem|\\', caseSensitive: false);
 
   /// What `rem` is relative to on [element]: the computed font size of the
   /// root (`html`) element. On the root element itself `rem` refers to the
