@@ -563,15 +563,20 @@ class InlineFlow {
       );
     }
     // The text engine can break a line on either side of an inline box
-    // (an image, an inline-block, a superscript, a padding spacer) whatever
-    // characters surround it, so a non-wrapping span that holds one (a
-    // price with superscript cents, an icon and its label) stays on one
-    // line as an atomic inline box, as Chrome keeps it.
+    // (an image, an inline-block, a superscript) whatever characters
+    // surround it, so a non-wrapping span that holds one (a price with
+    // superscript cents, an icon and its label) stays on one line as an
+    // atomic inline box, as Chrome keeps it. So does one holding a padded
+    // or bordered span (an order number badge, a `<code>` chip, a padded
+    // link): the engine breaks a word too long for the line inside it,
+    // where Chrome lets the non-wrapping text overflow the line.
     if (nowrap &&
         !boxed &&
         session.canNestBox &&
         children.any(
-          (child) => child is InlineResult && _holdsPlaceholder(child.span),
+          (child) =>
+              child is InlineResult &&
+              (_holdsPlaceholder(child.span) || hasInlineBoxes(child.span)),
         )) {
       final content = session.blocks.flow(children, style.withoutTextIndent);
       final box = needsBox

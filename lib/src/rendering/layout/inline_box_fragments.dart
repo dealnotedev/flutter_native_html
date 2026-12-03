@@ -474,7 +474,10 @@ const wordJoinerCharacter = '\u2060';
 /// first glyph has letter spacing by half the spacing; the plain joiner is
 /// that glyph instead). No line break on either side, except before it
 /// with [breakBefore] (the start edge of a box: a zero-width space first,
-/// as the text engine broke before the inline boxes it used to be).
+/// which keeps the break opportunity of a space before the box that the
+/// word joiner would take away; [resolveInlineEdgeBreaks] turns it into a
+/// joiner where the text before the box offers no break, as an inline
+/// box's edge is no break opportunity in CSS).
 /// Copied and read as nothing; its plain text keeps its characters (not an
 /// empty semantics label), so text offsets taken from the plain text
 /// match the paragraph's.
@@ -506,6 +509,89 @@ const InlineSpan _zeroWidthSpace = CopyAsTextSpan(
   text: '\u200b',
   silent: true,
 );
+
+/// Whether [span] is the break opportunity [inlineSpace] puts before the
+/// start edge of an inline box (also as copied by a span transform).
+bool _isEdgeBreak(TextSpan span) =>
+    span is CopyAsTextSpan &&
+    span.silent &&
+    span.copyText.isEmpty &&
+    span.text == '\u200b' &&
+    (span.children?.isEmpty ?? true);
+
+/// [spans], the inline content of one paragraph in order, with the break
+/// opportunity before the start edge of each inline box ([inlineSpace]
+/// with `breakBefore`) turned into a word joiner where the text before
+/// the box offers none: the edge of a padded, bordered or margined inline
+/// box is no break opportunity in CSS, so `bb<span style="padding:0
+/// 4px">xx</span>cc` is one word, and the no-break spaces of a
+/// `white-space:nowrap` span keep a decorated span inside it on the line
+/// of the text before it. A space, a zero-width space, an inline box, a
+/// hyphen or a CJK letter before the box keeps the break. Changes [spans]
+/// in place; the text keeps its length.
+void resolveInlineEdgeBreaks(List<InlineSpan> spans) {
+  // Whether the line may break after the content met so far (true at the
+  // start of the paragraph).
+  var breakable = true;
+  void note(String text) {
+    for (var i = text.length - 1; i >= 0; i--) {
+      final unit = text.codeUnitAt(i);
+      // Bidi controls and marks are transparent to line breaking.
+      if ((unit >= 0x2066 && unit <= 0x2069) ||
+          (unit >= 0x202a && unit <= 0x202e) ||
+          unit == 0x200e ||
+          unit == 0x200f) {
+        continue;
+      }
+      if (unit == 0x20 ||
+          unit == 0x09 ||
+          unit == 0x0a ||
+          unit == 0x0d ||
+          unit == 0x200b ||
+          unit == 0xfffc) {
+        breakable = true;
+        return;
+      }
+      // The last cluster: a lone surrogate half reads as itself.
+      final start = i > 0 && unit >= 0xdc00 && unit <= 0xdfff ? i - 1 : i;
+      breakable = _breaksAfter(text.substring(start, i + 1));
+      return;
+    }
+  }
+
+  InlineSpan visit(InlineSpan span) {
+    if (span is! TextSpan) {
+      // An image or inline-block: a break may follow it.
+      breakable = true;
+      return span;
+    }
+    if (_isEdgeBreak(span)) {
+      if (breakable) return span;
+      return CopyAsTextSpan(
+        copyText: '',
+        text: wordJoinerCharacter,
+        silent: true,
+        style: span.style,
+      );
+    }
+    final text = span.text;
+    if (text != null && text.isNotEmpty) note(text);
+    final children = span.children;
+    if (children == null || children.isEmpty) return span;
+    List<InlineSpan>? changed;
+    for (var i = 0; i < children.length; i++) {
+      final child = visit(children[i]);
+      if (!identical(child, children[i])) {
+        (changed ??= List.of(children))[i] = child;
+      }
+    }
+    return changed == null ? span : copyTextSpan(span, children: changed);
+  }
+
+  for (var i = 0; i < spans.length; i++) {
+    spans[i] = visit(spans[i]);
+  }
+}
 
 /// Whether [span] holds an [InlineBoxSpan].
 bool hasInlineBoxes(InlineSpan span) =>

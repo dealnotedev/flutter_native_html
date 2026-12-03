@@ -306,6 +306,88 @@ void main() {
       }
     });
 
+    testWidgets('holding a padded or bordered span moves to the next line '
+        'whole', (tester) async {
+      // Chrome (and 2681559): an order number badge, a padded link, a
+      // highlighted fragment of a word and a <code> chip in a nowrap span
+      // or <nobr> move to line 2 with the text before them, even when they
+      // overflow the line ("Order #12" is 138px of 120); the start edge of
+      // the padded span is no break opportunity.
+      Rect glyph(String needle) {
+        final (paragraph, box) = _box(tester, needle);
+        return paragraph.localToGlobal(box.toRect().topLeft) &
+            box.toRect().size;
+      }
+
+      for (final (inner, first, last) in const [
+        (
+          'Order <span style="background:#eee;padding:2px 6px;'
+              'border-radius:3px">#12</span>',
+          'O',
+          '2',
+        ),
+        (
+          'bb <a href="https://example.com/a" style="padding:0 4px;'
+              'background:#eee">xx</a>',
+          'b',
+          'x',
+        ),
+        ('bb<span style="background:#ff0;padding:0 4px">xx</span>cc', 'b', 'c'),
+        ('bb<code style="background:#eee;padding:1px 3px">xx</code>', 'b', 'x'),
+      ]) {
+        for (final tag in const ['span style="white-space:nowrap"', 'nobr']) {
+          final close = tag.split(' ').first;
+          await _pump(
+            tester,
+            '<p style="margin:0">aaaa <$tag>$inner</$close></p>',
+            width: 120,
+          );
+          final html = '$tag $inner';
+          expect(glyph(first).left, 0, reason: html);
+          expect(glyph(first).top, greaterThan(glyph('a').bottom - 1));
+          expect(
+            glyph(last).center.dy,
+            closeTo(glyph(first).center.dy, 1),
+            reason: html,
+          );
+          final view = tester.getSize(find.byType(HtmlEmailView));
+          expect(view.height, closeTo(28, 0.5), reason: html);
+        }
+      }
+    });
+
+    testWidgets('a padded span inside a word keeps the word whole', (
+      tester,
+    ) async {
+      // Chrome: the edge of an inline box is no break opportunity, so
+      // "bbxxcc" moves to line 2 whole; a space before the box still
+      // breaks there.
+      await _pump(
+        tester,
+        '<p style="margin:0">aaaa bb<span style="background:#ff0;'
+        'padding:0 4px">xx</span>cc</p>',
+        width: 120,
+      );
+      final (_, a) = _box(tester, 'a');
+      final (_, b) = _box(tester, 'b');
+      final (_, x) = _box(tester, 'x');
+      expect(b.left, 0);
+      expect(b.top, greaterThan(a.top));
+      expect(x.top, b.top);
+      await _pump(
+        tester,
+        '<p style="margin:0">aaaa bb <span style="background:#ff0;'
+        'padding:0 4px">xx</span>cc</p>',
+        width: 120,
+      );
+      final (_, b2) = _box(tester, 'b');
+      final (_, x2) = _box(tester, 'x');
+      expect(b2.top, 0);
+      expect(x2.top, greaterThan(b2.top));
+      // Where the line breaks before the box, its padding starts the line.
+      expect(x2.left, closeTo(4, 0.5));
+    });
+
     testWidgets('lets a descendant that wraps again break', (tester) async {
       // Chrome: min-content is the longest run without a break
       // opportunity, "aaaaaaaaaa bbbbbbbbbbb" (22 glyphs, 308px): the

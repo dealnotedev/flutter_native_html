@@ -119,6 +119,9 @@ class ParagraphAssembler {
         preserveNewlines: containerStyle.preservesNewlines,
       );
     }
+    // The start edge of a padded or bordered inline box breaks the line
+    // only where the text before it may break.
+    resolveInlineEdgeBreaks(spans);
     // `text-indent` of the block's first line (and, with `each-line`, of
     // the line after each forced break).
     final indent = _firstLine ? containerStyle.textIndent : null;
