@@ -24,6 +24,7 @@ export 'src/widget/html_email_zoom.dart' show HtmlEmailZoom, HtmlZoomController;
 
 // Configuration & policies
 export 'src/config/html_render_config.dart';
+export 'src/config/html_color_transform.dart';
 export 'src/config/html_image_resolver.dart';
 export 'src/config/html_image_info.dart';
 export 'src/config/html_media_features.dart';

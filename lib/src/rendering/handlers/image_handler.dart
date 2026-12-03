@@ -106,6 +106,7 @@ class ImageHandler extends HtmlElementHandler {
         ? const HtmlImageResolution.unavailable()
         : context.imageResolver.resolve(src, attrs);
     final linkHref = _linkHref(element);
+    final resolver = context.builder.session.resolver;
     final info = HtmlImageInfo(
       src: htmlImageSourceForLoading(src),
       alt: alt,
@@ -113,6 +114,8 @@ class ImageHandler extends HtmlElementHandler {
       width: width,
       height: height,
       linkHref: linkHref,
+      backdropColor: resolver.backdropOf(element),
+      textColor: style.color,
     );
 
     Widget child;
@@ -125,7 +128,17 @@ class ImageHandler extends HtmlElementHandler {
         );
       }
       final errorBuilder = config.imageErrorBuilder;
+      // In an adapted dark build: a plate behind images on darkened
+      // surfaces, dimmed photos (HtmlDarkImageTreatment).
+      final dark = resolver.darkImageFor(
+        element,
+        config.darkImageTreatment,
+        photo: _isPhoto(src),
+      );
       child = buildHtmlImage(
+        backplateColor: dark?.backplate,
+        backplateRadius: config.darkImageTreatment.backplateRadius,
+        dimming: dark?.dimming ?? 0,
         pauseOffscreenAnimations: config.pauseOffscreenImageAnimations,
         image: provider,
         width: width,
@@ -443,6 +456,19 @@ class ImageHandler extends HtmlElementHandler {
       TextAlign.right || TextAlign.end => Alignment.topRight,
       _ => Alignment.topLeft,
     };
+  }
+
+  /// Whether [src] names a JPEG image: a photo without transparency.
+  static bool _isPhoto(String src) {
+    final value = src.trim().toLowerCase();
+    if (value.startsWith('data:')) {
+      return value.startsWith('data:image/jpeg') ||
+          value.startsWith('data:image/jpg');
+    }
+    var path = value;
+    final end = path.indexOf(RegExp(r'[?#]'));
+    if (end >= 0) path = path.substring(0, end);
+    return path.endsWith('.jpg') || path.endsWith('.jpeg');
   }
 
   /// The stand-in for a remote image blocked for privacy, or null when the

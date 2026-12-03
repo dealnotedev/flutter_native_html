@@ -39,6 +39,21 @@ abstract class HtmlElementHandler {
   /// Lower-case tag names this handler is responsible for.
   Set<String> get tags;
 
+  /// Whether a message with elements this handler renders can still be
+  /// adapted to a dark appearance automatically
+  /// (`HtmlEmailColorMode.auto`). The handler's output is built with the
+  /// adapted styles in [HtmlRenderContext.style]; return false when it
+  /// paints fixed light colours of its own, and such a message keeps its
+  /// light presentation in auto mode. Defaults to true.
+  bool get supportsAutoDarkMode => true;
+
+  /// Whether the view may add `HtmlRenderConfig.fallbackHorizontalPadding`
+  /// to messages while this handler is registered. The insets analysis
+  /// treats the handler's elements as content of unknown size; return false
+  /// when the handler draws edge-to-edge content that must not get side
+  /// gutters. Defaults to true.
+  bool get allowsFallbackPadding => true;
+
   /// Produces the rendered output for [element].
   List<HtmlBuildResult> build(dom.Element element, HtmlRenderContext context);
 }

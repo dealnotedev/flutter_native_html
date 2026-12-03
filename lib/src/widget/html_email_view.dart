@@ -17,6 +17,7 @@ import 'package:html/dom.dart' as dom;
 import '../analysis/email_color_policy.dart';
 import '../analysis/html_document_insets.dart';
 import '../analysis/media_breakpoints.dart';
+import '../config/html_color_transform.dart';
 import '../config/html_image_info.dart';
 import '../config/html_render_config.dart';
 import '../css/css_selector.dart';
@@ -168,6 +169,26 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
   List<GestureRecognizer> _recognizers = const [];
 
   final _canvasColor = ValueNotifier<Color?>(null);
+
+  /// The colour decision last reported to `HtmlRenderConfig.onColorDecision`.
+  HtmlEmailColorDecision? _colorDecision;
+
+  /// Reports [decision] after the current frame (the view decides during
+  /// layout) when it differs from the last one.
+  void _reportColorDecision(HtmlEmailColorDecision decision) {
+    if (decision == _colorDecision) return;
+    _colorDecision = decision;
+    if (widget.config.onColorDecision == null) return;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _colorDecision != decision) return;
+      try {
+        widget.config.onColorDecision?.call(decision);
+      } catch (error, stack) {
+        _report(error, stack);
+      }
+    });
+  }
+
   HtmlInsetsEstimator? _estimator;
 
   HtmlZoomController? _ownZoom;
@@ -191,10 +212,12 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       _parsed = null; // re-parse on next build
       _parseFailure = null;
     }
-    // A new message starts unzoomed (a host controller is the host's call).
+    // A new message starts unzoomed (a host controller is the host's call),
+    // and its colour decision is reported even when it equals the last.
     if (oldWidget.html != widget.html ||
         !identical(oldWidget.document, widget.document)) {
       _ownZoom?.reset();
+      _colorDecision = null;
     }
   }
 
@@ -442,7 +465,8 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
         builder: _layoutDocument,
       ),
     );
-    if (config.fallbackHorizontalPadding > 0 && config.handlers.isEmpty) {
+    if (config.fallbackHorizontalPadding > 0 &&
+        config.handlers.every((handler) => handler.allowsFallbackPadding)) {
       final estimator = _estimator ??= HtmlInsetsEstimator(
         document,
         config: config,
@@ -812,22 +836,45 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       // CSS `normal` (font metrics) unless the host asks for another.
       lineHeight: config.defaultLineHeight,
     );
+    HtmlTreeBuilder? builder;
     final resolver = StyleResolver(
       stylesheet: parsed.stylesheet,
       rootStyle: rootStyle,
       availableWidth: width,
       brightness: colors.brightness,
-      matchContext: CssMatchContext(maxVisits: config.maxCssMatchVisits),
+      matchContext: CssMatchContext(
+        maxVisits: config.maxCssMatchVisits,
+        // Rules written for Outlook.com's dark mode apply when adapted.
+        emulatedRootAttributes: colors.adapt
+            ? EmailColorTransform.clientDarkMarkers
+            : const {},
+      ),
       media: media,
       canvasColor: colors.canvas,
       colorTransform: colors.adapt
-          ? EmailColorTransform(darkBackgroundColor: colors.canvas)
+          ? EmailColorTransform(
+              darkBackgroundColor: colors.canvas,
+              strategy: config.colorTransform,
+            )
           : null,
+      colorStrategy: config.colorTransform,
+      honorsLightOnlyElements:
+          config.lightOnlyPolicy != HtmlLightOnlyPolicy.ignore,
+      // The background image policy, as the box decoration applies it.
+      paintsBackgroundImage: (url) {
+        final session = builder?.session;
+        if (session == null) return true;
+        if (url.trimLeft().toLowerCase().startsWith('data:') &&
+            !session.allowDataUriImages) {
+          return false;
+        }
+        return session.imageResolver.resolve(url, const {}).hasImage;
+      },
       linkColor: config.linkColor,
       documentColorScheme: parsed.colorScheme,
     );
 
-    final builder = HtmlTreeBuilder(
+    final tree = builder = HtmlTreeBuilder(
       config: _builderConfig(config),
       buildContext: layoutContext,
       rootStyle: rootStyle,
@@ -837,11 +884,11 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     );
     final Widget root;
     try {
-      root = builder.buildRoot(parsed.root);
+      root = tree.buildRoot(parsed.root);
     } finally {
       // Keep only the link registry; the builder and its style caches are
       // released with this frame.
-      _recognizers = List.of(builder.recognizers);
+      _recognizers = List.of(tree.recognizers);
     }
     // A pathological stylesheet spent the selector budget: the resolver
     // kept the rules matched so far and inline styles for the rest.
@@ -855,7 +902,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       // scale 1; genuinely oversized minimum layouts are shrunk.
       HtmlOverflowStrategy.fitToWidth => ClipRect(
         child: FitToWidth(
-          declaredWidthHint: builder.maxDeclaredFixedWidth,
+          declaredWidthHint: tree.maxDeclaredFixedWidth,
           minScale: config.fitToWidthMinScale,
           child: root,
         ),
@@ -864,7 +911,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
         scrollDirection: Axis.horizontal,
         primary: false,
         child: FitToWidth(
-          declaredWidthHint: builder.maxDeclaredFixedWidth,
+          declaredWidthHint: tree.maxDeclaredFixedWidth,
           scaleDown: false,
           viewportWidth: width,
           child: root,
@@ -883,10 +930,11 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       if (background != null) canvas = Color.alphaBlend(background, canvas);
     }
     _canvasColor.value = canvas;
+    _reportColorDecision(colors.decision(canvasColor: canvas));
     rendered = RepaintBoundary(
       child: ColoredBox(color: canvas, child: rendered),
     );
-    return (widget: rendered, widthDependent: builder.readsAvailableWidth);
+    return (widget: rendered, widthDependent: tree.readsAvailableWidth);
   }
 }
 

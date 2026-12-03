@@ -7,6 +7,7 @@ import '../parsing/html_sanitizer.dart';
 import '../rendering/element_handler.dart';
 import '../rendering/html_link_info.dart';
 import '../rendering/link_detector.dart';
+import 'html_color_transform.dart';
 import 'html_image_info.dart';
 import 'html_image_resolver.dart';
 import 'html_media_features.dart';
@@ -209,7 +210,8 @@ class HtmlSelectionConfig {
 /// Configs have value equality over every field that affects rendering, so a
 /// host may create one inline in `build`: an equal config never rebuilds the
 /// message. Callbacks and builders ([links], [onImageInfoTap],
-/// [blockedImageInfoBuilder], [imageErrorBuilder], [onError], [errorBuilder],
+/// [blockedImageInfoBuilder], [imageErrorBuilder], [onColorDecision],
+/// [onError], [errorBuilder],
 /// [contentLimitBuilder], the selection callbacks and the deprecated
 /// [onLinkTap], [onImageTap] and [blockedImageBuilder]) are compared by
 /// presence only, so a new closure never rebuilds the message: the view
@@ -252,6 +254,10 @@ class HtmlRenderConfig {
     this.colorMode = HtmlEmailColorMode.auto,
     this.brightness,
     this.darkBackgroundColor = const Color(0xff181818),
+    this.colorTransform = const HtmlOklabColorTransform(),
+    this.lightOnlyPolicy = HtmlLightOnlyPolicy.honorInAuto,
+    this.darkImageTreatment = HtmlDarkImageTreatment.none,
+    this.onColorDecision,
     this.mediaFeatures,
     this.autoLinkify = true,
     this.autoLinkColor,
@@ -471,6 +477,49 @@ class HtmlRenderConfig {
   /// Use an opaque dark surface from the host theme. Author dark-theme colors,
   /// bitmap backdrops and Original mode retain their own backgrounds.
   final Color darkBackgroundColor;
+
+  /// How the colours of a light message are adapted to the dark canvas
+  /// when the view adapts it ([HtmlEmailColorMode.dark], and simple
+  /// messages in [HtmlEmailColorMode.auto]). Defaults to the perceptual
+  /// [HtmlOklabColorTransform]; pass one with other contrast targets, or
+  /// your own [HtmlColorTransform].
+  ///
+  /// The author's own dark styles are not transformed: a message whose
+  /// `color-scheme` includes `dark` is shown with them on the dark canvas,
+  /// and in an adapted message the colours set by its
+  /// `prefers-color-scheme: dark` rules are kept (text only while it stays
+  /// readable). An adapted message also sees the markers Outlook.com's dark
+  /// mode adds (`data-ogsc`, `data-ogsb`, `data-ogac` and `data-ogab`, on
+  /// the root and `body` elements), so rules such as
+  /// `[data-ogsc] .title { color: #fff !important }` apply and are kept.
+  /// No other client's selectors are emulated: Gmail's `u + .body`
+  /// targeting carries fixes for Gmail's own colour inversion, which this
+  /// view does not perform.
+  final HtmlColorTransform colorTransform;
+
+  /// What a sender's `color-scheme: only light` means (see
+  /// [HtmlLightOnlyPolicy]). By default auto mode keeps such a message
+  /// light, and a forced dark mode adapts it anyway while keeping the
+  /// original colours of elements that opt out themselves.
+  final HtmlLightOnlyPolicy lightOnlyPolicy;
+
+  /// How images are presented when the message is adapted to the dark
+  /// canvas: an optional light backplate behind images on darkened
+  /// surfaces (transparent logos with dark ink) and optional dimming of
+  /// photos. Defaults to [HtmlDarkImageTreatment.none]; see
+  /// [HtmlDarkImageTreatment.recommended].
+  final HtmlDarkImageTreatment darkImageTreatment;
+
+  /// Called with the colour presentation the view chose for the message
+  /// (see [HtmlEmailColorDecision]): when it is first built and whenever the
+  /// decision changes (a new message, a theme change, another width with
+  /// other `@media` rules). Not called again for an equal decision.
+  ///
+  /// The view decides while it lays the message out and reports the
+  /// decision after that frame, so the callback may call `setState`. Read
+  /// when it is called, and compared by presence only, like the other
+  /// callbacks.
+  final HtmlEmailColorDecisionCallback? onColorDecision;
 
   /// Overrides for the media features the message's `@media` queries see,
   /// such as the viewport height, the pixel ratio, reduced motion or the
@@ -705,6 +754,11 @@ class HtmlRenderConfig {
     Brightness? brightness,
     bool clearBrightness = false,
     Color? darkBackgroundColor,
+    HtmlColorTransform? colorTransform,
+    HtmlLightOnlyPolicy? lightOnlyPolicy,
+    HtmlDarkImageTreatment? darkImageTreatment,
+    HtmlEmailColorDecisionCallback? onColorDecision,
+    bool clearOnColorDecision = false,
     HtmlMediaFeatures? mediaFeatures,
     bool clearMediaFeatures = false,
     bool? autoLinkify,
@@ -808,6 +862,14 @@ class HtmlRenderConfig {
       colorMode: colorMode ?? this.colorMode,
       brightness: pick(brightness, this.brightness, clearBrightness),
       darkBackgroundColor: darkBackgroundColor ?? this.darkBackgroundColor,
+      colorTransform: colorTransform ?? this.colorTransform,
+      lightOnlyPolicy: lightOnlyPolicy ?? this.lightOnlyPolicy,
+      darkImageTreatment: darkImageTreatment ?? this.darkImageTreatment,
+      onColorDecision: pick(
+        onColorDecision,
+        this.onColorDecision,
+        clearOnColorDecision,
+      ),
       mediaFeatures: pick(
         mediaFeatures,
         this.mediaFeatures,
@@ -909,6 +971,10 @@ class HtmlRenderConfig {
         other.colorMode == colorMode &&
         other.brightness == brightness &&
         other.darkBackgroundColor == darkBackgroundColor &&
+        other.colorTransform == colorTransform &&
+        other.lightOnlyPolicy == lightOnlyPolicy &&
+        other.darkImageTreatment == darkImageTreatment &&
+        (other.onColorDecision == null) == (onColorDecision == null) &&
         other.mediaFeatures == mediaFeatures &&
         other.autoLinkify == autoLinkify &&
         other.autoLinkColor == autoLinkColor &&
@@ -964,6 +1030,10 @@ class HtmlRenderConfig {
     colorMode,
     brightness,
     darkBackgroundColor,
+    colorTransform,
+    lightOnlyPolicy,
+    darkImageTreatment,
+    onColorDecision == null,
     mediaFeatures,
     autoLinkify,
     autoLinkColor,

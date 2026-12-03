@@ -309,13 +309,22 @@ void main() {
     expect(_text(tester, 'Email content is too large to render.').left, 0);
   });
 
-  testWidgets('custom handlers retain control of their own layout', (
+  testWidgets('custom handlers that opt out retain control of their layout', (
     tester,
   ) async {
+    // Registering a handler no longer turns the fallback padding off; a
+    // handler that draws edge-to-edge content opts out
+    // (HtmlElementHandler.allowsFallbackPadding).
     await _pump(
       tester,
       '<p>Custom content</p>',
       config: _config.copyWith(handlers: [_CustomParagraph()]),
+    );
+    expect(_text(tester, 'Custom content').left, 16);
+    await _pump(
+      tester,
+      '<p>Custom content</p>',
+      config: _config.copyWith(handlers: [_EdgeToEdgeParagraph()]),
     );
     expect(_text(tester, 'Custom content').left, 0);
   });
@@ -345,4 +354,9 @@ class _CustomParagraph extends HtmlElementHandler {
   List<HtmlBuildResult> build(element, context) => [
     const BlockResult(Text('Custom content')),
   ];
+}
+
+class _EdgeToEdgeParagraph extends _CustomParagraph {
+  @override
+  bool get allowsFallbackPadding => false;
 }
