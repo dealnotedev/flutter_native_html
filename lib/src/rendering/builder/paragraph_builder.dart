@@ -226,8 +226,17 @@ class ParagraphAssembler {
         longTokenBreaks(wrapping.text),
       );
     }
-    if (containerStyle.preventsWrapping || minContentBreaks.isNotEmpty) {
-      paragraph = ParagraphMinWidth(breaks: minContentBreaks, child: paragraph);
+    // With one line (`-webkit-line-clamp:1`) the text engine reports the
+    // whole line as the min-content width; the clamp does not change it.
+    final clampedToOneLine = lineClamp == 1 && !ellipsized;
+    if (containerStyle.preventsWrapping ||
+        minContentBreaks.isNotEmpty ||
+        clampedToOneLine) {
+      paragraph = ParagraphMinWidth(
+        breaks: minContentBreaks,
+        wraps: !containerStyle.preventsWrapping,
+        child: paragraph,
+      );
     }
     if (breakCount > 1) {
       paragraph = _withBlankLines(

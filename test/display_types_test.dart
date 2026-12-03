@@ -473,6 +473,36 @@ void main() {
       expect(_at(tester, 'Echo'), const Offset(0, 80));
     });
 
+    testWidgets('one clamped line does not widen a table to its text', (
+      tester,
+    ) async {
+      // Chrome: min-content of a line-clamp:1 box is its longest word, so
+      // the inner width=100% table stays 300px in the padded cell, and a
+      // shrink-to-fit cell stays within the view; the line is clamped.
+      const clamped =
+          '<div style="display:-webkit-box;-webkit-box-orient:vertical;'
+          '-webkit-line-clamp:1;overflow:hidden">Clamped words that go on '
+          'and on far past the width of the view</div>';
+      await _pump(
+        tester,
+        '<table width="100%" cellspacing="0" cellpadding="0"><tr>'
+        '<td style="padding:0 50px"><table width="100%" cellspacing="0" '
+        'cellpadding="0"><tr><td>$clamped</td></tr></table></td></tr></table>'
+        '<table cellspacing="0" cellpadding="0"><tr><td>$clamped</td></tr>'
+        '</table>',
+      );
+      final rects = tester
+          .renderObjectList<RenderParagraph>(
+            find.textContaining('Clamped', findRichText: true),
+          )
+          .map((paragraph) => paragraph.size.width)
+          .toList();
+      expect(rects, hasLength(2));
+      expect(rects.first, lessThanOrEqualTo(300));
+      expect(rects.last, lessThanOrEqualTo(400));
+      expect(_height(tester), 40);
+    });
+
     testWidgets('a clamped link', (tester) async {
       // Chrome: one 20px line, the next paragraph at 20.
       await _pump(

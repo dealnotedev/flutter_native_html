@@ -10,10 +10,21 @@ import 'inline_advances.dart';
 /// keep their own intrinsic widths and the visible paragraph uses the engine's
 /// normal fallback breaking for overflow-wrap:anywhere.
 class ParagraphMinWidth extends SingleChildRenderObjectWidget {
-  const ParagraphMinWidth({super.key, this.breaks = const [], super.child});
+  const ParagraphMinWidth({
+    super.key,
+    this.breaks = const [],
+    bool? wraps,
+    super.child,
+  }) : wraps = wraps ?? breaks.length > 0;
 
-  /// An empty list means the paragraph is non-wrapping.
+  /// The extra break opportunities.
   final List<int> breaks;
+
+  /// Whether the paragraph wraps; its min-content width is then measured
+  /// without a line limit (a `-webkit-line-clamp:1` paragraph, for which
+  /// the text engine reports its whole line). A paragraph that does not
+  /// wrap is as wide as its longest line.
+  final bool wraps;
 
   /// How many text layouts min-content measurements made (for tests that
   /// bound the work: one per measured paragraph).
@@ -27,21 +38,30 @@ class ParagraphMinWidth extends SingleChildRenderObjectWidget {
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _RenderParagraphMinWidth(breaks);
+      _RenderParagraphMinWidth(breaks, wraps);
 
   @override
   void updateRenderObject(BuildContext context, RenderObject renderObject) {
-    (renderObject as _RenderParagraphMinWidth).breaks = breaks;
+    (renderObject as _RenderParagraphMinWidth)
+      ..breaks = breaks
+      ..wraps = wraps;
   }
 }
 
 class _RenderParagraphMinWidth extends RenderProxyBox {
-  _RenderParagraphMinWidth(this._breaks);
+  _RenderParagraphMinWidth(this._breaks, this._wraps);
 
   List<int> _breaks;
   set breaks(List<int> value) {
     if (identical(_breaks, value)) return;
     _breaks = value;
+    markNeedsLayout();
+  }
+
+  bool _wraps;
+  set wraps(bool value) {
+    if (value == _wraps) return;
+    _wraps = value;
     markNeedsLayout();
   }
 
@@ -55,7 +75,7 @@ class _RenderParagraphMinWidth extends RenderProxyBox {
 
   @override
   double computeMinIntrinsicWidth(double height) {
-    if (_breaks.isEmpty) return super.computeMaxIntrinsicWidth(height);
+    if (!_wraps) return super.computeMaxIntrinsicWidth(height);
 
     // Text.rich adds a mouse region under a SelectionArea.
     RenderBox? paragraph = child;
