@@ -62,12 +62,19 @@ void paintInsetShadows(
   }
 }
 
+/// The largest blur standard deviation painted (a 1000px blur radius).
+const double _maxSigma = 500;
+
 Paint _shadowPaint(CssBoxShadow shadow) {
   final paint = Paint()..color = shadow.color;
   if (shadow.blur > 0) {
     // CSS: a Gaussian blur with a standard deviation of half the blur
     // radius (Chrome's 20px blur measures sigma 10).
-    paint.maskFilter = MaskFilter.blur(BlurStyle.normal, shadow.blur / 2);
+    // Bounded so an absurd blur cannot make the blur pass unbounded.
+    paint.maskFilter = MaskFilter.blur(
+      BlurStyle.normal,
+      (shadow.blur / 2).clamp(0.0, _maxSigma),
+    );
   }
   return paint;
 }

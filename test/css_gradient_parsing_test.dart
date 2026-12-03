@@ -389,6 +389,22 @@ void main() {
     expect(adapted.images![1], isNull);
   });
 
+  test('a huge stop list with hints is not multiplied', () {
+    // 3000 stops alternating with hints and alpha changes: the smoothing
+    // stops (16 per hint, 8 per alpha change) would make 70,000 stops.
+    final stops = [
+      for (var i = 0; i < 3000; i++) ...[
+        if (i > 0) '${i * 0.03 - 0.01}%',
+        i.isEven ? 'rgba(255,0,0,${i % 7 / 7})' : 'blue ${i * 0.03}%',
+      ],
+    ].join(',');
+    final gradient = _gradient('linear-gradient($stops)');
+    final resolved = premultipliedStops(
+      resolveCssColorStops(gradient.stops, 1000),
+    );
+    expect(resolved.length, lessThan(2 * 3000 + 2));
+  });
+
   group('invalid gradients (rejected by Chrome)', () {
     for (final value in [
       'linear-gradient(0% red, blue)',

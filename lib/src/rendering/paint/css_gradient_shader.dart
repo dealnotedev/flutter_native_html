@@ -120,7 +120,11 @@ List<CssResolvedStop> resolveCssColorStops(
       final next = stops[i + 2].color!;
       final end = positions[i + 2]!;
       final hint = positions[i + 1]!;
-      if (hints) _hintStops(result, position, end, hint, color, next);
+      // A huge stop list keeps its hints linear: the curve's extra stops
+      // would multiply it.
+      if (hints && n <= _maxSmoothedStops) {
+        _hintStops(result, position, end, hint, color, next);
+      }
       continue;
     }
     result.add(CssResolvedStop(position, color));
@@ -161,6 +165,11 @@ void _hintStops(
   }
 }
 
+/// Above this many stops a gradient gets no extra stops for interpolation
+/// hints or premultiplied alpha, so a hostile stop list cannot grow
+/// sixteenfold.
+const int _maxSmoothedStops = 256;
+
 /// The colour [t] of the way from [a] to [b], interpolated in premultiplied
 /// sRGB as CSS gradients are (a transparent end takes the other end's hue).
 Color lerpPremultiplied(Color a, Color b, double t) {
@@ -191,7 +200,11 @@ List<CssResolvedStop> premultipliedStops(List<CssResolvedStop> stops) {
     if (start.a == 0 && end.a > 0) start = end.withValues(alpha: 0);
     if (end.a == 0 && start.a > 0) end = start.withValues(alpha: 0);
     out.add(CssResolvedStop(a.offset, start));
-    if (start.a != end.a && start.a > 0 && end.a > 0 && b.offset > a.offset) {
+    if (start.a != end.a &&
+        start.a > 0 &&
+        end.a > 0 &&
+        b.offset > a.offset &&
+        stops.length <= _maxSmoothedStops) {
       const steps = 8;
       for (var k = 1; k < steps; k++) {
         final t = k / steps;
