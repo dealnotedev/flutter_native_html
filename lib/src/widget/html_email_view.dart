@@ -826,6 +826,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
               strategy: config.colorTransform,
             )
           : null,
+      colorStrategy: config.colorTransform,
       linkColor: config.linkColor,
       documentColorScheme: parsed.colorScheme,
     );

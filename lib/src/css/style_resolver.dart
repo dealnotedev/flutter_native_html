@@ -39,6 +39,7 @@ class StyleResolver {
     this.brightness = Brightness.light,
     this.canvasColor = const Color(0xffffffff),
     this.colorTransform,
+    this.colorStrategy = const HtmlOklabColorTransform(),
     this.linkColor,
     this.degradeOnMatchLimit = true,
     this.documentColorScheme,
@@ -79,6 +80,11 @@ class StyleResolver {
   final Brightness brightness;
   final Color canvasColor;
   final EmailColorTransform? colorTransform;
+
+  /// The host's colour transform, also used outside adapted builds to keep
+  /// host colours ([linkColor], auto-link colours) readable on a dark
+  /// scheme's backgrounds.
+  final HtmlColorTransform colorStrategy;
   final CssMatchContext _matches;
 
   /// The user-agent colour of links (`a[href]`, `area[href]`), the host's
@@ -409,17 +415,30 @@ class StyleResolver {
 
   /// [color] (a colour chosen for the original light presentation, such as
   /// a host link colour) made readable on [element]'s adapted background.
-  Color readableColor(Color color, dom.Element? element) =>
-      _imageBackgrounds.containsKey(element)
-      ? color
-      : colorTransform?.foreground(
-              color,
-              _backgrounds[element] ?? canvasColor,
-              sourceBackground: element == null
-                  ? EmailColorTransform.sourceCanvas
-                  : _sourceBackdropOf(element),
-            ) ??
-            color;
+  Color readableColor(Color color, dom.Element? element) {
+    if (_imageBackgrounds.containsKey(element)) return color;
+    final background = _backgrounds[element] ?? canvasColor;
+    final transform = colorTransform;
+    if (transform != null) {
+      return transform.foreground(
+        color,
+        background,
+        sourceBackground: element == null
+            ? EmailColorTransform.sourceCanvas
+            : _sourceBackdropOf(element),
+      );
+    }
+    if (brightness != Brightness.dark) return color;
+    // An author dark scheme: kept when readable, else made readable.
+    return colorStrategy.text(
+      color,
+      HtmlColorContext(
+        canvas: canvasColor,
+        sourceBackdrop: background,
+        backdrop: background,
+      ),
+    );
+  }
 
   Color defaultLinkColorFor(
     dom.Element? element, {
@@ -736,6 +755,31 @@ class StyleResolver {
       ),
     );
     var result = mapOver(base);
+    if (link &&
+        fixedLinkColor != null &&
+        colorTransform == null &&
+        brightness == Brightness.dark &&
+        _bodyLinkColor(element) == null) {
+      // The host's link colour is chosen for its light theme: on a dark
+      // scheme's background it is made readable like any host colour.
+      final own = result.backgroundColor ?? const Color(0x00000000);
+      final backdrop = Color.alphaBlend(
+        own,
+        _backgrounds[element.parent] ?? canvasColor,
+      );
+      final readable = colorStrategy.text(
+        fixedLinkColor,
+        HtmlColorContext(
+          canvas: canvasColor,
+          sourceBackdrop: backdrop,
+          backdrop: backdrop,
+        ),
+      );
+      if (readable != fixedLinkColor) {
+        base = base.merge(HtmlStyle(color: readable));
+        result = mapOver(base);
+      }
+    }
     if (link && fixedLinkColor == null) {
       // A link drawn on a dark background of its own (a button) takes the
       // light link colour; one whose background is its own colour
