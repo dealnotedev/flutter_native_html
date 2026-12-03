@@ -107,8 +107,8 @@ class RenderCssListItem extends RenderBox
     required this._textDirection,
     required this._emptyLineHeight,
     required this._emptyLineBaseline,
-    bool markerHasOwnHeight = false,
-  }) : _markerHasOwnHeight = markerHasOwnHeight;
+    this._markerHasOwnHeight = false,
+  });
 
   bool _markerHasOwnHeight;
 
