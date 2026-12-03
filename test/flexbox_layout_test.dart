@@ -7,6 +7,7 @@
 // [left, top, width, height] relative to that box.
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -863,6 +864,119 @@ void main() {
       );
       expect(_rect(tester, 'B').left, 320);
       expect(_rect(tester, 'B').width, 80);
+    });
+  });
+
+  group('anonymous items and display:contents', () {
+    // The top-left corner of the glyphs of [text] (any paragraph).
+    Offset glyphs(WidgetTester tester, String text) {
+      final view = tester.getTopLeft(find.byType(HtmlEmailView));
+      for (final paragraph in tester.renderObjectList<RenderParagraph>(
+        find.byType(RichText),
+      )) {
+        final plain = paragraph.text.toPlainText(includeSemanticsLabels: false);
+        final index = plain.indexOf(text);
+        if (index < 0) continue;
+        final box = paragraph
+            .getBoxesForSelection(
+              TextSelection(baseOffset: index, extentOffset: index + 1),
+            )
+            .first;
+        // The 16px glyphs are 2px below their 20px line's top.
+        return paragraph.localToGlobal(Offset(box.left, box.top - 2)) - view;
+      }
+      throw StateError('no $text');
+    }
+
+    testWidgets('a line break stays in its anonymous item', (tester) async {
+      // Chrome: both lines at x=136 (one centred item), Dd at 40.
+      await _pump(
+        tester,
+        '<div style="display:flex;justify-content:center">Line one<br>Line '
+        'two</div><p style="margin:0">Dd</p>',
+      );
+      expect(glyphs(tester, 'Line one'), const Offset(136, 0));
+      expect(glyphs(tester, 'Line two'), const Offset(136, 20));
+      expect(glyphs(tester, 'Dd'), const Offset(0, 40));
+      // Chrome: City two at (50,20) beside a 40px box and a 10px gap.
+      await _pump(
+        tester,
+        '<div style="display:flex;align-items:center;gap:10px"><div style="'
+        'width:40px;height:40px"></div>Street one<br>City two</div>',
+      );
+      expect(glyphs(tester, 'City'), const Offset(50, 20));
+    });
+
+    testWidgets('a display:contents link hands its blocks to the container', (
+      tester,
+    ) async {
+      // Chrome: Cd at (32,0) in a 20px box; Cd x=50 and Ef x=82.
+      await _pump(
+        tester,
+        '<div style="display:flex"><a href="https://example.com/x" '
+        'style="display:contents"><div>Ab</div><div>Cd</div></a></div>'
+        '<p style="margin:0">Zz</p>',
+      );
+      expect(glyphs(tester, 'Cd'), const Offset(32, 0));
+      expect(glyphs(tester, 'Zz'), const Offset(0, 20));
+      // The blocks stay tappable as the link.
+      final taps = <String>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 400,
+              child: HtmlEmailView(
+                html:
+                    '<div style="display:flex"><a href="https://example.com/x"'
+                    ' style="display:contents"><div>Ab</div><div>Cd</div></a>'
+                    '</div>',
+                config: HtmlRenderConfig(
+                  enableTextSelection: false,
+                  links: HtmlLinkCallbacks(onTap: (link) => taps.add(link.url)),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Cd', findRichText: true));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(taps, ['https://example.com/x']);
+      await _pump(
+        tester,
+        '<div style="display:flex"><a href="https://example.com/x" '
+        'style="display:contents"><span style="width:50px;display:block">Ab'
+        '</span><span>Cd</span></a><div>Ef</div></div>',
+      );
+      expect(glyphs(tester, 'Cd'), const Offset(50, 0));
+      expect(glyphs(tester, 'Ef'), const Offset(82, 0));
+    });
+
+    testWidgets('a display:contents image is not drawn; a list item hands '
+        'over its children; a span stays in the text', (tester) async {
+      await _pump(
+        tester,
+        '<div style="display:flex"><img style="display:contents" width="40" '
+        'height="40" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="><div>'
+        'Ab</div></div><p style="margin:0">Dd</p>',
+      );
+      expect(glyphs(tester, 'Ab'), Offset.zero);
+      expect(glyphs(tester, 'Dd'), const Offset(0, 20));
+      await _pump(
+        tester,
+        '<ul style="display:flex;margin:0;padding:0;list-style:none">'
+        '<li style="display:contents"><div>Ab</div><div>Cd</div></li></ul>',
+      );
+      expect(glyphs(tester, 'Cd'), const Offset(32, 0));
+      // Chrome: Bb x=48, in the same anonymous item as the text around it.
+      await _pump(
+        tester,
+        '<div style="display:flex;width:100px;flex-wrap:wrap">Aa <span '
+        'style="display:contents">Bb</span> Cc Dd Ee</div>',
+      );
+      expect(glyphs(tester, 'Bb'), const Offset(48, 0));
     });
   });
 }

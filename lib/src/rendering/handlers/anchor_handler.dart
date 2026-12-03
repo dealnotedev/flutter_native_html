@@ -290,6 +290,24 @@ class AnchorHandler extends HtmlElementHandler {
     );
   }
 
+  /// The tap target the link [element] (with [config]) puts around a box,
+  /// or null when it is not an active link: for the boxes a
+  /// `display:contents` link leaves in a flex container.
+  static Widget Function(Widget box)? linkBoxOf(
+    dom.Element element,
+    HtmlStyle style,
+    HtmlRenderConfig config,
+  ) {
+    final href = element.attributes['href'];
+    if (href == null ||
+        style.visibilityHidden == true ||
+        style.pointerEventsNone == true) {
+      return null;
+    }
+    final link = _linkTarget(config, href, element, null);
+    return link == null ? null : _linkBox(link);
+  }
+
   /// Wraps a block link's box in its tap target. Static for the same reason
   /// as [_linkTarget]: the closure captures only [link].
   static Widget Function(Widget box) _linkBox(HtmlLinkTarget link) =>

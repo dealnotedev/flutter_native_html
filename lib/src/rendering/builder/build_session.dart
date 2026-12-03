@@ -114,6 +114,11 @@ class BuildSession {
   /// ([PercentPadding.fromContainingBlock]).
   HtmlStyle? flexItemStyle;
 
+  /// The `-webkit-line-clamp` of the vertical `-webkit-box` whose items are
+  /// being built: the text of a block item (a `<p>` in the box) is clamped
+  /// like text directly in the box.
+  int? lineClamp;
+
   /// Records a declared fixed width for the fit-to-width hint.
   void noteFixedWidth(double? px) {
     if (px != null && px.isFinite && px > maxDeclaredFixedWidth) {

@@ -30,7 +30,7 @@ class ParagraphAssembler {
            containerStyle.preventsWrapping &&
            containerStyle.overflowHidden == true &&
            containerStyle.textOverflow == 'ellipsis',
-       lineClamp = containerStyle.flexbox?.lineClamp;
+       lineClamp = containerStyle.flexbox?.lineClamp ?? session.lineClamp;
 
   final BuildSession session;
 

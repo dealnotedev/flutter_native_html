@@ -272,7 +272,7 @@ class TreeWalk {
   /// The elements that `display: contents` hides, as Chrome does (CSS
   /// Display 3, appendix B): replaced and form elements have no children
   /// to promote.
-  static const _contentsHides = {
+  static const contentsHides = {
     'img',
     'video',
     'audio',
@@ -300,7 +300,7 @@ class TreeWalk {
   List<HtmlBuildResult> buildContents(dom.Element element, HtmlStyle style) {
     final tag = element.localName ?? '';
     final handler = session.registry.handlerFor(tag);
-    if (handler == null || _contentsHides.contains(tag)) {
+    if (handler == null || contentsHides.contains(tag)) {
       return _contentsChildren(element, style);
     }
     final ctx = session.contexts.withStyle(
@@ -317,7 +317,7 @@ class TreeWalk {
     dom.Element element,
     HtmlStyle style,
   ) {
-    if (_contentsHides.contains(element.localName ?? '')) return const [];
+    if (contentsHides.contains(element.localName ?? '')) return const [];
     return buildChildNodes(element, style.inheritedOnly());
   }
 

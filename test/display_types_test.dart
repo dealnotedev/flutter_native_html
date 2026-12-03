@@ -450,6 +450,32 @@ void main() {
       expect(_at(tester, 'Delta'), const Offset(0, 40));
     });
 
+    testWidgets('the text of a block child ends in the ellipsis', (
+      tester,
+    ) async {
+      // Chrome draws "…" at the end of the second line whether the text is
+      // directly in the box or in a <p>, a <div> or a block link.
+      for (final child in [
+        '<p style="margin:0">Aa Bb Cc Dd Ee Ff Gg Hh</p>',
+        '<div>Aa Bb Cc Dd Ee Ff Gg Hh</div>',
+        '<a href="https://example.com" style="display:block">Aa Bb Cc Dd '
+            'Ee Ff Gg Hh</a>',
+      ]) {
+        await _pump(
+          tester,
+          '<div style="display:-webkit-box;-webkit-box-orient:vertical;'
+          '-webkit-line-clamp:2;overflow:hidden;width:100px">$child</div>'
+          '<p style="margin:0">Delta</p>',
+        );
+        expect(_at(tester, 'Delta'), const Offset(0, 40), reason: child);
+        final text = tester.widget<RichText>(
+          find.textContaining('Aa Bb', findRichText: true).first,
+        );
+        expect(text.maxLines, 2, reason: child);
+        expect(text.overflow, TextOverflow.ellipsis, reason: child);
+      }
+    });
+
     testWidgets('inline children stay in one run of lines', (tester) async {
       // Unlike a flex container, a legacy box keeps its text and inline
       // elements together. Chrome: clamped to two lines in 160px, "Bold

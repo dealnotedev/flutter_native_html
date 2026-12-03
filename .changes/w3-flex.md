@@ -38,8 +38,14 @@
 - **New: `display: contents`.** The element's own box (margins, padding,
   border, background) disappears and its children are laid out by its
   parent, inheriting from it: inside a flex container they become flex
-  items. A replaced element (`img`, form controls) with `display:contents`
-  is not rendered, as in Chrome.
+  items, also for elements with a handler (a link's children stay its tap
+  targets; list items, table parts); text and inline elements of such an
+  element stay in the anonymous item of the text around them. A replaced
+  element (`img`, form controls) with `display:contents` is not rendered,
+  as in Chrome, in flex containers too.
+- **Fixed: `<br>` in a flex container** breaks the line of the anonymous
+  item it is in (address and contact rows), instead of splitting the text
+  into items side by side.
 - **New: the legacy `display: -webkit-box` and `-webkit-inline-box`** are
   flex containers controlled by `-webkit-box-orient`,
   `-webkit-box-direction`, `-webkit-box-pack`, `-webkit-box-align`,
@@ -48,7 +54,8 @@
   text and inline elements stay together in one run of lines instead of
   becoming separate items). `-webkit-line-clamp` on a vertical box (the
   usual way to show only the first lines of a teaser) shows only its first
-  lines; a clamped run of text ends in an ellipsis.
+  lines; a clamped run of text ends in an ellipsis, also when the text is
+  in a block child (`<p>`, `<div>`, `<a style="display:block">`).
 - **Changed:** `display: table-caption` outside a table is a shrink-to-fit
   box, and `table-column`/`table-column-group` render nothing, as in
   Chrome. `display: flow-root` keeps its children's margins and floats

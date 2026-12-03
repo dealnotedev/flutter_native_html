@@ -5,6 +5,7 @@ import '../../css/css_flex_values.dart';
 import '../../css/css_length.dart';
 import '../../css/html_style.dart';
 import '../html_build_result.dart';
+import '../handlers/anchor_handler.dart';
 import '../html_render_context.dart';
 import '../layout/css_flex_box.dart';
 import '../layout/float_flow.dart';
@@ -13,6 +14,7 @@ import '../layout/percent_boxes.dart';
 import 'build_session.dart';
 import 'margin_collapse.dart';
 import 'predicates.dart';
+import 'tree_walk.dart';
 
 /// One flex item before it is built: an element, or a run of text (with,
 /// in a legacy box, inline elements) that forms an anonymous item.
@@ -22,6 +24,7 @@ typedef _ItemSource = ({
   HtmlStyle style,
   HtmlStyle inherited,
   int order,
+  Widget Function(Widget item)? wrap,
 });
 
 /// Flex containers: `display: flex`, `inline-flex` and the legacy
@@ -235,14 +238,20 @@ class FlexLayout {
     required bool legacy,
   }) {
     final sources = <_ItemSource>[];
-    void collect(Iterable<dom.Node> nodes, HtmlStyle inherited, int depth) {
+    void collect(
+      Iterable<dom.Node> nodes,
+      HtmlStyle inherited,
+      int depth, {
+      Widget Function(Widget item)? wrap,
+    }) {
       var run = <dom.Node>[];
       void flushRun() {
         if (run.isEmpty) return;
         if (run.any(
           (node) =>
-              node is dom.Element ||
-              !isCollapsibleWhitespaceOnly((node as dom.Text).text),
+              (node is dom.Element &&
+                  !const {'br', 'wbr'}.contains(node.localName)) ||
+              (node is dom.Text && !isCollapsibleWhitespaceOnly(node.text)),
         )) {
           sources.add((
             element: null,
@@ -250,6 +259,7 @@ class FlexLayout {
             style: inherited,
             inherited: inherited,
             order: legacy ? 1 : 0,
+            wrap: wrap,
           ));
         }
         run = [];
@@ -264,6 +274,15 @@ class FlexLayout {
         if (node is! dom.Element) continue;
         final style = session.resolver.resolve(node, inherited);
         if (style.display == CssDisplay.none) continue;
+        final tag = node.localName ?? '';
+        // A line break is text: it breaks the line of the anonymous item
+        // around it (Chrome's LayoutBR), instead of being an item.
+        if ((tag == 'br' || tag == 'wbr') &&
+            style.display != CssDisplay.contents &&
+            style.float == null) {
+          run.add(node);
+          continue;
+        }
         if (legacy &&
             style.float == null &&
             (style.display == null ||
@@ -273,14 +292,34 @@ class FlexLayout {
           run.add(node);
           continue;
         }
-        flushRun();
-        final tag = node.localName ?? '';
-        if (style.display == CssDisplay.contents &&
-            session.registry.handlerFor(tag) == null &&
-            depth < 64) {
-          collect(node.nodes, style.inheritedOnly(), depth + 1);
+        if (style.display == CssDisplay.contents && depth < 64) {
+          // No box: a replaced element (and a line break) shows nothing,
+          // any other element hands its children to the container; a
+          // link's children stay its tap targets.
+          if (TreeWalk.contentsHides.contains(tag)) continue;
+          // Only text and inline elements: they join the text around them
+          // in one anonymous item (built in place, a link keeps its link).
+          if (_inlineOnly(node, style, depth)) {
+            run.add(node);
+            continue;
+          }
+          flushRun();
+          final link = tag == 'a'
+              ? AnchorHandler.linkBoxOf(node, style, ctx.config)
+              : null;
+          collect(
+            node.nodes,
+            style.inheritedOnly(),
+            depth + 1,
+            wrap: link == null
+                ? wrap
+                : wrap == null
+                ? link
+                : (item) => wrap(link(item)),
+          );
           continue;
         }
+        flushRun();
         final flexbox = style.flexbox;
         sources.add((
           element: node,
@@ -288,6 +327,7 @@ class FlexLayout {
           style: style,
           inherited: inherited,
           order: legacy ? flexbox?.boxOrdinalGroup ?? 1 : flexbox?.order ?? 0,
+          wrap: wrap,
         ));
       }
       flushRun();
@@ -304,6 +344,31 @@ class FlexLayout {
       return [for (final i in indexed) sources[i]];
     }
     return sources;
+  }
+
+  /// Whether the children of [element] (with [style]) are only text and
+  /// inline-level elements, which a `display:contents` element leaves in
+  /// the surrounding run of text.
+  bool _inlineOnly(dom.Element element, HtmlStyle style, int depth) {
+    if (depth > 16) return false;
+    final inherited = style.inheritedOnly();
+    for (final child in element.nodes) {
+      if (child is! dom.Element) continue;
+      final childStyle = session.resolver.resolve(child, inherited);
+      switch (childStyle.display) {
+        case CssDisplay.none:
+          continue;
+        case null || CssDisplay.inline:
+          if (childStyle.float != null) return false;
+          continue;
+        case CssDisplay.contents:
+          if (!_inlineOnly(child, childStyle, depth + 1)) return false;
+          continue;
+        default:
+          return false;
+      }
+    }
+    return true;
   }
 
   /// The style an item's widget is built with: blockified, without the
@@ -365,16 +430,15 @@ class FlexLayout {
           if (results.isEmpty) continue;
           // The text of a line-clamped box ends in an ellipsis.
           final clamp = spec.lineClamp;
-          children.add(
-            session.blocks.flow(
-              results,
-              clamp == null
-                  ? source.inherited
-                  : source.inherited.merge(
-                      HtmlStyle(flexbox: CssFlexbox(lineClamp: clamp)),
-                    ),
-            ),
+          final item = session.blocks.flow(
+            results,
+            clamp == null
+                ? source.inherited
+                : source.inherited.merge(
+                    HtmlStyle(flexbox: CssFlexbox(lineClamp: clamp)),
+                  ),
           );
+          children.add(source.wrap?.call(item) ?? item);
           specs.add(CssFlexItemSpec(style: source.inherited));
           continue;
         }
@@ -390,7 +454,10 @@ class FlexLayout {
         // its content stay inside it. Its percentage padding refers to the
         // container ([CssContainingBlock]).
         final outerItem = session.flexItemStyle;
+        final outerClamp = session.lineClamp;
         session.flexItemStyle = usedStyle;
+        // The text of a block item of a line-clamped box is clamped too.
+        session.lineClamp = custom ? null : spec.lineClamp;
         final List<HtmlBuildResult> results;
         try {
           results = session.walk.buildNode(
@@ -401,9 +468,11 @@ class FlexLayout {
           );
         } finally {
           session.flexItemStyle = outerItem;
+          session.lineClamp = outerClamp;
         }
         if (results.isEmpty) continue;
-        children.add(session.blocks.flow(results, usedStyle));
+        final item = session.blocks.flow(results, usedStyle);
+        children.add(source.wrap?.call(item) ?? item);
         final itemFlexbox = itemStyle.flexbox;
         specs.add(
           CssFlexItemSpec(
