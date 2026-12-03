@@ -167,3 +167,35 @@ bool _isCjk(int rune) =>
   if (joined == null) return null;
   return (text: joined.toString(), copyText: copied.toString());
 }
+
+/// [span] between the Unicode bidirectional controls of [style]'s
+/// `unicode-bidi` (in its `direction`), so mixed right-to-left and
+/// left-to-right text orders like a browser's:
+/// - `isolate` (`<bdi>`, an element with `dir`): LRI or RLI ... PDI;
+/// - `plaintext`: FSI ... PDI;
+/// - `embed`: LRE or RLE ... PDF;
+/// - `bidi-override` (`<bdo>`): LRO or RLO ... PDF;
+/// - `isolate-override`: both, the isolate outside.
+///
+/// The controls draw nothing, are not read by screen readers and copy as
+/// nothing. [span] is returned as it is for `normal`.
+InlineSpan bidiControlled(InlineSpan span, HtmlStyle style) {
+  final bidi = style.unicodeBidi;
+  if (bidi == null || bidi == CssUnicodeBidi.normal) return span;
+  final rtl = style.textDirection == TextDirection.rtl;
+  final isolate = String.fromCharCode(rtl ? 0x2067 : 0x2066);
+  final override = String.fromCharCode(rtl ? 0x202e : 0x202d);
+  final pdi = String.fromCharCode(0x2069);
+  final pdf = String.fromCharCode(0x202c);
+  final (open, close) = switch (bidi) {
+    CssUnicodeBidi.isolate => (isolate, pdi),
+    CssUnicodeBidi.plaintext => (String.fromCharCode(0x2068), pdi),
+    CssUnicodeBidi.embed => (String.fromCharCode(rtl ? 0x202b : 0x202a), pdf),
+    CssUnicodeBidi.bidiOverride => (override, pdf),
+    CssUnicodeBidi.isolateOverride => ('$isolate$override', '$pdf$pdi'),
+    CssUnicodeBidi.normal => ('', ''),
+  };
+  InlineSpan control(String text) =>
+      CopyAsTextSpan(copyText: '', text: text, semanticsLabel: '');
+  return TextSpan(children: [control(open), span, control(close)]);
+}

@@ -63,9 +63,12 @@ TextSpan copyTextSpan(
     final old = span.text!;
     final value = text ?? old;
     final at = old.indexOf(value);
-    if (span.copyText.length == old.length && at >= 0) {
+    if ((span.copyText.isEmpty || span.copyText.length == old.length) &&
+        at >= 0) {
       return CopyAsTextSpan(
-        copyText: span.copyText.substring(at, at + value.length),
+        copyText: span.copyText.isEmpty
+            ? ''
+            : span.copyText.substring(at, at + value.length),
         wrapping: span.wrapping,
         preserveWhitespace: span.preserveWhitespace,
         text: value,

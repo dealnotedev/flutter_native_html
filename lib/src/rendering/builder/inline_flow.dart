@@ -370,7 +370,7 @@ class InlineFlow {
         ),
       ];
     }
-    final span = inlineFromResults(children, ctx);
+    final span = bidiControlled(inlineFromResults(children, ctx), ctx.style);
     if (!spaced) return [InlineResult(span)];
     // Plain inline padding does not make its text atomic. Horizontal
     // edges occupy inline space; vertical edges do not enlarge the line.
