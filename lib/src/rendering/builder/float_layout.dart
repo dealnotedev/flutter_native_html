@@ -71,6 +71,10 @@ class FloatLayout {
   /// Whether a float was built: from then on the flows are float flows.
   bool get floatMode => _floatsSeen;
 
+  /// Notes a positioned box: the flows after it are float flows, which
+  /// paint positioned boxes over the others in `z-index` order.
+  void notePositioned() => _floatsSeen = true;
+
   /// Notes the floats among [results] (built before the flow that places
   /// them runs).
   void noteFloats(List<HtmlBuildResult> results) {

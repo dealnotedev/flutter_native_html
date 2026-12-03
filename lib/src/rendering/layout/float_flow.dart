@@ -8,6 +8,7 @@ import '../../css/css_length.dart';
 import '../../css/html_style.dart';
 import 'block_column.dart';
 import 'dry_baseline.dart';
+import 'positioned_box.dart';
 
 /// The blocks of a CSS block formatting context and the floats among them
 /// (CSS 2.1 §9.5).
@@ -907,7 +908,20 @@ class RenderFloatFlow extends RenderBox
         ? constraints.maxWidth
         : computeMaxIntrinsicWidth(double.infinity);
     size = constraints.constrain(Size(width, _run(width, _Measure.layout)));
+    _paintOrder = cssPaintOrder(
+      _children(),
+      (child) => _floatSide(child) != null,
+    );
   }
+
+  Iterable<RenderBox> _children() sync* {
+    for (var child = firstChild; child != null; child = childAfter(child)) {
+      yield child;
+    }
+  }
+
+  // The children in painting order when some are positioned, else null.
+  List<RenderBox>? _paintOrder;
 
   @override
   Size computeDryLayout(covariant BoxConstraints constraints) {
@@ -983,9 +997,19 @@ class RenderFloatFlow extends RenderBox
   }
 
   // Floats are drawn over the blocks of their flow (CSS 2.1 Appendix E:
-  // after the in-flow block backgrounds), in document order.
+  // after the in-flow block backgrounds), in document order; positioned
+  // boxes in their z-index layers.
   @override
   void paint(PaintingContext context, Offset offset) {
+    final ordered = _paintOrder;
+    if (ordered != null) {
+      for (final child in ordered) {
+        if (child.parent != this) continue;
+        final data = child.parentData! as FloatFlowParentData;
+        context.paintChild(child, data.offset + offset);
+      }
+      return;
+    }
     for (final floats in const [false, true]) {
       for (var child = firstChild; child != null; child = childAfter(child)) {
         if ((_floatSide(child) != null) != floats) continue;
@@ -1016,6 +1040,15 @@ class RenderFloatFlow extends RenderBox
       hitTest: (result, transformed) =>
           box.hitTest(result, position: transformed),
     );
+    final ordered = _paintOrder;
+    if (ordered != null) {
+      // Positioned boxes over the others first.
+      for (final child in ordered.reversed) {
+        if (child.parent != this) continue;
+        if (cssPaintLayerOf(child) == null) continue;
+        if ((cssPaintLayerOf(child) ?? 0) >= 0 && hitChild(child)) return true;
+      }
+    }
     for (var child = lastChild; child != null; child = childBefore(child)) {
       if (_floatSide(child) != null && hitChild(child)) return true;
     }

@@ -26,6 +26,9 @@ class TreeWalk {
     final style = resolver.resolve(body, parentStyle.inheritedOnly());
     if (style.display == CssDisplay.none) return const SizedBox.shrink();
     final ctx = session.contexts.withStyle(body, style);
+    // The message is the containing block of the absolutely positioned
+    // boxes without a positioned ancestor.
+    session.positions.openRoot();
     final results = buildBoxChildren(body, ctx, boxed: !isBareBox(style));
     // The root element, not the body, is the formatting root: the body's
     // margins collapse with its first and last children's (CSS 2.1
@@ -82,7 +85,9 @@ class TreeWalk {
           )
         : withVerticalMargins(content, top: insideTop, bottom: insideBottom);
     final box = session.boxes.decorate(content, style, verticalMargins: false);
-    return withVerticalMargins(box, top: outsideTop, bottom: outsideBottom);
+    return session.positions.closeRoot(
+      withVerticalMargins(box, top: outsideTop, bottom: outsideBottom),
+    );
   }
 
   /// Builds all child nodes of [element] into a flat result list. [inherited]
@@ -202,8 +207,14 @@ class TreeWalk {
     HtmlRenderContext ctx,
   ) {
     final handler = session.registry.handlerFor(element.localName ?? '');
-    if (handler != null) return handler.build(element, ctx);
-    return buildGeneric(element, ctx);
+    // `position:relative`/`absolute` move or take out the element's box.
+    return session.positions.build(
+      element,
+      ctx,
+      () => handler != null
+          ? handler.build(element, ctx)
+          : buildGeneric(element, ctx),
+    );
   }
 
   /// Generic fallback for tags without a dedicated handler: render as inline or
