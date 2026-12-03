@@ -587,11 +587,16 @@ class RenderFloatWrapText extends RenderBox
   })?
   _planned;
 
+  /// With [dry], the paragraph laid out whole (not laid out yet, or for a
+  /// dry layout), the runs are measured from its text and the dry sizes of
+  /// its inline boxes instead of laying the child out, and the last plan
+  /// is neither reused nor kept.
   List<FloatTextRun>? _planRuns(
     List<CssFloatArea> floats,
     double width,
-    String text,
-  ) {
+    String text, {
+    RenderParagraph? dry,
+  }) {
     final length = text.length;
     var runs = <FloatTextRun>[];
     var bottoms = <double>[];
@@ -601,7 +606,7 @@ class RenderFloatWrapText extends RenderBox
     // Floats added below the runs of the last plan (a float placed on a
     // later line of this paragraph) leave those runs as they were: the
     // plan goes on from the first run they may change.
-    final last = _planned;
+    final last = dry == null ? _planned : null;
     final span = (_element!.widget as FloatWrapText)._span;
     if (last != null &&
         last.width == width &&
@@ -651,16 +656,9 @@ class RenderFloatWrapText extends RenderBox
         continue;
       }
       final rest = FloatTextRun(start, length, band.left, available, skip);
-      _usePlan([...runs, rest]);
-      child!.layout(
-        BoxConstraints.tightFor(width: width),
-        parentUsesSize: true,
-      );
-      final measured = _linesOf(
-        _lastRunParagraph(),
-        available,
-        until: band.end - y,
-      );
+      final measured = dry != null
+          ? _dryLinesOf(dry, start, available, until: band.end - y)
+          : _measureRest([...runs, rest], width, available, band.end - y);
       if (measured == null) {
         // Content this box cannot split: the whole rest in this band.
         runs.add(rest);
@@ -718,7 +716,7 @@ class RenderFloatWrapText extends RenderBox
       final justify =
           !forced &&
           next > 0 &&
-          _lastRunParagraph()?.textAlign == TextAlign.justify &&
+          (dry ?? _lastRunParagraph())?.textAlign == TextAlign.justify &&
           available - lastLine.width > 0.5;
       runs.add(
         FloatTextRun(
@@ -741,15 +739,17 @@ class RenderFloatWrapText extends RenderBox
         y = band.end;
       }
     }
-    _planned = (
-      floats: floats,
-      width: width,
-      text: text,
-      span: span,
-      runs: List.unmodifiable(runs.sublist(0, bottoms.length)),
-      bottoms: List.unmodifiable(bottoms),
-      nexts: List.unmodifiable(nexts),
-    );
+    if (dry == null) {
+      _planned = (
+        floats: floats,
+        width: width,
+        text: text,
+        span: span,
+        runs: List.unmodifiable(runs.sublist(0, bottoms.length)),
+        bottoms: List.unmodifiable(bottoms),
+        nexts: List.unmodifiable(nexts),
+      );
+    }
     if (start < length) {
       runs.add(FloatTextRun(start, length, 0, width, skip));
     }
@@ -798,61 +798,161 @@ class RenderFloatWrapText extends RenderBox
     double until = double.infinity,
   }) {
     if (paragraph == null || !paragraph.hasSize) return null;
-    final painter = TextPainter(
-      text: paragraph.text,
-      // Justified lines measure at their natural width (the breaks are the
-      // same whatever the alignment).
-      textAlign: paragraph.textAlign == TextAlign.justify
-          ? TextAlign.start
-          : paragraph.textAlign,
-      textDirection: paragraph.textDirection,
-      textScaler: paragraph.textScaler,
-      maxLines: paragraph.maxLines,
-      locale: paragraph.locale,
-      strutStyle: paragraph.strutStyle,
-      textWidthBasis: paragraph.textWidthBasis,
-      textHeightBehavior: paragraph.textHeightBehavior,
-      ellipsis: paragraph.overflow == TextOverflow.ellipsis ? '…' : null,
-    );
-    try {
-      final dimensions = <PlaceholderDimensions>[];
-      for (
-        var box = paragraph.firstChild;
-        box != null;
-        box = paragraph.childAfter(box)
-      ) {
-        final span = (box.parentData! as TextParentData).span;
-        if (span == null || !box.hasSize) {
-          dimensions.add(PlaceholderDimensions.empty);
-          continue;
-        }
-        // Only the paragraph may read its children's sizes: their dry
-        // layout is the same.
-        final size = _drySize(box);
-        double? baselineOffset;
-        if (span.alignment == PlaceholderAlignment.baseline) {
-          baselineOffset =
-              cssDryBaselineOf(box, box.constraints, span.baseline!) ??
-              size.height;
-        }
-        dimensions.add(
-          PlaceholderDimensions(
-            size: size,
-            alignment: span.alignment,
-            baseline: span.baseline,
-            baselineOffset: baselineOffset,
-          ),
-        );
+    final dimensions = <PlaceholderDimensions>[];
+    for (
+      var box = paragraph.firstChild;
+      box != null;
+      box = paragraph.childAfter(box)
+    ) {
+      final span = (box.parentData! as TextParentData).span;
+      if (span == null || !box.hasSize) {
+        dimensions.add(PlaceholderDimensions.empty);
+        continue;
       }
-      painter.setPlaceholderDimensions(dimensions);
-      painter.layout(
-        maxWidth:
-            paragraph.softWrap || paragraph.overflow == TextOverflow.ellipsis
-            ? width
-            : double.infinity,
+      // Only the paragraph may read its children's sizes: their dry
+      // layout is the same.
+      dimensions.add(_placeholder(box, span, box.constraints));
+    }
+    return _linesFrom(paragraph, paragraph.text, dimensions, width, until);
+  }
+
+  /// The lines of the text of [paragraph] from the offset [start] on, as
+  /// a run of it laid out [width] px wide would have them (see
+  /// [_linesOf]), from its text and the dry sizes of its inline boxes: the
+  /// paragraph need not be laid out.
+  static ({
+    List<
+      ({double top, double height, int start, bool brokenWord, double width})
+    >
+    lines,
+    int total,
+  })?
+  _dryLinesOf(
+    RenderParagraph paragraph,
+    int start,
+    double width, {
+    double until = double.infinity,
+  }) {
+    final (:text, :dimensions) = _drySlice(
+      paragraph,
+      start,
+      null,
+      BoxConstraints(maxWidth: width),
+    );
+    return _linesFrom(paragraph, text, dimensions, width, until);
+  }
+
+  /// The part of [paragraph]'s text from [start] to [end] (the rest when
+  /// null), and the dry sizes under [constraints] of the inline boxes in
+  /// it.
+  static ({InlineSpan text, List<PlaceholderDimensions> dimensions}) _drySlice(
+    RenderParagraph paragraph,
+    int start,
+    int? end,
+    BoxConstraints constraints,
+  ) {
+    final span = paragraph.text;
+    final last = end ?? span.toPlainText(includeSemanticsLabels: false).length;
+    // The text offset of each inline box, in child order.
+    final offsets = <int>[];
+    var offset = 0;
+    span.visitChildren((child) {
+      if (child is PlaceholderSpan) {
+        offsets.add(offset);
+        offset += 1;
+      } else if (child is TextSpan) {
+        offset += child.text?.length ?? 0;
+      }
+      return true;
+    });
+    final dimensions = <PlaceholderDimensions>[];
+    var index = 0;
+    for (
+      var box = paragraph.firstChild;
+      box != null;
+      box = paragraph.childAfter(box), index++
+    ) {
+      if (index >= offsets.length) break;
+      final at = offsets[index];
+      if (at < start || at >= last) continue;
+      final placeholder = (box.parentData! as TextParentData).span;
+      dimensions.add(
+        placeholder == null
+            ? PlaceholderDimensions.empty
+            : _placeholder(box, placeholder, constraints),
       );
+    }
+    return (text: sliceInlineSpan(span, start, last), dimensions: dimensions);
+  }
+
+  /// The dimensions of [box], the inline box of [span] in a paragraph,
+  /// from its dry layout under [constraints].
+  static PlaceholderDimensions _placeholder(
+    RenderBox box,
+    PlaceholderSpan span,
+    BoxConstraints constraints,
+  ) {
+    final size = _drySize(box, constraints);
+    double? baselineOffset;
+    if (span.alignment == PlaceholderAlignment.baseline) {
+      baselineOffset =
+          cssDryBaselineOf(box, constraints, span.baseline!) ?? size.height;
+    }
+    return PlaceholderDimensions(
+      size: size,
+      alignment: span.alignment,
+      baseline: span.baseline,
+      baselineOffset: baselineOffset,
+    );
+  }
+
+  /// A text painter for [text] with the settings of [paragraph]; justified
+  /// lines measure at their natural width (the breaks are the same
+  /// whatever the alignment).
+  static TextPainter _painterFor(RenderParagraph paragraph, InlineSpan text) =>
+      TextPainter(
+        text: text,
+        textAlign: paragraph.textAlign == TextAlign.justify
+            ? TextAlign.start
+            : paragraph.textAlign,
+        textDirection: paragraph.textDirection,
+        textScaler: paragraph.textScaler,
+        maxLines: paragraph.maxLines,
+        locale: paragraph.locale,
+        strutStyle: paragraph.strutStyle,
+        textWidthBasis: paragraph.textWidthBasis,
+        textHeightBehavior: paragraph.textHeightBehavior,
+        ellipsis: paragraph.overflow == TextOverflow.ellipsis ? '…' : null,
+      );
+
+  /// The width [paragraph] lays its lines out at in a box [width] px wide.
+  static double _lineWidth(RenderParagraph paragraph, double width) =>
+      paragraph.softWrap || paragraph.overflow == TextOverflow.ellipsis
+      ? width
+      : double.infinity;
+
+  /// The lines of [span] laid out [width] px wide with the settings of
+  /// [paragraph] and the inline box [dimensions] (see [_linesOf]).
+  static ({
+    List<
+      ({double top, double height, int start, bool brokenWord, double width})
+    >
+    lines,
+    int total,
+  })
+  _linesFrom(
+    RenderParagraph paragraph,
+    InlineSpan span,
+    List<PlaceholderDimensions> dimensions,
+    double width,
+    double until,
+  ) {
+    final painter = _painterFor(paragraph, span);
+    try {
+      painter.setPlaceholderDimensions(dimensions);
+      painter.layout(maxWidth: _lineWidth(paragraph, width));
       final metrics = painter.computeLineMetrics();
-      final text = paragraph.text.toPlainText(includeSemanticsLabels: false);
+      final text = span.toPlainText(includeSemanticsLabels: false);
       final lines =
           <
             ({
@@ -911,9 +1011,9 @@ class RenderFloatWrapText extends RenderBox
     }
   }
 
-  /// The dry size of [box], a laid-out inline child of a paragraph, at
-  /// the constraints it was laid out with.
-  static Size _drySize(RenderBox box) {
+  /// The dry size of [box], an inline child of a paragraph, under
+  /// [constraints].
+  static Size _drySize(RenderBox box, BoxConstraints constraints) {
     var outermost = false;
     assert(() {
       // Content without a dry layout counts as empty instead of throwing.
@@ -924,13 +1024,76 @@ class RenderFloatWrapText extends RenderBox
       return true;
     }());
     try {
-      return box.getDryLayout(box.constraints);
+      return box.getDryLayout(constraints);
     } finally {
       assert(() {
         if (outermost) RenderObject.debugCheckingIntrinsics = false;
         return true;
       }());
     }
+  }
+
+  /// Lays the child out as [runs], the last of them the rest of the text
+  /// [available] px wide, and gives that rest's lines as far as [until]
+  /// (see [_linesOf]).
+  ({
+    List<
+      ({double top, double height, int start, bool brokenWord, double width})
+    >
+    lines,
+    int total,
+  })?
+  _measureRest(
+    List<FloatTextRun> runs,
+    double width,
+    double available,
+    double until,
+  ) {
+    _usePlan(runs);
+    child!.layout(BoxConstraints.tightFor(width: width), parentUsesSize: true);
+    return _linesOf(_lastRunParagraph(), available, until: until);
+  }
+
+  @override
+  double? dryHeightBeside(
+    BoxConstraints constraints,
+    List<CssFloatArea> floats,
+  ) {
+    // The paragraph laid out whole (before a layout beside floats) is
+    // measured; a box laid out as runs is not.
+    final paragraph = _plan == null ? _paragraphIn(child) : null;
+    final element = _element;
+    if (paragraph == null || element == null) return null;
+    final width = constraints.maxWidth;
+    if (floats.isEmpty || !width.isFinite) {
+      return getDryLayout(constraints).height;
+    }
+    final text = (element.widget as FloatWrapText)._span.toPlainText(
+      includeSemanticsLabels: false,
+    );
+    final runs = _planRuns(floats, width, text, dry: paragraph);
+    if (runs == null) return getDryLayout(constraints).height;
+    // Each run is a paragraph of its part of the text at its width, as
+    // the layout builds it.
+    var height = 0.0;
+    for (final run in runs) {
+      final (:text, :dimensions) = _drySlice(
+        paragraph,
+        run.start,
+        run.end,
+        BoxConstraints(maxWidth: run.width),
+      );
+      final painter = _painterFor(paragraph, text);
+      try {
+        painter
+          ..setPlaceholderDimensions(dimensions)
+          ..layout(maxWidth: _lineWidth(paragraph, run.width));
+        height += run.skip + painter.height;
+      } finally {
+        painter.dispose();
+      }
+    }
+    return constraints.constrainHeight(height);
   }
 
   // White space, a hyphen or a zero-width break opportunity.
