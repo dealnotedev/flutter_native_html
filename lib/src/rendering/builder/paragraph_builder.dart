@@ -100,7 +100,9 @@ class ParagraphAssembler {
     // already contribute ascent/descent from their measured boxes; applying
     // even leading to that paragraph again inflates image and badge rows.
     final hasInlineWidget = spans.any(hasInlineWidgetWithHeight);
-    final distribution = hasInlineWidget
+    // The words of a span shifted by `vertical-align` are text, each in a
+    // box of its own: the line keeps the even leading of text.
+    final distribution = spans.any(_hasAtomicInlineBox)
         ? TextLeadingDistribution.proportional
         : TextLeadingDistribution.even;
     final uniformText = spans.every(
@@ -261,6 +263,15 @@ class ParagraphAssembler {
         ? SizedBox(height: 0, child: paragraph)
         : paragraph;
   }
+
+  /// Whether [span] holds an inline widget with a height of its own other
+  /// than a word of a shifted span ([isShiftedTextFragment]): an image, an
+  /// inline-block, a boxed span.
+  static bool _hasAtomicInlineBox(InlineSpan span) =>
+      (span is WidgetSpan &&
+          span is! InlineSpacerSpan &&
+          !isShiftedTextFragment(span)) ||
+      (span is TextSpan && (span.children?.any(_hasAtomicInlineBox) ?? false));
 
   /// Whether [span] holds an inline box with `vertical-align: top` or
   /// `bottom` (through the link boxes and opacities around it).

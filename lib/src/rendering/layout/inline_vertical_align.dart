@@ -1,11 +1,14 @@
 import 'dart:ui' show BoxHeightStyle;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../css/css_length.dart';
 import '../../css/css_values.dart';
 import '../../css/html_style.dart';
+import '../link_gestures.dart';
+import '../text_wrapping.dart';
 import 'css_flex_box.dart';
 import 'dry_baseline.dart';
 
@@ -120,11 +123,17 @@ class CssInlineBlockBaseline extends SingleChildRenderObjectWidget {
     this.clipsOverflow = false,
     this.dryDescent,
     this.lineAlign,
+    this.textFragment = false,
     required super.child,
   });
 
   /// How far the baseline is raised, in px (negative lowers it).
   final double shift;
+
+  /// Whether the box is a word of a span's text that `vertical-align`
+  /// shifts ([splitIntoWords]) rather than an atomic inline box: the line
+  /// it is in keeps the even leading of text.
+  final bool textFragment;
 
   /// `vertical-align: top` or `bottom`: the box is aligned with its line
   /// box, which [CssLineRelativeBoxes] around the paragraph measures.
@@ -470,6 +479,202 @@ double? cssLastLineBaseline(RenderBox box, TextBaseline baseline) {
 /// Whether [style] clips the overflow of its box, which makes an
 /// inline-block's baseline its bottom margin edge.
 bool clipsInlineOverflow(HtmlStyle style) => style.overflowHidden == true;
+
+/// One piece of a span's inline content split by [splitIntoWords]: a word
+/// (the spans to lay out together as one inline box) or the collapsible
+/// space after one ([isSpace], a text span for the enclosing paragraph).
+typedef ShiftedTextPiece = ({InlineSpan span, bool isSpace});
+
+/// The line height of the spaces between the words of a shifted span, as
+/// a multiple of their font size: small enough that the space adds nothing
+/// to its line box (the words' boxes give the span's extent), not zero
+/// (which the text engine reads as no line height).
+const double _spaceLineHeight = 0.01;
+
+/// [span], the inline content of an element that `vertical-align:
+/// text-top | middle | text-bottom` moves off its parent's baseline, split
+/// into words at its break opportunities, so each word can be an inline box
+/// on the shifted baseline and the span's text still wraps with its line
+/// (Flutter's text engine cannot shift the baseline of a text run).
+///
+/// A word is the text between break opportunities (spaces, and the
+/// opportunity after a hyphen, a slash, a zero-width space or a CJK or
+/// Hangul letter) with the styling of the elements it is in; an image or
+/// another inline box is a word of its own. The space after a word is a
+/// text span with the word's font, so it takes the same width, but with
+/// almost no line height and no decoration: it is laid out (and copied,
+/// and hangs at the end of a line) as the paragraph's own space, while the
+/// words' boxes give the line its height.
+///
+/// Returns null when [span] holds content that cannot be split this way:
+/// decorated or copy-as text, preserved white space, semantics labels or a
+/// link with an accessible name of its own.
+List<ShiftedTextPiece>? splitIntoWords(InlineSpan span) {
+  final pieces = <ShiftedTextPiece>[];
+  var word = <InlineSpan>[];
+  void endWord() {
+    if (word.isEmpty) return;
+    pieces.add((
+      span: word.length == 1 ? word.single : TextSpan(children: word),
+      isSpace: false,
+    ));
+    word = [];
+  }
+
+  // The spans from [span] down to the one being visited (exclusive).
+  final ancestors = <TextSpan>[];
+  InlineSpan nested(InlineSpan leaf) {
+    var result = leaf;
+    for (var i = ancestors.length - 1; i >= 0; i--) {
+      result = copyTextSpan(ancestors[i], text: '', children: [result]);
+    }
+    return result;
+  }
+
+  InlineSpan space(TextSpan owner) {
+    TextStyle? style;
+    GestureRecognizer? recognizer;
+    MouseCursor? cursor;
+    for (final span in [...ancestors, owner]) {
+      final own = span.style;
+      if (own != null) style = style == null ? own : style.merge(own);
+      if (span.recognizer != null) {
+        recognizer = span.recognizer;
+        cursor = span.mouseCursor;
+      }
+    }
+    return TextSpan(
+      text: ' ',
+      style: (style ?? const TextStyle()).copyWith(
+        height: _spaceLineHeight,
+        leadingDistribution: TextLeadingDistribution.proportional,
+        decoration: TextDecoration.none,
+      ),
+      recognizer: recognizer,
+      mouseCursor: cursor,
+    );
+  }
+
+  bool visit(InlineSpan span) {
+    if (span is PlaceholderSpan) {
+      endWord();
+      word.add(nested(span));
+      endWord();
+      return true;
+    }
+    if (span is! TextSpan || !_splittable(span)) return false;
+    final text = span.text;
+    if (text != null && text.isNotEmpty) {
+      var start = 0;
+      void take(int end) {
+        if (end > start) {
+          word.add(
+            nested(
+              copyTextSpan(
+                span,
+                text: text.substring(start, end),
+                children: const [],
+              ),
+            ),
+          );
+        }
+        start = end;
+      }
+
+      for (var i = 0; i < text.length; i++) {
+        final unit = text.codeUnitAt(i);
+        if (unit == 0x20) {
+          take(i);
+          endWord();
+          pieces.add((span: space(span), isSpace: true));
+          start = i + 1;
+        } else if (_breaksAfter(text, i)) {
+          take(i + 1);
+          endWord();
+        }
+      }
+      take(text.length);
+    }
+    final children = span.children;
+    if (children != null && children.isNotEmpty) {
+      ancestors.add(span);
+      for (final child in children) {
+        if (!visit(child)) return false;
+      }
+      ancestors.removeLast();
+    }
+    return true;
+  }
+
+  if (!visit(span)) return null;
+  endWord();
+  return pieces;
+}
+
+/// Whether [span] can be split into words by [splitIntoWords]: a plain
+/// text span, a wrapping one, or a link group without an accessible name
+/// of its own, none with a semantics label.
+bool _splittable(TextSpan span) {
+  if (span.semanticsLabel != null) return false;
+  if (span is HtmlLinkGroupSpan) return span.label == null;
+  if (span is WrappingTextSpan) {
+    return span.runtimeType == WrappingTextSpan && !span.preserveWhitespace;
+  }
+  return span.runtimeType == TextSpan;
+}
+
+/// Whether a line may break after the character at [index] of [text] in
+/// text without spaces: a hyphen or dash, a slash, `?`, `!`, closing
+/// brackets, `|`, a soft hyphen, a zero-width space, or a CJK, kana or
+/// Hangul letter. The first half of a surrogate pair never breaks.
+bool _breaksAfter(String text, int index) {
+  var rune = text.codeUnitAt(index);
+  if (rune < 0x80) {
+    return switch (rune) {
+      0x2d || 0x2f || 0x3f || 0x21 || 0x29 || 0x5d || 0x7d || 0x7c => true,
+      _ => false,
+    };
+  }
+  if (rune >= 0xd800 && rune <= 0xdbff) {
+    // The pair's second half decides; a lone first half does not break.
+    return false;
+  }
+  if (rune >= 0xdc00 && rune <= 0xdfff) {
+    if (index == 0) return false;
+    final high = text.codeUnitAt(index - 1);
+    if (high < 0xd800 || high > 0xdbff) return false;
+    rune = 0x10000 + ((high - 0xd800) << 10) + (rune - 0xdc00);
+  }
+  return rune == 0x200b ||
+      (rune >= 0x2010 && rune <= 0x2015) ||
+      rune == 0x00ad ||
+      (rune >= 0x1100 && rune <= 0x11ff) ||
+      (rune >= 0x3000 && rune <= 0x30ff) ||
+      (rune >= 0x3130 && rune <= 0x318f) ||
+      (rune >= 0x3400 && rune <= 0x9fff) ||
+      (rune >= 0xac00 && rune <= 0xd7ff) ||
+      (rune >= 0xf900 && rune <= 0xfaff) ||
+      (rune >= 0xff00 && rune <= 0xffef) ||
+      rune >= 0x20000;
+}
+
+/// Whether [span] is a word box of a shifted span ([splitIntoWords],
+/// [CssInlineBlockBaseline.textFragment]), through the link box and
+/// single-child wrappers around it.
+bool isShiftedTextFragment(InlineSpan span) {
+  if (span is! WidgetSpan) return false;
+  Widget? widget = span.child;
+  for (var depth = 0; widget != null && depth < 4; depth++) {
+    if (widget is CssInlineBlockBaseline) return widget.textFragment;
+    widget = switch (widget) {
+      HtmlLinkBox(:final child) => child,
+      SingleChildRenderObjectWidget(:final child) => child,
+      ProxyWidget(:final child) => child,
+      _ => null,
+    };
+  }
+  return false;
+}
 
 /// The `vertical-align` lengths that [verticalAlignShift] reads, as the
 /// mapper stores them (`'5px'`, `'-0.3em'`, `'10%'`).

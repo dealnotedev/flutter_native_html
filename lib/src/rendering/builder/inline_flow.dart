@@ -441,7 +441,22 @@ class InlineFlow {
     // the shift then also raises the line, as in a browser.
     final textShift = _parentTextShift(style, element);
     final shifted = _shiftsBaseline(style.verticalAlign) || textShift != null;
-    final boxed = ((needsBox && !fragments) || shifted) && session.canNestBox;
+    // A span that `text-top`, `middle` or `text-bottom` moves and that has
+    // no box of its own keeps flowing with its line, as in Chrome: each of
+    // its words becomes an inline box on the shifted baseline
+    // ([_shiftedWords]), so the span starts after the text before it,
+    // wraps, and the text after it continues on its last line.
+    final flowsShifted =
+        textShift != null &&
+        !needsBox &&
+        wrap == null &&
+        !style.preventsWrapping &&
+        !style.preservesWhitespace &&
+        !_hasHorizontalPadding(style) &&
+        session.canNestBox;
+    final boxed =
+        ((needsBox && !fragments) || (shifted && !flowsShifted)) &&
+        session.canNestBox;
     // Each decorated level nests a TextSpan with placeholders, which
     // Flutter walks recursively (and, with many levels, at a super-linear
     // cost), so decorated and padded spans count against the box budget;
@@ -484,7 +499,7 @@ class InlineFlow {
       children = session.walk.buildBoxChildren(
         element,
         ctx,
-        boxed: boxed || spaced || decorated,
+        boxed: boxed || spaced || decorated || flowsShifted,
       );
     } finally {
       _nowrapDepth = outerNowrapDepth;
@@ -540,7 +555,7 @@ class InlineFlow {
       final columns =
           (wrap != null || opacity < 1) &&
           children.any((child) => child is ColumnResult);
-      if (boxed || columns) {
+      if (boxed || flowsShifted || columns) {
         // An inline box split around blocks (CSS 2.1 §9.2.1.1): the
         // blocks' margins collapse with those around the inline, whose own
         // vertical margins do not apply.
@@ -586,7 +601,11 @@ class InlineFlow {
           : content;
       return [_inlineBlock(wrapBox(box), element, style)];
     }
-    if (boxed) {
+    if (flowsShifted) {
+      final words = _shiftedWords(inline(children), style, textShift);
+      if (words != null) return words;
+    }
+    if (boxed || flowsShifted) {
       if (!children.any(
         (child) => child is InlineResult && hasInlineContent(child.span),
       )) {
@@ -876,6 +895,65 @@ class InlineFlow {
         (parent.ascent - parent.descent) / 2 - (box.ascent - box.descent) / 2,
     };
     return shift.isFinite && shift.abs() >= 0.5 ? shift : null;
+  }
+
+  /// The most words a shifted span is split into ([_shiftedWords]): the
+  /// text engine lays out many inline boxes in one paragraph
+  /// super-linearly, so a longer span stays text on the parent's baseline.
+  static const _maxShiftedWords = 120;
+
+  /// [span], the text of an element with [style] whose baseline
+  /// `vertical-align: text-top | middle | text-bottom` raises by [shift],
+  /// as the results that flow it with its line: each word an inline box on
+  /// the shifted baseline, the spaces between them the paragraph's own
+  /// (see [splitIntoWords]). Each word's box is the element's inline box
+  /// for that fragment (its font's ascent and descent with half its
+  /// leading), so a line holding a fragment grows as Chrome's does.
+  ///
+  /// Null when the content cannot be split (it then stays one atomic
+  /// box); a span of more than [_maxShiftedWords] words is plain text of
+  /// the line, without the shift.
+  List<HtmlBuildResult>? _shiftedWords(
+    InlineSpan span,
+    HtmlStyle style,
+    double shift,
+  ) {
+    final pieces = splitIntoWords(span);
+    if (pieces == null) return null;
+    final words = pieces.where((piece) => !piece.isSpace).length;
+    if (words == 0) return null;
+    if (words > _maxShiftedWords) return [InlineResult(span)];
+    final content = style.withoutTextIndent;
+    final dryDescent = _dryDescent(style);
+    return [
+      for (final piece in pieces)
+        if (piece.isSpace)
+          InlineResult(piece.span, isWhitespaceOnly: true)
+        else
+          InlineResult(
+            WidgetSpan(
+              alignment: PlaceholderAlignment.baseline,
+              baseline: TextBaseline.alphabetic,
+              child: CssInlineBlockBaseline(
+                shift: shift,
+                dryDescent: dryDescent,
+                textFragment: true,
+                child: session.blocks.flow([
+                  InlineResult(piece.span),
+                ], content),
+              ),
+            ),
+          ),
+    ];
+  }
+
+  /// Whether [style] gives an inline element left or right padding.
+  bool _hasHorizontalPadding(HtmlStyle style) {
+    final padding = style.padding?.resolve(
+      fontSize: style.resolvedFontSize,
+      rootFontSize: session.rootStyle.resolvedFontSize,
+    );
+    return padding != null && (padding.left > 0 || padding.right > 0);
   }
 
   /// Whether [element] sets its own `white-space` (author CSS, or the
