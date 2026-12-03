@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_native_html/src/css/css_parser.dart';
+import 'package:flutter_native_html/src/css/css_values.dart';
 import 'package:flutter_native_html/src/css/html_style.dart';
 import 'package:flutter_native_html/src/css/style_resolver.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -284,11 +285,15 @@ void main() {
       final cold = resolver();
       // Selector matching is not what this test measures.
       targets.forEach(cold.sheetDeclarationsFor);
+      final parsesBefore = CssValues.debugFamilyListParses;
       final watch = Stopwatch()..start();
       for (final element in targets) {
         cold.resolve(element, const HtmlStyle(fontSize: 16));
       }
       watch.stop();
+      // The stack is parsed once per distinct string (the old mapper split
+      // it once per element: 10,000 times, about 1.4 s in debug).
+      expect(CssValues.debugFamilyListParses - parsesBefore, lessThan(2));
       expect(
         watch.elapsedMilliseconds,
         lessThan(300),

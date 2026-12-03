@@ -463,7 +463,12 @@ abstract final class CssValues {
   static const int _familyCacheLimit = 512;
   static final Map<String, List<String>?> _familyCache = {};
 
+  /// How many family lists have been parsed (cache misses), for tests.
+  @visibleForTesting
+  static int debugFamilyListParses = 0;
+
   static List<String>? _parseFamilies(String value) {
+    debugFamilyListParses++;
     final families = <String>[];
     for (final group in commaGroups(value)) {
       final family = familyName(group);
