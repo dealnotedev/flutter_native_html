@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_native_html/src/rendering/layout/css_table/render_css_table.dart';
+import 'package:flutter_native_html/src/rendering/paint/css_box_decoration.dart';
 
 late MemoryImage _square;
 late MemoryImage _logo;
@@ -1146,8 +1147,21 @@ void main() {
           <div style="width:192px;height:192px;background-color:rgba(0,0,0,0.02)"></div>
         </td></tr></table>
     ''');
-    expect(find.byType(Image), findsOneWidget);
-    expect(tester.getSize(find.byType(Image)), const Size(192, 192));
+    // The cell's decoration paints the attribute's image, sized by CSS.
+    final cell = tester
+        .widgetList<DecoratedBox>(find.byType(DecoratedBox))
+        .firstWhere(
+          (box) =>
+              box.decoration is BoxDecoration &&
+              (box.decoration as BoxDecoration).color ==
+                  const Color(0xffcccccc),
+        );
+    final layers = (cell.decoration as CssBoxDecoration).layers;
+    expect(layers, hasLength(1));
+    final layer = layers.single.layer;
+    expect(layer.size, CssBackgroundSize.cover);
+    expect(layer.repeat, CssBackgroundRepeatStyle.noRepeat);
+    expect(tester.getSize(find.byWidget(cell)), const Size(192, 192));
   });
 
   testWidgets('CSS can disable a legacy background attribute', (tester) async {

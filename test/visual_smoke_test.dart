@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
-import 'package:flutter_native_html/src/rendering/css_border_decoration.dart';
+import 'package:flutter_native_html/src/rendering/paint/css_box_decoration.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -76,11 +76,11 @@ void main() {
 
     final dashedDecorations = tester
         .widgetList<Container>(find.byType(Container))
-        .map((container) => container.foregroundDecoration)
-        .whereType<CssBorderDecoration>()
+        .map((container) => container.decoration)
+        .whereType<CssBoxDecoration>()
         .where(
           (decoration) =>
-              decoration.borders.top?.style == CssBorderStyle.dashed,
+              decoration.cssBorders?.top?.style == CssBorderStyle.dashed,
         )
         .toList();
     expect(dashedDecorations, hasLength(2));

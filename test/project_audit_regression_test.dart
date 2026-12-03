@@ -7,6 +7,7 @@ import 'package:flutter_native_html/src/css/css_parser.dart';
 import 'package:flutter_native_html/src/css/css_selector.dart';
 import 'package:flutter_native_html/src/css/css_variables.dart';
 import 'package:flutter_native_html/src/css/style_resolver.dart';
+import 'package:flutter_native_html/src/rendering/paint/css_box_decoration.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:html/parser.dart' as html;
 
@@ -273,10 +274,12 @@ void main() {
     final config = HtmlRenderConfig(
       imageResolver: _Backgrounds({'cid:old': old, 'cid:next': next}),
     );
-    Finder paintedTiles() => find.descendant(
-      of: find.byType(HtmlEmailView),
-      matching: find.byWidgetPredicate(
-        (w) => w is CustomPaint && w.painter != null,
+    // The box decoration paints repeated tiles with one image-shader rect.
+    bool paintsTile(Symbol method, List<dynamic> arguments) =>
+        method == #drawRect && (arguments[1] as Paint).shader is ui.ImageShader;
+    RenderObject decorated() => tester.renderObject(
+      find.byWidgetPredicate(
+        (w) => w is DecoratedBox && w.decoration is CssBoxDecoration,
       ),
     );
     await tester.pumpWidget(
@@ -291,14 +294,14 @@ void main() {
     old.stream.emit(ImageInfo(image: picture.toImageSync(4, 4)));
     picture.dispose();
     await tester.pump();
-    expect(paintedTiles(), findsOneWidget);
+    expect(decorated(), paints..something(paintsTile));
     await tester.pumpWidget(
       host(
         '<div style="background-image:url(cid:next)">New</div>',
         config: config,
       ),
     );
-    expect(paintedTiles(), findsNothing);
+    expect(decorated(), isNot(paints..something(paintsTile)));
     next.fail();
     await tester.pump();
     expect(tester.takeException(), isNull);

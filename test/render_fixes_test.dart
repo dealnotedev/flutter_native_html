@@ -3,7 +3,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
-import 'package:flutter_native_html/src/rendering/css_border_decoration.dart';
+import 'package:flutter_native_html/src/rendering/paint/css_background_painter.dart';
+import 'package:flutter_native_html/src/rendering/paint/css_box_decoration.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_native_html/src/rendering/layout/css_table/render_css_table.dart';
 
@@ -60,8 +61,28 @@ Border _decoratedBorder(WidgetTester tester) => tester
           border.left != BorderSide.none,
     );
 
-bool _isTiledBackground(Widget widget) =>
-    widget.runtimeType.toString().contains('_TiledBackground');
+/// The background layers the CSS box decorations paint, with the global
+/// rect of their (border) box. Background images are painted by the box's
+/// decoration, not by image widgets.
+List<({CssPaintLayer layer, Rect box})> _backgroundLayers(WidgetTester tester) {
+  final result = <({CssPaintLayer layer, Rect box})>[];
+  for (final element in find.byType(DecoratedBox).evaluate()) {
+    final box = element.widget as DecoratedBox;
+    final decoration = box.decoration;
+    if (decoration is! CssBoxDecoration) continue;
+    final rect = tester.getRect(find.byWidget(box));
+    for (final layer in decoration.layers) {
+      result.add((layer: layer, box: rect));
+    }
+  }
+  return result;
+}
+
+/// Where the single layer of an unbordered box puts a [intrinsic] image.
+CssLayerTiling _tiling(
+  ({CssPaintLayer layer, Rect box}) found, [
+  Size intrinsic = const Size(1, 1),
+]) => cssLayerTiling(found.layer.layer, found.box, intrinsic)!;
 
 void main() {
   testWidgets('empty inline elements do not add a line before a block CTA', (
@@ -251,11 +272,12 @@ void main() {
       ),
     );
 
+    // The CSS box decoration paints the dashed sides with the background.
     final box = tester
         .widgetList<Container>(find.byType(Container))
-        .firstWhere((c) => c.foregroundDecoration is CssBorderDecoration);
-    final decoration = box.foregroundDecoration! as CssBorderDecoration;
-    expect(decoration.borders.top!.style, CssBorderStyle.dashed);
+        .firstWhere((c) => c.decoration is CssBoxDecoration);
+    final decoration = box.decoration! as CssBoxDecoration;
+    expect(decoration.cssBorders!.top!.style, CssBorderStyle.dashed);
   });
 
   testWidgets('empty block honors CSS height (logo divider)', (tester) async {
@@ -2086,10 +2108,13 @@ void main() {
         width: 400,
       ),
     );
-    expect(find.byType(Positioned), findsOneWidget);
-    final pos = tester.widget<Positioned>(find.byType(Positioned));
-    expect(pos.left, 0); // background-position x
-    expect(pos.top, -112); // background-position y (sprite offset)
+    final found = _backgroundLayers(tester).single;
+    expect(found.layer.layer.repeat, CssBackgroundRepeatStyle.noRepeat);
+    // The sprite's top-left corner sits at background-position 0 -112px.
+    final tiling = _tiling(found);
+    expect(tiling.origin - found.box.topLeft, const Offset(0, -112));
+    expect(tiling.stepX, isNull);
+    expect(tiling.stepY, isNull);
   });
 
   testWidgets('fallback table: fixed-width cell of wrapping text does not crash', (
@@ -3561,14 +3586,16 @@ void main() {
       ),
     );
     await tester.pump(const Duration(milliseconds: 50));
-    final scaled = tester
-        .widgetList<Image>(find.byType(Image))
-        .any((i) => i.fit == BoxFit.fitWidth);
+    // A full-width background image scales to the box width, its height
+    // following the image's ratio (Chrome: 100% auto).
+    final found = _backgroundLayers(tester).single;
     expect(
-      scaled,
-      isTrue,
-      reason: 'a full-width background image scales to the box width',
+      found.layer.layer.size,
+      const CssBackgroundSize(width: CssLength(100, CssLengthUnit.percent)),
     );
+    final tile = _tiling(found, const Size(10, 5)).tile;
+    expect(tile.width, closeTo(found.box.width, 0.01));
+    expect(tile.height, closeTo(found.box.width / 2, 0.01));
   });
 
   testWidgets('table cell renders its CSS background-image', (tester) async {
@@ -3585,10 +3612,11 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 50));
 
-    final background = tester
-        .widgetList<Image>(find.byType(Image))
-        .where((image) => image.fit == BoxFit.cover);
+    final background = _backgroundLayers(
+      tester,
+    ).where((found) => found.layer.layer.size == CssBackgroundSize.cover);
     expect(background, isNotEmpty);
+    expect(background.first.layer.image, isNotNull);
   });
 
   testWidgets('spanning table cell keeps its CSS background-image', (
@@ -3608,10 +3636,11 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 50));
 
-    final background = tester
-        .widgetList<Image>(find.byType(Image))
-        .where((image) => image.fit == BoxFit.cover);
+    final background = _backgroundLayers(
+      tester,
+    ).where((found) => found.layer.layer.size == CssBackgroundSize.cover);
     expect(background, isNotEmpty);
+    expect(background.first.layer.image, isNotNull);
   });
 
   testWidgets('background repeat-y paints sliced email card middles', (
@@ -3633,11 +3662,16 @@ void main() {
     );
     await tester.pump();
 
-    final repeated = tester
-        .widgetList(find.byWidgetPredicate(_isTiledBackground))
+    final layers = _backgroundLayers(tester);
+    expect(layers, hasLength(3));
+    final repeated = layers
+        .where((found) => found.layer.layer.repeat.y == CssRepeat.repeat)
         .toList();
-
     expect(repeated, hasLength(2));
+    // repeat-y tiles down the box but keeps one column.
+    final tiling = _tiling(repeated.first);
+    expect(tiling.stepX, isNull);
+    expect(tiling.stepY, 1);
   });
 
   testWidgets('background repeat paints through layout-neutral tiled layer', (
@@ -3656,10 +3690,12 @@ void main() {
     );
     await tester.pump();
 
-    final tiled = tester
-        .widgetList(find.byWidgetPredicate(_isTiledBackground))
+    final tiled = _backgroundLayers(tester)
+        .where(
+          (found) =>
+              found.layer.layer.repeat == CssBackgroundRepeatStyle.repeat,
+        )
         .toList();
-
     expect(tiled, hasLength(2));
   });
 
@@ -3752,10 +3788,12 @@ void main() {
       ),
     );
     await tester.pump(const Duration(milliseconds: 50));
-    final sized = tester
-        .widgetList<Image>(find.byType(Image))
-        .any((i) => i.width == 16);
-    expect(sized, isTrue, reason: 'the 16px star bullet should render');
+    final found = _backgroundLayers(tester).single;
+    expect(
+      _tiling(found).tile,
+      const Size(16, 16),
+      reason: 'the 16px star bullet should render',
+    );
   });
 
   testWidgets('margin:0 auto 0 0 left-aligns a max-width block', (
@@ -3797,11 +3835,14 @@ void main() {
       ),
     );
     await tester.pump(const Duration(milliseconds: 50));
-    final img = find.byWidgetPredicate((w) => w is Image && w.width == 16);
+    final found = _backgroundLayers(tester).single;
+    final star = _tiling(found);
     final text = find.byWidget(_richContaining(tester, 'Title text')!);
-    // Star at the left edge, text padded ~35px to its right (no overlap).
+    // Star at the left edge (of the padding box), text padded ~35px to its
+    // right (no overlap).
+    expect(star.origin.dx, found.box.left);
     expect(
-      tester.getTopLeft(img).dx + 16,
+      star.origin.dx + 16,
       lessThanOrEqualTo(tester.getTopLeft(text).dx + 1),
     );
   });
@@ -3839,10 +3880,17 @@ void main() {
       ),
     );
     await tester.pump(const Duration(milliseconds: 50));
-    final img = tester
-        .widgetList<Image>(find.byType(Image))
-        .firstWhere((i) => i.fit == BoxFit.cover);
-    expect(img.alignment, Alignment.topCenter);
+    final found = _backgroundLayers(tester).single;
+    expect(found.layer.layer.size, CssBackgroundSize.cover);
+    expect(found.layer.layer.position.alignment, Alignment.topCenter);
+    // A wide image covering a taller box overflows sideways, centred, and
+    // starts at the top.
+    final tiling = _tiling(found, const Size(400, 100));
+    expect(tiling.origin.dy, found.box.top);
+    expect(
+      tiling.origin.dx + tiling.tile.width / 2,
+      closeTo(found.box.center.dx, 0.01),
+    );
   });
 
   testWidgets('background-image with border-radius rounds its corners', (
@@ -3858,7 +3906,14 @@ void main() {
       ),
     );
     await tester.pump(const Duration(milliseconds: 50));
-    expect(find.byType(ClipRRect), findsWidgets);
+    // The decoration clips its layers to the rounded border box.
+    final decoration = tester
+        .widgetList<DecoratedBox>(find.byType(DecoratedBox))
+        .map((box) => box.decoration)
+        .whereType<CssBoxDecoration>()
+        .single;
+    expect(decoration.layers, hasLength(1));
+    expect(decoration.borderRadius, BorderRadius.circular(16));
   });
 
   testWidgets('blocked-image placeholder in a tiny slot does not overflow', (
