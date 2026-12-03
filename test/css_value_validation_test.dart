@@ -49,7 +49,10 @@ void main() {
       ('height', '1e3px', true),
       ('display', 'block', true),
       ('display', 'flow-root', true),
-      ('display', '-webkit-box', false),
+      // Chrome accepts the legacy WebKit box (a flex container) but not
+      // the Gecko one.
+      ('display', '-webkit-box', true),
+      ('display', '-moz-box', false),
       // Accepted, laid out as a block (a new formatting context); see
       // the @supports test below, which stays false.
       ('display', 'grid', true),
@@ -130,8 +133,9 @@ void main() {
       expect(style.width, const CssLength(600, CssLengthUnit.px));
     });
 
-    test('display:block; display:-webkit-box keeps block', () {
-      final style = _style('display:block;display:-webkit-box', tag: 'span');
+    test('display:block; display:-moz-box keeps block', () {
+      // Chrome drops -moz-box (it accepts -webkit-box, a flex container).
+      final style = _style('display:block;display:-moz-box', tag: 'span');
       expect(style.display, CssDisplay.block);
     });
 

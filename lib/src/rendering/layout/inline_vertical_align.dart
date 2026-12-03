@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import '../../css/css_length.dart';
 import '../../css/css_values.dart';
 import '../../css/html_style.dart';
+import 'css_flex_box.dart';
 import 'dry_baseline.dart';
 
 /// How far CSS `vertical-align` raises an inline box's baseline above the
@@ -193,6 +194,12 @@ class RenderCssInlineBlockBaseline extends RenderProxyBox {
   ) {
     if (depth > 64) return null;
     if (box is RenderParagraph) return _lastLineBaseline(box, baseline);
+    // A flex container has a baseline of its own, its first line's: an
+    // inline-flex box sits on the line by its first item (CSS Flexbox
+    // §8.5).
+    if (box is RenderCssFlexBox) {
+      return box.getDistanceToActualBaseline(baseline);
+    }
     // A clipping or absolutely sized descendant still has its line boxes;
     // the last one in paint order wins.
     double? result;

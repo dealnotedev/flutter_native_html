@@ -13,6 +13,7 @@ import 'package:flutter/widgets.dart';
 
 import 'css_background_parser.dart';
 import 'css_declaration_expander.dart';
+import 'css_flex_values.dart';
 import 'css_length.dart';
 import 'css_tokenizer.dart';
 import 'css_values.dart';
@@ -364,8 +365,21 @@ abstract final class CssPropertyRegistry {
       inherited: false,
       longhands: ['flex-grow', 'flex-shrink', 'flex-basis'],
     ),
+    CssPropertyInfo(
+      'flex-flow',
+      inherited: false,
+      longhands: ['flex-direction', 'flex-wrap'],
+    ),
     CssPropertyInfo('align-items', inherited: false, initial: 'normal'),
+    CssPropertyInfo('align-self', inherited: false, initial: 'auto'),
+    CssPropertyInfo('align-content', inherited: false, initial: 'normal'),
     CssPropertyInfo('justify-content', inherited: false, initial: 'normal'),
+    CssPropertyInfo(
+      'place-content',
+      inherited: false,
+      longhands: ['align-content', 'justify-content'],
+    ),
+    CssPropertyInfo('order', inherited: false, initial: '0'),
     CssPropertyInfo('row-gap', inherited: false, initial: 'normal'),
     CssPropertyInfo('column-gap', inherited: false, initial: 'normal'),
     CssPropertyInfo(
@@ -373,6 +387,25 @@ abstract final class CssPropertyRegistry {
       inherited: false,
       longhands: ['row-gap', 'column-gap'],
     ),
+    // The `-webkit-` flexbox names Chrome accepts as aliases: each expands
+    // to the longhands of the standard property.
+    for (final MapEntry(key: alias, value: target)
+        in CssFlexValues.aliases.entries)
+      CssPropertyInfo(
+        alias,
+        inherited: false,
+        longhands: switch (target) {
+          'flex' => const ['flex-grow', 'flex-shrink', 'flex-basis'],
+          'flex-flow' => const ['flex-direction', 'flex-wrap'],
+          _ => [target],
+        },
+      ),
+    // The legacy `display: -webkit-box` (with `-webkit-line-clamp`, the
+    // usual way to clamp text to a few lines).
+    for (final MapEntry(key: name, value: initial)
+        in CssFlexValues.initialValues.entries)
+      if (name.startsWith('-webkit-'))
+        CssPropertyInfo(name, inherited: false, initial: initial),
   ]);
 
   // --- Value grammars ---
@@ -510,19 +543,13 @@ abstract final class CssPropertyRegistry {
       name: (v) =>
           _keywordIn(v, const {'visible', 'hidden', 'clip', 'scroll', 'auto'}),
     'object-fit': (v) => CssValues.objectFit(v) != null,
-    'flex-direction': (v) => _keywordIn(v, const {'row', 'column'}),
-    'flex-wrap': (v) => _keywordIn(v, const {'nowrap', 'wrap'}),
     for (final name in const ['flex-grow', 'flex-shrink'])
       name: (v) => CssValues.numberOf(v, min: 0) != null,
     'flex-basis': (v) =>
         _keywordIn(v, const {'auto', 'content'}) ||
         CssValues.lengthOf(v, negative: false) != null,
-    'align-items': (v) => CssValues.alignItems(v) != null,
-    'justify-content': (v) => CssValues.justifyContent(v) != null,
-    for (final name in const ['row-gap', 'column-gap'])
-      name: (v) =>
-          CssValues.keyword(v) == 'normal' ||
-          CssValues.lengthOf(v, negative: false) != null,
+    for (final name in CssFlexValues.initialValues.keys)
+      name: (v) => CssFlexValues.isValid(name, v) ?? false,
   };
 
   static bool _keywordIn(String value, Set<String> keywords) =>

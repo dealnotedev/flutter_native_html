@@ -52,5 +52,13 @@ export 'src/rendering/html_tree_builder.dart';
 // Style model (for custom handlers)
 export 'src/css/html_style.dart';
 export 'src/css/css_background_values.dart';
+export 'src/css/css_flex_values.dart'
+    show
+        CssBoxAlign,
+        CssBoxAlignKeyword,
+        CssFlexContainer,
+        CssFlexDirection,
+        CssFlexWrap,
+        CssFlexbox;
 export 'src/css/css_length.dart';
 export 'src/css/css_math.dart' show CssMathExpression, CssMathType;

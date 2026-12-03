@@ -859,6 +859,14 @@ class InlineFlow {
     ];
   }
 
+  /// [box], the decorated box of [element] with [style], as an atomic
+  /// inline box placed by its `vertical-align` (an inline flex container).
+  InlineBlockResult inlineBlockOf(
+    Widget box,
+    dom.Element element,
+    HtmlStyle style,
+  ) => _inlineBlock(box, element, style);
+
   /// [box], the box of [element] with [style], as an atomic inline box
   /// placed by its `vertical-align` (the CSS default `baseline` puts the
   /// baseline of its last line on the line's baseline).

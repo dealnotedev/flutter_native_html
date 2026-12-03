@@ -1,11 +1,12 @@
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../../css/css_flex_values.dart';
 import '../../css/css_length.dart';
 import '../../css/html_style.dart';
 import '../html_build_result.dart';
 import '../html_render_context.dart';
-import '../layout/css_flex_row.dart';
+import '../layout/css_flex_box.dart';
 import '../layout/float_flow.dart';
 import '../layout/layout_nesting.dart';
 import '../layout/percent_boxes.dart';
@@ -13,13 +14,34 @@ import 'build_session.dart';
 import 'margin_collapse.dart';
 import 'predicates.dart';
 
-/// `display:flex` containers.
+/// One flex item before it is built: an element, or a run of text (with,
+/// in a legacy box, inline elements) that forms an anonymous item.
+typedef _ItemSource = ({
+  dom.Element? element,
+  List<dom.Node> run,
+  HtmlStyle style,
+  HtmlStyle inherited,
+  int order,
+});
+
+/// Flex containers: `display: flex`, `inline-flex` and the legacy
+/// `-webkit-box` / `-webkit-inline-box` ([CssFlexBox]).
+///
+/// The container's children become flex items: each element (blockified:
+/// an inline or inline-block child becomes a block, an inline-flex one a
+/// flex container), each run of text (an anonymous item) and, through a
+/// `display: contents` child, that child's children. A legacy box, like
+/// Chrome, keeps a run of text and inline elements together as one
+/// anonymous item whose lines flow as in a block. Items are placed in
+/// `order`, then document order. Each item's widget draws the item's
+/// padding, border and background; [CssFlexBox] sizes it, resolves its
+/// margins (auto ones included) and places it.
 class FlexLayout {
   FlexLayout(this.session);
 
   final BuildSession session;
 
-  /// A `display:flex` element without a handler, as a block whose own
+  /// A block-level flex container without a handler, as a block whose own
   /// vertical margins collapse with the margins around it.
   List<HtmlBuildResult> buildFlexElement(
     dom.Element element,
@@ -45,7 +67,14 @@ class FlexLayout {
       BlockResult.collapsible(
         // A flex container does not overlap floats.
         avoidingFloats(
-          nestLayout(session.owner, () => _buildFlexLayout(element, ctx)),
+          nestLayout(
+            session.owner,
+            () => session.boxes.decorate(
+              _buildFlexBox(element, ctx),
+              ctx.style,
+              verticalMargins: false,
+            ),
+          ),
           ctx.style,
           session.rootStyle.resolvedFontSize,
         ),
@@ -54,79 +83,309 @@ class FlexLayout {
     ];
   }
 
-  /// Lays [element]'s children out as flex items, in its box without its
-  /// vertical margins.
-  Widget _buildFlexLayout(dom.Element element, HtmlRenderContext ctx) {
-    final column = ctx.style.flexDirection == Axis.vertical;
-    final wraps = !column && ctx.style.flexWrap == true;
-    final main = ctx.style.justifyContent ?? MainAxisAlignment.start;
-    final cross = ctx.style.alignItems ?? CrossAxisAlignment.stretch;
-    final items = <({dom.Node node, HtmlStyle style})>[];
-    for (final node in element.nodes) {
-      if (node is dom.Comment ||
-          node is dom.Text && isCollapsibleWhitespaceOnly(node.text)) {
-        continue;
+  /// An inline-level flex container (`inline-flex`, `-webkit-inline-box`)
+  /// without a handler: an atomic inline box, sized to its content, whose
+  /// baseline is its first item's.
+  List<HtmlBuildResult> buildInlineFlex(
+    dom.Element element,
+    HtmlRenderContext ctx,
+  ) {
+    if (!session.canNestBox ||
+        !canNestLayout(session.owner, session.config.maxLayoutNesting)) {
+      return session.inline.buildInlineBlock(element, ctx);
+    }
+    final box = nestLayout(
+      session.owner,
+      () => session.boxes.decorate(
+        _buildFlexBox(element, ctx, shrinkWrap: true),
+        ctx.style,
+        inline: true,
+      ),
+    );
+    return [session.inline.inlineBlockOf(box, element, ctx.style)];
+  }
+
+  /// The children of [element], a flex container that an element handler
+  /// builds (a link, a list): one block holding them laid out as flex
+  /// items, inside the box the handler draws. Null when [element] is not a
+  /// flex container or the nesting budgets are spent.
+  List<HtmlBuildResult>? buildFlexChildren(
+    dom.Element element,
+    HtmlRenderContext ctx,
+  ) {
+    if (!ctx.style.isFlexContainer ||
+        !session.canNestBox ||
+        !canNestLayout(session.owner, session.config.maxLayoutNesting)) {
+      return null;
+    }
+    return [
+      BlockResult(
+        nestLayout(
+          session.owner,
+          () => _buildFlexBox(
+            element,
+            ctx,
+            shrinkWrap: ctx.style.display == CssDisplay.inlineBlock,
+          ),
+        ),
+      ),
+    ];
+  }
+
+  /// The container's properties from its [style]. A legacy `-webkit-box`
+  /// takes them from the `-webkit-box-*` properties.
+  CssFlexSpec _specOf(HtmlStyle style, {required bool shrinkWrap}) {
+    final flexbox = style.flexbox ?? const CssFlexbox();
+    final rootFontSize = session.rootStyle.resolvedFontSize;
+    if (flexbox.container == CssFlexContainer.webkitBox) {
+      final column = flexbox.boxOrient == CssFlexDirection.column;
+      final reverse = flexbox.boxReverse ?? false;
+      return CssFlexSpec(
+        direction: column
+            ? (reverse
+                  ? CssFlexDirection.columnReverse
+                  : CssFlexDirection.column)
+            : (reverse ? CssFlexDirection.rowReverse : CssFlexDirection.row),
+        justifyContent:
+            flexbox.boxPack ?? const CssBoxAlign(CssBoxAlignKeyword.flexStart),
+        alignItems:
+            flexbox.boxAlign ?? const CssBoxAlign(CssBoxAlignKeyword.stretch),
+        fontSize: style.resolvedFontSize,
+        rootFontSize: rootFontSize,
+        textDirection: style.textDirection,
+        shrinkWrap: shrinkWrap,
+        // `-webkit-line-clamp` works in a vertical box only.
+        lineClamp: column && (flexbox.lineClamp ?? 0) > 0
+            ? flexbox.lineClamp
+            : null,
+      );
+    }
+    final column = style.flexDirection == Axis.vertical;
+    return CssFlexSpec(
+      direction:
+          flexbox.direction ??
+          (column ? CssFlexDirection.column : CssFlexDirection.row),
+      wrap:
+          flexbox.wrap ??
+          (style.flexWrap == true ? CssFlexWrap.wrap : CssFlexWrap.nowrap),
+      justifyContent:
+          flexbox.justifyContent ??
+          _legacyJustify(style.justifyContent) ??
+          CssBoxAlign.normal,
+      alignItems:
+          flexbox.alignItems ??
+          _legacyAlign(style.alignItems) ??
+          CssBoxAlign.normal,
+      alignContent: flexbox.alignContent ?? CssBoxAlign.normal,
+      rowGap: flexbox.rowGap,
+      columnGap: flexbox.columnGap,
+      fontSize: style.resolvedFontSize,
+      rootFontSize: rootFontSize,
+      textDirection: style.textDirection,
+      shrinkWrap: shrinkWrap,
+    );
+  }
+
+  static CssBoxAlign? _legacyJustify(
+    MainAxisAlignment? value,
+  ) => switch (value) {
+    null => null,
+    MainAxisAlignment.start => const CssBoxAlign(CssBoxAlignKeyword.flexStart),
+    MainAxisAlignment.end => const CssBoxAlign(CssBoxAlignKeyword.flexEnd),
+    MainAxisAlignment.center => const CssBoxAlign(CssBoxAlignKeyword.center),
+    MainAxisAlignment.spaceBetween => const CssBoxAlign(
+      CssBoxAlignKeyword.spaceBetween,
+    ),
+    MainAxisAlignment.spaceAround => const CssBoxAlign(
+      CssBoxAlignKeyword.spaceAround,
+    ),
+    MainAxisAlignment.spaceEvenly => const CssBoxAlign(
+      CssBoxAlignKeyword.spaceEvenly,
+    ),
+  };
+
+  static CssBoxAlign? _legacyAlign(
+    CrossAxisAlignment? value,
+  ) => switch (value) {
+    null => null,
+    CrossAxisAlignment.start => const CssBoxAlign(CssBoxAlignKeyword.flexStart),
+    CrossAxisAlignment.end => const CssBoxAlign(CssBoxAlignKeyword.flexEnd),
+    CrossAxisAlignment.center => const CssBoxAlign(CssBoxAlignKeyword.center),
+    CrossAxisAlignment.stretch => const CssBoxAlign(CssBoxAlignKeyword.stretch),
+    CrossAxisAlignment.baseline => const CssBoxAlign(
+      CssBoxAlignKeyword.baseline,
+    ),
+  };
+
+  /// The flex items of [element]: its children, with the children of a
+  /// `display: contents` child in its place.
+  List<_ItemSource> _itemSources(
+    dom.Element element,
+    HtmlRenderContext ctx, {
+    required bool legacy,
+  }) {
+    final sources = <_ItemSource>[];
+    void collect(Iterable<dom.Node> nodes, HtmlStyle inherited, int depth) {
+      var run = <dom.Node>[];
+      void flushRun() {
+        if (run.isEmpty) return;
+        if (run.any(
+          (node) =>
+              node is dom.Element ||
+              !isCollapsibleWhitespaceOnly((node as dom.Text).text),
+        )) {
+          sources.add((
+            element: null,
+            run: run,
+            style: inherited,
+            inherited: inherited,
+            order: legacy ? 1 : 0,
+          ));
+        }
+        run = [];
       }
-      final style = node is dom.Element
-          ? session.resolver.resolve(node, ctx.childInherited)
-          : ctx.childInherited;
-      if (style.display != CssDisplay.none) {
-        items.add((node: node, style: style));
+
+      for (final node in nodes) {
+        if (node is dom.Text) {
+          run.add(node);
+          continue;
+        }
+        // A comment does not end a run of text.
+        if (node is! dom.Element) continue;
+        final style = session.resolver.resolve(node, inherited);
+        if (style.display == CssDisplay.none) continue;
+        if (legacy &&
+            style.float == null &&
+            (style.display == null ||
+                style.display == CssDisplay.inline ||
+                style.display == CssDisplay.inlineBlock)) {
+          // In a legacy box, inline content stays in the text's line boxes.
+          run.add(node);
+          continue;
+        }
+        flushRun();
+        final tag = node.localName ?? '';
+        if (style.display == CssDisplay.contents &&
+            session.registry.handlerFor(tag) == null &&
+            depth < 64) {
+          collect(node.nodes, style.inheritedOnly(), depth + 1);
+          continue;
+        }
+        final flexbox = style.flexbox;
+        sources.add((
+          element: node,
+          run: const [],
+          style: style,
+          inherited: inherited,
+          order: legacy ? flexbox?.boxOrdinalGroup ?? 1 : flexbox?.order ?? 0,
+        ));
       }
+      flushRun();
     }
 
-    final needsCssSizing =
-        !column &&
-        items.any((item) {
-          final style = item.style;
-          return style.flexBasis != null ||
-              style.flexGrow != null ||
-              style.flexShrink != null ||
-              // A fixed width is a flex basis that shrinks (flex-shrink:1)
-              // down to min-content; a plain Row would overflow instead.
-              (style.width != null && !style.width!.isAuto && !wraps) ||
-              style.width?.unit == CssLengthUnit.percent ||
-              style.minWidth?.unit == CssLengthUnit.percent ||
-              style.maxWidth?.unit == CssLengthUnit.percent;
-        });
+    collect(element.nodes, ctx.childInherited, 0);
+    // `order` first, document order among equals (a stable sort).
+    if (sources.any((source) => source.order != sources.first.order)) {
+      final indexed = [for (var i = 0; i < sources.length; i++) i];
+      indexed.sort((a, b) {
+        final byOrder = sources[a].order.compareTo(sources[b].order);
+        return byOrder != 0 ? byOrder : a.compareTo(b);
+      });
+      return [for (final i in indexed) sources[i]];
+    }
+    return sources;
+  }
+
+  /// The style an item's widget is built with: blockified, without the
+  /// margins, sizes and float that [CssFlexBox] applies.
+  HtmlStyle _itemWidgetStyle(dom.Element element, HtmlStyle style) {
+    final tag = element.localName ?? '';
+    const zero = CssLength.zero;
+    return style.merge(
+      HtmlStyle(
+        // An image fills the width the container gives it.
+        width: tag == 'img'
+            ? const CssLength(100, CssLengthUnit.percent)
+            : CssLength.auto,
+        minWidth: CssLength.auto,
+        maxWidth: CssLength.auto,
+        height: CssLength.auto,
+        minHeight: CssLength.auto,
+        maxHeight: CssLength.auto,
+        margin: const CssEdges(
+          top: zero,
+          right: zero,
+          bottom: zero,
+          left: zero,
+        ),
+        display: switch (style.display) {
+          // A flex item is block-level: an inline-flex item is a flex
+          // container, other inline-level items are blocks.
+          null || CssDisplay.inline || CssDisplay.inlineBlock =>
+            style.isFlexContainer ? CssDisplay.flex : CssDisplay.block,
+          _ => null,
+        },
+        resets: const {'float'},
+      ),
+    );
+  }
+
+  /// Lays [element]'s children out as flex items: the content box of the
+  /// container, without its own decoration. With [shrinkWrap] the
+  /// container is as wide as its content (an inline-level one).
+  Widget _buildFlexBox(
+    dom.Element element,
+    HtmlRenderContext ctx, {
+    bool shrinkWrap = false,
+  }) {
+    final style = ctx.style;
+    final flexbox = style.flexbox ?? const CssFlexbox();
+    final legacy = flexbox.container == CssFlexContainer.webkitBox;
+    final spec = _specOf(style, shrinkWrap: shrinkWrap);
+    final sources = _itemSources(element, ctx, legacy: legacy);
     final children = <Widget>[];
-    final itemStyles = <HtmlStyle>[];
+    final specs = <CssFlexItemSpec>[];
     // The items are one box level deeper than the flex container.
     session.nestBox(() {
-      for (final (:node, :style) in items) {
-        // A flex item's used width comes from the row. Render its decoration
-        // and descendants inside that width without applying its size hints
-        // twice.
-        final usedStyle =
-            needsCssSizing &&
-                node is dom.Element &&
-                !session.walk.hasCustomElementHandler(node.localName ?? '')
-            ? style.merge(
-                HtmlStyle(
-                  width: node.localName == 'img'
-                      ? const CssLength(100, CssLengthUnit.percent)
-                      : CssLength.auto,
-                  minWidth: CssLength.auto,
-                  maxWidth: CssLength.auto,
-                  display: switch (style.display) {
-                    null ||
-                    CssDisplay.inline ||
-                    CssDisplay.inlineBlock => CssDisplay.block,
-                    _ => null,
-                  },
-                  resets: const {'float'},
-                ),
-              )
-            : style;
+      for (final source in sources) {
+        final node = source.element;
+        if (node == null) {
+          // An anonymous item: a run of text (and inline elements).
+          final results = session.walk.buildNodes(source.run, source.inherited);
+          if (results.isEmpty) continue;
+          // The text of a line-clamped box ends in an ellipsis.
+          final clamp = spec.lineClamp;
+          children.add(
+            session.blocks.flow(
+              results,
+              clamp == null
+                  ? source.inherited
+                  : source.inherited.merge(
+                      HtmlStyle(flexbox: CssFlexbox(lineClamp: clamp)),
+                    ),
+            ),
+          );
+          specs.add(CssFlexItemSpec(style: source.inherited));
+          continue;
+        }
+        final itemStyle = source.style;
+        final custom = session.walk.hasCustomElementHandler(
+          node.localName ?? '',
+        );
+        // A host handler draws the whole element itself.
+        final usedStyle = custom
+            ? itemStyle
+            : _itemWidgetStyle(node, itemStyle);
         // A flex item is a formatting context of its own: the margins of
-        // its content stay inside it.
+        // its content stay inside it. Its percentage padding refers to the
+        // container ([CssContainingBlock]).
         final outerItem = session.flexItemStyle;
         session.flexItemStyle = usedStyle;
         final List<HtmlBuildResult> results;
         try {
           results = session.walk.buildNode(
             node,
-            ctx.childInherited,
+            source.inherited,
             resolvedStyle: usedStyle,
             formattingRoot: true,
           );
@@ -134,98 +393,40 @@ class FlexLayout {
           session.flexItemStyle = outerItem;
         }
         if (results.isEmpty) continue;
-        final content = session.blocks.flow(results, usedStyle);
-        if (needsCssSizing) {
-          itemStyles.add(style);
-          children.add(content);
-          continue;
-        }
-        if (column) {
-          children.add(
-            cross == CrossAxisAlignment.stretch
-                ? content
-                : IntrinsicWidth(child: content),
-          );
-          continue;
-        }
-        final item = IntrinsicWidth(child: content);
-        final width = style.width;
-        final fixed =
-            width != null &&
-            !width.isAuto &&
-            width.unit != CssLengthUnit.percent;
-        children.add(
-          wraps || fixed ? item : Flexible(fit: FlexFit.loose, child: item),
+        children.add(session.blocks.flow(results, usedStyle));
+        final itemFlexbox = itemStyle.flexbox;
+        specs.add(
+          CssFlexItemSpec(
+            // A host handler's widget has its margins already.
+            style: custom
+                ? itemStyle.merge(
+                    const HtmlStyle(
+                      margin: CssEdges(
+                        top: CssLength.zero,
+                        right: CssLength.zero,
+                        bottom: CssLength.zero,
+                        left: CssLength.zero,
+                      ),
+                    ),
+                  )
+                : itemStyle,
+            // In a legacy box, `-webkit-box-flex` both grows and shrinks.
+            grow: legacy ? itemFlexbox?.boxFlex ?? 0 : itemStyle.flexGrow ?? 0,
+            shrink: legacy
+                ? itemFlexbox?.boxFlex ?? 0
+                : itemStyle.flexShrink ?? 1,
+            basis: legacy ? null : itemStyle.flexBasis,
+            alignSelf: legacy
+                ? CssBoxAlign.auto
+                : itemFlexbox?.alignSelf ?? CssBoxAlign.auto,
+          ),
         );
       }
     });
     // The items' percentage margins and padding refer to the container's
     // content box.
-    Widget decorate(Widget content, HtmlStyle style) => session.boxes.decorate(
-      CssContainingBlock(child: content),
-      style,
-      verticalMargins: false,
+    return CssContainingBlock(
+      child: CssFlexBox(spec: spec, items: specs, children: children),
     );
-    if (needsCssSizing) {
-      return decorate(
-        CssFlexRow(
-          itemStyles: itemStyles,
-          rootFontSize: session.rootStyle.resolvedFontSize,
-          wraps: wraps,
-          mainAxisAlignment: main,
-          crossAxisAlignment: cross,
-          textDirection: ctx.style.textDirection,
-          children: children,
-        ),
-        ctx.style,
-      );
-    }
-    if (column) {
-      return decorate(
-        Column(
-          mainAxisSize: MainAxisSize.min,
-          mainAxisAlignment: main,
-          crossAxisAlignment: cross == CrossAxisAlignment.baseline
-              ? CrossAxisAlignment.start
-              : cross,
-          textDirection: ctx.style.textDirection,
-          children: children,
-        ),
-        ctx.style,
-      );
-    }
-    if (wraps) {
-      return decorate(
-        Wrap(
-          alignment: switch (main) {
-            MainAxisAlignment.start => WrapAlignment.start,
-            MainAxisAlignment.end => WrapAlignment.end,
-            MainAxisAlignment.center => WrapAlignment.center,
-            MainAxisAlignment.spaceBetween => WrapAlignment.spaceBetween,
-            MainAxisAlignment.spaceAround => WrapAlignment.spaceAround,
-            MainAxisAlignment.spaceEvenly => WrapAlignment.spaceEvenly,
-          },
-          crossAxisAlignment: switch (cross) {
-            CrossAxisAlignment.center => WrapCrossAlignment.center,
-            CrossAxisAlignment.end => WrapCrossAlignment.end,
-            _ => WrapCrossAlignment.start,
-          },
-          textDirection: ctx.style.textDirection,
-          children: children,
-        ),
-        ctx.style,
-      );
-    }
-    Widget row = Row(
-      mainAxisAlignment: main,
-      crossAxisAlignment: cross,
-      textBaseline: cross == CrossAxisAlignment.baseline
-          ? TextBaseline.alphabetic
-          : null,
-      textDirection: ctx.style.textDirection,
-      children: children,
-    );
-    if (cross == CrossAxisAlignment.stretch) row = IntrinsicHeight(child: row);
-    return decorate(row, ctx.style);
   }
 }

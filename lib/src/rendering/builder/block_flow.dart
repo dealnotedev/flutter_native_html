@@ -285,7 +285,9 @@ class BlockFlow {
           'grid' ||
           'inline-grid' ||
           'flex' ||
-          'inline-flex':
+          'inline-flex' ||
+          '-webkit-box' ||
+          '-webkit-inline-box':
         return true;
     }
     bool notAuto(String property) {

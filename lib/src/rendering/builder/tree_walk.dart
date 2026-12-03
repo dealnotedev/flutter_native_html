@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../../css/css_length.dart';
 import '../../css/html_style.dart';
 import '../handlers/list_handler.dart';
 import '../html_build_result.dart';
@@ -146,6 +147,14 @@ class TreeWalk {
       if (node is dom.Element) {
         final style = session.resolver.resolve(node, inherited);
         if (style.display == CssDisplay.none) continue;
+        if (style.display == CssDisplay.contents) {
+          // No box: the children take its place in this run.
+          flushAnonymousCells();
+          final built = buildContents(node, style);
+          session.floats.noteFloats(built);
+          results.addAll(built);
+          continue;
+        }
         if (style.display == CssDisplay.tableCell) {
           anonymousCells.add(node);
           continue;
@@ -236,6 +245,9 @@ class TreeWalk {
       case CssDisplay.inline:
         return session.inline.buildInlineElement(element, ctx);
       case CssDisplay.inlineBlock:
+        if (ctx.style.isFlexContainer) {
+          return session.flex.buildInlineFlex(element, ctx);
+        }
         return session.inline.buildInlineBlock(element, ctx);
       case CssDisplay.block:
         return session.grids.buildGridElement(element, ctx) ??
@@ -249,7 +261,79 @@ class TreeWalk {
         return [BlockResult(session.blocks.buildBlock(element, ctx))];
       case CssDisplay.table:
         return [session.cssTables.buildCssTableBlock(element, ctx)];
+      case CssDisplay.contents:
+        return buildContents(element, ctx.style);
     }
+  }
+
+  /// The elements that `display: contents` hides, as Chrome does (CSS
+  /// Display 3, appendix B): replaced and form elements have no children
+  /// to promote.
+  static const _contentsHides = {
+    'img',
+    'video',
+    'audio',
+    'canvas',
+    'iframe',
+    'object',
+    'embed',
+    'input',
+    'textarea',
+    'select',
+    'br',
+    'wbr',
+    'meter',
+    'progress',
+    'svg',
+    'math',
+  };
+
+  /// [element] with `display: contents` ([style]): it generates no box, so
+  /// its children are built in its place, inheriting from it. Replaced
+  /// elements render nothing. A link keeps its link around its children,
+  /// as an inline box without decoration; other elements with a handler
+  /// (tables, lists) are left to their handler.
+  List<HtmlBuildResult> buildContents(dom.Element element, HtmlStyle style) {
+    final tag = element.localName ?? '';
+    if (_contentsHides.contains(tag)) return const [];
+    final handler = session.registry.handlerFor(tag);
+    if (handler == null) {
+      return buildChildNodes(element, style.inheritedOnly());
+    }
+    final ctx = session.contexts.withStyle(
+      element,
+      tag == 'a' ? withoutBox(style) : style,
+    );
+    // Without a box, `position` does not apply.
+    return handler.build(element, ctx);
+  }
+
+  /// [style] as an inline element without a box of its own: no margins,
+  /// padding, borders, background, sizes or shadows.
+  static HtmlStyle withoutBox(HtmlStyle style) {
+    const zero = CssLength.zero;
+    const edges = CssEdges(top: zero, right: zero, bottom: zero, left: zero);
+    const noSide = CssBorderSide(width: 0, color: Color(0x00000000));
+    return style.merge(
+      const HtmlStyle(
+        display: CssDisplay.inline,
+        resets: {'background-color', 'background-image', 'padding'},
+        margin: edges,
+        borders: CssBorders(
+          top: noSide,
+          right: noSide,
+          bottom: noSide,
+          left: noSide,
+        ),
+        width: CssLength.auto,
+        height: CssLength.auto,
+        minWidth: CssLength.auto,
+        minHeight: CssLength.auto,
+        maxWidth: CssLength.auto,
+        maxHeight: CssLength.auto,
+        boxShadows: [],
+      ),
+    );
   }
 
   /// Whether the host provided an override for this element name.
