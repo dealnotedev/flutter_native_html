@@ -30,8 +30,9 @@ class ListItemOrdinals {
   final Map<dom.Element, int> _ordinals = {};
   final Set<dom.Node> _numbered = {};
 
-  /// How many elements were visited to number lists, for tests.
-  int debugVisitedElements = 0;
+  /// How many elements have been visited to number lists, in all builds;
+  /// for tests.
+  static int debugVisitedElements = 0;
 
   static const _listTags = {'ol', 'ul', 'menu', 'dir'};
 
