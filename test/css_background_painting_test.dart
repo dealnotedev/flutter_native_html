@@ -278,6 +278,33 @@ void main() {
     });
   });
 
+  testWidgets('per-corner and elliptical radii clip the background', (
+    tester,
+  ) async {
+    final pixel = await _render(
+      tester,
+      _box(
+            'background:linear-gradient(#f00,#f00);'
+            'border-radius:20px 0 0 0',
+            height: 40,
+          ) +
+          _box(
+            'background:linear-gradient(#f00,#f00);border-radius:50%',
+            height: 40,
+          ),
+      height: 100,
+    );
+    // Only the top-left corner of the first box is rounded.
+    expect(pixel(2, 2), _rgb(255, 255, 255));
+    expect(pixel(98, 2), _rgb(255, 0, 0));
+    expect(pixel(2, 38), _rgb(255, 0, 0));
+    // 50% is an ellipse of 50x20 radii: the corners are cut, the middle of
+    // each edge is painted.
+    expect(pixel(3, 43), _rgb(255, 255, 255));
+    expect(pixel(50, 41), _rgb(255, 0, 0));
+    expect(pixel(1, 60), _rgb(255, 0, 0));
+  });
+
   group('tiling geometry', () {
     const layer = CssBackgroundLayer(
       image: CssUrlImage('tile.png'),
