@@ -199,8 +199,11 @@ void main() {
               .toPlainText(includeSemanticsLabels: false)
               .contains('Total'),
         );
+    // (A zero-width no-break space follows each inline box.)
     expect(
-      outer.text.toPlainText(includeSemanticsLabels: false),
+      outer.text
+          .toPlainText(includeSemanticsLabels: false)
+          .replaceAll(RegExp('[﻿﷐]'), ''),
       'Total ￼ now',
     );
   });

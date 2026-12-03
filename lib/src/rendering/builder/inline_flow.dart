@@ -1006,15 +1006,16 @@ class InlineFlow {
     ];
   }
 
-  /// Text after a box of text ([_textFragment]): a word joiner of the
-  /// enclosing text, which screen readers skip and a selection copies as
-  /// nothing. It keeps the text that directly follows the box (a full
-  /// stop) on its line, as in Chrome, and gives the line the metrics of
-  /// that text: a line of only inline boxes would take the text's leading
-  /// once more around them.
+  /// Text after a box of text ([_textFragment]): a zero-width no-break
+  /// space (U+FEFF, a word joiner for line breaking) of the enclosing
+  /// text, which screen readers skip, a selection copies as nothing and
+  /// trimming drops. It keeps the text that directly follows the box (a
+  /// full stop) on its line, as in Chrome, and gives the line the metrics
+  /// of that text: a line of only inline boxes would take the text's
+  /// leading once more around them.
   static const InlineSpan _fragmentJoiner = CopyAsTextSpan(
     copyText: '',
-    text: wordJoinerCharacter,
+    text: '﻿',
     silent: true,
   );
 
