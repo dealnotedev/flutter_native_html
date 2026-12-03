@@ -1,5 +1,6 @@
 import 'package:flutter/painting.dart';
 
+import 'css_background_values.dart';
 import 'html_style.dart';
 
 /// Color-only adaptation, applied after the author cascade. Images and geometry
@@ -56,6 +57,12 @@ class EmailColorTransform {
     final b = background.computeLuminance();
     return a > b ? (a + 0.05) / (b + 0.05) : (b + 0.05) / (a + 0.05);
   }
+
+  /// [layers] with every gradient colour stop adapted like a background
+  /// colour ([surface]). This is the single colour hook for background
+  /// images: URL images are left as they are.
+  CssBackgroundLayers? backgroundLayers(CssBackgroundLayers? layers) =>
+      layers?.mapColors(surface);
 
   HtmlStyle apply(HtmlStyle style, Color background) {
     CssBorderSide? edge(CssBorderSide? side) => side == null

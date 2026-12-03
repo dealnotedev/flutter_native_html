@@ -50,6 +50,8 @@ bool isBareBox(HtmlStyle style) {
               noBorder(borders.left)) &&
       style.backgroundColor == null &&
       style.backgroundImage == null &&
+      (style.boxShadows?.isEmpty ?? true) &&
+      !(style.outline?.isVisible ?? false) &&
       (style.width == null || style.width!.isAuto) &&
       style.minWidth == null &&
       style.maxWidth == null &&

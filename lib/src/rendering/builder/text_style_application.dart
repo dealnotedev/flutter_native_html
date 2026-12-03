@@ -16,10 +16,19 @@ import '../../css/html_style.dart';
 /// ~1px line shrinks the empty-line metrics to nothing; an inline placeholder
 /// (the icon) still grows the line to its own height. (A literal 0 would make
 /// the inline-widget scaler divide by zero and lay out with NaN.)
+///
+/// The base style has no background colour: the block's background is
+/// painted once by its box. The text engine hands a run's unset style
+/// fields down from the base style, so a background here would be painted
+/// again behind every line, doubling a translucent colour.
 TextStyle paragraphBaseStyle(HtmlStyle containerStyle) =>
     containerStyle.resolvedFontSize <= 0
     ? const TextStyle(fontSize: 1, height: 1)
-    : containerStyle.toTextStyle();
+    : containerStyle.backgroundColor == null
+    ? containerStyle.toTextStyle()
+    : containerStyle
+          .merge(const HtmlStyle(resets: {'background-color'}))
+          .toTextStyle();
 
 /// The container's line-height as a [StrutStyle] floor for a [TextSpan]
 /// paragraph, so an inline child with a smaller line-height can't collapse

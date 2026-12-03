@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
+import 'css_background_values.dart';
 import 'css_length.dart';
 
 /// CSS `display` values relevant to the rendering pipeline.
@@ -135,20 +136,25 @@ enum CssBorderStyle {
   /// table borders resolve conflicts).
   hidden,
 
-  /// `groove`, painted as a solid line until 3D shading is implemented.
+  /// `groove`: the outer half shaded like [inset], the inner half like
+  /// [outset].
   groove,
 
-  /// `ridge`, painted as a solid line until 3D shading is implemented.
+  /// `ridge`: the outer half shaded like [outset], the inner half like
+  /// [inset].
   ridge,
 
-  /// `inset`, painted as a solid line until 3D shading is implemented.
+  /// `inset`: the top and left sides darker, the bottom and right lighter
+  /// (Chrome's shading of the border colour).
   inset,
 
-  /// `outset`, painted as a solid line until 3D shading is implemented.
+  /// `outset`: the top and left sides lighter, the bottom and right darker.
   outset;
 
-  /// Whether a side of this style is painted as one solid line: [solid]
-  /// and, for now, the 3D styles.
+  /// Whether a side of this style is one band of colour: [solid] and the
+  /// 3D styles, whose band is shaded per side. A plain [Border] can
+  /// describe these sides (unshaded); dashed, dotted and double ones need
+  /// the CSS border painter.
   bool get paintsSolid =>
       this == solid ||
       this == groove ||
@@ -469,6 +475,9 @@ class HtmlStyle {
     this.backgroundSize,
     this.backgroundPosition,
     this.backgroundRepeat,
+    this.backgroundLayers,
+    this.boxShadows,
+    this.outline,
     this.fontSize,
     this.fontWeight,
     this.fontStyle,
@@ -679,6 +688,20 @@ class HtmlStyle {
   // Aligns the image within the box before applying any fixed offsets.
   final Alignment? backgroundPosition;
   final CssBackgroundRepeat? backgroundRepeat;
+
+  /// The background layer lists (`background-image`, `-position`, `-size`,
+  /// `-repeat`, `-origin` and `-clip`), each null when not set. The legacy
+  /// single-layer fields above ([backgroundImage], [backgroundSize], ...)
+  /// describe the first layer; when [CssBackgroundLayers.images] is null
+  /// the painter falls back to [backgroundImage].
+  final CssBackgroundLayers? backgroundLayers;
+
+  /// The computed `box-shadow` list, first shadow on top; empty for `none`,
+  /// null when not set.
+  final List<CssBoxShadow>? boxShadows;
+
+  /// The computed outline, or null when no `outline-*` property is set.
+  final CssOutline? outline;
   // Legacy `align` on td/th. It affects this cell's own content but is kept
   // separate from CSS text-align so it does not leak into nested table cells.
   final TextAlign? cellTextAlign;
@@ -876,6 +899,9 @@ class HtmlStyle {
       backgroundSize: other.backgroundSize ?? backgroundSize,
       backgroundPosition: other.backgroundPosition ?? backgroundPosition,
       backgroundRepeat: other.backgroundRepeat ?? backgroundRepeat,
+      backgroundLayers: _mergeBackgroundLayers(other),
+      boxShadows: other.boxShadows ?? boxShadows,
+      outline: other.outline ?? outline,
       fontSize: other.fontSize ?? fontSize,
       fontWeight: other.fontWeight ?? fontWeight,
       fontStyle: other.fontStyle ?? fontStyle,
@@ -969,6 +995,22 @@ class HtmlStyle {
       borderCollapse: other.borderCollapse ?? borderCollapse,
       boxSizing: other.boxSizing ?? boxSizing,
     );
+  }
+
+  /// [backgroundLayers] cascaded with [other]'s. A legacy-only image in
+  /// [other] ([backgroundImage] without layer images) or a
+  /// `background-image` reset replaces the layer images too.
+  CssBackgroundLayers? _mergeBackgroundLayers(HtmlStyle other) {
+    var layers = backgroundLayers;
+    if (layers?.images != null &&
+        (other.resets.contains('background-image') ||
+            (other.backgroundImage != null &&
+                other.backgroundLayers?.images == null))) {
+      layers = layers!.withImages(null);
+    }
+    final merged =
+        layers?.merge(other.backgroundLayers) ?? other.backgroundLayers;
+    return merged == null || merged.isEmpty ? null : merged;
   }
 
   /// Projects the text-affecting properties into a Flutter [TextStyle].

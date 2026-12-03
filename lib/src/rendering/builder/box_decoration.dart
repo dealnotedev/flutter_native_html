@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import '../../css/css_background_values.dart';
 import '../../css/css_length.dart';
 import '../../css/html_style.dart';
 import '../css_background.dart';
@@ -7,6 +8,7 @@ import '../css_border_decoration.dart';
 import '../css_border_radius.dart';
 import '../layout/negative_margin.dart';
 import '../layout/percent_boxes.dart';
+import '../paint/css_box_decoration.dart';
 import 'build_session.dart';
 import 'predicates.dart';
 
@@ -115,89 +117,96 @@ class BoxDecorator {
     final hidden = style.visibilityHidden == true;
     final border = style.borders?.toBorder();
     final background = hidden ? null : style.backgroundColor;
-
-    // A CSS background-image (e.g. a social-icon sprite or an image bullet) is
-    // drawn behind the content, offset by background-position. The background
-    // sits at the padding-box edge, so when there's both a background image and
-    // padding, pad the CONTENT (inside the background stack) rather than the
-    // outer box — otherwise the padding would shift the image too (e.g. a star
-    // bullet would slide right onto the text instead of staying at the left).
     var containerPadding = fixedPadding;
-    var applyPercentInside =
+    final applyPercentInside =
         percentInsets != EdgeInsets.zero ||
         percentOffsets != EdgeInsets.zero ||
         !percentFunctions.isEmpty;
-    if (style.backgroundImage != null &&
-        (fixedPadding != null || applyPercentInside)) {
-      if (applyPercentInside) {
-        content = PercentPadding(
-          fractions: percentInsets,
-          offsets: percentOffsets,
-          functions: percentFunctions,
-          fromContainingBlock: fromContainingBlock,
-          child: content,
-        );
-      }
-      if (fixedPadding != null) {
-        content = Padding(padding: fixedPadding, child: content);
-      }
-      containerPadding = null;
-      applyPercentInside = false;
-    }
-    if (!hidden) {
-      content = paintCssBackground(
-        content,
-        style,
-        imageResolver: session.imageResolver,
-        allowDataUriImages: session.allowDataUriImages,
-        pauseOffscreenAnimations: session.config.pauseOffscreenImageAnimations,
-      );
-    }
 
     final requestedRadius = cssBorderRadius(style);
-    final patternedBorder = style.borders == null
+    // Everything a plain BoxDecoration cannot paint goes through the CSS
+    // decoration: background layers (gradients, images), box shadows,
+    // borders other than solid, a background colour clipped to an inner
+    // box, and rounded borders Flutter cannot round.
+    final paintLayers = hidden
+        ? const <CssPaintLayer>[]
+        : cssPaintLayers(style, resolveUrl: _resolveBackgroundUrl);
+    final shadows = hidden
+        ? const <CssBoxShadow>[]
+        : style.boxShadows ?? const <CssBoxShadow>[];
+    final colorClip = cssColorClip(style);
+    final outline = hidden || !(style.outline?.isVisible ?? false)
         ? null
-        : CssBorderDecoration(
-            borders: style.borders!,
-            borderRadius: requestedRadius,
-          );
-    final hasPatternedBorder =
-        patternedBorder?.hasVisiblePatternedSide ?? false;
-    // Dashed/dotted/double sides are painted in the foreground, outside
-    // BoxDecoration, so reserve their width like a solid border's.
-    double patternedWidth(CssBorderSide? side) =>
-        side == null ||
-            side.width <= 0 ||
-            !side.width.isFinite ||
-            side.style.isNone ||
-            side.style.paintsSolid
-        ? 0
-        : side.width;
-    final patternedInsets = style.borders == null
-        ? EdgeInsets.zero
-        : EdgeInsets.only(
-            top: patternedWidth(style.borders!.top),
-            right: patternedWidth(style.borders!.right),
-            bottom: patternedWidth(style.borders!.bottom),
-            left: patternedWidth(style.borders!.left),
-          );
-    if (patternedInsets != EdgeInsets.zero) {
-      containerPadding =
-          (containerPadding ?? EdgeInsets.zero) + patternedInsets;
+        : style.outline;
+    final cssPainted =
+        !hidden &&
+        (paintLayers.isNotEmpty ||
+            shadows.isNotEmpty ||
+            colorClip != CssBackgroundBox.borderBox ||
+            cssBordersNeedPainter(style.borders, radius: requestedRadius));
+    if (!cssPainted) {
+      // A hidden box keeps the room of its non-solid sides; a plain
+      // BoxDecoration only reserves the solid ones.
+      double patternedWidth(CssBorderSide? side) =>
+          side == null ||
+              side.width <= 0 ||
+              !side.width.isFinite ||
+              side.style.isNone ||
+              side.style.paintsSolid
+          ? 0
+          : side.width;
+      final patternedInsets = style.borders == null
+          ? EdgeInsets.zero
+          : EdgeInsets.only(
+              top: patternedWidth(style.borders!.top),
+              right: patternedWidth(style.borders!.right),
+              bottom: patternedWidth(style.borders!.bottom),
+              left: patternedWidth(style.borders!.left),
+            );
+      if (patternedInsets != EdgeInsets.zero) {
+        containerPadding =
+            (containerPadding ?? EdgeInsets.zero) + patternedInsets;
+      }
     }
+    // Outer shadows and the outline paint outside the box: an overflow
+    // clip must clip the content inside the box, not them.
+    final paintsOutside =
+        outline != null || shadows.any((shadow) => !shadow.inset);
+    final clipContentInside = style.overflowHidden == true && paintsOutside;
     final hasDecoration =
+        cssPainted ||
         background != null ||
         border != null ||
-        hasPatternedBorder ||
-        (requestedRadius != null && style.overflowHidden == true);
+        (requestedRadius != null && style.overflowHidden == true) ||
+        clipContentInside;
     // Flutter can round nonuniform solid borders when all visible sides share
-    // a color and have a nonzero width. Other borders still need separate clips.
+    // a color and have a nonzero width; the others are CSS-painted (a hidden
+    // box still clips them).
     final clipNonuniformBorder =
+        !cssPainted &&
         requestedRadius != null &&
         border != null &&
         !border.isUniform &&
         !_canRoundBorder(border);
     final BorderRadius? radius = clipNonuniformBorder ? null : requestedRadius;
+    final Decoration? decoration = !hasDecoration
+        ? null
+        : cssPainted
+        ? CssBoxDecoration(
+            color: background,
+            border: border,
+            borderRadius: requestedRadius,
+            cssBorders: style.borders,
+            layers: paintLayers,
+            colorClip: colorClip,
+            shadows: shadows,
+            contentInsets: fixedPadding ?? EdgeInsets.zero,
+          )
+        : BoxDecoration(
+            color: background,
+            border: hidden ? _invisibleBorder(border) : border,
+            borderRadius: radius,
+          );
     final horizontalBoxExtra = style.boxSizing == CssBoxSizing.borderBox
         ? 0.0
         : (fixedPadding?.horizontal ?? 0) + borderExtent(style.borders, true);
@@ -274,6 +283,7 @@ class BoxDecorator {
         fixedPadding == null &&
         !applyPercentInside &&
         !hasDecoration &&
+        outline == null &&
         width == null &&
         percentWidth == null &&
         !calcSizing &&
@@ -293,18 +303,17 @@ class BoxDecorator {
       padding: containerPadding,
       width: width,
       height: height,
-      decoration: hasDecoration
-          ? BoxDecoration(
-              color: background,
-              border: hidden ? _invisibleBorder(border) : border,
-              borderRadius: radius,
-            )
-          : null,
-      foregroundDecoration: hasPatternedBorder && !hidden
-          ? patternedBorder
-          : null,
+      decoration: decoration,
+      foregroundDecoration: outline == null
+          ? null
+          : CssOutlineDecoration(
+              outline: outline,
+              borderRadius: requestedRadius,
+            ),
       clipBehavior: radius != null && hasDecoration
           ? Clip.antiAlias
+          : clipContentInside
+          ? Clip.hardEdge
           : Clip.none,
       child: applyPercentInside
           ? PercentPadding(
@@ -410,7 +419,7 @@ class BoxDecorator {
       );
     }
 
-    if (style.overflowHidden == true) {
+    if (style.overflowHidden == true && !clipContentInside) {
       result = ClipRect(child: result);
     }
     final opacity = style.opacity;
@@ -442,6 +451,18 @@ class BoxDecorator {
       );
     }
     return result;
+  }
+
+  /// The provider of a background image [url] under the image policy, or
+  /// null when it is blocked (data URIs when not allowed, remote images
+  /// when remote images are off).
+  ImageProvider? _resolveBackgroundUrl(String url) {
+    if (url.trimLeft().toLowerCase().startsWith('data:') &&
+        !session.allowDataUriImages) {
+      return null;
+    }
+    final resolution = session.imageResolver.resolve(url, const {});
+    return resolution.hasImage ? resolution.provider : null;
   }
 
   static bool _canRoundBorder(Border border) {
