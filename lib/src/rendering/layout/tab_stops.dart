@@ -34,8 +34,9 @@ class TabStopSpan extends TextSpan {
 /// them. The positions do not depend on the paragraph's width, so a
 /// relayout at a new width lays the text out once more and nothing else.
 ///
-/// Kerning across a tab is not modelled, and a `pre-wrap` line that wraps
-/// measures the tabs after the wrap from the start of its source line.
+/// In `pre-wrap` text, tabs after a soft wrap measure from the start of
+/// the wrapped line: the paragraph is laid out again with the wraps of the
+/// last layout until they stay put. Kerning across a tab is not modelled.
 class TabStops extends SingleChildRenderObjectWidget {
   /// Creates the tab stops of the paragraph in [child].
   const TabStops({
@@ -145,6 +146,9 @@ class RenderTabStops extends RenderProxyBox {
   /// The inline box widths [_adjusted] was made for.
   List<double> _adjustedFor = const [];
 
+  /// The soft wraps [_adjusted] was made for.
+  List<int> _adjustedWraps = const [];
+
   /// The paragraph's own text: [_source] while the paragraph shows
   /// [_adjusted], otherwise whatever its widget gave it last.
   TextSpan? _sourceOf(RenderParagraph paragraph) {
@@ -156,12 +160,20 @@ class RenderTabStops extends RenderProxyBox {
   /// [source] with each tab as wide as the space to its stop, given the
   /// widths of the paragraph's inline boxes in text order. Cached: the
   /// result is the same at every paragraph width.
-  TextSpan _adjust(TextSpan source, List<double> boxWidths) {
+  TextSpan _adjust(
+    TextSpan source,
+    List<double> boxWidths, {
+    List<int> wrapStarts = const [],
+  }) {
     if (_adjusted != null &&
         identical(_source, source) &&
-        _sameWidths(_adjustedFor, boxWidths)) {
+        _sameWidths(_adjustedFor, boxWidths) &&
+        _sameOffsets(_adjustedWraps, wrapStarts)) {
       return _adjusted!;
     }
+    // The next soft wrap: the text offset where a wrapped line starts.
+    var wrap = 0;
+    int nextWrap() => wrap < wrapStarts.length ? wrapStarts[wrap] : -1;
     final interval = _interval;
     final space = _spaceAdvance;
     final cache = _advances;
@@ -175,8 +187,17 @@ class RenderTabStops extends RenderProxyBox {
     final checks = <_TabCheck>[];
     void advance(StyleAdvances advances, String text) {
       if (text.isEmpty) return;
-      x = advances.advance(text, x);
-      offset += text.length;
+      // A line that wrapped inside [text] starts from the start edge.
+      final end = offset + text.length;
+      var from = -1;
+      while (nextWrap() >= 0 && nextWrap() < end) {
+        if (nextWrap() >= offset) from = nextWrap() - offset;
+        wrap++;
+      }
+      x = from < 0
+          ? advances.advance(text, x)
+          : advances.advance(text.substring(from), 0);
+      offset = end;
       fresh = text.endsWith('\n');
       afterBox = false;
     }
@@ -188,6 +209,14 @@ class RenderTabStops extends RenderProxyBox {
     final fill = _countTabs(source) > maxExactTabs;
 
     double tabWidth() {
+      // A tab that starts a wrapped line.
+      while (nextWrap() >= 0 && nextWrap() <= offset) {
+        if (nextWrap() == offset) {
+          x = 0;
+          fresh = true;
+        }
+        wrap++;
+      }
       if (interval <= 0) return 0;
       var stop = ((x + 1e-6) / interval).floor() * interval + interval;
       if (stop - x < space / 2) stop += interval;
@@ -287,6 +316,7 @@ class RenderTabStops extends RenderProxyBox {
     _source = source;
     _adjusted = adjusted;
     _adjustedFor = boxWidths;
+    _adjustedWraps = wrapStarts;
     _checks = checks;
     return adjusted;
   }
@@ -350,6 +380,44 @@ class RenderTabStops extends RenderProxyBox {
         locale: span.locale,
         spellOut: span.spellOut,
       );
+
+  static bool _sameOffsets(List<int> a, List<int> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  /// The text offsets where [paragraph]'s lines start after a soft wrap,
+  /// in order: the tabs on such a line measure from its start (CSS Text 3
+  /// §4.2 measures tab stops from the line box's start edge).
+  static List<int> _softWraps(RenderParagraph paragraph, String text) {
+    if (!paragraph.softWrap || text.isEmpty) return const [];
+    final boxes = paragraph.getBoxesForSelection(
+      TextSelection(baseOffset: 0, extentOffset: text.length),
+    );
+    // Rows of boxes: a new row starts below the previous one.
+    final rows = <(double, double)>[];
+    for (final box in boxes) {
+      final mid = (box.top + box.bottom) / 2;
+      if (rows.isEmpty || mid > rows.last.$2) rows.add((box.top, box.bottom));
+    }
+    final lineFeeds = '\n'.allMatches(text).length;
+    if (rows.length <= lineFeeds + 1) return const [];
+    final starts = <int>[];
+    final rtl = paragraph.textDirection == TextDirection.rtl;
+    for (final (top, bottom) in rows.skip(1)) {
+      final position = paragraph.getPositionForOffset(
+        Offset(rtl ? paragraph.size.width : 0, (top + bottom) / 2),
+      );
+      final offset = position.offset;
+      if (offset <= 0 || offset > text.length) continue;
+      if (text.codeUnitAt(offset - 1) == 0x0a) continue;
+      if (starts.isEmpty || offset > starts.last) starts.add(offset);
+    }
+    return starts;
+  }
 
   static bool _sameWidths(List<double> a, List<double> b) {
     if (a.length != b.length) return false;
@@ -441,6 +509,24 @@ class RenderTabStops extends RenderProxyBox {
         paragraph.text = corrected;
       });
       child.layout(constraints, parentUsesSize: true);
+    }
+    // Tabs after a soft wrap (`pre-wrap`) measure from the wrapped line's
+    // start: lay out again with the wraps until they stay put.
+    if (paragraph.softWrap) {
+      final plain = source.toPlainText(includeSemanticsLabels: false);
+      var wraps = _softWraps(paragraph, plain);
+      for (
+        var pass = 0;
+        pass < 4 && !_sameOffsets(wraps, _adjustedWraps);
+        pass++
+      ) {
+        final rewrapped = _adjust(source, boxes, wrapStarts: wraps);
+        invokeLayoutCallback<BoxConstraints>((_) {
+          paragraph.text = rewrapped;
+        });
+        child.layout(constraints, parentUsesSize: true);
+        wraps = _softWraps(paragraph, plain);
+      }
     }
     size = child.size;
   }

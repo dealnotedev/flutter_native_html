@@ -136,4 +136,19 @@ void main() {
     );
     expect(_columnOf(tester, 'b'), 8);
   });
+
+  testWidgets('a tab after a soft wrap measures from the wrapped line', (
+    tester,
+  ) async {
+    // Chrome: "bb" wraps to the second line of the 200px pre-wrap block,
+    // and the tab after it advances to the first stop, 112px (8 spaces).
+    await tester.pumpWidget(
+      _app(
+        '<div style="white-space:pre-wrap;width:200px">aaaaaaaaaaaa bb'
+        '\tc</div>',
+        600,
+      ),
+    );
+    expect(_columnOf(tester, 'c'), 8);
+  });
 }
