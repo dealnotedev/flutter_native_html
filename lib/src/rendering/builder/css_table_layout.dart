@@ -778,6 +778,16 @@ class CssTableLayout {
     if (width == null && w != null && !w.isAuto) {
       if (w.unit == CssLengthUnit.percent) {
         if (w.value > 0) tableWidth = CssTableWidth.percent(w.value);
+      } else if (w.hasPercentage) {
+        // A math function with a percentage (`calc(100% - 20px)`): its
+        // percentage of the containing block plus its fixed part.
+        final linear = w.expression?.linear;
+        if (linear != null && linear.fraction > 0) {
+          tableWidth = CssTableWidth.percent(
+            linear.fraction * 100,
+            offset: linear.offset,
+          );
+        }
       } else {
         final px = _px(w, style);
         if (px != null) {

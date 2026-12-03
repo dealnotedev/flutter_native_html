@@ -498,4 +498,31 @@ void main() {
       expect(_columns(tester)[0], 7 * 14);
     });
   });
+
+  group('math functions', () {
+    testWidgets('a calc() table width is a percentage plus a length', (
+      tester,
+    ) async {
+      // Chrome: calc(100% - 20px) of a 600px container is 580px.
+      await _pump(
+        tester,
+        '<table style="width:calc(100% - 20px)" cellpadding="0" '
+        'cellspacing="0"><tr><td>A</td></tr></table>',
+      );
+      expect(tester.getSize(find.byType(CssTable)).width, 580);
+    });
+
+    testWidgets('a calc() width sizes a table of several columns', (
+      tester,
+    ) async {
+      // calc(50% + 100px) of 600px is 400px, shared by max-content 1:1.
+      await _pump(
+        tester,
+        '<table style="width:calc(50% + 100px)" cellpadding="0" '
+        'cellspacing="0"><tr><td>AB</td><td>CD</td></tr></table>',
+      );
+      expect(tester.getSize(find.byType(CssTable)).width, 400);
+      expect(_columns(tester), _widths([200, 200]));
+    });
+  });
 }

@@ -424,7 +424,7 @@ double cssTableMaxContent(
 /// containing block, or neither (`auto`).
 @immutable
 class CssTableWidth {
-  const CssTableWidth._(this.fixed, this.percent);
+  const CssTableWidth._(this.fixed, this.percent, [this.offset = 0]);
 
   /// A table without a specified width (shrink-to-fit).
   static const auto = CssTableWidth._(null, null);
@@ -433,8 +433,10 @@ class CssTableWidth {
   /// included).
   const CssTableWidth.fixed(double px) : this._(px, null);
 
-  /// A table [percent]% of its containing block wide.
-  const CssTableWidth.percent(double percent) : this._(null, percent);
+  /// A table [percent]% of its containing block wide, plus [offset] px (the
+  /// fixed part of a math function such as `calc(100% - 20px)`).
+  const CssTableWidth.percent(double percent, {double offset = 0})
+    : this._(null, percent, offset);
 
   /// The fixed width, if any.
   final double? fixed;
@@ -442,23 +444,38 @@ class CssTableWidth {
   /// The percentage, if any.
   final double? percent;
 
+  /// The px added to the resolved [percent]; 0 for a plain percentage.
+  final double offset;
+
   /// Whether the width is `auto`.
   bool get isAuto => fixed == null && percent == null;
+
+  /// The width a [percent] width resolves to against [basis] (the
+  /// containing block), less [inset]; never below zero. Null for a fixed
+  /// or `auto` width.
+  double? resolvePercent(double basis, {double inset = 0}) {
+    final percent = this.percent;
+    if (percent == null) return null;
+    return math.max(0.0, basis * percent / 100 + offset - inset);
+  }
 
   @override
   bool operator ==(Object other) =>
       other is CssTableWidth &&
       other.fixed == fixed &&
-      other.percent == percent;
+      other.percent == percent &&
+      other.offset == offset;
 
   @override
-  int get hashCode => Object.hash(fixed, percent);
+  int get hashCode => Object.hash(fixed, percent, offset);
 
   @override
   String toString() => fixed != null
       ? 'CssTableWidth(${fixed}px)'
       : percent != null
-      ? 'CssTableWidth($percent%)'
+      ? offset == 0
+            ? 'CssTableWidth($percent%)'
+            : 'CssTableWidth($percent% + ${offset}px)'
       : 'CssTableWidth.auto';
 }
 
@@ -537,7 +554,7 @@ CssTableColumnLayout layoutCssTableColumns({
   if (width.percent != null) {
     final basis = percentBasis ?? available;
     if (basis.isFinite) {
-      specified = math.max(0, basis * width.percent! / 100 - inset);
+      specified = width.resolvePercent(basis, inset: inset);
     }
   }
   double used;

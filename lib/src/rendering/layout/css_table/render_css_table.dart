@@ -823,11 +823,10 @@ class RenderCssTable extends RenderBox
       }
       var used =
           width.fixed ??
-          math.max(
-            0.0,
-            (available + _percentBasisExtra) * width.percent! / 100 -
-                _percentInset,
-          );
+          width.resolvePercent(
+            available + _percentBasisExtra,
+            inset: _percentInset,
+          )!;
       if (_maxWidth != null && used > _maxWidth!) used = _maxWidth!;
       used = math.max(used, math.max(fixedSum, _resolvedMinWidth(available)));
       if (available.isFinite && used > available) {
@@ -850,10 +849,11 @@ class RenderCssTable extends RenderBox
       final outer = _horizontalSpacing * 2;
       var used =
           width.fixed ??
-          (width.percent != null
-              ? (available + _percentBasisExtra) * width.percent! / 100 -
-                    _percentInset
-              : available);
+          width.resolvePercent(
+            available + _percentBasisExtra,
+            inset: _percentInset,
+          ) ??
+          available;
       used = math.max(
         math.max(used, outer),
         math.max(forcedMin, _resolvedMinWidth(available)),
