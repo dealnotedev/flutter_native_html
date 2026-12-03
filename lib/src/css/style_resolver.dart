@@ -410,10 +410,7 @@ class StyleResolver {
   /// root (`html`) element. On the root element itself `rem` refers to the
   /// initial font size, [rootFontSize].
   double _remBaseFor(dom.Element element) {
-    var root = element;
-    for (var parent = root.parent; parent != null; parent = parent.parent) {
-      root = parent;
-    }
+    final root = _rootOf(element);
     if (identical(root, element)) return rootFontSize;
     return _rootElementFontSizes[root] ??= resolve(
       root,
@@ -422,6 +419,34 @@ class StyleResolver {
   }
 
   final _rootElementFontSizes = <dom.Element, double>{};
+
+  /// The topmost ancestor of [element] (itself when it has no parent),
+  /// memoized along the path so a deep tree is walked once.
+  dom.Element _rootOf(dom.Element element) {
+    final path = <dom.Element>[];
+    dom.Element current = element;
+    dom.Element root;
+    while (true) {
+      final known = _roots[current];
+      if (known != null) {
+        root = known;
+        break;
+      }
+      path.add(current);
+      final parent = current.parent;
+      if (parent == null) {
+        root = current;
+        break;
+      }
+      current = parent;
+    }
+    for (final visited in path) {
+      _roots[visited] = root;
+    }
+    return root;
+  }
+
+  final _roots = <dom.Element, dom.Element>{};
 
   /// The scheme the system colours of [element] use: dark only when the
   /// view is dark and the element's `color-scheme` allows dark.
