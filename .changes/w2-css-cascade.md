@@ -13,6 +13,7 @@
 - `dir="auto"` (and `<bdi>`) take their direction from the first strong character of their text, skipping `bdi`, `script`, `style`, `textarea` and `dir`-attributed descendants and isolated runs. The `dir` attribute works on every element.
 - `text-align: start`/`end` resolve against the element's direction (an RTL `start` is right), `match-parent` takes the parent's resolution, and `-webkit-left`, `-webkit-right` and `-webkit-center` are supported.
 - The `lang` attribute (or `xml:lang`) sets `TextStyle.locale` on the text, so Han characters use the glyphs of the message's language; `lang=""` resets it.
+- Text without a CSS `line-height` uses `normal` (the font's metrics) as in a browser, instead of a hard-coded 1.35, so plain messages are as tall as in a WebView. `line-height: normal` and an unset line height now behave the same, and a block's normal line height is the minimum height of its lines when they hold smaller text. The new `HtmlRenderConfig.defaultLineHeight` restores a fixed multiplier (for example 1.35) for hosts that want looser lines; author `line-height` values still win.
 - New style fields for custom handlers: `HtmlStyle.textDecorationStyle`, `textDecorationThickness`, `textUnderlineOffset`, `propagatedDecorations` (a list of the new `HtmlTextDecoration`), `decorationsForText`, `ownDecoration`, `locale`, `unicodeBidi` (the new `CssUnicodeBidi`: `bdi` isolates, `bdo` overrides, `[dir]` isolates) and `logicalTextAlign`.
 
 #### Breaking changes
@@ -20,4 +21,5 @@
 - `HtmlStyle.textDecoration` is now the element's own `text-decoration-line` and is no longer inherited; read `HtmlStyle.decorationsForText` (or the `TextStyle` from `toTextStyle()`) for the lines drawn on the text.
 - `HtmlStyle.textAlign` holds the resolved physical alignment: `start` and `end` become `left` or `right` (the keyword stays in `logicalTextAlign`).
 - `HtmlStyle.anchorColor` is deprecated and ignored: a link no longer forces its colour onto its descendants.
+- The default line height is CSS `normal` (about 1.15 for common fonts) instead of 1.35: messages without `line-height` render shorter. Pass `HtmlRenderConfig(defaultLineHeight: 1.35)` to keep the previous spacing.
 - Visible defaults changed to match browsers: `dt` is no longer bold, `blockquote` and `dd` indent by 40px instead of 2.5em, heading margins and the `h6` size follow Chrome, `<small>`/`<sub>`/`<sup>` are 1/1.2 of the parent size instead of 0.833/0.75, and the default `<hr>` is 2px of gray instead of 1px of faded text colour.

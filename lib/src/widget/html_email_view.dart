@@ -796,7 +796,8 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       color: config.defaultColor ?? colors.text,
       fontFamilies: rootFontFamily != null ? [rootFontFamily] : null,
       fallbackFontFamily: config.fallbackFontFamily,
-      lineHeight: 1.35,
+      // CSS `normal` (font metrics) unless the host asks for another.
+      lineHeight: config.defaultLineHeight,
     );
     final resolver = StyleResolver(
       stylesheet: parsed.stylesheet,

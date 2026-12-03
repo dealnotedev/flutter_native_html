@@ -247,6 +247,7 @@ class HtmlRenderConfig {
     this.defaultColor,
     this.defaultFontFamily,
     this.fallbackFontFamily = 'serif',
+    this.defaultLineHeight,
     this.linkColor,
     this.colorMode = HtmlEmailColorMode.auto,
     this.brightness,
@@ -287,6 +288,11 @@ class HtmlRenderConfig {
          'fitToWidthMinScale must be greater than 0 and at most 1',
        ),
        assert(baseFontSize > 0 && baseFontSize < double.infinity),
+       assert(
+         defaultLineHeight == null ||
+             (defaultLineHeight >= 0 && defaultLineHeight < double.infinity),
+         'defaultLineHeight must be finite and nonnegative',
+       ),
        assert(
          fallbackHorizontalPadding >= 0 &&
              fallbackHorizontalPadding < double.infinity,
@@ -433,7 +439,23 @@ class HtmlRenderConfig {
   /// family. Use `system-ui` for the platform's standard UI font.
   final String fallbackFontFamily;
 
-  /// Overrides the default link color (the UA blue) when set.
+  /// The line height of text without a CSS `line-height`, as a multiple of
+  /// the font size (the root's `line-height`).
+  ///
+  /// Null (the default) is CSS `normal`, as in a browser: lines take the
+  /// height the font's metrics give (about 1.15 for Arial or Roboto), so a
+  /// message without line heights has the height a WebView shows. Set it
+  /// (for example to 1.35) for looser lines in plain messages; author
+  /// `line-height` values still win.
+  final double? defaultLineHeight;
+
+  /// The user-agent colour of links (`<a href>`), replacing the default
+  /// blue when set.
+  ///
+  /// Like a browser's link colour it sits below the message's own styles:
+  /// a `color` in the message's CSS, a `<body link>` colour and a
+  /// `<font color>` inside the link all win. Anchors without `href`
+  /// (bookmarks) are not links and keep the surrounding colour.
   final Color? linkColor;
 
   /// Body appearance, independent of the Flutter application's theme.
@@ -672,6 +694,8 @@ class HtmlRenderConfig {
     String? defaultFontFamily,
     bool clearDefaultFontFamily = false,
     String? fallbackFontFamily,
+    double? defaultLineHeight,
+    bool clearDefaultLineHeight = false,
     Color? linkColor,
     bool clearLinkColor = false,
     HtmlEmailColorMode? colorMode,
@@ -772,6 +796,11 @@ class HtmlRenderConfig {
         clearDefaultFontFamily,
       ),
       fallbackFontFamily: fallbackFontFamily ?? this.fallbackFontFamily,
+      defaultLineHeight: pick(
+        defaultLineHeight,
+        this.defaultLineHeight,
+        clearDefaultLineHeight,
+      ),
       linkColor: pick(linkColor, this.linkColor, clearLinkColor),
       colorMode: colorMode ?? this.colorMode,
       brightness: pick(brightness, this.brightness, clearBrightness),
@@ -872,6 +901,7 @@ class HtmlRenderConfig {
         other.defaultColor == defaultColor &&
         other.defaultFontFamily == defaultFontFamily &&
         other.fallbackFontFamily == fallbackFontFamily &&
+        other.defaultLineHeight == defaultLineHeight &&
         other.linkColor == linkColor &&
         other.colorMode == colorMode &&
         other.brightness == brightness &&
@@ -926,6 +956,7 @@ class HtmlRenderConfig {
     defaultColor,
     defaultFontFamily,
     fallbackFontFamily,
+    defaultLineHeight,
     linkColor,
     colorMode,
     brightness,
