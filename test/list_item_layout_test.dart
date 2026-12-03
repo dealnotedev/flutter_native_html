@@ -421,6 +421,27 @@ void main() {
       ('<li><p></p></li>', 72.0),
       ('<li><div style="margin-top:16px"></div></li>', 72.0),
       ('<li style="margin:10px 0"></li>', 60.0),
+      // Beside blocks, the marker's line extends the item's border box,
+      // padding and borders included; the margin of an empty block still
+      // leaves through an edge without padding.
+      ('<li style="padding-top:4px"><p></p></li>', 56.0),
+      ('<li style="padding-bottom:4px"><p></p></li>', 56.0),
+      ('<li style="border-top:4px solid"><p></p></li>', 56.0),
+      ('<li style="padding:4px 0"><p></p></li>', 44.0),
+      ('<li style="padding-top:24px"><p></p></li>', 60.0),
+      ('<li style="padding-top:4px"><p style="margin:0"></p></li>', 40.0),
+      ('<li style="padding:4px 0 6px"><div></div></li>', 40.0),
+      (
+        '<li style="padding-top:4px"><div style="height:10px"></div></li>',
+        40.0,
+      ),
+      (
+        '<li style="padding-top:4px"><div style="height:30px"></div></li>',
+        54.0,
+      ),
+      // Without blocks, the line is the content's.
+      ('<li style="padding-top:4px"></li>', 44.0),
+      ('<li style="padding-top:4px"><span></span></li>', 44.0),
       // Not a list item, or no marker: nothing to keep a line for.
       ('<li style="display:block"></li>', 20.0),
       ('<li style="display:inline"></li>', 20.0),

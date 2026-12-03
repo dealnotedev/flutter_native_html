@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../../css/css_length.dart';
 import '../../css/html_style.dart';
 import '../../css/list_counter_styles.dart';
 import '../builder/predicates.dart';
@@ -98,6 +99,7 @@ class ListHandler extends HtmlElementHandler {
                 style: style,
                 marker: marker,
                 content: content,
+                blockEdges: null,
               ),
         children: marker == null || !inside
             ? null
@@ -135,8 +137,15 @@ class ListHandler extends HtmlElementHandler {
         clears: clears,
         clearSide: clearSide,
         keepsEmptyLine: true,
-        wrapContent: (content) =>
-            _OutsideMarkerItem(style: style, marker: marker, content: content),
+        wrapContent: (content) => _OutsideMarkerItem(
+          style: style,
+          marker: marker,
+          content: content,
+          // Beside blocks, the marker's line extends the border box.
+          blockEdges: results.any((result) => result is! InlineResult)
+              ? _verticalEdges(style)
+              : 0,
+        ),
       ),
     ];
   }
@@ -274,11 +283,16 @@ class _OutsideMarkerItem extends StatelessWidget {
     required this.style,
     required this.marker,
     required this.content,
+    required this.blockEdges,
   });
 
   final HtmlStyle style;
   final _ItemMarker marker;
   final Widget content;
+
+  /// See [CssListItemBox.blockEdges]; null when the content is laid out
+  /// without the item's padding (a floated item).
+  final double? blockEdges;
 
   @override
   Widget build(BuildContext context) {
@@ -289,6 +303,7 @@ class _OutsideMarkerItem extends StatelessWidget {
       emptyLineBaseline: line.baseline,
       markerHasOwnHeight: marker.image != null,
       markerInset: _startInset(style),
+      blockEdges: blockEdges ?? 0,
       // A marker of font size 0 draws nothing, but keeps its line.
       marker: style.resolvedFontSize > 0
           ? marker.widget(style, inside: false)
@@ -296,6 +311,31 @@ class _OutsideMarkerItem extends StatelessWidget {
       content: content,
     );
   }
+}
+
+/// The padding and borders of an item with [style] at its top and bottom,
+/// in px (a percentage padding counts as none).
+double _verticalEdges(HtmlStyle style) {
+  double padding(CssLength? length) {
+    if (length == null || length.isAuto || length.hasPercentage) return 0;
+    final px = length.resolve(
+      fontSize: style.resolvedFontSize,
+      rootFontSize: style.resolvedFontSize,
+    );
+    return px != null && px.isFinite && px > 0 ? px : 0;
+  }
+
+  double border(CssBorderSide? side) =>
+      side == null ||
+          side.style.isNone ||
+          !side.width.isFinite ||
+          side.width <= 0
+      ? 0
+      : side.width;
+  return padding(style.padding?.top) +
+      padding(style.padding?.bottom) +
+      border(style.borders?.top) +
+      border(style.borders?.bottom);
 }
 
 /// The padding and border of an item with [style] at its inline start, in

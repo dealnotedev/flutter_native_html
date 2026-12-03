@@ -52,7 +52,10 @@
 - **Fixed: empty list items** keep the line of their marker, also when they
   hold only empty blocks (`<li><div></div></li>`) or have `font-size:0`,
   and the margins of such empty content are placed above and below that
-  line. An empty item that is not a list item (`display:block`, `inline`,
+  line. Beside such blocks the line extends the item's border box, its
+  padding and borders included, as in Chrome (`<li style="padding-top:4px">
+  <p></p></li>` is 20px tall in a 20px line, not 24px); an item without
+  blocks keeps the line inside its padding. An empty item that is not a list item (`display:block`, `inline`,
   floated) or has no marker takes no line, and its margins collapse through
   it.
 - **New: list semantics.** Lists have the list role and their items the

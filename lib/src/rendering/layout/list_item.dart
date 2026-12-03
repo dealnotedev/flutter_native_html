@@ -31,7 +31,8 @@ enum CssListItemSlot {
 /// When the content has no line box (an empty item, or one holding only
 /// empty blocks or a block image), the marker sits on a line of its own at
 /// the top of the content, and the item is at least [emptyLineHeight] tall
-/// (Chrome gives an empty list item the line of its marker).
+/// (Chrome gives an empty list item the line of its marker): its content
+/// when it has no blocks, its border box when it has ([blockEdges]).
 class CssListItemBox
     extends SlottedMultiChildRenderObjectWidget<CssListItemSlot, RenderBox> {
   /// Lays [content] out with [marker] beside its first line.
@@ -44,7 +45,16 @@ class CssListItemBox
     required this.emptyLineBaseline,
     this.markerHasOwnHeight = false,
     this.markerInset = 0,
+    this.blockEdges = 0,
   });
+
+  /// The item's vertical padding and borders, in px, when its content is
+  /// blocks (empty `<p>`s, a block image): an item without line boxes is
+  /// then at least [emptyLineHeight] tall with them, as Chrome extends the
+  /// item's border box (not its content) to the marker's line when it
+  /// positions the marker without line boxes. Zero for an item without
+  /// blocks, whose marker's line is a line of its content.
+  final double blockEdges;
 
   /// The item's padding and border at the inline start, in px: the marker
   /// hangs outside the item's border box (CSS Lists 3, as Chrome draws
@@ -92,6 +102,7 @@ class CssListItemBox
         emptyLineBaseline: emptyLineBaseline,
         markerHasOwnHeight: markerHasOwnHeight,
         markerInset: markerInset,
+        blockEdges: blockEdges,
       );
 
   @override
@@ -104,7 +115,8 @@ class CssListItemBox
       ..emptyLineHeight = emptyLineHeight
       ..emptyLineBaseline = emptyLineBaseline
       ..markerHasOwnHeight = markerHasOwnHeight
-      ..markerInset = markerInset;
+      ..markerInset = markerInset
+      ..blockEdges = blockEdges;
   }
 }
 
@@ -125,7 +137,22 @@ class RenderCssListItem extends RenderBox
     required this._emptyLineBaseline,
     this._markerHasOwnHeight = false,
     this._markerInset = 0,
+    this._blockEdges = 0,
   });
+
+  double _blockEdges;
+
+  /// See [CssListItemBox.blockEdges].
+  double get blockEdges => _blockEdges;
+  set blockEdges(double value) {
+    if (value == _blockEdges) return;
+    _blockEdges = value;
+    markNeedsLayout();
+  }
+
+  /// The least height of content without line boxes.
+  double get _emptyContentHeight =>
+      math.max(0.0, _emptyLineHeight - _blockEdges);
 
   double _markerInset;
 
@@ -230,12 +257,16 @@ class RenderCssListItem extends RenderBox
       _content?.getMaxIntrinsicWidth(height) ?? 0;
 
   @override
-  double computeMinIntrinsicHeight(double width) =>
-      math.max(_content?.getMinIntrinsicHeight(width) ?? 0, _emptyLineHeight);
+  double computeMinIntrinsicHeight(double width) => math.max(
+    _content?.getMinIntrinsicHeight(width) ?? 0,
+    _emptyContentHeight,
+  );
 
   @override
-  double computeMaxIntrinsicHeight(double width) =>
-      math.max(_content?.getMaxIntrinsicHeight(width) ?? 0, _emptyLineHeight);
+  double computeMaxIntrinsicHeight(double width) => math.max(
+    _content?.getMaxIntrinsicHeight(width) ?? 0,
+    _emptyContentHeight,
+  );
 
   /// The layout of the item: its size, the marker's top and its baseline,
   /// from the content's [contentSize] and first [contentBaseline] and the
@@ -265,7 +296,11 @@ class RenderCssListItem extends RenderBox
         bottom = math.max(bottom, top + markerSize.height);
       }
     }
-    final height = math.max(contentSize.height, bottom);
+    // Beside blocks, the line extends the item's border box.
+    final height = math.max(
+      contentSize.height,
+      math.max(0.0, bottom - _blockEdges),
+    );
     return (
       size: constraints.constrain(Size(contentSize.width, height)),
       markerTop: top,
@@ -371,7 +406,7 @@ class RenderCssListItem extends RenderBox
       // or below the marker's own line when the content has no line box.
       var inFlow = contentSize.height - participant.floatOverhang;
       if (contentBaseline == null) {
-        inFlow = math.max(inFlow, _emptyLineHeight);
+        inFlow = math.max(inFlow, _emptyContentHeight);
       }
       _floatOverhang = math.max(0.0, size.height - inFlow);
       _firstLineStart =
