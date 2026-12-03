@@ -10,6 +10,7 @@ import '../html_render_context.dart';
 import '../layout/block_column.dart';
 import '../layout/float_flow.dart';
 import '../layout/float_text_wrap.dart';
+import '../layout/inline_vertical_align.dart' show CssLineRelativeBoxes;
 import '../layout/inline_box_fragments.dart' show InlineBoxDecorations;
 import '../layout/paragraph_min_width.dart';
 import '../layout/vertical_align_box.dart';
@@ -365,6 +366,7 @@ class FloatLayout {
     Widget? node = paragraph;
     var softBreaks = false;
     var inlineBoxes = false;
+    var lineRelative = false;
     if (node is ParagraphMinWidth) node = node.child;
     if (node is SoftBreakSelection) {
       softBreaks = true;
@@ -376,24 +378,38 @@ class FloatLayout {
       inlineBoxes = true;
       node = node.child;
     }
+    // Each run of lines aligns its top and bottom boxes with its lines.
+    if (node is CssLineRelativeBoxes) {
+      lineRelative = true;
+      node = node.child;
+    }
     if (node is! Text) return paragraph;
     return FloatWrapText(
       paragraph: paragraph,
       text: node,
-      wrapSegment: switch ((softBreaks, inlineBoxes)) {
-        (false, false) => null,
-        (true, false) => _softBreaks,
-        (false, true) => _inlineBoxes,
-        (true, true) => (segment) => _softBreaks(_inlineBoxes(segment)),
-      },
+      wrapSegment: softBreaks || inlineBoxes || lineRelative
+          ? _segmentWrapper(
+              softBreaks: softBreaks,
+              inlineBoxes: inlineBoxes,
+              lineRelative: lineRelative,
+            )
+          : null,
     );
   }
 
-  static Widget _softBreaks(Widget segment) =>
-      SoftBreakSelection(child: segment);
-
-  static Widget _inlineBoxes(Widget segment) =>
-      InlineBoxDecorations(child: segment);
+  /// Wraps a run of a paragraph's lines in the helpers the paragraph had,
+  /// in the same order. Static, so the closure captures only the flags.
+  static Widget Function(Widget segment) _segmentWrapper({
+    required bool softBreaks,
+    required bool inlineBoxes,
+    required bool lineRelative,
+  }) => (segment) {
+    var wrapped = segment;
+    if (lineRelative) wrapped = CssLineRelativeBoxes(child: wrapped);
+    if (inlineBoxes) wrapped = InlineBoxDecorations(child: wrapped);
+    if (softBreaks) wrapped = SoftBreakSelection(child: wrapped);
+    return wrapped;
+  };
 
   /// Flows [results] top to bottom into a float flow, collapsing the
   /// margins between the blocks; the margins at the run's edges are left

@@ -582,5 +582,96 @@ void main() {
         expect(tester.takeException(), isNull, reason: html);
       }
     });
+
+    testWidgets('paragraphs with top and bottom boxes pass the intrinsic '
+        'size checks', (tester) async {
+      // The line box is measured with the top and bottom boxes taking no
+      // height; their dry layout follows, and the paragraph's dry layout
+      // is its real one (a top-aligned icon chip: real 19px, dry 32px).
+      for (final html in [
+        '<table><tr><td style="padding:6px 8px;border:1px solid #ccc">'
+            '<img width="18" height="18" style="vertical-align:top"> Label'
+            '</td></tr></table>',
+        '<p>x<span style="display:inline-block;height:50px;width:10px">'
+            '</span><span style="display:inline-block;vertical-align:top;'
+            'height:20px;width:10px"></span></p>',
+        '<p>Text <img width="18" height="30" style="vertical-align:bottom">'
+            ' more</p>',
+        '<p>Text <span style="vertical-align:bottom">low</span> more<span '
+            'style="display:inline-block;height:40px;width:5px"></span></p>',
+      ]) {
+        debugCheckIntrinsicSizes = true;
+        try {
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Align(
+                alignment: Alignment.topLeft,
+                child: SizedBox(
+                  width: 400,
+                  child: HtmlEmailView(
+                    html: html,
+                    config: const HtmlRenderConfig(defaultLineHeight: 1.35),
+                  ),
+                ),
+              ),
+            ),
+          );
+        } finally {
+          debugCheckIntrinsicSizes = false;
+        }
+        expect(tester.takeException(), isNull, reason: html);
+        final box = tester.renderObject<RenderBox>(
+          find.byType(CssLineRelativeBoxes),
+        );
+        RenderObject.debugCheckingIntrinsics = true;
+        try {
+          expect(box.getDryLayout(box.constraints), box.size, reason: html);
+          expect(
+            box.getMinIntrinsicHeight(box.size.width),
+            closeTo(box.size.height, 0.01),
+            reason: html,
+          );
+        } finally {
+          RenderObject.debugCheckingIntrinsics = false;
+        }
+      }
+    });
+  });
+
+  group('top and bottom boxes beside a float', () {
+    testWidgets('the paragraph starts beside a float shorter than its first '
+        'line', (tester) async {
+      // 27fb902 and Chrome: "Alpha" starts beside the 30px float, as with a
+      // middle-aligned icon, whatever the float's height (the paragraph was
+      // pushed below a 5 or 20px float).
+      for (final height in [5, 20, 40, 60]) {
+        for (final align in ['top', 'middle']) {
+          await _pump(
+            tester,
+            '<img align="left" width="30" height="$height"><p style="margin:0">'
+            'Alpha <img width="20" height="40"> Bravo <img width="18" '
+            'height="18" style="vertical-align:$align"> Charlie Delta Echo '
+            'Foxtrot Golf Hotel India Juliet</p>',
+          );
+          final reason = '$height $align';
+          final (paragraph, box) = _glyph(tester, 'A');
+          final alpha = paragraph.localToGlobal(Offset(box.left, box.top));
+          expect(alpha.dx, closeTo(30, 0.5), reason: reason);
+          expect(alpha.dy, closeTo(30, 0.5), reason: reason);
+        }
+      }
+      await _pump(
+        tester,
+        '<div style="float:left;width:30px;height:5px"></div><p '
+        'style="margin:0">x<span style="display:inline-block;height:50px;'
+        'width:10px"></span><span style="display:inline-block;'
+        'vertical-align:top;height:20px;width:10px"></span></p>',
+      );
+      final (paragraph, box) = _glyph(tester, 'x');
+      expect(
+        paragraph.localToGlobal(Offset(box.left, box.top)).dx,
+        closeTo(30, 0.5),
+      );
+    });
   });
 }

@@ -178,42 +178,75 @@ class RenderCssInlineBlockBaseline extends RenderProxyBox {
   set lineAlign(CssLineAlign? value) {
     if (value == _lineAlign) return;
     _lineAlign = value;
+    _probe = false;
     _lineBaseline = null;
+    _lineConstraints = null;
     markNeedsLayout();
   }
 
-  /// Whether the box takes no height in its line, to measure the line
-  /// without it ([CssLineRelativeBoxes]).
-  bool _probe = false;
-
   /// The baseline that puts a line-relative box on its line's top or
-  /// bottom, as [CssLineRelativeBoxes] measured it.
+  /// bottom, as [CssLineRelativeBoxes] measured it, and the box's
+  /// constraints it holds for (its dry baseline under them too).
   double? _lineBaseline;
+  BoxConstraints? _lineConstraints;
+
+  /// Whether the box takes no height in its line, to measure the line
+  /// without it ([CssLineRelativeBoxes]); its dry layout agrees.
+  bool _probe = false;
 
   /// Lays the box out without height, its baseline at its top: the line
   /// it is in is then as tall as the rest of its content.
   void _measureLine() {
+    if (_probe) return;
     _probe = true;
-    _lineBaseline = null;
     markNeedsLayout();
   }
 
-  /// Puts the box's baseline [baseline] below its top, which aligns it
-  /// with its line box.
+  /// Puts the box's baseline [baseline] below its top under the
+  /// constraints it was measured with, which aligns it with its line box;
+  /// null [baseline] for its own.
   void _alignWithLine(double? baseline) {
+    if (!_probe &&
+        baseline == _lineBaseline &&
+        constraints == _lineConstraints) {
+      return;
+    }
     _probe = false;
     _lineBaseline = baseline;
+    _lineConstraints = constraints;
     markNeedsLayout();
   }
 
   /// The height of the box, also while it is measured without one.
   double _boxHeight = 0;
 
+  /// The dry height of the box under [constraints], also while it is
+  /// measured without one.
+  double _dryHeight(BoxConstraints constraints) {
+    final child = this.child;
+    if (child == null) return 0;
+    return cssDryMemo(
+      this,
+      #dryLayout,
+      constraints,
+      () => child.getDryLayout(constraints),
+    ).height;
+  }
+
   @override
   void performLayout() {
-    super.performLayout();
-    _boxHeight = size.height;
-    if (_probe) size = Size(size.width, 0);
+    final child = this.child;
+    if (child == null) {
+      size = constraints.smallest;
+      _boxHeight = size.height;
+      return;
+    }
+    child.layout(constraints, parentUsesSize: true);
+    _boxHeight = child.size.height;
+    // Set once: the size is checked against the dry layout when set.
+    size = _probe
+        ? constraints.constrain(Size(child.size.width, 0))
+        : child.size;
   }
 
   double? _dryDescent;
@@ -259,7 +292,7 @@ class RenderCssInlineBlockBaseline extends RenderProxyBox {
   /// (or its bottom), shifted, or the one that aligns it with its line.
   double _baselineOf(RenderBox child, TextBaseline baseline) {
     if (_probe) return 0;
-    if (_lineBaseline case final line?) return line;
+    if (_lineBaseline case final line? when lineAlign != null) return line;
     final last = _clipsOverflow ? null : _lastBaseline(child, baseline, 0);
     return (last ?? child.size.height) + _shift;
   }
@@ -371,12 +404,14 @@ class RenderCssInlineBlockBaseline extends RenderProxyBox {
   Size computeDryLayout(covariant BoxConstraints constraints) {
     final child = this.child;
     if (child == null) return constraints.smallest;
-    return cssDryMemo(
+    final dry = cssDryMemo(
       this,
       #dryLayout,
       constraints,
       () => child.getDryLayout(constraints),
     );
+    // Measured without height, as the probe lays it out.
+    return _probe ? constraints.constrain(Size(dry.width, 0)) : dry;
   }
 
   @override
@@ -385,6 +420,13 @@ class RenderCssInlineBlockBaseline extends RenderProxyBox {
     TextBaseline baseline,
   ) {
     if (child == null) return null;
+    if (_probe) return 0;
+    // The baseline the paragraph's line-relative layout set for these
+    // constraints, as the real layout uses it.
+    if (_lineBaseline case final line?
+        when lineAlign != null && constraints == _lineConstraints) {
+      return line;
+    }
     if (_laidOutBaseline case (
       final at,
       final alphabetic,
@@ -436,11 +478,16 @@ CssLength? verticalAlignLength(String? verticalAlign) =>
 
 /// A paragraph holding boxes with `vertical-align: top` or `bottom`
 /// ([CssLineAlign]): the text engine only aligns boxes with the text, so
-/// the paragraph is laid out once with those boxes taking no height, which
-/// gives each line box from the rest of its content, and again with each
-/// box's baseline set so that its top (bottom) edge is on its line box's
-/// top (bottom), as CSS 2.1 §10.8 places them. A box taller than its line
-/// grows the line downwards (upwards).
+/// the paragraph's lines are first measured with those boxes taking no
+/// height, which gives each line box from the rest of its content, and the
+/// paragraph is then laid out with each box's baseline set so that its top
+/// (bottom) edge is on its line box's top (bottom), as CSS 2.1 §10.8 places
+/// them. A box taller than its line grows the line downwards (upwards).
+///
+/// The measuring pass is dry (a text painter with the children's dry
+/// sizes), so no box is ever laid out at a size its dry layout disagrees
+/// with, and the dry layout and intrinsic heights of the paragraph are
+/// those of its real layout.
 class CssLineRelativeBoxes extends SingleChildRenderObjectWidget {
   /// Aligns the line-relative boxes of the paragraph [child].
   const CssLineRelativeBoxes({super.key, required super.child});
@@ -463,25 +510,187 @@ class RenderCssLineRelativeBoxes extends RenderProxyBox {
     return null;
   }
 
-  /// The line-relative boxes placed in [paragraph]'s own lines (not those
-  /// of nested inline boxes).
-  static List<RenderCssInlineBlockBaseline> _boxesOf(
+  /// For each inline child of [paragraph] in order, the line-relative box
+  /// it is or holds through single-child wrappers (not those of nested
+  /// inline boxes), or null.
+  static List<RenderCssInlineBlockBaseline?> _boxesOf(
     RenderParagraph paragraph,
   ) {
-    final boxes = <RenderCssInlineBlockBaseline>[];
+    final boxes = <RenderCssInlineBlockBaseline?>[];
     paragraph.visitChildren((child) {
       RenderObject? node = child;
+      RenderCssInlineBlockBaseline? found;
       for (var depth = 0; node != null && depth < 8; depth++) {
         if (node is RenderCssInlineBlockBaseline) {
-          if (node.lineAlign != null) boxes.add(node);
-          return;
+          if (node.lineAlign != null) found = node;
+          break;
         }
-        if (node is! RenderObjectWithChildMixin) return;
+        if (node is! RenderObjectWithChildMixin) break;
         node = node.child;
       }
+      boxes.add(found);
     });
     return boxes;
   }
+
+  /// The dry size of [box] under [constraints]; content without a dry
+  /// layout counts as empty instead of throwing.
+  static Size _drySize(RenderBox box, BoxConstraints constraints) {
+    var outermost = false;
+    assert(() {
+      if (!RenderObject.debugCheckingIntrinsics) {
+        RenderObject.debugCheckingIntrinsics = true;
+        outermost = true;
+      }
+      return true;
+    }());
+    try {
+      return cssDryMemo(
+        box,
+        #dryLayout,
+        constraints,
+        () => box.getDryLayout(constraints),
+      );
+    } finally {
+      assert(() {
+        if (outermost) RenderObject.debugCheckingIntrinsics = false;
+        return true;
+      }());
+    }
+  }
+
+  /// A text painter with [paragraph]'s text and settings, its inline
+  /// children measured dry under [childConstraints] and the line-relative
+  /// [boxes] on the baselines [baselines] (without height in the line while
+  /// [baselines] is null), laid out under [constraints] as the paragraph
+  /// lays its text out.
+  static TextPainter _painter(
+    RenderParagraph paragraph,
+    List<RenderCssInlineBlockBaseline?> boxes,
+    BoxConstraints constraints,
+    BoxConstraints childConstraints, {
+    List<double?>? baselines,
+  }) {
+    final painter = TextPainter(
+      text: paragraph.text,
+      textAlign: paragraph.textAlign,
+      textDirection: paragraph.textDirection,
+      textScaler: paragraph.textScaler,
+      maxLines: paragraph.maxLines,
+      locale: paragraph.locale,
+      strutStyle: paragraph.strutStyle,
+      textWidthBasis: paragraph.textWidthBasis,
+      textHeightBehavior: paragraph.textHeightBehavior,
+      ellipsis: paragraph.overflow == TextOverflow.ellipsis ? '…' : null,
+    );
+    final dimensions = <PlaceholderDimensions>[];
+    var index = 0;
+    for (
+      var child = paragraph.firstChild;
+      child != null;
+      child = paragraph.childAfter(child), index++
+    ) {
+      final span = (child.parentData! as TextParentData).span;
+      if (span == null) {
+        dimensions.add(PlaceholderDimensions.empty);
+        continue;
+      }
+      final size = _drySize(child, childConstraints);
+      final lineRelative = index < boxes.length && boxes[index] != null;
+      final measuring = lineRelative && baselines == null;
+      double? baselineOffset;
+      if (span.alignment == PlaceholderAlignment.baseline) {
+        baselineOffset = measuring
+            ? 0
+            : lineRelative
+            ? baselines![index]
+            : null;
+        baselineOffset ??=
+            cssDryBaselineOf(child, childConstraints, span.baseline!) ??
+            size.height;
+      }
+      dimensions.add(
+        PlaceholderDimensions(
+          size: measuring ? Size(size.width, 0) : size,
+          alignment: span.alignment,
+          baseline: span.baseline,
+          baselineOffset: baselineOffset,
+        ),
+      );
+    }
+    painter
+      ..setPlaceholderDimensions(dimensions)
+      ..layout(
+        minWidth: constraints.minWidth,
+        maxWidth:
+            paragraph.softWrap || paragraph.overflow == TextOverflow.ellipsis
+            ? constraints.maxWidth
+            : double.infinity,
+      );
+    return painter;
+  }
+
+  /// The baseline that aligns each line-relative box of [boxes] (indexed
+  /// like [paragraph]'s inline children) with its line box when
+  /// [paragraph] is laid out under [constraints]; null for the other
+  /// children and for a box whose line was not found (ellipsized).
+  static List<double?> _lineBaselines(
+    RenderParagraph paragraph,
+    List<RenderCssInlineBlockBaseline?> boxes,
+    BoxConstraints constraints,
+    BoxConstraints childConstraints,
+  ) {
+    final painter = _painter(paragraph, boxes, constraints, childConstraints);
+    try {
+      final length = paragraph.text
+          .toPlainText(includeSemanticsLabels: false)
+          .length;
+      final lines = length == 0
+          ? const <TextBox>[]
+          : painter.getBoxesForSelection(
+              TextSelection(baseOffset: 0, extentOffset: length),
+              boxHeightStyle: BoxHeightStyle.max,
+            );
+      final placed = painter.inlinePlaceholderBoxes ?? const <TextBox>[];
+      return [
+        for (var i = 0; i < boxes.length; i++)
+          switch (boxes[i]) {
+            final box? when i < placed.length => _lineBaseline(
+              box,
+              placed[i].top,
+              box._dryHeight(childConstraints),
+              lines,
+            ),
+            _ => null,
+          },
+      ];
+    } finally {
+      painter.dispose();
+    }
+  }
+
+  /// The baseline of [box], [height] px tall and measured without height
+  /// at [y] (its line's baseline), that puts its top (bottom) on the top
+  /// (bottom) of the line among [lines] holding [y].
+  static double? _lineBaseline(
+    RenderCssInlineBlockBaseline box,
+    double y,
+    double height,
+    List<TextBox> lines,
+  ) {
+    for (final line in lines) {
+      if (line.top <= y + 0.01 && y - 0.01 <= line.bottom) {
+        return box.lineAlign == CssLineAlign.top
+            ? y - line.top
+            : height - (line.bottom - y);
+      }
+    }
+    return null;
+  }
+
+  /// The constraints the paragraph lays its inline children out with.
+  static BoxConstraints _childConstraints(BoxConstraints constraints) =>
+      BoxConstraints(maxWidth: constraints.maxWidth);
 
   @override
   void performLayout() {
@@ -491,14 +700,17 @@ class RenderCssLineRelativeBoxes extends RenderProxyBox {
       return;
     }
     final paragraph = _paragraph();
-    final boxes = paragraph == null
-        ? const <RenderCssInlineBlockBaseline>[]
-        : _boxesOf(paragraph);
+    final boxes = [
+      if (paragraph != null)
+        for (final box in _boxesOf(paragraph)) ?box,
+    ];
     if (boxes.isEmpty) {
       child.layout(constraints, parentUsesSize: true);
       size = child.size;
       return;
     }
+    // The real boxes, measured without height: the text engine gives each
+    // line box from the rest of its content. Their dry layouts agree.
     invokeLayoutCallback<BoxConstraints>((_) {
       for (final box in boxes) {
         box._measureLine();
@@ -514,28 +726,16 @@ class RenderCssLineRelativeBoxes extends RenderProxyBox {
             TextSelection(baseOffset: 0, extentOffset: length),
             boxHeightStyle: BoxHeightStyle.max,
           );
-    final baselines = <double?>[];
-    for (final box in boxes) {
-      // Without height, the box's top is on its line's baseline.
-      final y = box.localToGlobal(Offset.zero, ancestor: paragraph).dy;
-      TextBox? line;
-      for (final candidate in lines) {
-        if (candidate.top <= y + 0.01 && y - 0.01 <= candidate.bottom) {
-          line = candidate;
-          break;
-        }
-      }
-      if (line == null) {
-        baselines.add(null);
-        continue;
-      }
-      final height = box._boxHeight;
-      baselines.add(
-        box.lineAlign == CssLineAlign.top
-            ? y - line.top
-            : height - (line.bottom - y),
-      );
-    }
+    final baselines = [
+      for (final box in boxes)
+        // Without height, the box's top is on its line's baseline.
+        _lineBaseline(
+          box,
+          box.localToGlobal(Offset.zero, ancestor: paragraph).dy,
+          box._boxHeight,
+          lines,
+        ),
+    ];
     invokeLayoutCallback<BoxConstraints>((_) {
       for (var i = 0; i < boxes.length; i++) {
         boxes[i]._alignWithLine(baselines[i]);
@@ -544,4 +744,62 @@ class RenderCssLineRelativeBoxes extends RenderProxyBox {
     child.layout(constraints, parentUsesSize: true);
     size = child.size;
   }
+
+  /// The size and first baseline of the paragraph laid out under
+  /// [constraints], without laying it out; null without line-relative
+  /// boxes (the child's own dry layout is then right).
+  ({Size size, double baseline})? _dry(BoxConstraints constraints) {
+    final paragraph = _paragraph();
+    if (paragraph == null) return null;
+    final boxes = _boxesOf(paragraph);
+    if (!boxes.any((box) => box != null)) return null;
+    return cssDryMemo(this, #lineRelative, constraints, () {
+      final childConstraints = _childConstraints(constraints);
+      final baselines = _lineBaselines(
+        paragraph,
+        boxes,
+        constraints,
+        childConstraints,
+      );
+      final painter = _painter(
+        paragraph,
+        boxes,
+        constraints,
+        childConstraints,
+        baselines: baselines,
+      );
+      try {
+        return (
+          size: constraints.constrain(painter.size),
+          baseline: painter.computeDistanceToActualBaseline(
+            TextBaseline.alphabetic,
+          ),
+        );
+      } finally {
+        painter.dispose();
+      }
+    });
+  }
+
+  @override
+  Size computeDryLayout(covariant BoxConstraints constraints) =>
+      _dry(constraints)?.size ?? super.computeDryLayout(constraints);
+
+  @override
+  double? computeDryBaseline(
+    covariant BoxConstraints constraints,
+    TextBaseline baseline,
+  ) =>
+      _dry(constraints)?.baseline ??
+      super.computeDryBaseline(constraints, baseline);
+
+  @override
+  double computeMinIntrinsicHeight(double width) =>
+      _dry(BoxConstraints(maxWidth: width))?.size.height ??
+      super.computeMinIntrinsicHeight(width);
+
+  @override
+  double computeMaxIntrinsicHeight(double width) =>
+      _dry(BoxConstraints(maxWidth: width))?.size.height ??
+      super.computeMaxIntrinsicHeight(width);
 }
