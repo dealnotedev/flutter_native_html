@@ -95,14 +95,29 @@ class ParagraphAssembler {
     }
     final trimmed = trimWhitespace(meaningful);
     if (trimmed.isEmpty) return null;
-    final spans = [for (final r in trimmed) r.span];
-    // Plain CSS text splits extra line-height evenly. Inline placeholders
-    // already contribute ascent/descent from their measured boxes; applying
-    // even leading to that paragraph again inflates image and badge rows.
+    var spans = [for (final r in trimmed) r.span];
     final hasInlineWidget = spans.any(hasInlineWidgetWithHeight);
-    final distribution = hasInlineWidget
+    // CSS splits a line height's leading evenly above and below the text
+    // of every line, also of a line holding an inline box (an image, an
+    // inline-block), whose strut keeps that half-leading below the
+    // baseline: the gap under an inline image (Chrome: a 20px image alone
+    // in a line of 1.35 x 14px text is 25.9px tall). The text engine
+    // applies the leading once more around a line holding only inline
+    // boxes, so a silent zero-width space follows each box: every line
+    // then has text of its own, and the line may break after the box as
+    // Chrome's does (before a full stop too). In quirks mode a line of
+    // only boxes has no strut and takes the boxes' height: such paragraphs
+    // keep the proportional leading, which adds nothing below them.
+    // A `font-size:0` block (an image-only button) has no leading to
+    // apply: its boxes need no text beside them.
+    final atomicBoxes = spans.any(_hasAtomicInlineBox);
+    final quirkBoxes = atomicBoxes && session.lineHeightQuirk;
+    final distribution = quirkBoxes
         ? TextLeadingDistribution.proportional
         : TextLeadingDistribution.even;
+    if (atomicBoxes && !quirkBoxes && containerStyle.resolvedFontSize > 0) {
+      spans = _withTextAfterBoxes(spans);
+    }
     final uniformText = spans.every(
       (span) => hasUniformTextMetrics(span, baseStyle, baseStyle),
     );
@@ -170,9 +185,12 @@ class ParagraphAssembler {
       textDirection: containerStyle.textDirection,
       softWrap: !containerStyle.preventsWrapping,
       maxLines: ellipsized ? 1 : lineClamp,
+      // A `white-space:nowrap` run wider than its line overflows the line,
+      // drawn whole as in Chrome; the view's overflow strategy decides what
+      // shows outside the message.
       overflow: ellipsized || lineClamp != null
           ? TextOverflow.ellipsis
-          : containerStyle.preventsWrapping
+          : containerStyle.preventsWrapping || spans.any(_hasTextFragmentBox)
           ? TextOverflow.visible
           : null,
       // Uniform text already carries this line-height. A duplicate strut
@@ -261,6 +279,66 @@ class ParagraphAssembler {
         ? SizedBox(height: 0, child: paragraph)
         : paragraph;
   }
+
+  /// Whether [span] holds an inline widget with a height of its own other
+  /// than a box of text ([isTextFragmentBox]): an image, an inline-block, a
+  /// boxed span.
+  static bool _hasAtomicInlineBox(InlineSpan span) =>
+      (span is WidgetSpan &&
+          span is! InlineSpacerSpan &&
+          !isTextFragmentBox(span)) ||
+      (span is TextSpan && (span.children?.any(_hasAtomicInlineBox) ?? false));
+
+  /// Whether [span] is an atomic inline box ([_hasAtomicInlineBox]) itself.
+  static bool _isAtomicInlineBox(InlineSpan span) =>
+      span is WidgetSpan &&
+      span is! InlineSpacerSpan &&
+      !isTextFragmentBox(span);
+
+  /// The text after an atomic inline box: a zero-width no-break space
+  /// (U+FEFF) that screen readers skip and a selection copies as nothing;
+  /// plain text trimmed of white space drops it, so a paragraph of only
+  /// images still reads as one without text.
+  static const InlineSpan _afterBox = CopyAsTextSpan(
+    copyText: '',
+    text: '﻿',
+    silent: true,
+  );
+
+  /// [spans] with [_afterBox] after each atomic inline box in them, at any
+  /// depth (a sibling of the box, so the spans around it keep their
+  /// shape).
+  static List<InlineSpan> _withTextAfterBoxes(List<InlineSpan> spans) {
+    List<InlineSpan>? out;
+    for (var i = 0; i < spans.length; i++) {
+      final span = spans[i];
+      InlineSpan replacement = span;
+      if (span is TextSpan) {
+        final children = span.children;
+        if (children != null && children.any(_hasAtomicInlineBox)) {
+          replacement = copyTextSpan(
+            span,
+            children: _withTextAfterBoxes(children),
+          );
+        }
+      }
+      final after = _isAtomicInlineBox(span);
+      if (out == null && (after || !identical(replacement, span))) {
+        out = spans.sublist(0, i);
+      }
+      if (out != null) {
+        out.add(replacement);
+        if (after) out.add(_afterBox);
+      }
+    }
+    return out ?? spans;
+  }
+
+  /// Whether [span] holds a box of text ([isTextFragmentBox]): an
+  /// unbreakable run that may be wider than its line.
+  static bool _hasTextFragmentBox(InlineSpan span) =>
+      isTextFragmentBox(span) ||
+      (span is TextSpan && (span.children?.any(_hasTextFragmentBox) ?? false));
 
   /// Whether [span] holds an inline box with `vertical-align: top` or
   /// `bottom` (through the link boxes and opacities around it).

@@ -47,11 +47,12 @@ Future<void> _pump(WidgetTester tester, String html) async {
 Finder _text(String text) => find.text(text, findRichText: true);
 
 /// Where an inline box whose baseline is its text's sits in a 20px line,
-/// and the line's height. The test font's baseline puts such a box (any
-/// inline-block, not only a flex one) 1px lower than Chrome with Ahem,
-/// which also makes the line 1px taller; Chrome's values are 0 and 20.
-const _lineTop = 1.0;
-const _lineHeight = 21.0;
+/// and the line's height: Chrome's values. (The line used to spread its
+/// leading in proportion to the font's ascent and descent, which put such
+/// a box 1px lower with the test font and made the line 1px taller; it
+/// keeps the CSS half-leading now.)
+const _lineTop = 0.0;
+const _lineHeight = 20.0;
 
 /// The rect of the paragraph showing exactly [text], relative to the view.
 Rect _rect(WidgetTester tester, String text) {
@@ -95,7 +96,11 @@ void main() {
       expect((box.left, box.width, box.height), (54, 78, 20));
       expect(box.top, 0);
       expect(_at(tester, 'Next').dx, 68);
-      expect(_height(tester), 20);
+      // The box's baseline is 15px below its top, below the strut's ascent
+      // (Ahem: 13 + 2; the test font: 12 + 2), and the strut's descent is
+      // below it (Ahem: 3 + 2; the test font: 4 + 2): 20px with Ahem as
+      // in Chrome, 21px with the test font.
+      expect(_height(tester), 21);
     });
 
     testWidgets('a column inline-flex box sits on the line by its first '
@@ -156,7 +161,9 @@ void main() {
       // inline-flex; with centred items that is exactly Chrome's geometry
       // (it was middle-aligned, 1px lower).
       expect(_at(tester, 'Next'), const Offset(66, 0));
-      expect(_height(tester), 20);
+      // 20px in Chrome with Ahem, 21px with the test font (see 'is an
+      // inline box sized to its items').
+      expect(_height(tester), 21);
       final semantics = tester.getSemantics(_text('Next').first);
       expect(
         semantics.getSemanticsData().flagsCollection.isLink ||

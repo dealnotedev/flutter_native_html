@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
 import '../../css/css_length.dart';
+import '../../css/css_values.dart' show CssSizingKeyword;
 import '../../css/html_style.dart';
 import '../html_build_result.dart';
 import '../html_render_context.dart';
@@ -12,6 +13,7 @@ import '../layout/float_flow.dart';
 import '../layout/float_text_wrap.dart';
 import '../layout/inline_vertical_align.dart' show CssLineRelativeBoxes;
 import '../layout/inline_box_fragments.dart' show InlineBoxDecorations;
+import '../layout/intrinsic_sizing.dart';
 import '../layout/paragraph_min_width.dart';
 import '../layout/vertical_align_box.dart';
 import '../text_wrapping.dart' show CopyAsTextSpan, SoftBreakSelection;
@@ -116,36 +118,40 @@ class FloatLayout {
         .toLowerCase();
     if (width == null || width.isAuto) {
       // Shrink-to-fit: the float takes its content's width, up to the
-      // line.
+      // line. `width: min-content | max-content` takes that width of its
+      // content, `stretch` (`-webkit-fill-available`) the whole line less
+      // its margins.
+      final sizes = CssIntrinsicSizes.of(
+        session.resolver.computedDeclarationsFor(element),
+      );
+      Widget box = session.boxes.decorate(
+        _wrapped(
+          session.blocks.flow(
+            session.nestBox(
+              () => built(
+                session.flex.buildFlexChildren(
+                      element,
+                      ctx,
+                      shrinkWrap: true,
+                    ) ??
+                    session.walk.buildChildNodes(element, ctx.childInherited),
+              ),
+            ),
+            style,
+          ),
+          wrapContent,
+        ),
+        style,
+        inline: true,
+      );
+      if (sizes != null) {
+        box = CssIntrinsicWidth(sizes: sizes, block: false, child: box);
+      }
       return [
         FloatColumnResult(
-          _wrapped(
-            session.boxes.decorate(
-              _wrapped(
-                session.blocks.flow(
-                  session.nestBox(
-                    () => built(
-                      session.flex.buildFlexChildren(
-                            element,
-                            ctx,
-                            shrinkWrap: true,
-                          ) ??
-                          session.walk.buildChildNodes(
-                            element,
-                            ctx.childInherited,
-                          ),
-                    ),
-                  ),
-                  style,
-                ),
-                wrapContent,
-              ),
-              style,
-              inline: true,
-            ),
-            wrapBox,
-          ),
+          _wrapped(box, wrapBox),
           float: side,
+          widthFactor: sizes?.width == CssSizingKeyword.stretch ? 1 : null,
           clear: clear,
         ),
       ];

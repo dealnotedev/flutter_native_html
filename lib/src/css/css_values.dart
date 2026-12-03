@@ -21,6 +21,29 @@ import 'css_math.dart';
 import 'css_tokenizer.dart';
 import 'html_style.dart';
 
+/// The intrinsic sizing keywords of `width`, `height` and their `min-` and
+/// `max-` forms (CSS Box Sizing 3 and 4), as Chrome reads them
+/// ([CssValues.sizingKeyword]). The declaration mapper reads them as
+/// `auto` (`none` for the `max-` forms); the layout resolves the widths
+/// from the box's intrinsic sizes.
+enum CssSizingKeyword {
+  /// `min-content`: the box's min-content width (its longest unbreakable
+  /// run of content).
+  minContent,
+
+  /// `max-content`: the box's max-content width (its content on one line),
+  /// which may overflow its containing block.
+  maxContent,
+
+  /// `fit-content`: the shrink-to-fit width, the max-content width kept to
+  /// the available width but not below the min-content width.
+  fitContent,
+
+  /// `stretch` (`-webkit-fill-available`): the containing block's width
+  /// less the box's margins.
+  stretch,
+}
+
 /// Shared value parsers.
 abstract final class CssValues {
   /// The CSS-wide keywords, valid for every property.
@@ -827,6 +850,21 @@ abstract final class CssValues {
     'border-box' => CssBoxSizing.borderBox,
     _ => null,
   };
+
+  /// The intrinsic sizing keyword of a `width`, `height`, `min-*` or
+  /// `max-*` value, with the prefixed forms Chrome accepts
+  /// (`-webkit-fit-content`, `-webkit-min-content`, `-webkit-max-content`,
+  /// `-webkit-fill-available`); null for anything else. Chrome rejects the
+  /// `-moz-` forms (`-moz-fit-content`, `-moz-available`), which are then
+  /// invalid like any unknown keyword.
+  static CssSizingKeyword? sizingKeyword(String value) =>
+      switch (keyword(value)) {
+        'min-content' || '-webkit-min-content' => CssSizingKeyword.minContent,
+        'max-content' || '-webkit-max-content' => CssSizingKeyword.maxContent,
+        'fit-content' || '-webkit-fit-content' => CssSizingKeyword.fitContent,
+        'stretch' || '-webkit-fill-available' => CssSizingKeyword.stretch,
+        _ => null,
+      };
 
   /// `align-items`. `normal` behaves as `stretch` for flex items.
   static CrossAxisAlignment? alignItems(String value) =>

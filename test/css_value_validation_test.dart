@@ -42,8 +42,11 @@ void main() {
       ('width', '600', false), // unitless non-zero
       ('width', '0', true),
       ('width', '-10px', false),
-      ('width', '-webkit-fill-available', false), // drawn
-      ('width', 'fit-content', false), // drawn
+      // The intrinsic sizing keywords are drawn now (wave 4); Chrome
+      // rejects the -moz- forms.
+      ('width', '-webkit-fill-available', true),
+      ('width', 'fit-content', true),
+      ('width', '-moz-fit-content', false),
       ('max-width', 'none', true),
       ('min-width', 'none', false),
       ('height', '1e3px', true),
@@ -128,9 +131,19 @@ void main() {
   });
 
   group('an invalid later value keeps the earlier fallback', () {
-    test('width:600px; width:-webkit-fill-available keeps 600px', () {
-      final style = _style('width:600px;width:-webkit-fill-available');
-      expect(style.width, const CssLength(600, CssLengthUnit.px));
+    test('width:600px; width:-moz-fit-content keeps 600px', () {
+      // Chrome drops the -moz- form. It accepts -webkit-fill-available:
+      // `width:600px; width:-webkit-fill-available` fills the containing
+      // block (375px in a 375px view), so that value replaces the fallback
+      // (an auto width here; the layout stretches the box).
+      expect(
+        _style('width:600px;width:-moz-fit-content').width,
+        const CssLength(600, CssLengthUnit.px),
+      );
+      expect(
+        _style('width:600px;width:-webkit-fill-available').width,
+        CssLength.auto,
+      );
     });
 
     test('display:block; display:-moz-box keeps block', () {

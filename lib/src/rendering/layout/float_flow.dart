@@ -372,6 +372,16 @@ mixin CssFloatParticipant on RenderBox {
   /// layout, from its left edge: further in when a float beside it
   /// shortens it (a list item's outside marker hangs before it).
   double get firstLineStart => 0;
+
+  /// The height this box would take laid out under [constraints] with
+  /// [floats] as its [floatExclusions], measured without laying it out
+  /// (dry layout and intrinsic heights before the enclosing flow first
+  /// laid it out), or null when it cannot tell: the flow then estimates it
+  /// as a block beside the floats.
+  double? dryHeightBeside(
+    BoxConstraints constraints,
+    List<CssFloatArea> floats,
+  ) => null;
 }
 
 /// [box], the border box of a block with [style] that must not overlap
@@ -473,6 +483,26 @@ RenderFloatAvoider? _avoiderOf(RenderBox child) {
     if (node is RenderPadding) {
       final padding = node.padding.resolve(node.textDirection);
       offset += Offset(padding.left, padding.top);
+      node = node.child;
+    } else if (node is RenderProxyBox) {
+      node = node.child;
+    } else {
+      return null;
+    }
+  }
+  return null;
+}
+
+/// The padding of the [RenderPadding]s from [child] down to [target], its
+/// participant (see [_participantIn]), or null when [target] is not
+/// reached through padding and proxy boxes.
+EdgeInsets? _insetsOf(RenderBox child, RenderObject target) {
+  RenderObject? node = child;
+  var insets = EdgeInsets.zero;
+  for (var depth = 0; node != null && depth < 32; depth++) {
+    if (identical(node, target)) return insets;
+    if (node is RenderPadding) {
+      insets += node.padding.resolve(node.textDirection);
       node = node.child;
     } else if (node is RenderProxyBox) {
       node = node.child;
@@ -663,6 +693,37 @@ class RenderFloatFlow extends RenderBox
     return (width.isFinite ? math.min(own, width) : own, false);
   }
 
+  /// The dry height of [box], a block of this flow at [y] that holds the
+  /// participant [target], with [target]'s lines beside [floats]
+  /// ([CssFloatParticipant.dryHeightBeside]), or null when [target]
+  /// cannot tell it. The boxes between [box] and [target] (padding,
+  /// borders) add what they add without floats.
+  static double? _dryHeightBeside(
+    RenderBox box,
+    CssFloatParticipant target,
+    double width,
+    double y,
+    List<_Placed> floats,
+  ) {
+    final insets = _insetsOf(box, target);
+    if (insets == null) return null;
+    final inner = BoxConstraints.tightFor(
+      width: math.max(0.0, width - insets.horizontal),
+    );
+    final origin = Offset(insets.left, y + insets.top);
+    final height = target.dryHeightBeside(inner, [
+      for (final float in floats)
+        if (float.rect.bottom > origin.dy + _epsilon)
+          CssFloatArea(float.rect, float.side).shift(-origin),
+    ]);
+    if (height == null) return null;
+    if (identical(box, target)) return height;
+    final around =
+        box.getDryLayout(BoxConstraints.tightFor(width: width)).height -
+        target.getDryLayout(inner).height;
+    return math.max(0.0, height + around);
+  }
+
   /// Lays out every child for [width] (or measures them, see [_Measure]);
   /// returns the flow's height, its floats included. Offsets, [floatOverhang]
   /// and [carriedFloats] are written only for a real layout;
@@ -673,11 +734,13 @@ class RenderFloatFlow extends RenderBox
     _Measure measure, {
     void Function(RenderBox child, Offset offset, BoxConstraints constraints)?
     place,
+    List<CssFloatArea>? exclusions,
   }) {
     final layout = measure == _Measure.layout;
     final floats = <_Placed>[];
     final carriers = <(RenderBox, List<Rect>)>[];
-    final incoming = measure == _Measure.intrinsic ? null : floatExclusions;
+    final incoming =
+        exclusions ?? (measure == _Measure.intrinsic ? null : floatExclusions);
     var floatTop = double.negativeInfinity;
     if (incoming != null) {
       for (final area in incoming) {
@@ -879,6 +942,21 @@ class RenderFloatFlow extends RenderBox
         // Floats anchored in text that cannot place them: at its top.
         for (final float in anchored) {
           placeFloat(float, y);
+        }
+      }
+      // Measured before this flow first laid it out: its dry height with
+      // its lines beside the floats, as the layout will wrap them, when it
+      // can tell one.
+      if (!usesFloats && participant != null) {
+        final dry = _dryHeightBeside(child, participant.$1, width, y, floats);
+        if (dry != null) {
+          place?.call(
+            child,
+            Offset(0, y),
+            BoxConstraints.tightFor(width: width),
+          );
+          y += dry;
+          continue;
         }
       }
       if (usesFloats) {
@@ -1092,6 +1170,26 @@ class RenderFloatFlow extends RenderBox
       }
     }
     return floats + widest;
+  }
+
+  /// A flow of blocks without floats of its own, measured dry with
+  /// [floats] beside it: its blocks wrap around them. A flow with floats
+  /// of its own is estimated (they would overhang it and carry on into
+  /// the flow around it, which a dry run does not report).
+  @override
+  double? dryHeightBeside(
+    BoxConstraints constraints,
+    List<CssFloatArea> floats,
+  ) {
+    for (var child = firstChild; child != null; child = childAfter(child)) {
+      if (_floatSide(child) != null) return null;
+    }
+    final width = constraints.maxWidth.isFinite
+        ? constraints.maxWidth
+        : computeMaxIntrinsicWidth(double.infinity);
+    return constraints.constrainHeight(
+      _run(width, _Measure.dry, exclusions: floats),
+    );
   }
 
   @override
