@@ -244,6 +244,29 @@ void main() {
       expect(pixel(36, 100), _rgb(128, 128, 128));
     });
 
+    testWidgets('overflow:hidden with a radius clips a child decoration', (
+      tester,
+    ) async {
+      for (final shadow in ['', 'box-shadow:0 0 0 10px #00f;']) {
+        final pixel = await _render(
+          tester,
+          '<div style="margin:50px;width:100px;height:100px;overflow:hidden;'
+          'border-radius:30px;$shadow"><div style="height:100px;'
+          'background:linear-gradient(#f00,#f00);border:2px dashed #0f0">'
+          '</div></div>',
+        );
+        // Chrome: the child's gradient and border are cut by the parent's
+        // rounded corner (where the spread shadow shows, if any); the
+        // middle is red.
+        expect(
+          pixel(52, 52),
+          shadow.isEmpty ? _rgb(255, 255, 255) : _rgb(0, 0, 255),
+          reason: shadow,
+        );
+        expect(pixel(100, 100), _rgb(255, 0, 0), reason: shadow);
+      }
+    });
+
     testWidgets('visibility:hidden paints no decoration but keeps its size', (
       tester,
     ) async {
