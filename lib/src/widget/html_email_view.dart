@@ -812,6 +812,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       // CSS `normal` (font metrics) unless the host asks for another.
       lineHeight: config.defaultLineHeight,
     );
+    HtmlTreeBuilder? builder;
     final resolver = StyleResolver(
       stylesheet: parsed.stylesheet,
       rootStyle: rootStyle,
@@ -827,11 +828,21 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
             )
           : null,
       colorStrategy: config.colorTransform,
+      // The background image policy, as the box decoration applies it.
+      paintsBackgroundImage: (url) {
+        final session = builder?.session;
+        if (session == null) return true;
+        if (url.trimLeft().toLowerCase().startsWith('data:') &&
+            !session.allowDataUriImages) {
+          return false;
+        }
+        return session.imageResolver.resolve(url, const {}).hasImage;
+      },
       linkColor: config.linkColor,
       documentColorScheme: parsed.colorScheme,
     );
 
-    final builder = HtmlTreeBuilder(
+    final tree = builder = HtmlTreeBuilder(
       config: _builderConfig(config),
       buildContext: layoutContext,
       rootStyle: rootStyle,
@@ -841,11 +852,11 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     );
     final Widget root;
     try {
-      root = builder.buildRoot(parsed.root);
+      root = tree.buildRoot(parsed.root);
     } finally {
       // Keep only the link registry; the builder and its style caches are
       // released with this frame.
-      _recognizers = List.of(builder.recognizers);
+      _recognizers = List.of(tree.recognizers);
     }
     // A pathological stylesheet spent the selector budget: the resolver
     // kept the rules matched so far and inline styles for the rest.
@@ -859,7 +870,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       // scale 1; genuinely oversized minimum layouts are shrunk.
       HtmlOverflowStrategy.fitToWidth => ClipRect(
         child: FitToWidth(
-          declaredWidthHint: builder.maxDeclaredFixedWidth,
+          declaredWidthHint: tree.maxDeclaredFixedWidth,
           minScale: config.fitToWidthMinScale,
           child: root,
         ),
@@ -868,7 +879,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
         scrollDirection: Axis.horizontal,
         primary: false,
         child: FitToWidth(
-          declaredWidthHint: builder.maxDeclaredFixedWidth,
+          declaredWidthHint: tree.maxDeclaredFixedWidth,
           scaleDown: false,
           viewportWidth: width,
           child: root,
@@ -890,7 +901,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     rendered = RepaintBoundary(
       child: ColoredBox(color: canvas, child: rendered),
     );
-    return (widget: rendered, widthDependent: builder.readsAvailableWidth);
+    return (widget: rendered, widthDependent: tree.readsAvailableWidth);
   }
 }
 

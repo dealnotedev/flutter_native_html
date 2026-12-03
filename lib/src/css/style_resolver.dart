@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import 'css_background_parser.dart';
 import 'css_background_values.dart';
 import 'css_declaration_expander.dart';
 import 'css_declaration_mapper.dart';
@@ -40,6 +41,7 @@ class StyleResolver {
     this.canvasColor = const Color(0xffffffff),
     this.colorTransform,
     this.colorStrategy = const HtmlOklabColorTransform(),
+    this.paintsBackgroundImage,
     this.linkColor,
     this.degradeOnMatchLimit = true,
     this.documentColorScheme,
@@ -85,6 +87,17 @@ class StyleResolver {
   /// host colours ([linkColor], auto-link colours) readable on a dark
   /// scheme's backgrounds.
   final HtmlColorTransform colorStrategy;
+
+  /// Whether a background image URL paints (the image policy allows it).
+  /// A blocked image leaves only the colours: they adapt like any
+  /// background instead of being preserved as a light bitmap backdrop. Null
+  /// assumes every image paints.
+  final bool Function(String url)? paintsBackgroundImage;
+
+  /// Whether [_backgrounds] includes the lightest gradient stop: the
+  /// backdrop text is adapted against (adapted builds and their source
+  /// presentation).
+  late bool _gradientBackdrops = colorTransform != null;
   final CssMatchContext _matches;
 
   /// The user-agent colour of links (`a[href]`, `area[href]`), the host's
@@ -264,7 +277,7 @@ class StyleResolver {
     documentColorScheme: documentColorScheme,
     matchContext: _matches,
     media: mediaEnvironment,
-  );
+  ).._gradientBackdrops = true;
   StyleResolver? _source;
 
   /// The default text colour of the original presentation: black, told
@@ -836,10 +849,11 @@ class StyleResolver {
     // adapts like any other surface instead of staying light in dark mode.
     final inheritedBitmap = _imageBackgrounds[element.parent];
     final translucent = (result.opacity ?? 1) < 1;
+    final images = _backgroundImagesOf(result);
     final bitmap = switch ((inheritedBitmap, translucent)) {
       (_BitmapBackdrop.behindOpacityGroup, _) ||
       (_BitmapBackdrop.visible, true) => _BitmapBackdrop.behindOpacityGroup,
-      _ when result.backgroundImage != null => _BitmapBackdrop.visible,
+      _ when images.bitmap => _BitmapBackdrop.visible,
       (_BitmapBackdrop.visible, false) when result.backgroundColor?.a != 1 =>
         _BitmapBackdrop.visible,
       _ => null,
@@ -863,12 +877,26 @@ class StyleResolver {
               (result.backgroundImage == null
                   ? null
                   : _sourceResolver._backgrounds[element]),
+          backgroundLayers: source.backgroundLayers,
           textDecorationColor: _painted(source.textDecorationColor),
           borders: source.borders,
         ),
       );
     }
     if (transform != null && !hasImage) {
+      if (images.gradients.isNotEmpty) {
+        // Gradient stops are known colours: adapted stop by stop.
+        final layers = _sourceStyleFor(element).backgroundLayers;
+        result = result.merge(
+          HtmlStyle(
+            backgroundLayers: transform.backgroundLayers(
+              layers ?? result.backgroundLayers,
+              sourceBackdrop: _sourceBackdropOf(element.parent),
+              backdrop: parentBackdrop,
+            ),
+          ),
+        );
+      }
       final surface = result.backgroundColor;
       if (surface != null) {
         // Adapted from the author's colour over the original backdrop, so
@@ -885,16 +913,68 @@ class StyleResolver {
         );
       }
     }
-    final background = Color.alphaBlend(
+    var background = Color.alphaBlend(
       result.backgroundColor ?? const Color(0x00000000),
       parentBackdrop,
     );
+    if (_gradientBackdrops && !hasImage) {
+      // Text over a gradient is adapted against its lightest stop: the
+      // hardest one for light text.
+      final gradients = _backgroundImagesOf(result).gradients;
+      Color? lightest;
+      for (final gradient in gradients) {
+        for (final stop in gradient.colors) {
+          final painted = Color.alphaBlend(stop, background);
+          if (lightest == null ||
+              painted.computeLuminance() > lightest.computeLuminance()) {
+            lightest = painted;
+          }
+        }
+      }
+      if (lightest != null) background = lightest;
+    }
     _backgrounds[element] = background;
     if (tag == 'hr') result = _ruleBorderColors(element, result, declarations);
     if (transform != null && !hasImage) {
       result = _adaptForeground(element, result, background, transform);
     }
     return result;
+  }
+
+  /// The background images [style] paints: whether a bitmap (a URL image
+  /// the policy lets paint) is among them, and its gradients.
+  ({bool bitmap, List<CssGradient> gradients}) _backgroundImagesOf(
+    HtmlStyle style,
+  ) {
+    var images = style.backgroundLayers?.images;
+    if (images == null) {
+      final legacy = style.backgroundImage?.trim();
+      if (legacy == null || legacy.isEmpty) {
+        return (bitmap: false, gradients: const []);
+      }
+      if (legacy.toLowerCase().contains('gradient(')) {
+        final component = CssValues.single(legacy);
+        final image = component == null
+            ? null
+            : CssBackgroundParser.image(legacy, component);
+        images = [image];
+      } else {
+        images = [CssUrlImage(legacy)];
+      }
+    }
+    var bitmap = false;
+    final gradients = <CssGradient>[];
+    for (final image in images) {
+      switch (image) {
+        case CssUrlImage(:final url):
+          bitmap = bitmap || (paintsBackgroundImage?.call(url) ?? true);
+        case CssGradient():
+          gradients.add(image);
+        case null:
+          break;
+      }
+    }
+    return (bitmap: bitmap, gradients: gradients);
   }
 
   /// [color] as painted: the original presentation's default text colour
