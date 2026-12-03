@@ -318,10 +318,13 @@ void main() {
     testWidgets('a fixed float keeps its width in a narrow container', (
       tester,
     ) async {
-      // Chrome: the 150px float in a 200px box; the text after it at 150.
+      // Chrome: the 150px float in a 250px box; the text after it at 150.
+      // (The box was 200px wide: the 80px test-font word does not fit in
+      // the 50px beside the float, and a browser moves such a line below
+      // the float, as the float flow now does too.)
       await _pump(
         tester,
-        '<div style="width:200px"><div style="float:left;width:150px">'
+        '<div style="width:250px"><div style="float:left;width:150px">'
         'Alpha</div>Bravo</div>',
       );
       expect(_rect(tester, 'Alpha').width, 150);

@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
@@ -8,31 +9,55 @@ import '../../css/html_style.dart';
 import 'block_column.dart';
 import 'dry_baseline.dart';
 
-/// CSS floats with the block content after them, at block granularity.
+/// The blocks of a CSS block formatting context and the floats among them
+/// (CSS 2.1 §9.5).
 ///
-/// The first child is a float ([right], [floatWidth]); a child wrapped in
-/// a [FloatFlowItem] with a `float` side is another float, placed like a
-/// browser places it: on its side, beside the floats already there, below
-/// them when the line has no room left, never above an earlier float.
-/// Every other child is a block of the flow: it sits beside the floats
-/// that are next to its top edge, narrowed to the space between them, and
-/// takes the full width below them. A [FloatFlowItem] with `clear` starts
-/// below the floats of those sides, and a block that must not overlap
-/// floats ([FloatAvoider]: a table, a block image, a box with its own
-/// formatting context) that does not fit beside them moves below.
+/// A child wrapped in a [FloatFlowItem] with a `float` side is a float,
+/// placed like a browser places it: on its side, beside the floats already
+/// there, below them when the line has no room left, never above an earlier
+/// float. Every other child is a block of the flow, placed top to bottom:
 ///
-/// Browsers wrap per line; a block that starts beside a float stays narrow
-/// here to its end. A block that would mostly run on below the floats
-/// starts beneath them. Auto-sized floats also move a block below when the
-/// remaining column is narrow and measurably increases the block's height.
+/// - a block whose content takes part in the flow ([CssFloatParticipant]: a
+///   paragraph that wraps around floats ([FloatWrapText]-like), or a nested
+///   flow, through any padding and proxy boxes around it) is as wide as the
+///   flow and its line boxes are shortened next to the floats, line by line;
+///   the floats placed inside a nested flow stay in this one and the blocks
+///   after it wrap around them too;
+/// - a block that must not overlap floats ([FloatAvoider]: a table, a block
+///   image, a box with its own formatting context) sits beside them when it
+///   fits, else below them;
+/// - any other block sits beside the floats next to its top edge, narrowed
+///   to the space between them.
+///
+/// A [FloatFlowItem] with `clear` starts below the floats of those sides.
+/// [CssMarginGap]s between the blocks are collapsed margins; a negative one
+/// moves the next block up.
+///
+/// The flow is a formatting root unless the flow around it lays it out as a
+/// participant: then the blocks after it start below its last block
+/// ([CssFloatParticipant.floatOverhang]) while the floats that reach lower stay
+/// beside them, as the floats of a box without its own formatting context
+/// overhang it. Its box still reaches down to its floats, so they are drawn
+/// and hit inside it.
+///
+/// The default constructor treats the first child as a float as well
+/// ([right], [floatWidth]); [FloatFlow.column] does not.
 class FloatFlow extends MultiChildRenderObjectWidget {
+  /// A flow whose first child is a float.
   const FloatFlow({
     super.key,
     this.floatWidth,
     required this.right,
     this.exactWidth = false,
     required super.children,
-  });
+  }) : leadingFloat = true;
+
+  /// A flow of blocks and [FloatFlowItem] floats in document order.
+  const FloatFlow.column({super.key, required super.children})
+    : floatWidth = null,
+      right = false,
+      exactWidth = false,
+      leadingFloat = false;
 
   /// The first float's known width: a legacy `align` table's, kept to at
   /// most half the line, or with [exactWidth] a CSS float's, kept to the
@@ -47,11 +72,15 @@ class FloatFlow extends MultiChildRenderObjectWidget {
   /// estimate kept to half the line.
   final bool exactWidth;
 
+  /// Whether the first child is a float without a [FloatFlowItem].
+  final bool leadingFloat;
+
   @override
   RenderObject createRenderObject(BuildContext context) => RenderFloatFlow(
     floatWidth: floatWidth,
     right: right,
     exactWidth: exactWidth,
+    leadingFloat: leadingFloat,
   );
 
   @override
@@ -59,7 +88,8 @@ class FloatFlow extends MultiChildRenderObjectWidget {
     (renderObject as RenderFloatFlow)
       ..floatWidth = floatWidth
       ..right = right
-      ..exactWidth = exactWidth;
+      ..exactWidth = exactWidth
+      ..leadingFloat = leadingFloat;
   }
 
   @override
@@ -101,15 +131,24 @@ enum FloatClear {
 }
 
 /// Places a child of a [FloatFlow]: as another float ([float] is `left` or
-/// `right`, [width] its CSS width or null for its own width), or as a
-/// block that clears floats ([clear]).
+/// `right`), or as a block that clears floats ([clear]).
+///
+/// A float is [width] px wide, or [widthFactor] of the flow's width plus
+/// [extraWidth] px, or with neither its own (shrink-to-fit) width up to the
+/// flow's. [marginTop] and [marginBottom] are its vertical margins: the
+/// child is drawn that much below the float's top, and a negative margin
+/// makes the area the float takes in the flow smaller.
 class FloatFlowItem extends ParentDataWidget<FloatFlowParentData> {
   /// Configures [child] in its [FloatFlow].
   const FloatFlowItem({
     super.key,
     this.float,
     this.width,
+    this.widthFactor,
+    this.extraWidth = 0,
     this.halfLine = false,
+    this.marginTop = 0,
+    this.marginBottom = 0,
     this.clear = FloatClear.none,
     required super.child,
   });
@@ -117,12 +156,25 @@ class FloatFlowItem extends ParentDataWidget<FloatFlowParentData> {
   /// The float's side, or null for a block of the flow.
   final String? float;
 
-  /// The float's width, or null to size it to its content.
+  /// The float's width, or null to size it by [widthFactor] or to its
+  /// content.
   final double? width;
+
+  /// The float's width as a fraction of the flow's width.
+  final double? widthFactor;
+
+  /// Fixed px added to a [widthFactor] width (padding, borders, margins).
+  final double extraWidth;
 
   /// Whether [width] is an estimate kept to at most half the line (a
   /// legacy `align` table).
   final bool halfLine;
+
+  /// The float's top margin; negative values pull it up.
+  final double marginTop;
+
+  /// The float's bottom margin; negative values shorten its area.
+  final double marginBottom;
 
   /// The floats this float or block starts below.
   final FloatClear clear;
@@ -132,14 +184,22 @@ class FloatFlowItem extends ParentDataWidget<FloatFlowParentData> {
     final data = renderObject.parentData! as FloatFlowParentData;
     if (data.float == float &&
         data.width == width &&
+        data.widthFactor == widthFactor &&
+        data.extraWidth == extraWidth &&
         data.halfLine == halfLine &&
+        data.marginTop == marginTop &&
+        data.marginBottom == marginBottom &&
         data.clear == clear) {
       return;
     }
     data
       ..float = float
       ..width = width
+      ..widthFactor = widthFactor
+      ..extraWidth = extraWidth
       ..halfLine = halfLine
+      ..marginTop = marginTop
+      ..marginBottom = marginBottom
       ..clear = clear;
     renderObject.parent?.markNeedsLayout();
   }
@@ -212,18 +272,90 @@ class RenderFloatAvoider extends RenderProxyBox {
   }
 }
 
-const _epsilon = 1e-6;
+/// One float of a block formatting context as a box of that context sees
+/// it: its margin box ([rect], in the box's coordinates) and its side.
+@immutable
+class CssFloatArea {
+  /// A float on [side] (`left` or `right`) taking [rect].
+  const CssFloatArea(this.rect, this.side);
 
-/// The [FloatAvoider] that [child] is, or wraps in single-child proxies
-/// (semantics, link regions), or null.
-RenderFloatAvoider? _avoiderOf(RenderBox child) {
-  RenderObject? node = child;
-  for (var depth = 0; node != null && depth < 8; depth++) {
-    if (node is RenderFloatAvoider) return node;
-    if (node is! RenderProxyBox) return null;
-    node = node.child;
+  /// The float's margin box.
+  final Rect rect;
+
+  /// `left` or `right`.
+  final String side;
+
+  /// This area moved by [offset].
+  CssFloatArea shift(Offset offset) => CssFloatArea(rect.shift(offset), side);
+
+  @override
+  bool operator ==(Object other) =>
+      other is CssFloatArea && other.rect == rect && other.side == side;
+
+  @override
+  int get hashCode => Object.hash(rect, side);
+
+  @override
+  String toString() => 'CssFloatArea($side, $rect)';
+}
+
+/// A float a [CssFloatParticipant] placed and passes on to the flow around
+/// it: its [area], and the render [box] drawn at [boxOffset] (both in the
+/// participant's coordinates), so that the outer flow can hit-test the
+/// part of it that overhangs the participant.
+@immutable
+class CssCarriedFloat {
+  /// Creates the record.
+  const CssCarriedFloat(this.area, this.box, this.boxOffset);
+
+  /// The float's margin box and side.
+  final CssFloatArea area;
+
+  /// The float's render box.
+  final RenderBox box;
+
+  /// Where [box] is drawn.
+  final Offset boxOffset;
+
+  /// This record moved by [offset].
+  CssCarriedFloat shift(Offset offset) =>
+      CssCarriedFloat(area.shift(offset), box, boxOffset + offset);
+}
+
+/// A render box whose content flows around floats placed outside it, in
+/// the block formatting context of an enclosing [FloatFlow].
+///
+/// The enclosing flow sets [floatExclusions] before each layout: the floats
+/// of the context in this box's coordinates. While they are set the box is
+/// not a formatting root: it shortens its lines next to them and, after
+/// layout, reports in [carriedFloats] the floats placed inside it, which the
+/// enclosing flow places the content after it around. The content after it
+/// starts [floatOverhang] above its bottom.
+mixin CssFloatParticipant on RenderBox {
+  List<CssFloatArea>? _floatExclusions;
+
+  /// The floats this box's content flows around, in its coordinates; null
+  /// when no enclosing flow lays it out (it is then a formatting root).
+  List<CssFloatArea>? get floatExclusions => _floatExclusions;
+  set floatExclusions(List<CssFloatArea>? value) {
+    if (identical(value, _floatExclusions)) return;
+    if (value != null &&
+        _floatExclusions != null &&
+        listEquals(value, _floatExclusions)) {
+      return;
+    }
+    _floatExclusions = value;
+    markNeedsLayout();
   }
-  return null;
+
+  /// The floats placed inside this box at its last layout, in its
+  /// coordinates, that the enclosing flow carries on.
+  List<CssCarriedFloat> get carriedFloats => const [];
+
+  /// How far this box reached below the end of its flow at its last layout:
+  /// the floats that overhang its last block. The content after it starts
+  /// that much above its bottom.
+  double get floatOverhang => 0;
 }
 
 /// [box], the border box of a block with [style] that must not overlap
@@ -273,38 +405,130 @@ class FloatFlowParentData extends ContainerBoxParentData<RenderBox> {
   /// The float's width, or null for its own.
   double? width;
 
+  /// The float's width as a fraction of the flow's.
+  double? widthFactor;
+
+  /// Fixed px added to a [widthFactor] width.
+  double extraWidth = 0;
+
   /// Whether [width] is kept to at most half the line.
   bool halfLine = false;
+
+  /// The float's top margin.
+  double marginTop = 0;
+
+  /// The float's bottom margin.
+  double marginBottom = 0;
 
   /// The floats the child starts below.
   FloatClear clear = FloatClear.none;
 }
 
+const _epsilon = 1e-6;
+
+/// The [FloatAvoider] that [child] is, or wraps in single-child proxies
+/// (semantics, link regions), or null.
+RenderFloatAvoider? _avoiderOf(RenderBox child) {
+  RenderObject? node = child;
+  for (var depth = 0; node != null && depth < 8; depth++) {
+    if (node is RenderFloatAvoider) return node;
+    if (node is! RenderProxyBox) return null;
+    node = node.child;
+  }
+  return null;
+}
+
+/// The [CssFloatParticipant] that [child] is, or holds through proxy and
+/// padding boxes, with its offset in [child] (known before layout); null
+/// when the chain ends in anything else or in a [FloatAvoider].
+(CssFloatParticipant, Offset)? _participantIn(RenderBox child) {
+  RenderObject? node = child;
+  var offset = Offset.zero;
+  for (var depth = 0; node != null && depth < 32; depth++) {
+    if (node is RenderFloatAvoider) return null;
+    if (node is CssFloatParticipant) return (node, offset);
+    if (node is RenderPadding) {
+      final padding = node.padding.resolve(node.textDirection);
+      offset += Offset(padding.left, padding.top);
+      node = node.child;
+    } else if (node is RenderProxyBox) {
+      node = node.child;
+    } else {
+      return null;
+    }
+  }
+  return null;
+}
+
+/// The offset of [node] in its ancestor [ancestor], from the laid-out
+/// offsets of the boxes between them.
+Offset _offsetIn(RenderObject node, RenderObject ancestor) {
+  var offset = Offset.zero;
+  RenderObject? current = node;
+  while (current != null && !identical(current, ancestor)) {
+    final data = current.parentData;
+    if (data is BoxParentData) offset += data.offset;
+    current = current.parent;
+  }
+  return offset;
+}
+
 /// A float placed by [RenderFloatFlow._run].
 class _Placed {
-  _Placed(this.rect, this.side, {required this.sized});
+  _Placed(
+    this.rect,
+    this.side, {
+    required this.sized,
+    this.external = false,
+    this.carried,
+  });
 
+  /// The float's margin box.
   final Rect rect;
   final String side;
 
   /// Whether the float has a known width (not sized to its content).
   final bool sized;
 
+  /// Whether the float belongs to the flow around this one.
+  final bool external;
+
+  /// The float's box and where it is drawn, for the flow around this one.
+  final CssCarriedFloat? carried;
+
   bool overlaps(double top, double bottom) =>
       rect.top < bottom - _epsilon && rect.bottom > top + _epsilon;
 }
 
+/// How [RenderFloatFlow._run] sizes its children.
+enum _Measure {
+  /// Real layout.
+  layout,
+
+  /// Dry layout: the children's dry layouts, as a real layout would size
+  /// them.
+  dry,
+
+  /// Intrinsic heights.
+  intrinsic,
+}
+
+/// The render object of a [FloatFlow].
 class RenderFloatFlow extends RenderBox
     with
         ContainerRenderObjectMixin<RenderBox, FloatFlowParentData>,
-        RenderBoxContainerDefaultsMixin<RenderBox, FloatFlowParentData> {
+        RenderBoxContainerDefaultsMixin<RenderBox, FloatFlowParentData>,
+        CssFloatParticipant {
+  /// Creates the flow; see [FloatFlow].
   RenderFloatFlow({
     required double? floatWidth,
     required bool right,
     bool exactWidth = false,
+    bool leadingFloat = true,
   }) : _floatWidth = floatWidth, // ignore: prefer_initializing_formals
        _right = right, // ignore: prefer_initializing_formals
-       _exactWidth = exactWidth; // ignore: prefer_initializing_formals
+       _exactWidth = exactWidth, // ignore: prefer_initializing_formals
+       _leadingFloat = leadingFloat; // ignore: prefer_initializing_formals
 
   double? _floatWidth;
   set floatWidth(double? value) {
@@ -327,6 +551,29 @@ class RenderFloatFlow extends RenderBox
     markNeedsLayout();
   }
 
+  bool _leadingFloat;
+  set leadingFloat(bool value) {
+    if (value == _leadingFloat) return;
+    _leadingFloat = value;
+    markNeedsLayout();
+  }
+
+  // The floats of this flow and of the participants in it, as the flow
+  // around this one sees them (when it lays this one out as a participant).
+  List<CssCarriedFloat> _carried = const [];
+
+  // The blocks that carry floats placed inside them, with those floats'
+  // areas: a float is hit before the blocks after its own.
+  List<(RenderBox, List<Rect>)> _carriers = const [];
+
+  double _floatOverhang = 0;
+
+  @override
+  List<CssCarriedFloat> get carriedFloats => _carried;
+
+  @override
+  double get floatOverhang => _floatOverhang;
+
   @override
   void setupParentData(RenderBox child) {
     if (child.parentData is! FloatFlowParentData) {
@@ -338,7 +585,9 @@ class RenderFloatFlow extends RenderBox
   String? _floatSide(RenderBox child) {
     final data = child.parentData! as FloatFlowParentData;
     if (data.float != null) return data.float;
-    if (identical(child, firstChild)) return _right ? 'right' : 'left';
+    if (_leadingFloat && identical(child, firstChild)) {
+      return _right ? 'right' : 'left';
+    }
     return null;
   }
 
@@ -353,26 +602,50 @@ class RenderFloatFlow extends RenderBox
       if (!width.isFinite) return (fixed, true);
       return (math.min(fixed, half ? width / 2 : width), true);
     }
+    final factor = data.widthFactor;
+    if (factor != null && width.isFinite) {
+      return (
+        math.max(0.0, math.min(factor * width + data.extraWidth, width)),
+        true,
+      );
+    }
     final own = child.getMaxIntrinsicWidth(double.infinity);
     return (width.isFinite ? math.min(own, width) : own, false);
   }
 
-  /// Lays out every child for [width] (or, when [measure], only estimates
-  /// heights from intrinsics, as Column does); returns the total height.
-  /// Offsets are written only for a real layout; a measuring run reports each
-  /// child's estimated position and constraints to [place] instead.
+  /// Lays out every child for [width] (or measures them, see [_Measure]);
+  /// returns the flow's height, its floats included. Offsets, [floatOverhang]
+  /// and [carriedFloats] are written only for a real layout;
+  /// a measuring run reports each child's estimated position and
+  /// constraints to [place] instead.
   double _run(
-    double width, {
-    required bool measure,
-    void Function(RenderBox child, double y, BoxConstraints constraints)? place,
+    double width,
+    _Measure measure, {
+    void Function(RenderBox child, Offset offset, BoxConstraints constraints)?
+    place,
   }) {
-    if (firstChild == null) return 0;
-    if (!width.isFinite) width = computeMaxIntrinsicWidth(double.infinity);
+    final layout = measure == _Measure.layout;
     final floats = <_Placed>[];
-    var floatTop = 0.0;
+    final carriers = <(RenderBox, List<Rect>)>[];
+    final incoming = measure == _Measure.intrinsic ? null : floatExclusions;
+    var floatTop = double.negativeInfinity;
+    if (incoming != null) {
+      for (final area in incoming) {
+        floats.add(_Placed(area.rect, area.side, sized: true, external: true));
+        floatTop = math.max(floatTop, area.rect.top);
+      }
+    }
+    if (firstChild == null) {
+      if (layout) {
+        _carried = const [];
+        _floatOverhang = 0;
+      }
+      return 0;
+    }
+    if (!width.isFinite) width = computeMaxIntrinsicWidth(double.infinity);
 
     double clearance(FloatClear clear) {
-      var y = 0.0;
+      var y = double.negativeInfinity;
       if (clear == FloatClear.none) return y;
       for (final float in floats) {
         if (clear.clears(float.side)) y = math.max(y, float.rect.bottom);
@@ -396,7 +669,7 @@ class RenderFloatFlow extends RenderBox
         } else {
           right = math.min(right, float.rect.left);
         }
-        lowest = math.max(lowest ?? 0, float.rect.bottom);
+        lowest = math.max(lowest ?? double.negativeInfinity, float.rect.bottom);
         sized = sized && float.sized;
       }
       return (left: left, right: right, bottom: lowest, sized: sized);
@@ -418,12 +691,16 @@ class RenderFloatFlow extends RenderBox
         (child.parentData! as FloatFlowParentData).offset = offset;
 
     double heightFor(RenderBox child, double childWidth) {
-      if (measure) return child.getMaxIntrinsicHeight(childWidth);
-      child.layout(
-        BoxConstraints.tightFor(width: childWidth),
-        parentUsesSize: true,
-      );
-      return child.size.height;
+      final constraints = BoxConstraints.tightFor(width: childWidth);
+      switch (measure) {
+        case _Measure.layout:
+          child.layout(constraints, parentUsesSize: true);
+          return child.size.height;
+        case _Measure.dry:
+          return child.getDryLayout(constraints).height;
+        case _Measure.intrinsic:
+          return child.getMaxIntrinsicHeight(childWidth);
+      }
     }
 
     var y = 0.0;
@@ -431,14 +708,12 @@ class RenderFloatFlow extends RenderBox
       if (child is RenderCssMarginGap) {
         // A collapsed margin between the blocks: resolved against the
         // whole width, and a negative one moves the next block up.
-        if (measure) {
-          place?.call(child, y, BoxConstraints.tightFor(width: width));
-        } else {
-          child.layout(
-            BoxConstraints.tightFor(width: width),
-            parentUsesSize: true,
-          );
+        final constraints = BoxConstraints.tightFor(width: width);
+        if (layout) {
+          child.layout(constraints, parentUsesSize: true);
           setOffset(child, Offset(0, y));
+        } else {
+          place?.call(child, Offset(0, y), constraints);
         }
         y += child.extentAt(width);
         continue;
@@ -447,33 +722,111 @@ class RenderFloatFlow extends RenderBox
       final side = _floatSide(child);
       if (side != null) {
         final (slot, sized) = _floatSlot(child, width);
+        final constraints = BoxConstraints(maxWidth: slot);
         final Size size;
-        if (measure) {
-          final w = math.min(child.getMaxIntrinsicWidth(double.infinity), slot);
-          size = Size(w, child.getMaxIntrinsicHeight(w));
-          place?.call(child, 0, BoxConstraints(maxWidth: slot));
-        } else {
-          child.layout(BoxConstraints(maxWidth: slot), parentUsesSize: true);
-          size = child.size;
+        switch (measure) {
+          case _Measure.layout:
+            child.layout(constraints, parentUsesSize: true);
+            size = child.size;
+          case _Measure.dry:
+            size = child.getDryLayout(constraints);
+          case _Measure.intrinsic:
+            final w = math.min(
+              child.getMaxIntrinsicWidth(double.infinity),
+              slot,
+            );
+            size = Size(w, child.getMaxIntrinsicHeight(w));
         }
+        // The margin box: a negative margin makes the float's area
+        // smaller than its box.
+        final areaHeight = math.max(
+          0.0,
+          data.marginTop + size.height + data.marginBottom,
+        );
         // A float's top is not above an earlier float's, nor above the
         // content before it; it moves down until the line has room.
         var top = math.max(math.max(y, floatTop), clearance(data.clear));
-        var room = band(top, top + math.max(size.height, 1));
+        var room = band(top, top + math.max(areaHeight, 1));
         while (room.bottom != null &&
             room.right - room.left < size.width - 0.5) {
           final next = nextBottom(top);
           if (next == null || next <= top) break;
           top = next;
-          room = band(top, top + math.max(size.height, 1));
+          room = band(top, top + math.max(areaHeight, 1));
         }
         final x = side == 'right' ? room.right - size.width : room.left;
-        floats.add(_Placed(Offset(x, top) & size, side, sized: sized));
-        floatTop = top;
-        if (!measure) setOffset(child, Offset(x, top));
+        final rect = Rect.fromLTWH(x, top, size.width, areaHeight);
+        final boxOffset = Offset(x, top + data.marginTop);
+        floats.add(
+          _Placed(
+            rect,
+            side,
+            sized: sized,
+            carried: layout
+                ? CssCarriedFloat(CssFloatArea(rect, side), child, boxOffset)
+                : null,
+          ),
+        );
+        floatTop = math.max(floatTop, top);
+        if (layout) {
+          setOffset(child, boxOffset);
+        } else {
+          place?.call(child, boxOffset, constraints);
+        }
         continue;
       }
       y = math.max(y, clearance(data.clear));
+      final participant = _participantIn(child);
+      if (participant != null && measure != _Measure.intrinsic) {
+        // A block of this formatting context: full width, its lines
+        // wrap around the floats.
+        final (target, inset) = participant;
+        final constraints = BoxConstraints.tightFor(width: width);
+        final double height;
+        if (layout) {
+          final origin = Offset(0, y) + inset;
+          // Only the floats that reach below its top can be beside it.
+          final areas = [
+            for (final float in floats)
+              if (float.rect.bottom > origin.dy + _epsilon)
+                CssFloatArea(float.rect, float.side).shift(-origin),
+          ];
+          invokeLayoutCallback<BoxConstraints>(
+            (_) => target.floatExclusions = areas,
+          );
+          child.layout(constraints, parentUsesSize: true);
+          setOffset(child, Offset(0, y));
+          // The box reaches down to its floats; the flow goes on below
+          // its last block.
+          height = child.size.height - target.floatOverhang;
+          final carried = target.carriedFloats;
+          if (carried.isNotEmpty) {
+            final at = Offset(0, y) + _offsetIn(target, child);
+            carriers.add((
+              child,
+              [for (final f in carried) f.area.rect.shift(at)],
+            ));
+            for (final float in carried) {
+              final moved = float.shift(at);
+              floats.add(
+                _Placed(
+                  moved.area.rect,
+                  moved.area.side,
+                  sized: true,
+                  carried: moved,
+                ),
+              );
+              floatTop = math.max(floatTop, moved.area.rect.top);
+            }
+          }
+        } else {
+          place?.call(child, Offset(0, y), constraints);
+          height =
+              child.getDryLayout(constraints).height - target.floatOverhang;
+        }
+        y += height;
+        continue;
+      }
       final avoider = _avoiderOf(child);
       var left = 0.0;
       var childWidth = width;
@@ -511,24 +864,41 @@ class RenderFloatFlow extends RenderBox
             y = below;
             continue;
           }
-          if (!measure) height = heightFor(child, beside);
+          if (layout) height = heightFor(child, beside);
         }
         left = room.left;
         childWidth = beside;
         break;
       }
-      if (measure) {
-        place?.call(child, y, BoxConstraints.tightFor(width: childWidth));
-      } else {
+      if (layout) {
         setOffset(child, Offset(left, y));
+      } else {
+        place?.call(
+          child,
+          Offset(left, y),
+          BoxConstraints.tightFor(width: childWidth),
+        );
       }
       y += height;
     }
+    // The box holds its floats; a participant's flow goes on below its
+    // last block.
     var bottom = y;
     for (final float in floats) {
-      bottom = math.max(bottom, float.rect.bottom);
+      if (!float.external) bottom = math.max(bottom, float.rect.bottom);
     }
-    return bottom;
+    final root = incoming == null;
+    if (layout) {
+      _floatOverhang = root ? 0 : math.max(0.0, bottom - math.max(0.0, y));
+      _carriers = carriers.isEmpty ? const [] : carriers;
+      _carried = root
+          ? const []
+          : [
+              for (final float in floats)
+                if (!float.external && float.carried != null) float.carried!,
+            ];
+    }
+    return math.max(0.0, bottom);
   }
 
   @override
@@ -536,7 +906,7 @@ class RenderFloatFlow extends RenderBox
     final width = constraints.maxWidth.isFinite
         ? constraints.maxWidth
         : computeMaxIntrinsicWidth(double.infinity);
-    size = constraints.constrain(Size(width, _run(width, measure: false)));
+    size = constraints.constrain(Size(width, _run(width, _Measure.layout)));
   }
 
   @override
@@ -544,7 +914,7 @@ class RenderFloatFlow extends RenderBox
     final width = constraints.maxWidth.isFinite
         ? constraints.maxWidth
         : computeMaxIntrinsicWidth(double.infinity);
-    return constraints.constrain(Size(width, _run(width, measure: true)));
+    return constraints.constrain(Size(width, _run(width, _Measure.dry)));
   }
 
   @override
@@ -575,18 +945,20 @@ class RenderFloatFlow extends RenderBox
   }
 
   @override
-  double computeMinIntrinsicHeight(double width) => _run(width, measure: true);
+  double computeMinIntrinsicHeight(double width) =>
+      _run(width, _Measure.intrinsic);
 
   @override
-  double computeMaxIntrinsicHeight(double width) => _run(width, measure: true);
+  double computeMaxIntrinsicHeight(double width) =>
+      _run(width, _Measure.intrinsic);
 
   @override
   double? computeDistanceToActualBaseline(TextBaseline baseline) =>
       defaultComputeDistanceToFirstActualBaseline(baseline);
 
   // Mirrors computeDistanceToActualBaseline: the first child (in child order,
-  // so the float first) that has a baseline, at the position the measuring
-  // run of computeDryLayout gives it.
+  // so a leading float first) that has a baseline, at the position the dry
+  // run gives it.
   @override
   double? computeDryBaseline(
     covariant BoxConstraints constraints,
@@ -595,28 +967,69 @@ class RenderFloatFlow extends RenderBox
     final width = constraints.maxWidth.isFinite
         ? constraints.maxWidth
         : computeMaxIntrinsicWidth(double.infinity);
-    final placements = <(RenderBox, double, BoxConstraints)>[];
+    final placements = <(RenderBox, Offset, BoxConstraints)>[];
     _run(
       width,
-      measure: true,
-      place: (child, y, childConstraints) =>
-          placements.add((child, y, childConstraints)),
+      _Measure.dry,
+      place: (child, offset, childConstraints) =>
+          placements.add((child, offset, childConstraints)),
     );
-    for (final (child, y, childConstraints) in placements) {
+    for (final (child, offset, childConstraints) in placements) {
       if (child is RenderCssMarginGap) continue;
       final result = cssDryBaselineOf(child, childConstraints, baseline);
-      if (result != null) return result + y;
+      if (result != null) return result + offset.dy;
     }
     return null;
   }
 
+  // Floats are drawn over the blocks of their flow (CSS 2.1 Appendix E:
+  // after the in-flow block backgrounds), in document order.
   @override
-  void paint(PaintingContext context, Offset offset) =>
-      defaultPaint(context, offset);
+  void paint(PaintingContext context, Offset offset) {
+    for (final floats in const [false, true]) {
+      for (var child = firstChild; child != null; child = childAfter(child)) {
+        if ((_floatSide(child) != null) != floats) continue;
+        final data = child.parentData! as FloatFlowParentData;
+        context.paintChild(child, data.offset + offset);
+      }
+    }
+  }
 
+  // A box moved up by a negative margin is still hit where it is drawn.
   @override
-  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
-      defaultHitTestChildren(result, position: position);
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    if (hitTestChildren(result, position: position)) {
+      result.add(BoxHitTestEntry(this, position));
+      return true;
+    }
+    return false;
+  }
+
+  // The reverse of the paint order: floats first, then the blocks whose
+  // floats are where the pointer is (a float overhanging its block lies
+  // over the blocks after it).
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    bool hitChild(RenderBox box) => result.addWithPaintOffset(
+      offset: (box.parentData! as FloatFlowParentData).offset,
+      position: position,
+      hitTest: (result, transformed) =>
+          box.hitTest(result, position: transformed),
+    );
+    for (var child = lastChild; child != null; child = childBefore(child)) {
+      if (_floatSide(child) != null && hitChild(child)) return true;
+    }
+    for (final (box, rects) in _carriers.reversed) {
+      if (box.parent != this) continue;
+      if (rects.any((rect) => rect.contains(position)) && hitChild(box)) {
+        return true;
+      }
+    }
+    for (var child = lastChild; child != null; child = childBefore(child)) {
+      if (_floatSide(child) == null && hitChild(child)) return true;
+    }
+    return false;
+  }
 
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
@@ -625,6 +1038,14 @@ class RenderFloatFlow extends RenderBox
       ..add(DoubleProperty('floatWidth', _floatWidth, ifNull: 'intrinsic'))
       ..add(
         FlagProperty('right', value: _right, ifTrue: 'right', ifFalse: 'left'),
+      )
+      ..add(
+        FlagProperty(
+          'participant',
+          value: floatExclusions != null,
+          ifTrue: 'participant',
+          ifFalse: 'formatting root',
+        ),
       );
   }
 }

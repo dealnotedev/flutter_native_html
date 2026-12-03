@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
@@ -5,31 +7,102 @@ import '../../css/css_length.dart';
 import '../../css/html_style.dart';
 import '../html_build_result.dart';
 import '../html_render_context.dart';
+import '../layout/block_column.dart';
 import '../layout/float_flow.dart';
+import '../layout/float_text_wrap.dart';
+import '../layout/paragraph_min_width.dart';
 import '../layout/vertical_align_box.dart';
+import '../text_wrapping.dart' show SoftBreakSelection;
+import 'block_flow.dart';
 import 'build_session.dart';
+import 'inline_flow.dart' show joinMixedInlineBlocks;
+import 'margin_collapse.dart';
+import 'paragraph_builder.dart';
+import 'predicates.dart';
+
+/// A CSS float placed in the float flow of its block: a float of a fixed
+/// width ([floatWidth], margins included), of a percentage of the flow's
+/// width ([widthFactor] plus [extraWidth] px), or with neither sized to its
+/// content (shrink-to-fit). [marginTop] and [marginBottom] are its vertical
+/// margins, which may be negative.
+class FloatColumnResult extends ColumnResult {
+  /// Creates the float.
+  const FloatColumnResult(
+    Widget widget, {
+    required String super.float,
+    super.floatWidth,
+    this.widthFactor,
+    this.extraWidth = 0,
+    this.marginTop = 0,
+    this.marginBottom = 0,
+    super.clear,
+  }) : super(widget, 100, exactFloat: true);
+
+  /// The float's width as a fraction of its containing block's width.
+  final double? widthFactor;
+
+  /// Fixed px added to a [widthFactor] width.
+  final double extraWidth;
+
+  /// The float's top margin.
+  final double marginTop;
+
+  /// The float's bottom margin.
+  final double marginBottom;
+}
 
 /// CSS floats and the column rows of percent-width inline-blocks and legacy
 /// `align` float tables.
+///
+/// Once a float is built, every block of the document flows its content
+/// into a [FloatFlow] ([flowContent]): the floats take part in the flow of
+/// the block that contains them and of the blocks after it up to the
+/// nearest formatting root, the paragraphs beside them wrap around them
+/// line by line ([FloatWrapText]), and the boxes that must not overlap
+/// them move beside or below them. A document without floats keeps plain
+/// columns.
 class FloatLayout {
   FloatLayout(this.session);
 
   final BuildSession session;
 
+  bool _floatsSeen = false;
+
+  /// Whether a float was built: from then on the flows are float flows.
+  bool get floatMode => _floatsSeen;
+
+  /// Notes the floats among [results] (built before the flow that places
+  /// them runs).
+  void noteFloats(List<HtmlBuildResult> results) {
+    if (_floatsSeen) return;
+    for (final result in results) {
+      if (result is FloatResult ||
+          (result is ColumnResult && result.float != null)) {
+        _floatsSeen = true;
+        return;
+      }
+    }
+  }
+
   /// A floated element without a handler.
-  ///
-  /// Auto floats share the adjacent inline row. Sized columns retain their
-  /// block alignment; percentage table floats use [ColumnResult] separately.
   List<HtmlBuildResult> buildFloatElement(
     dom.Element element,
     HtmlRenderContext ctx,
   ) {
-    final width = ctx.style.width;
+    final style = ctx.style;
+    final width = style.width;
     if ((width == null || width.isAuto) && !session.canNestBox) {
       // Past the box budget a float flows with the content around it.
       return session.walk.buildChildNodes(element, ctx.childInherited);
     }
+    final side = style.float!;
+    final clear = session.resolver
+        .computedDeclarationsFor(element)['clear']
+        ?.trim()
+        .toLowerCase();
     if (width == null || width.isAuto) {
+      // Shrink-to-fit: the float takes its content's width, up to the
+      // line.
       return [
         FloatResult(
           session.boxes.decorate(
@@ -37,44 +110,67 @@ class FloatLayout {
               session.nestBox(
                 () => session.walk.buildChildNodes(element, ctx.childInherited),
               ),
-              ctx.style,
+              style,
             ),
-            ctx.style,
+            style,
             inline: true,
           ),
-          ctx.style.float!,
+          side,
         ),
       ];
     }
-    final outer = _outerWidth(ctx.style);
+    final outer = _outerWidth(style);
     if (outer != null) {
-      // A float of a fixed width is a float column: the blocks after it
-      // flow beside it while there is room, and it does not separate the
-      // margins of the blocks around it.
-      final side = ctx.style.float!;
-      final available = session.availableWidth;
-      final clear = session.resolver
-          .computedDeclarationsFor(element)['clear']
-          ?.trim()
-          .toLowerCase();
+      // A float of a fixed width: the blocks after it flow beside it while
+      // there is room, and it does not separate the margins of the blocks
+      // around it.
+      final block = session.blocks.buildBlockResult(element, ctx);
+      final (box, top, bottom) = _verticalMargins(block);
       return [
-        ColumnResult(
+        FloatColumnResult(
           FillWidth(
             child: Align(
               alignment: side == 'right'
                   ? Alignment.topRight
                   : Alignment.topLeft,
               heightFactor: 1,
-              child: session.blocks.buildBlock(element, ctx),
+              child: box,
             ),
           ),
-          // The share of the line it takes in a row of columns.
-          available.isFinite && available > 0
-              ? (outer / available * 100).clamp(1.0, 100.0)
-              : 100.0,
           float: side,
           floatWidth: outer,
-          exactFloat: true,
+          marginTop: top,
+          marginBottom: bottom,
+          clear: clear,
+        ),
+      ];
+    }
+    if (width.unit == CssLengthUnit.percent && width.value > 0) {
+      // A percentage of the containing block: the float flow gives it that
+      // share of the line, so its box fills the share.
+      final full = style.merge(
+        const HtmlStyle(width: CssLength(100, CssLengthUnit.percent)),
+      );
+      final results = session.walk.buildBoxChildren(
+        element,
+        ctx,
+        boxed: !isBareBox(style),
+      );
+      final block = session.blocks.flowBlock(
+        element,
+        full,
+        results,
+        formattingRoot: ctx.formattingRoot,
+      );
+      final (box, top, bottom) = _verticalMargins(block);
+      return [
+        FloatColumnResult(
+          box,
+          float: side,
+          widthFactor: width.value / 100,
+          extraWidth: _horizontalExtras(style),
+          marginTop: top,
+          marginBottom: bottom,
           clear: clear,
         ),
       ];
@@ -82,60 +178,362 @@ class FloatLayout {
     return [BlockResult(session.blocks.buildBlock(element, ctx))];
   }
 
+  /// A floated image [box] (its margins included) on [side]: [width] px
+  /// wide, [widthFactor] of the line, or its own width.
+  HtmlBuildResult floatedImage(
+    Widget box,
+    String side, {
+    double? width,
+    double? widthFactor,
+    double extraWidth = 0,
+  }) => FloatColumnResult(
+    box,
+    float: side,
+    floatWidth: widthFactor == null ? width : null,
+    widthFactor: widthFactor,
+    extraWidth: extraWidth,
+  );
+
+  /// The box of [block] for a float, and its fixed vertical margins (a
+  /// margin with a percentage stays in the box).
+  static (Widget, double, double) _verticalMargins(BlockResult block) {
+    final margins = block.margins;
+    if (margins.collapsesThrough ||
+        margins.top.dependsOnWidth ||
+        margins.bottom.dependsOnWidth) {
+      return (block.widget, 0, 0);
+    }
+    return (block.box, margins.top.size, margins.bottom.size);
+  }
+
+  double _px(CssLength? length, HtmlStyle style) {
+    if (length == null || length.isAuto || length.hasPercentage) return 0;
+    final value = length.resolve(
+      fontSize: style.resolvedFontSize,
+      rootFontSize: session.rootStyle.resolvedFontSize,
+    );
+    return value != null && value.isFinite ? value : 0;
+  }
+
+  static double _border(CssBorderSide? side) =>
+      side == null ||
+          side.style.isNone ||
+          !side.width.isFinite ||
+          side.width <= 0
+      ? 0
+      : side.width;
+
+  /// The px a box with [style] adds to its `width`: horizontal padding and
+  /// borders (content-box sizing) and margins.
+  double _horizontalExtras(HtmlStyle style) {
+    final box = style.boxSizing == CssBoxSizing.borderBox
+        ? 0.0
+        : _px(style.padding?.left, style).clamp(0.0, double.infinity) +
+              _px(style.padding?.right, style).clamp(0.0, double.infinity) +
+              _border(style.borders?.left) +
+              _border(style.borders?.right);
+    return box +
+        _px(style.margin?.left, style) +
+        _px(style.margin?.right, style);
+  }
+
   /// The margin-box width of a float with a px [style] width, or null.
   double? _outerWidth(HtmlStyle style) {
     final width = style.width;
     if (width == null || width.isAuto || width.hasPercentage) return null;
-    final fontSize = style.resolvedFontSize;
-    final rootFontSize = session.rootStyle.resolvedFontSize;
-    final px = width.resolve(fontSize: fontSize, rootFontSize: rootFontSize);
+    final px = width.resolve(
+      fontSize: style.resolvedFontSize,
+      rootFontSize: session.rootStyle.resolvedFontSize,
+    );
     if (px == null || !px.isFinite || px <= 0) return null;
-    double side(CssLength? length) {
-      if (length == null || length.isAuto || length.hasPercentage) return 0;
-      final value = length.resolve(
-        fontSize: fontSize,
-        rootFontSize: rootFontSize,
-      );
-      return value != null && value.isFinite && value > 0 ? value : 0;
-    }
-
-    double border(CssBorderSide? side) =>
-        side == null ||
-            side.style.isNone ||
-            !side.width.isFinite ||
-            side.width <= 0
-        ? 0
-        : side.width;
+    double positive(CssLength? length) =>
+        _px(length, style).clamp(0.0, double.infinity);
     final box = style.boxSizing == CssBoxSizing.borderBox
         ? 0.0
-        : side(style.padding?.left) +
-              side(style.padding?.right) +
-              border(style.borders?.left) +
-              border(style.borders?.right);
-    return px + box + side(style.margin?.left) + side(style.margin?.right);
+        : positive(style.padding?.left) +
+              positive(style.padding?.right) +
+              _border(style.borders?.left) +
+              _border(style.borders?.right);
+    // A negative margin makes the float's margin box narrower than its box
+    // (the box moves out over the edge).
+    return math.max(
+      0.0,
+      px +
+          box +
+          _px(style.margin?.left, style) +
+          _px(style.margin?.right, style),
+    );
   }
 
-  /// A float column the content after it can flow beside: a CSS float of
-  /// a fixed width, or a legacy float column (`<table align="left">`
-  /// around an image) of known width that leaves most of the line.
+  /// A float column the content after it flows beside: a CSS float, a
+  /// floated table (`<table align="left">`, `float:left`) or a legacy
+  /// float table of a percentage width.
   bool isFloatable(ColumnResult column) {
+    if (column.float == null) return false;
+    if (column is FloatColumnResult) return true;
     final width = column.floatWidth;
-    if (column.float == null || width == null || width <= 0) return false;
-    return column.exactFloat ||
-        !session.availableWidth.isFinite ||
-        width <= session.availableWidth / 2;
+    if (width == null) return column.percent > 0 && column.percent < 100;
+    return width > 0;
+  }
+
+  /// The [FloatFlowItem] that places [result], a float, in a float flow.
+  Widget floatItem(HtmlBuildResult result) => switch (result) {
+    FloatColumnResult() => FloatFlowItem(
+      float: result.float,
+      width: result.floatWidth,
+      widthFactor: result.widthFactor,
+      extraWidth: result.extraWidth,
+      marginTop: result.marginTop,
+      marginBottom: result.marginBottom,
+      clear: FloatClear.parse(result.clear),
+      child: result.widget,
+    ),
+    // A floated table takes its own (shrink-to-fit) width, or its
+    // percentage of the line; its column estimate only serves rows.
+    ColumnResult() => FloatFlowItem(
+      float: result.float,
+      width: result.exactFloat ? result.floatWidth : null,
+      widthFactor: result.floatWidth == null ? result.percent / 100 : null,
+      clear: FloatClear.parse(result.clear),
+      child: result.widget,
+    ),
+    FloatResult() => FloatFlowItem(float: result.side, child: result.widget),
+    _ => throw ArgumentError.value(result, 'result', 'not a float'),
+  };
+
+  /// [paragraph], as built by a [ParagraphAssembler], with its lines
+  /// wrapping around the floats beside it; unchanged when its text cannot
+  /// be split (tab stops, blank lines).
+  static Widget wrappingParagraph(Widget paragraph) {
+    Widget? node = paragraph;
+    Widget Function(Widget)? rewrap;
+    if (node is ParagraphMinWidth) node = node.child;
+    if (node is SoftBreakSelection) {
+      rewrap = _softBreaks;
+      node = node.child;
+    }
+    if (node is ParagraphMinWidth) node = node.child;
+    if (node is! Text) return paragraph;
+    return FloatWrapText(paragraph: paragraph, text: node, wrapSegment: rewrap);
+  }
+
+  static Widget _softBreaks(Widget segment) =>
+      SoftBreakSelection(child: segment);
+
+  /// Flows [results] top to bottom into a float flow, collapsing the
+  /// margins between the blocks; the margins at the run's edges are left
+  /// to the caller (see [BlockFlow.flowContent]).
+  ///
+  /// A float is placed after the margin of the block before it, which
+  /// still collapses with the margin of the block after it; a float met in
+  /// a line of text is placed at that line's top.
+  FlowedContent flowContent(
+    List<HtmlBuildResult> results,
+    HtmlStyle containerStyle, {
+    TextWidthBasis textWidthBasis = TextWidthBasis.parent,
+  }) {
+    final out = FlowFloats(this, containerStyle);
+    final paragraphs = ParagraphAssembler(
+      session,
+      containerStyle,
+      textWidthBasis: textWidthBasis,
+    );
+    final margins = MarginRun();
+    final buffer = <InlineResult>[];
+    // Floats met inside the current run of inline content: placed at the
+    // top of its first line.
+    final queued = <Widget>[];
+    // The margin placed before a float, which the margin of the next box
+    // collapses with.
+    HtmlCollapsedMargin? ahead;
+
+    void space(HtmlCollapsedMargin gap) {
+      if (gap.dependsOnWidth || gap.size < 0) {
+        out.add(CssMarginGap(gap));
+      } else if (gap.size > 0) {
+        out.add(SizedBox(height: gap.size));
+      }
+    }
+
+    // The space [collapsed] adds to [placed], a margin already placed.
+    void extraSpace(HtmlCollapsedMargin collapsed, HtmlCollapsedMargin placed) {
+      if (collapsed.dependsOnWidth || placed.dependsOnWidth) {
+        out.add(CssMarginGap(collapsed, less: placed));
+        return;
+      }
+      final extra = collapsed.size - placed.size;
+      if (extra > 0) {
+        out.add(SizedBox(height: extra));
+      } else if (extra < 0) {
+        out.add(CssMarginGap(HtmlCollapsedMargin(extra)));
+      }
+    }
+
+    // The margin before a box whose top margin is [top].
+    void placeBefore(HtmlCollapsedMargin top) {
+      final collapsed = margins.place(top);
+      final placed = ahead;
+      ahead = null;
+      if (placed == null) {
+        space(collapsed);
+      } else {
+        extraSpace(collapsed, placed);
+      }
+    }
+
+    // A line box or a row of columns: margins do not collapse across it.
+    void placeContent() {
+      placeBefore(HtmlCollapsedMargin.zero);
+      margins.after();
+    }
+
+    void placeFloat(Widget item) {
+      // A float starts below the margin of the box before it.
+      if (ahead == null && !margins.isEmpty) {
+        ahead = margins.pending;
+        space(ahead!);
+      }
+      out.add(item);
+    }
+
+    void placeBlock(BlockResult block) {
+      final m = block.margins;
+      if (m.collapsesThrough) {
+        margins.through(m.top);
+      } else {
+        placeBefore(m.top);
+        margins.after(m.bottom);
+      }
+      final clear = block.clears
+          ? FloatClear.parse(block.clearSide ?? 'both')
+          : FloatClear.none;
+      out.add(
+        clear == FloatClear.none
+            ? block.box
+            : FloatFlowItem(clear: clear, child: block.box),
+      );
+    }
+
+    bool empty(InlineResult result) =>
+        result.isWhitespaceOnly || !hasInlineContent(result.span);
+
+    void flushInline() {
+      final paragraph = paragraphs.build(buffer);
+      if (paragraph != null) {
+        placeContent();
+        queued.forEach(out.add);
+        out.add(wrappingParagraph(paragraph));
+      } else {
+        queued.forEach(placeFloat);
+      }
+      queued.clear();
+      buffer.clear();
+    }
+
+    void flushColumns() {
+      if (out.hasColumns) placeContent();
+      out.flushColumns();
+    }
+
+    for (final result in joinMixedInlineBlocks(results)) {
+      final isFloat =
+          result is FloatResult ||
+          (result is ColumnResult && isFloatable(result));
+      if (isFloat) {
+        final item = floatItem(result);
+        if (buffer.any((r) => !empty(r))) {
+          queued.add(item);
+        } else {
+          flushColumns();
+          placeFloat(item);
+        }
+        continue;
+      }
+      switch (result) {
+        case InlineResult():
+          // Whitespace between columns (source newlines), or an empty
+          // inline element, must not break the run.
+          if (empty(result) && out.hasColumns && buffer.isEmpty) break;
+          flushColumns();
+          buffer.add(result);
+        case ColumnResult():
+          flushInline();
+          if (result.float == null) placeContent();
+          out.addColumn(result);
+        case FloatResult():
+          break;
+        case BlockResult():
+          flushInline();
+          flushColumns();
+          placeBlock(result);
+      }
+    }
+    flushInline();
+    flushColumns();
+    return _FloatFlowedContent(out.children, margins);
   }
 }
 
-/// The floats and columns of one block's flow, and where its widgets go.
+/// A run of flowed content laid out as a [FloatFlow].
+class _FloatFlowedContent extends FlowedContent {
+  _FloatFlowedContent(super.children, super.margins);
+
+  @override
+  Widget widget({required bool top, required bool bottom}) {
+    final HtmlCollapsedMargin before;
+    final HtmlCollapsedMargin after;
+    if (margins.isEmpty) {
+      before = top && bottom ? margins.leading : HtmlCollapsedMargin.zero;
+      after = HtmlCollapsedMargin.zero;
+    } else {
+      before = top ? margins.leading : HtmlCollapsedMargin.zero;
+      after = bottom ? margins.trailing : HtmlCollapsedMargin.zero;
+    }
+    return floatFlowOf(children, before: before, after: after);
+  }
+}
+
+/// [children], a run of a float flow, as one widget with the margins
+/// [before] and [after] drawn inside it.
 ///
-/// While a legacy float is open ([startFloat]) the content after it collects
-/// beside it; [endFloat] closes it into a [FloatFlow]. Auto floats
-/// ([addFloat]) wait for the next paragraph, which [withFloats] lays out
-/// beside them.
+/// The margins are part of the flow: the box ends at the lower of its last
+/// margin and its floats (and the floats its blocks carry), and floats
+/// before the first block sit above that block's margin. A negative margin
+/// at an edge moves the content over it.
+Widget floatFlowOf(
+  List<Widget> children, {
+  HtmlCollapsedMargin before = HtmlCollapsedMargin.zero,
+  HtmlCollapsedMargin after = HtmlCollapsedMargin.zero,
+}) {
+  Widget? spacer(HtmlCollapsedMargin margin) {
+    if (margin.isZero) return null;
+    if (margin.dependsOnWidth || margin.size < 0) return CssMarginGap(margin);
+    return margin.size > 0 ? SizedBox(height: margin.size) : null;
+  }
+
+  bool isFloat(Widget child) => child is FloatFlowItem && child.float != null;
+  final items = [...children];
+  if (spacer(before) case final leading?) {
+    final first = items.indexWhere((child) => !isFloat(child));
+    items.insert(first < 0 ? items.length : first, leading);
+  }
+  if (spacer(after) case final trailing?) items.add(trailing);
+  if (items.isEmpty) return const SizedBox.shrink();
+  // One block takes part in the flow around it by itself.
+  if (items.length == 1 && items.single is! FloatFlowItem) return items.single;
+  return FloatFlow.column(children: items);
+}
+
+/// The widgets of one block's flow and its runs of columns.
+///
+/// A run of percent-width inline-block columns (MJML `mj-column-per-N`) is
+/// laid out side by side in a [Row] when the widths fit (sum <= ~100%), or
+/// stacked when they don't (each is 100% on a narrow layout); legacy float
+/// tables too wide to float share a row when they fit.
 class FlowFloats {
   FlowFloats(this._layout, this.containerStyle);
 
+  // ignore: unused_field
   final FloatLayout _layout;
 
   /// The style of the block being flowed.
@@ -144,73 +542,16 @@ class FlowFloats {
   /// The block's widgets, top to bottom.
   final List<Widget> children = [];
 
-  // While a float flow is open, the content after its floats (and the
-  // CSS floats among that content) collects here and becomes a FloatFlow.
-  final _floatChildren = <Widget>[];
-  late List<Widget> _target = children;
-  List<ColumnResult>? _openFloats;
-  final _floats = <FloatResult>[];
-  // A run of percent-width inline-block columns (MJML `mj-column-per-N`): lay
-  // them out side by side in a Row when their widths fit (sum <= ~100%), or
-  // stack them when they don't (each is 100% on a narrow layout).
   final _columns = <ColumnResult>[];
 
-  /// Adds [widget] where the flow currently places content.
-  void add(Widget widget) => _target.add(widget);
-
-  /// Adds [widget] to the block itself, outside any open float.
-  void addToBlock(Widget widget) => children.add(widget);
-
-  /// Whether auto floats wait for the next paragraph.
-  bool get hasFloats => _floats.isNotEmpty;
+  /// Adds [widget] to the block.
+  void add(Widget widget) => children.add(widget);
 
   /// Whether a run of columns is pending.
   bool get hasColumns => _columns.isNotEmpty;
 
-  /// Queues an auto float for the next paragraph.
-  void addFloat(FloatResult float) => _floats.add(float);
-
   /// Queues a column of the current column run.
   void addColumn(ColumnResult column) => _columns.add(column);
-
-  /// [paragraph] laid out beside the pending auto floats, if any.
-  Widget withFloats(Widget paragraph) {
-    final floats = _floats;
-    if (floats.isEmpty) return paragraph;
-    if (floats.length == 1) {
-      // One float (`<div style="float:right"><img width=240></div>` before
-      // a paragraph): the text goes under it where it cannot fit beside,
-      // instead of a word-breaking sliver for its whole length.
-      final float = floats.single;
-      floats.clear();
-      return FloatFlow(
-        right: float.side == 'right',
-        children: [float.widget, paragraph],
-      );
-    }
-    final left = floats
-        .where((f) => f.side == 'left')
-        .map((f) => f.widget)
-        .toList();
-    final right = floats
-        .where((f) => f.side == 'right')
-        .map((f) => f.widget)
-        .toList()
-        .reversed;
-    final row = [...left, paragraph, ...right];
-    floats.clear();
-    return Table(
-      textDirection: TextDirection.ltr,
-      columnWidths: {
-        for (var i = 0; i < row.length; i++)
-          i: i == left.length
-              ? const FlexColumnWidth(1)
-              : const IntrinsicColumnWidth(),
-      },
-      defaultVerticalAlignment: TableCellVerticalAlignment.top,
-      children: [TableRow(children: row)],
-    );
-  }
 
   // Share of a short column run's free space placed before it.
   static double _leadingSpace(HtmlStyle style) {
@@ -284,13 +625,6 @@ class FlowFloats {
   void flushColumns() {
     final columns = _columns;
     if (columns.isEmpty) return;
-    if (columns.every((c) => c.exactFloat)) {
-      // CSS floats with nothing after them: placed by the float flow.
-      _openFloats = List.of(columns);
-      columns.clear();
-      endFloat();
-      return;
-    }
     if (columns.length > 1 &&
         columns.first.float != null &&
         columns.every(
@@ -351,71 +685,5 @@ class FlowFloats {
       }
     }
     columns.clear();
-  }
-
-  /// The pending float columns the content after them flows beside, the
-  /// way an `align="left"` image table lets the next text wrap around it:
-  /// one narrow float column, or a run of CSS floats of fixed widths.
-  List<ColumnResult>? pendingFloats() {
-    if (_openFloats != null || _columns.isEmpty) return null;
-    if (!_columns.every(_layout.isFloatable)) return null;
-    if (_columns.length > 1 && !_columns.every((c) => c.exactFloat)) {
-      return null;
-    }
-    return List.of(_columns);
-  }
-
-  /// Whether a float flow is open: content goes beside its floats.
-  bool get floatOpen => _openFloats != null;
-
-  /// Whether [column] floats in the open float flow, beside or below the
-  /// floats and content already in it (a CSS float of a fixed width).
-  bool joinsFloat(ColumnResult column) =>
-      _openFloats != null && column.exactFloat && _layout.isFloatable(column);
-
-  /// Adds [column], a float, to the open float flow.
-  void floatInto(ColumnResult column) => _floatChildren.add(_floatItem(column));
-
-  static Widget _floatItem(ColumnResult column) => FloatFlowItem(
-    float: column.float,
-    width: column.floatWidth,
-    halfLine: !column.exactFloat,
-    clear: FloatClear.parse(column.clear),
-    child: column.widget,
-  );
-
-  /// Opens a float flow with [floats]: the content after them collects
-  /// beside them.
-  void startFloat(List<ColumnResult> floats) {
-    _columns.clear();
-    _openFloats = floats;
-    _target = _floatChildren;
-  }
-
-  /// Closes the open float flow, if any, into a [FloatFlow] in the block.
-  void endFloat() {
-    final floats = _openFloats;
-    if (floats == null) return;
-    final content = [..._floatChildren];
-    _floatChildren.clear();
-    _openFloats = null;
-    _target = children;
-    final first = floats.first;
-    children.add(
-      FloatFlow(
-        floatWidth: first.floatWidth,
-        right: first.float == 'right',
-        exactWidth: first.exactFloat,
-        children: [
-          // A lone float keeps the flow's own float settings.
-          if (floats.length == 1 && first.clear == null)
-            first.widget
-          else
-            _floatItem(first),
-          for (final float in floats.skip(1)) _floatItem(float),
-          ...content,
-        ],
-      ),
-    );
   }
 }

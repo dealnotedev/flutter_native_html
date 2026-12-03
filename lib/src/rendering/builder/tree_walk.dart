@@ -6,6 +6,7 @@ import '../html_build_result.dart';
 import '../html_render_context.dart';
 import '../layout/block_column.dart';
 import 'build_session.dart';
+import 'float_layout.dart' show floatFlowOf;
 import 'margin_collapse.dart';
 import 'predicates.dart';
 
@@ -66,12 +67,20 @@ class TreeWalk {
         outsideBottom = own.bottom;
       }
     }
-    // Negative margins at the canvas edges take no space.
-    content = withVerticalMargins(
-      content,
-      top: insideTop,
-      bottom: insideBottom,
-    );
+    // Negative margins at the canvas edges take no space. With floats, the
+    // root is their formatting root: it ends at the lower of the last
+    // margin and the floats.
+    HtmlCollapsedMargin canvasEdge(HtmlCollapsedMargin margin) =>
+        margin.dependsOnWidth || margin.size >= 0
+        ? margin
+        : HtmlCollapsedMargin.zero;
+    content = session.floats.floatMode
+        ? floatFlowOf(
+            [content],
+            before: canvasEdge(insideTop),
+            after: canvasEdge(insideBottom),
+          )
+        : withVerticalMargins(content, top: insideTop, bottom: insideBottom);
     final box = session.boxes.decorate(content, style, verticalMargins: false);
     return withVerticalMargins(box, top: outsideTop, bottom: outsideBottom);
   }
@@ -136,7 +145,10 @@ class TreeWalk {
           continue;
         }
         flushAnonymousCells();
-        results.addAll(buildNode(node, inherited, resolvedStyle: style));
+        final built = buildNode(node, inherited, resolvedStyle: style);
+        // The content after a float flows around it.
+        session.floats.noteFloats(built);
+        results.addAll(built);
       } else {
         if (anonymousCells.isNotEmpty &&
             node is dom.Text &&

@@ -43,7 +43,12 @@ class BlockFlow {
         .computedDeclarationsFor(element)['clear']
         ?.trim()
         .toLowerCase();
-    final clears = clear == 'both' || clear == 'left' || clear == 'right';
+    final clears =
+        clear == 'both' ||
+        clear == 'left' ||
+        clear == 'right' ||
+        clear == 'inline-start' ||
+        clear == 'inline-end';
     final content = results
         .where((r) => r is! InlineResult || !r.isWhitespaceOnly)
         .toList();
@@ -62,9 +67,22 @@ class BlockFlow {
         ctx.style,
         results,
         clears: clears,
+        // `clear:left`/`right` starts below the floats of that side only.
+        clearSide: _clearSide(clear, ctx.style),
         formattingRoot: ctx.formattingRoot,
       ),
     ];
+  }
+
+  /// The physical side a `clear` value clears, or null for both.
+  static String? _clearSide(String? clear, HtmlStyle style) {
+    final rtl = style.textDirection == TextDirection.rtl;
+    return switch (clear) {
+      'left' || 'right' => clear,
+      'inline-start' => rtl ? 'right' : 'left',
+      'inline-end' => rtl ? 'left' : 'right',
+      _ => null,
+    };
   }
 
   /// Flows an element's children into a block widget and applies its box
@@ -107,6 +125,7 @@ class BlockFlow {
     bool ownMargins = true,
     bool formattingRoot = false,
     bool clears = false,
+    String? clearSide,
     Widget Function(Widget box)? wrap,
     Widget Function(Widget content)? wrapContent,
   }) {
@@ -173,7 +192,12 @@ class BlockFlow {
         child: box,
       );
     }
-    return BlockResult.collapsible(box, margins: margins, clears: clears);
+    return BlockResult.collapsible(
+      box,
+      margins: margins,
+      clears: clears,
+      clearSide: clearSide,
+    );
   }
 
   /// The [FloatAvoider] the flowed [children] start with, if any.
@@ -299,7 +323,18 @@ class BlockFlow {
     HtmlStyle containerStyle, {
     TextWidthBasis textWidthBasis = TextWidthBasis.parent,
   }) {
-    final out = FlowFloats(session.floats, containerStyle);
+    // Once a float is built, the flows are float flows: the floats take
+    // part in the flow of the blocks after them, up to the nearest
+    // formatting root.
+    final floats = session.floats..noteFloats(results);
+    if (floats.floatMode) {
+      return floats.flowContent(
+        results,
+        containerStyle,
+        textWidthBasis: textWidthBasis,
+      );
+    }
+    final out = FlowFloats(floats, containerStyle);
     final paragraphs = ParagraphAssembler(
       session,
       containerStyle,
@@ -312,55 +347,29 @@ class BlockFlow {
     // the widgets after it up over the one before it, and one with a
     // percentage resolves against the block's width: both are gaps the
     // column resolves during layout.
-    void space(HtmlCollapsedMargin gap, {bool toBlock = false}) {
-      final Widget spacer;
+    void space(HtmlCollapsedMargin gap) {
       if (gap.dependsOnWidth || gap.size < 0) {
-        spacer = CssMarginGap(gap);
+        out.add(CssMarginGap(gap));
       } else if (gap.size > 0) {
-        spacer = SizedBox(height: gap.size);
-      } else {
-        return;
+        out.add(SizedBox(height: gap.size));
       }
-      toBlock ? out.addToBlock(spacer) : out.add(spacer);
     }
 
-    // A line box, a float row or a column row: margins do not collapse
-    // across it.
+    // A line box or a column row: margins do not collapse across it.
     void placeContent() {
       space(margins.place());
       margins.after();
     }
 
-    void placeBlock(
-      BlockResult block, {
-      bool toBlock = false,
-      FloatClear clear = FloatClear.none,
-    }) {
+    void placeBlock(BlockResult block) {
       final m = block.margins;
       if (m.collapsesThrough) {
         margins.through(m.top);
       } else {
-        space(margins.place(m.top), toBlock: toBlock);
+        space(margins.place(m.top));
         margins.after(m.bottom);
       }
-      final box = clear == FloatClear.none
-          ? block.box
-          : FloatFlowItem(clear: clear, child: block.box);
-      toBlock ? out.addToBlock(box) : out.add(box);
-    }
-
-    // The space [collapsed] adds to [placed], a margin already placed.
-    void extraSpace(HtmlCollapsedMargin collapsed, HtmlCollapsedMargin placed) {
-      if (collapsed.dependsOnWidth || placed.dependsOnWidth) {
-        out.add(CssMarginGap(collapsed, less: placed));
-        return;
-      }
-      final extra = collapsed.size - placed.size;
-      if (extra > 0) {
-        out.add(SizedBox(height: extra));
-      } else if (extra < 0) {
-        out.add(CssMarginGap(HtmlCollapsedMargin(extra)));
-      }
+      out.add(block.box);
     }
 
     // White space, or an inline element without content (`<span></span>`).
@@ -371,22 +380,19 @@ class BlockFlow {
       final paragraph = paragraphs.build(buffer);
       if (paragraph != null) {
         placeContent();
-        out.add(out.withFloats(paragraph));
-      } else if (out.hasFloats) {
-        placeContent();
-        out.add(out.withFloats(const SizedBox.shrink()));
+        out.add(paragraph);
       }
       buffer.clear();
     }
 
-    // A float column is out of flow: the margin before it stays pending, so
-    // it collapses with the margin of the block after it. Columns placed as
-    // a row of their own place it first.
+    // Columns placed as a row of their own place the margin before them.
     void flushColumns() {
       if (out.hasColumns) placeContent();
       out.flushColumns();
     }
 
+    // Without floats (noteFloats would have switched to a float flow),
+    // `clear` changes nothing.
     for (final result in joinMixedInlineBlocks(results)) {
       switch (result) {
         case InlineResult():
@@ -395,71 +401,15 @@ class BlockFlow {
           if (empty(result) && out.hasColumns && buffer.isEmpty) {
             break;
           }
-          final floats = out.pendingFloats();
-          if (floats != null && !empty(result)) {
-            placeContent();
-            out.startFloat(floats);
-          }
           flushColumns();
           buffer.add(result);
         case ColumnResult():
           flushInline();
-          // A CSS float after content beside open floats floats there too.
-          if (out.joinsFloat(result)) {
-            out.floatInto(result);
-            break;
-          }
-          out.endFloat();
-          if (result.float == null) placeContent();
+          placeContent();
           out.addColumn(result);
         case FloatResult():
-          flushColumns();
-          out.addFloat(result);
+          break;
         case BlockResult():
-          if (result.clears) {
-            flushInline();
-            final clear = FloatClear.parse(result.clearSide ?? 'both');
-            final pending = out.pendingFloats();
-            if (pending != null && !out.hasFloats) {
-              placeContent();
-              out.startFloat(pending);
-            }
-            if (out.floatOpen && !out.hasFloats) {
-              // Below the floats of the cleared sides, beside the others.
-              placeBlock(result, clear: clear);
-              break;
-            }
-            flushColumns();
-            out.endFloat();
-            placeBlock(result, toBlock: true);
-            break;
-          }
-          final floats = out.pendingFloats();
-          if (floats != null && !out.hasFloats && buffer.every(empty)) {
-            buffer.clear();
-            // The floats start after the margin before them; that margin
-            // collapses with this block's top margin, which places the
-            // block (beside the floats when there is room).
-            final m = result.margins;
-            if (!m.collapsesThrough) {
-              final started = !margins.isEmpty;
-              final before = margins.pending;
-              final collapsed = margins.place(m.top);
-              if (started) {
-                space(before);
-                out.startFloat(floats);
-                extraSpace(collapsed, before);
-              } else {
-                out.startFloat(floats);
-              }
-              out.add(result.box);
-              margins.after(m.bottom);
-            } else {
-              out.startFloat(floats);
-              placeBlock(result);
-            }
-            break;
-          }
           flushInline();
           flushColumns();
           placeBlock(result);
@@ -467,7 +417,6 @@ class BlockFlow {
     }
     flushInline();
     flushColumns();
-    out.endFloat();
     return FlowedContent(out.children, margins);
   }
 }

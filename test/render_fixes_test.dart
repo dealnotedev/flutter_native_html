@@ -2449,10 +2449,20 @@ void main() {
     final fourthTable = tables.at(3);
 
     expect(tester.getTopLeft(four).dy, closeTo(tester.getTopLeft(three).dy, 2));
+    // The right float sits at the box's right edge: the width the four
+    // tables leave is between the groups. (Floats take their tables' own
+    // widths, cell padding and spacing included, not the declared cell
+    // widths: 540px less the four tables. Chrome's tables, with its 2px
+    // default border spacing, are wider and the fourth wraps below.)
+    final box = tester.getRect(find.byType(HtmlEmailView));
+    final widths = [
+      for (var i = 0; i < 4; i++) tester.getRect(tables.at(i)).width,
+    ].fold<double>(0, (sum, width) => sum + width);
     expect(
       tester.getRect(fourthTable).left - tester.getRect(thirdTable).right,
-      closeTo(20, 1),
+      closeTo(540 - widths, 1),
     );
+    expect(tester.getRect(fourthTable).right, closeTo(box.left + 540, 1));
   });
 
   testWidgets('legacy align left/right auto tables share one header row', (
