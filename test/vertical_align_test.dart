@@ -160,9 +160,63 @@ void main() {
       final lineTop = paragraph.localToGlobal(Offset.zero).dy;
       expect(paragraph.size.height, closeTo(40, 0.5));
       expect(_top(tester, 'x'), closeTo(lineTop, 0.5));
-      // Flutter aligns "top" with the top of the text, which is the line
-      // top unless another box of the line is taller than the text: then
-      // it is CSS `text-top` (an engine limitation).
+    });
+
+    testWidgets('vertical-align:top is the top of a line a taller box '
+        'makes taller than the text', (tester) async {
+      // Chrome: the 50px box sits on the baseline (the line is 50 + 3.5px
+      // descent tall) and the top-aligned 20px box starts at y=0, not at
+      // the top of the text.
+      await _pump(
+        tester,
+        '<p style="margin:0">x<span style="display:inline-block;height:50px;'
+        'width:10px"></span><span style="display:inline-block;'
+        'vertical-align:top;height:20px;width:10px">T</span></p>',
+      );
+      final (paragraph, _) = _glyph(tester, 'x');
+      final lineTop = paragraph.localToGlobal(Offset.zero).dy;
+      expect(_baseline(tester, 'x', 14) - lineTop, closeTo(50, 0.6));
+      expect(_top(tester, 'T') - lineTop, closeTo(0, 0.6));
+      expect(paragraph.size.height, closeTo(53.5, 0.6));
+    });
+
+    testWidgets('vertical-align:bottom is the bottom of that line', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        '<p style="margin:0">x<span style="display:inline-block;height:50px;'
+        'width:10px"></span><span style="display:inline-block;'
+        'vertical-align:bottom;height:20px;width:10px"></span></p>',
+      );
+      final (paragraph, _) = _glyph(tester, 'x');
+      final lineTop = paragraph.localToGlobal(Offset.zero).dy;
+      final bottomBox = tester
+          .renderObjectList<RenderBox>(find.byType(CssInlineBlockBaseline))
+          .last;
+      final top = bottomBox.localToGlobal(Offset.zero).dy - lineTop;
+      expect(paragraph.size.height, closeTo(53.5, 0.6));
+      expect(top + bottomBox.size.height, closeTo(53.5, 0.6));
+    });
+
+    testWidgets('a span with vertical-align:top starts at the line top', (
+      tester,
+    ) async {
+      // Chrome: "Lab" at y=0 beside a 50px inline-block.
+      await _pump(
+        tester,
+        '<p style="margin:0"><span style="display:inline-block;height:50px;'
+        'width:10px"></span><span style="vertical-align:top">Lab</span></p>',
+      );
+      final (paragraph, _) = _glyph(tester, 'L');
+      final outer = tester
+          .renderObjectList<RenderParagraph>(find.byType(RichText))
+          .first;
+      expect(
+        _top(tester, 'L') - outer.localToGlobal(Offset.zero).dy,
+        closeTo(0, 0.6),
+      );
+      expect(paragraph, isNot(same(outer)));
     });
 
     testWidgets('vertical-align:middle and bottom', (tester) async {

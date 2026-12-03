@@ -152,8 +152,11 @@ void main() {
         '<span style="width:10px;height:10px;background:red"></span>'
         '<span>Next</span></a> now</p>',
       );
-      expect(_at(tester, 'Next'), const Offset(66, _lineTop));
-      expect(_height(tester), _lineHeight);
+      // The link sits on the line by its baseline, like a span with
+      // inline-flex; with centred items that is exactly Chrome's geometry
+      // (it was middle-aligned, 1px lower).
+      expect(_at(tester, 'Next'), const Offset(66, 0));
+      expect(_height(tester), 20);
       final semantics = tester.getSemantics(_text('Next').first);
       expect(
         semantics.getSemanticsData().flagsCollection.isLink ||

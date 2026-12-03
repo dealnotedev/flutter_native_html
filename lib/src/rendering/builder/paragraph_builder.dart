@@ -5,6 +5,8 @@ import '../html_build_result.dart';
 import '../../css/css_length.dart';
 import '../layout/inline_box_fragments.dart';
 import '../layout/inline_text_indent.dart';
+import '../layout/inline_vertical_align.dart';
+import '../link_gestures.dart';
 import '../layout/paragraph_min_width.dart';
 import '../layout/tab_stops.dart';
 import '../text_wrapping.dart';
@@ -182,6 +184,10 @@ class ParagraphAssembler {
       textHeightBehavior: TextHeightBehavior(leadingDistribution: distribution),
       style: baseStyle,
     );
+    // Boxes aligned with the line box (`vertical-align: top | bottom`).
+    if (spans.any(_hasLineRelativeBox)) {
+      paragraph = CssLineRelativeBoxes(child: paragraph);
+    }
     // Padded, bordered or tinted inline boxes drawn behind their fragments.
     if (spans.any(hasInlineBoxes)) {
       paragraph = InlineBoxDecorations(child: paragraph);
@@ -251,6 +257,30 @@ class ParagraphAssembler {
     return zeroWhitespaceLine
         ? SizedBox(height: 0, child: paragraph)
         : paragraph;
+  }
+
+  /// Whether [span] holds an inline box with `vertical-align: top` or
+  /// `bottom` (through the link boxes and opacities around it).
+  static bool _hasLineRelativeBox(InlineSpan span) {
+    var found = false;
+    span.visitChildren((child) {
+      if (child is WidgetSpan) {
+        Widget? widget = child.child;
+        for (var depth = 0; widget != null && depth < 4; depth++) {
+          if (widget is CssInlineBlockBaseline) {
+            found = widget.lineAlign != null;
+            break;
+          }
+          widget = switch (widget) {
+            HtmlLinkBox(:final child) => child,
+            SingleChildRenderObjectWidget(:final child) => child,
+            _ => null,
+          };
+        }
+      }
+      return !found;
+    });
+    return found;
   }
 
   /// [content] followed by [blankLines] empty lines measured at the text

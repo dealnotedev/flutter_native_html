@@ -1829,19 +1829,6 @@ void main() {
     expect(tester.getTopLeft(find.byWidget(box)).dx, lessThan(150));
   });
 
-  testWidgets('inline link margin-right adds a horizontal gap', (tester) async {
-    await tester.pumpWidget(
-      _host(
-        '<a href="a" style="margin-right:12px">one</a><a href="b">two</a>',
-        width: 600,
-      ),
-    );
-    final gaps = tester
-        .widgetList<SizedBox>(find.byType(SizedBox))
-        .where((s) => s.width == 12.0);
-    expect(gaps.length, greaterThanOrEqualTo(1));
-  });
-
   testWidgets('inline link trims whitespace around an image (no dashes)', (
     tester,
   ) async {

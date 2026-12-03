@@ -8,6 +8,7 @@ import '../element_handler.dart';
 import '../html_build_result.dart';
 import '../html_link_info.dart';
 import '../text_wrapping.dart';
+import '../builder/inline_flow.dart' show InlineWrap;
 import '../html_render_context.dart';
 import '../layout/percent_boxes.dart';
 import '../link_gestures.dart';
@@ -32,6 +33,37 @@ class AnchorHandler extends HtmlElementHandler {
   @override
   List<HtmlBuildResult> build(dom.Element element, HtmlRenderContext context) {
     final href = element.attributes['href'];
+    final interactive =
+        href != null &&
+        context.style.visibilityHidden != true &&
+        context.style.pointerEventsNone != true;
+    final session = context.builder.session;
+
+    // A floated link (a button floated beside the text) is a float like any
+    // other element, its whole box tappable.
+    if (context.style.float != null &&
+        context.style.display != CssDisplay.listItem) {
+      final link = interactive
+          ? _linkTarget(context.config, href, element, null)
+          : null;
+      return session.floats.buildFloatElement(
+        element,
+        context,
+        wrapBox: link == null ? null : _linkBox(link),
+      );
+    }
+
+    // An inline link is an inline element (padding, borders, a background
+    // and blocks inside it included: it wraps with its text and is split
+    // around its blocks), with the link on its text and boxes.
+    final display = context.style.display;
+    if (display == null || display == CssDisplay.inline) {
+      return session.inline.buildInlineElement(
+        element,
+        context,
+        wrap: _LinkWrap(context, element, interactive ? href : null),
+      );
+    }
 
     // The link's colour (the user-agent link colour, `HtmlRenderConfig
     // .linkColor`, below the author's) is inherited like any colour: a
@@ -39,16 +71,11 @@ class AnchorHandler extends HtmlElementHandler {
     // browser.
     final children = context.buildChildren(element);
 
-    final interactive =
-        href != null &&
-        context.style.visibilityHidden != true &&
-        context.style.pointerEventsNone != true;
     final link = interactive
         ? _linkTarget(context.config, href, element, children)
         : null;
 
     final hasBlock = children.any((r) => r is! InlineResult);
-    final display = context.style.display;
     final isInlineBlock = display == CssDisplay.inlineBlock;
     final hasInlineBoxStyling = _linkNeedsInlineBox(context.style);
     final plainInlineBlockText =
@@ -178,11 +205,9 @@ class AnchorHandler extends HtmlElementHandler {
             );
       var box = context.builder.decorate(content, boxStyle, inline: true);
       if (link != null) box = HtmlLinkBox(target: link, child: box);
-      return [
-        InlineResult(
-          WidgetSpan(alignment: PlaceholderAlignment.middle, child: box),
-        ),
-      ];
+      // Placed in the line by its `vertical-align`, like any inline-block:
+      // the baseline of its last line on the line's baseline by default.
+      return [session.inline.inlineBlockOf(box, element, context.style)];
     }
 
     // Plain inline link. Drop whitespace-only spans at the link's edges (e.g.
@@ -252,7 +277,7 @@ class AnchorHandler extends HtmlElementHandler {
     HtmlRenderConfig config,
     String href,
     dom.Element element,
-    List<HtmlBuildResult> children,
+    List<HtmlBuildResult>? children,
   ) {
     final attributes = attributesOf(element);
     return HtmlLinkTarget.maybeCreate(
@@ -374,9 +399,14 @@ class AnchorHandler extends HtmlElementHandler {
   }
 
   /// The link's visible text: the text of its inline content, or the
-  /// element's text when it wraps blocks.
-  static String _linkText(dom.Element element, List<HtmlBuildResult> children) {
-    if (children.any((child) => child is! InlineResult)) return element.text;
+  /// element's text when it wraps blocks (or [children] are not known).
+  static String _linkText(
+    dom.Element element,
+    List<HtmlBuildResult>? children,
+  ) {
+    if (children == null || children.any((child) => child is! InlineResult)) {
+      return element.text;
+    }
     final buffer = StringBuffer();
     for (final child in children) {
       buffer.write(
@@ -441,5 +471,70 @@ class AnchorHandler extends HtmlElementHandler {
       );
     }
     return span;
+  }
+}
+
+/// The link an inline `<a>` puts on what it builds to: a recognizer on its
+/// text (one semantics group per fragment) and a link box around its
+/// images, inline boxes and the blocks it is split around. Without an
+/// [href] (no link, or one that cannot be activated) it only drops the
+/// whitespace at the element's edges.
+class _LinkWrap implements InlineWrap {
+  _LinkWrap(this.context, this.element, this.href);
+
+  final HtmlRenderContext context;
+  final dom.Element element;
+  final String? href;
+
+  HtmlLinkTarget? _link;
+  HtmlLinkRecognizer? _recognizer;
+
+  @override
+  List<HtmlBuildResult> children(List<HtmlBuildResult> children) {
+    // Drop whitespace-only spans at the link's edges (e.g. the newlines
+    // around an `<img>` in the source): a link's decoration would otherwise
+    // underline them, drawing stray dashes beside the image.
+    var start = 0;
+    var end = children.length;
+    bool blank(HtmlBuildResult result) =>
+        result is InlineResult && result.isWhitespaceOnly;
+    while (start < end && blank(children[start])) {
+      start++;
+    }
+    while (end > start && blank(children[end - 1])) {
+      end--;
+    }
+    final content = start == 0 && end == children.length
+        ? children
+        : children.sublist(start, end);
+    final href = this.href;
+    if (href != null) {
+      _link = AnchorHandler._linkTarget(context.config, href, element, content);
+    }
+    return content;
+  }
+
+  @override
+  InlineSpan span(InlineSpan span) {
+    final link = _link;
+    if (link == null) return span;
+    // The recognizer is only created when text will carry it: a link made
+    // only of inline images reports its gestures through their link boxes.
+    if (!AnchorHandler._carriesText(span)) {
+      return AnchorHandler._attachLink(span, link, null);
+    }
+    final recognizer = _recognizer ??= context.builder.linkRecognizer(link);
+    final ariaLabel = element.attributes['aria-label']?.trim();
+    return HtmlLinkGroupSpan(
+      linkRecognizer: recognizer,
+      label: ariaLabel == null || ariaLabel.isEmpty ? null : ariaLabel,
+      children: [AnchorHandler._attachLink(span, link, recognizer)],
+    );
+  }
+
+  @override
+  Widget box(Widget box) {
+    final link = _link;
+    return link == null ? box : HtmlLinkBox(target: link, child: box);
   }
 }

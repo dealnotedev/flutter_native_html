@@ -96,6 +96,7 @@ class FloatLayout {
     dom.Element element,
     HtmlRenderContext ctx, {
     Widget Function(Widget content)? wrapContent,
+    Widget Function(Widget box)? wrapBox,
   }) {
     final style = ctx.style;
     final width = style.width;
@@ -113,24 +114,30 @@ class FloatLayout {
       // line.
       return [
         FloatColumnResult(
-          session.boxes.decorate(
-            _wrapped(
-              session.blocks.flow(
-                session.nestBox(
-                  () =>
-                      session.flex.buildFlexChildren(
-                        element,
-                        ctx,
-                        shrinkWrap: true,
-                      ) ??
-                      session.walk.buildChildNodes(element, ctx.childInherited),
+          _wrapped(
+            session.boxes.decorate(
+              _wrapped(
+                session.blocks.flow(
+                  session.nestBox(
+                    () =>
+                        session.flex.buildFlexChildren(
+                          element,
+                          ctx,
+                          shrinkWrap: true,
+                        ) ??
+                        session.walk.buildChildNodes(
+                          element,
+                          ctx.childInherited,
+                        ),
+                  ),
+                  style,
                 ),
-                style,
+                wrapContent,
               ),
-              wrapContent,
+              style,
+              inline: true,
             ),
-            style,
-            inline: true,
+            wrapBox,
           ),
           float: side,
           clear: clear,
@@ -158,7 +165,7 @@ class FloatLayout {
                   ? Alignment.topRight
                   : Alignment.topLeft,
               heightFactor: 1,
-              child: box,
+              child: _wrapped(box, wrapBox),
             ),
           ),
           float: side,
@@ -185,7 +192,7 @@ class FloatLayout {
       final (box, top, bottom) = _verticalMargins(block);
       return [
         FloatColumnResult(
-          box,
+          _wrapped(box, wrapBox),
           float: side,
           widthFactor: width.value / 100,
           extraWidth: _horizontalExtras(style),
@@ -195,7 +202,9 @@ class FloatLayout {
         ),
       ];
     }
-    return [BlockResult(session.blocks.buildBlock(element, ctx))];
+    return [
+      BlockResult(_wrapped(session.blocks.buildBlock(element, ctx), wrapBox)),
+    ];
   }
 
   /// The children of the floated [element] inside its box of a definite
@@ -208,10 +217,8 @@ class FloatLayout {
       session.flex.buildFlexChildren(element, ctx, shrinkWrap: false) ??
       session.walk.buildBoxChildren(element, ctx, boxed: !isBareBox(ctx.style));
 
-  static Widget _wrapped(
-    Widget content,
-    Widget Function(Widget content)? wrapContent,
-  ) => wrapContent == null ? content : wrapContent(content);
+  static Widget _wrapped(Widget content, Widget Function(Widget)? wrap) =>
+      wrap == null ? content : wrap(content);
 
   /// A floated image [box] (its margins included) on [side]: [width] px
   /// wide, [widthFactor] of the line, or its own width.

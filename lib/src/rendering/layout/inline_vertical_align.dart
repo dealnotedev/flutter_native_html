@@ -55,8 +55,11 @@ double? verticalAlignShift(
 ///   [clipsOverflow]), on the line's baseline;
 /// - `super`, `sub`, a length or a percentage: the same, raised or lowered
 ///   by [shift] (see [verticalAlignShift]);
-/// - `top`/`text-top`, `bottom`/`text-bottom` and `middle`: Flutter's
-///   top, bottom and middle placeholder alignments.
+/// - `top` and `bottom`: the box's top (bottom) edge on the top (bottom)
+///   of the line box, which [CssLineRelativeBoxes] around the paragraph
+///   measures;
+/// - `text-top`, `text-bottom` and `middle`: Flutter's top, bottom and
+///   middle placeholder alignments.
 WidgetSpan alignedInlineBox(
   Widget child, {
   String? verticalAlign,
@@ -65,8 +68,8 @@ WidgetSpan alignedInlineBox(
   double? dryDescent,
 }) {
   final alignment = switch (verticalAlign) {
-    'top' || 'text-top' => PlaceholderAlignment.top,
-    'bottom' || 'text-bottom' => PlaceholderAlignment.bottom,
+    'text-top' => PlaceholderAlignment.top,
+    'text-bottom' => PlaceholderAlignment.bottom,
     'middle' => PlaceholderAlignment.middle,
     _ => PlaceholderAlignment.baseline,
   };
@@ -80,9 +83,24 @@ WidgetSpan alignedInlineBox(
       shift: shift,
       clipsOverflow: clipsOverflow,
       dryDescent: dryDescent,
+      lineAlign: switch (verticalAlign) {
+        'top' => CssLineAlign.top,
+        'bottom' => CssLineAlign.bottom,
+        _ => null,
+      },
       child: child,
     ),
   );
+}
+
+/// The line-relative `vertical-align` values: the box is aligned with the
+/// line box, not with the text.
+enum CssLineAlign {
+  /// `top`: the box's top edge on the line box's top.
+  top,
+
+  /// `bottom`: the box's bottom edge on the line box's bottom.
+  bottom,
 }
 
 /// The child of a baseline-aligned inline box: its baseline is its last
@@ -101,11 +119,16 @@ class CssInlineBlockBaseline extends SingleChildRenderObjectWidget {
     this.shift = 0,
     this.clipsOverflow = false,
     this.dryDescent,
+    this.lineAlign,
     required super.child,
   });
 
   /// How far the baseline is raised, in px (negative lowers it).
   final double shift;
+
+  /// `vertical-align: top` or `bottom`: the box is aligned with its line
+  /// box, which [CssLineRelativeBoxes] around the paragraph measures.
+  final CssLineAlign? lineAlign;
 
   /// Whether the box clips its overflow (`overflow` other than visible):
   /// its baseline is then its bottom edge.
@@ -122,6 +145,7 @@ class CssInlineBlockBaseline extends SingleChildRenderObjectWidget {
         shift: shift,
         clipsOverflow: clipsOverflow,
         dryDescent: dryDescent,
+        lineAlign: lineAlign,
       );
 
   @override
@@ -132,7 +156,8 @@ class CssInlineBlockBaseline extends SingleChildRenderObjectWidget {
     renderObject
       ..shift = shift
       ..clipsOverflow = clipsOverflow
-      ..dryDescent = dryDescent;
+      ..dryDescent = dryDescent
+      ..lineAlign = lineAlign;
   }
 }
 
@@ -143,7 +168,53 @@ class RenderCssInlineBlockBaseline extends RenderProxyBox {
     required this._shift,
     required this._clipsOverflow,
     this._dryDescent,
+    this._lineAlign,
   });
+
+  CssLineAlign? _lineAlign;
+
+  /// `vertical-align: top` or `bottom` (see [CssLineRelativeBoxes]).
+  CssLineAlign? get lineAlign => _lineAlign;
+  set lineAlign(CssLineAlign? value) {
+    if (value == _lineAlign) return;
+    _lineAlign = value;
+    _lineBaseline = null;
+    markNeedsLayout();
+  }
+
+  /// Whether the box takes no height in its line, to measure the line
+  /// without it ([CssLineRelativeBoxes]).
+  bool _probe = false;
+
+  /// The baseline that puts a line-relative box on its line's top or
+  /// bottom, as [CssLineRelativeBoxes] measured it.
+  double? _lineBaseline;
+
+  /// Lays the box out without height, its baseline at its top: the line
+  /// it is in is then as tall as the rest of its content.
+  void _measureLine() {
+    _probe = true;
+    _lineBaseline = null;
+    markNeedsLayout();
+  }
+
+  /// Puts the box's baseline [baseline] below its top, which aligns it
+  /// with its line box.
+  void _alignWithLine(double? baseline) {
+    _probe = false;
+    _lineBaseline = baseline;
+    markNeedsLayout();
+  }
+
+  /// The height of the box, also while it is measured without one.
+  double _boxHeight = 0;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    _boxHeight = size.height;
+    if (_probe) size = Size(size.width, 0);
+  }
 
   double? _dryDescent;
   set dryDescent(double? value) {
@@ -170,6 +241,11 @@ class RenderCssInlineBlockBaseline extends RenderProxyBox {
   double? computeDistanceToActualBaseline(TextBaseline baseline) {
     final child = this.child;
     if (child == null) return null;
+    if (_probe) return 0;
+    if (_lineBaseline case final line?) {
+      _laidOutBaseline = (constraints, baseline, line);
+      return line;
+    }
     final last = _clipsOverflow ? null : _lastBaseline(child, baseline, 0);
     final result = (last ?? child.size.height) + _shift;
     _laidOutBaseline = (constraints, baseline, result);
@@ -307,3 +383,115 @@ bool clipsInlineOverflow(HtmlStyle style) => style.overflowHidden == true;
 /// mapper stores them (`'5px'`, `'-0.3em'`, `'10%'`).
 CssLength? verticalAlignLength(String? verticalAlign) =>
     verticalAlign == null ? null : CssValues.lengthOf(verticalAlign);
+
+/// A paragraph holding boxes with `vertical-align: top` or `bottom`
+/// ([CssLineAlign]): the text engine only aligns boxes with the text, so
+/// the paragraph is laid out once with those boxes taking no height, which
+/// gives each line box from the rest of its content, and again with each
+/// box's baseline set so that its top (bottom) edge is on its line box's
+/// top (bottom), as CSS 2.1 §10.8 places them. A box taller than its line
+/// grows the line downwards (upwards).
+class CssLineRelativeBoxes extends SingleChildRenderObjectWidget {
+  /// Aligns the line-relative boxes of the paragraph [child].
+  const CssLineRelativeBoxes({super.key, required super.child});
+
+  @override
+  RenderCssLineRelativeBoxes createRenderObject(BuildContext context) =>
+      RenderCssLineRelativeBoxes();
+}
+
+/// The render object of [CssLineRelativeBoxes].
+class RenderCssLineRelativeBoxes extends RenderProxyBox {
+  /// The paragraph below the child, through single-child wrappers.
+  RenderParagraph? _paragraph() {
+    RenderObject? node = child;
+    for (var depth = 0; node != null && depth < 8; depth++) {
+      if (node is RenderParagraph) return node;
+      if (node is! RenderObjectWithChildMixin) return null;
+      node = node.child;
+    }
+    return null;
+  }
+
+  /// The line-relative boxes placed in [paragraph]'s own lines (not those
+  /// of nested inline boxes).
+  static List<RenderCssInlineBlockBaseline> _boxesOf(
+    RenderParagraph paragraph,
+  ) {
+    final boxes = <RenderCssInlineBlockBaseline>[];
+    paragraph.visitChildren((child) {
+      RenderObject? node = child;
+      for (var depth = 0; node != null && depth < 8; depth++) {
+        if (node is RenderCssInlineBlockBaseline) {
+          if (node.lineAlign != null) boxes.add(node);
+          return;
+        }
+        if (node is! RenderObjectWithChildMixin) return;
+        node = node.child;
+      }
+    });
+    return boxes;
+  }
+
+  @override
+  void performLayout() {
+    final child = this.child;
+    if (child == null) {
+      size = constraints.smallest;
+      return;
+    }
+    final paragraph = _paragraph();
+    final boxes = paragraph == null
+        ? const <RenderCssInlineBlockBaseline>[]
+        : _boxesOf(paragraph);
+    if (boxes.isEmpty) {
+      child.layout(constraints, parentUsesSize: true);
+      size = child.size;
+      return;
+    }
+    invokeLayoutCallback<BoxConstraints>((_) {
+      for (final box in boxes) {
+        box._measureLine();
+      }
+    });
+    child.layout(constraints, parentUsesSize: true);
+    final length = paragraph!.text
+        .toPlainText(includeSemanticsLabels: false)
+        .length;
+    final lines = length == 0
+        ? const <TextBox>[]
+        : paragraph.getBoxesForSelection(
+            TextSelection(baseOffset: 0, extentOffset: length),
+            boxHeightStyle: BoxHeightStyle.max,
+          );
+    final baselines = <double?>[];
+    for (final box in boxes) {
+      // Without height, the box's top is on its line's baseline.
+      final y = box.localToGlobal(Offset.zero, ancestor: paragraph).dy;
+      TextBox? line;
+      for (final candidate in lines) {
+        if (candidate.top <= y + 0.01 && y - 0.01 <= candidate.bottom) {
+          line = candidate;
+          break;
+        }
+      }
+      if (line == null) {
+        baselines.add(null);
+        continue;
+      }
+      final height = box._boxHeight;
+      baselines.add(
+        box.lineAlign == CssLineAlign.top
+            ? y - line.top
+            : height - (line.bottom - y),
+      );
+    }
+    invokeLayoutCallback<BoxConstraints>((_) {
+      for (var i = 0; i < boxes.length; i++) {
+        boxes[i]._alignWithLine(baselines[i]);
+      }
+    });
+    child.layout(constraints, parentUsesSize: true);
+    size = child.size;
+  }
+}

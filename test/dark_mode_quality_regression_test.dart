@@ -268,7 +268,20 @@ body { background: #ffffff; color: #222222; }
           .whereType<BoxDecoration>()
           .map((d) => d.color);
       expect(backgrounds, contains(const Color(0xff101418)));
-      expect(backgrounds, contains(const Color(0xff8ab4f8)));
+      // The link is an inline element: its background is its text's.
+      final textBackgrounds = <Color?>[];
+      void collect(InlineSpan span) {
+        textBackgrounds.add(span.style?.backgroundColor);
+        span.visitDirectChildren((child) {
+          collect(child);
+          return true;
+        });
+      }
+
+      for (final text in tester.widgetList<RichText>(find.byType(RichText))) {
+        collect(text.text);
+      }
+      expect(textBackgrounds, contains(const Color(0xff8ab4f8)));
     });
   });
 

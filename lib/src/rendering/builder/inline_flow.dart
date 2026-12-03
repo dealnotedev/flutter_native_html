@@ -420,11 +420,13 @@ class InlineFlow {
     ),
   );
 
-  /// A `display:inline` element without a handler.
+  /// A `display:inline` element without a handler, or one whose handler
+  /// adds [wrap] (a link) around what it builds to.
   List<HtmlBuildResult> buildInlineElement(
     dom.Element element,
-    HtmlRenderContext ctx,
-  ) {
+    HtmlRenderContext ctx, {
+    InlineWrap? wrap,
+  }) {
     final style = ctx.style;
     // Keep the first traversal even when this inline wrapper contains a
     // block/column. Rebuilding on fallback doubles work at every level.
@@ -476,7 +478,7 @@ class InlineFlow {
     final outerNowrapDepth = _nowrapDepth;
     if (nowrap) _nowrapDepth++;
     if (wrapsAgain) _nowrapDepth = 0;
-    final List<HtmlBuildResult> children;
+    List<HtmlBuildResult> children;
     try {
       children = session.walk.buildBoxChildren(
         element,
@@ -486,6 +488,8 @@ class InlineFlow {
     } finally {
       _nowrapDepth = outerNowrapDepth;
     }
+    if (wrap != null) children = wrap.children(children);
+    Widget wrapBox(Widget box) => wrap == null ? box : wrap.box(box);
 
     // The inline's own text, styled and decorated as one fragment.
     InlineSpan inline(
@@ -494,6 +498,7 @@ class InlineFlow {
       bool end = true,
     }) {
       var span = inlineFromResults(results, ctx, background: !decorated);
+      if (wrap != null) span = wrap.span(span);
       if (nowrap) span = withoutLineBreaks(span);
       if (wrapsAgain) span = WrappingAgainSpan(children: [span]);
       span = bidiControlled(span, style);
@@ -527,7 +532,13 @@ class InlineFlow {
     }
 
     if (children.any((child) => child is! InlineResult)) {
-      if (boxed || (style.opacity ?? 1) < 1) {
+      final opacity = (style.opacity ?? 1).clamp(0.0, 1.0);
+      // Columns (percentage inline-blocks) cannot take a wrapper of their
+      // own: a faded or linked inline around them stays one block.
+      final columns =
+          (wrap != null || opacity < 1) &&
+          children.any((child) => child is ColumnResult);
+      if (boxed || columns) {
         // An inline box split around blocks (CSS 2.1 §9.2.1.1): the
         // blocks' margins collapse with those around the inline, whose own
         // vertical margins do not apply.
@@ -538,10 +549,18 @@ class InlineFlow {
             children,
             ownMargins: false,
             formattingRoot: ctx.formattingRoot,
+            wrap: wrap?.box,
           ),
         ];
       }
-      return _splitAroundBlocks(children, inline);
+      // The blocks inside a faded inline are faded with it, and those
+      // inside a link are part of the link.
+      return _splitAroundBlocks(
+        children,
+        inline,
+        block: (box) =>
+            wrapBox(opacity < 1 ? Opacity(opacity: opacity, child: box) : box),
+      );
     }
     // The text engine can break a line on either side of an inline box
     // (an image, an inline-block, a superscript, a padding spacer) whatever
@@ -558,7 +577,7 @@ class InlineFlow {
       final box = needsBox
           ? session.boxes.decorate(content, style, inline: true)
           : content;
-      return [_inlineBlock(box, element, style)];
+      return [_inlineBlock(wrapBox(box), element, style)];
     }
     if (boxed) {
       if (!children.any(
@@ -574,7 +593,7 @@ class InlineFlow {
       final box = needsBox
           ? session.boxes.decorate(content, style, inline: true)
           : content;
-      return [_inlineBlock(box, element, style)];
+      return [_inlineBlock(wrapBox(box), element, style)];
     }
     return [InlineResult(inline(children))];
   }
@@ -589,8 +608,9 @@ class InlineFlow {
   List<HtmlBuildResult> _splitAroundBlocks(
     List<HtmlBuildResult> children,
     InlineSpan Function(List<HtmlBuildResult> results, {bool start, bool end})
-    inline,
-  ) {
+    inline, {
+    required Widget Function(Widget box) block,
+  }) {
     final runs = <List<HtmlBuildResult>>[];
     var run = <HtmlBuildResult>[];
     for (final child in children) {
@@ -615,13 +635,34 @@ class InlineFlow {
     return [
       for (var i = 0; i < runs.length; i++)
         if (runs[i].length == 1 && runs[i].single is! InlineResult)
-          runs[i].single
+          _wrapBlock(runs[i].single, block)
         else if (!meaningful(runs[i]))
           ...runs[i]
         else
           InlineResult(inline(runs[i], start: i == first, end: i == last)),
     ];
   }
+
+  /// [result], a block an inline is split around, with its box wrapped by
+  /// [wrap]; its margins still collapse with those around it.
+  static HtmlBuildResult _wrapBlock(
+    HtmlBuildResult result,
+    Widget Function(Widget box) wrap,
+  ) => switch (result) {
+    BlockResult(margins: HtmlBlockMargins.none) => BlockResult(
+      wrap(result.widget),
+      clears: result.clears,
+      clearSide: result.clearSide,
+    ),
+    BlockResult() => BlockResult.collapsible(
+      wrap(result.box),
+      margins: result.margins,
+      clears: result.clears,
+      clearSide: result.clearSide,
+    ),
+    FloatResult() => FloatResult(wrap(result.widget), result.side),
+    _ => result,
+  };
 
   /// Whether the box of an inline element with [style] can be drawn behind
   /// the fragments of its text: a background colour, borders, fixed
@@ -750,8 +791,7 @@ class InlineFlow {
     );
   }
 
-  /// Whether `vertical-align` [value] moves an inline's baseline: `super`,
-  /// `sub`, or a non-zero length or percentage.
+  /// Whether [span] holds an inline box (a placeholder).
   static bool _holdsPlaceholder(InlineSpan span) {
     var found = false;
     span.visitChildren((child) {
@@ -761,17 +801,16 @@ class InlineFlow {
     return found;
   }
 
+  /// Whether `vertical-align` [value] moves an inline's baseline away from
+  /// the text's: `super`, `sub`, a non-zero length or percentage, or the
+  /// line-relative `top` and `bottom`.
   static bool _shiftsBaseline(String? value) {
     switch (value) {
-      case null ||
-          'baseline' ||
-          'top' ||
-          'text-top' ||
-          'middle' ||
-          'bottom' ||
-          'text-bottom':
+      case null || 'baseline' || 'text-top' || 'middle' || 'text-bottom':
         return false;
-      case 'super' || 'sub':
+      // Aligned with the line box rather than the text: on the top (or
+      // bottom) of a line that a taller box makes taller than the text.
+      case 'super' || 'sub' || 'top' || 'bottom':
         return true;
     }
     final length = verticalAlignLength(value);
@@ -1049,6 +1088,23 @@ class InlineFlow {
         style.opacity != null ||
         style.overflowHidden == true;
   }
+}
+
+/// What a handler wraps around the parts an inline element builds to
+/// ([InlineFlow.buildInlineElement]): a link puts a recognizer on its text
+/// and a link box around its boxes.
+abstract class InlineWrap {
+  /// The element's built children, given before anything is made of them:
+  /// the children to use.
+  List<HtmlBuildResult> children(List<HtmlBuildResult> children);
+
+  /// One fragment of the element's text (the whole text unless the element
+  /// is split around blocks), before its own styling and box are added.
+  InlineSpan span(InlineSpan span);
+
+  /// A box of the element: an atomic inline box, or a block it is split
+  /// around.
+  Widget box(Widget box);
 }
 
 /// Let Flutter wrap mixed inline-blocks as one paragraph. Each placeholder
