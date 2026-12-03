@@ -1,3 +1,5 @@
+import 'dart:ui' show BoxHeightStyle;
+
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
@@ -214,9 +216,14 @@ class RenderCssInlineBlockBaseline extends RenderProxyBox {
     return result;
   }
 
-  /// The baseline of [paragraph]'s last line. The first line's descent is
-  /// taken for the last line's too (lines of one paragraph share the
-  /// block's font; a taller inline box raises a line's ascent).
+  /// The baseline of [paragraph]'s last line.
+  ///
+  /// The paragraph reports its first line's baseline; the last line's is
+  /// the same distance above that line's bottom as the first line's is
+  /// above its bottom (lines of one paragraph share the block's font and
+  /// strut; a taller inline box raises a line's ascent, not its descent).
+  /// The line boxes come from the text engine's line heights, not from
+  /// caret metrics, which follow a glyph's or an inline box's own height.
   static double? _lastLineBaseline(
     RenderParagraph paragraph,
     TextBaseline baseline,
@@ -227,13 +234,37 @@ class RenderCssInlineBlockBaseline extends RenderProxyBox {
         .toPlainText(includeSemanticsLabels: false)
         .length;
     if (length == 0) return first;
-    const start = TextPosition(offset: 0);
-    final firstHeight = paragraph.getFullHeightForCaret(start);
-    final end = TextPosition(offset: length, affinity: TextAffinity.upstream);
-    final lastTop = paragraph.getOffsetForCaret(end, Rect.zero).dy;
-    final lastHeight = paragraph.getFullHeightForCaret(end);
-    final descent = firstHeight - first;
-    return lastTop + lastHeight - descent;
+    final firstLine = _lineBox(paragraph, 0, length, 1);
+    final lastLine = _lineBox(paragraph, length - 1, -1, -1);
+    if (firstLine == null || lastLine == null) return first;
+    // The engine rounds line heights and draws the glyphs of a line from
+    // its rounded top, which the reported baseline leaves out: the baseline
+    // the glyphs sit on is that far lower.
+    final drawn = first + firstLine.top;
+    // One line (or the last box is still on the first line).
+    if (lastLine.top < firstLine.bottom - 0.5) return drawn;
+    return lastLine.bottom - (firstLine.bottom - drawn);
+  }
+
+  /// The line box (top and bottom of the whole line) holding the first
+  /// character from [from] towards [to] (exclusive) in [step]s that has a
+  /// box, or null when none has one. Only a few characters are tried: a
+  /// line ends or starts with at most a few boxless ones (a line break, a
+  /// collapsed space).
+  static TextBox? _lineBox(
+    RenderParagraph paragraph,
+    int from,
+    int to,
+    int step,
+  ) {
+    for (var i = from, tries = 0; i != to && tries < 8; i += step, tries++) {
+      final boxes = paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: i, extentOffset: i + 1),
+        boxHeightStyle: BoxHeightStyle.max,
+      );
+      if (boxes.isNotEmpty) return step > 0 ? boxes.first : boxes.last;
+    }
+    return null;
   }
 
   @override

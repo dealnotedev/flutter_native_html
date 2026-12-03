@@ -88,6 +88,47 @@ void main() {
       expect(_top(tester, 'a'), lessThan(_top(tester, 'x')));
     });
 
+    testWidgets('a row of inline-blocks around images is as tall as the '
+        'images plus the descent', (tester) async {
+      // Chrome (Ahem 14px): the 32px images sit on the baseline, so the row
+      // is 32px plus the font's descent (35px), not taller.
+      await _pump(
+        tester,
+        '<div style="text-align:center">'
+        '<div style="display:inline-block"><img width="32" height="32"></div> '
+        '<div style="display:inline-block"><img width="32" height="32"></div>'
+        '</div><p style="margin:0">after</p>',
+      );
+      final descent = 14 - _ascent(14);
+      expect(_top(tester, 'after'), closeTo(32 + descent, 0.6));
+    });
+
+    testWidgets('whose last line holds a taller inline box sit on that '
+        "line's baseline", (tester) async {
+      // Chrome: "x" and "Go" share the baseline, which is at the bottom of
+      // the 20px image (x top 9, paragraph 23 in Ahem).
+      await _pump(
+        tester,
+        '<p style="margin:0">x<span style="display:inline-block">Go '
+        '<img width="20" height="20"></span></p>',
+      );
+      expect(_baseline(tester, 'x', 14), closeTo(20, 0.6));
+      expect(
+        _baseline(tester, 'G', 14),
+        closeTo(_baseline(tester, 'x', 14), 0.01),
+      );
+      // A 30px inline-block in the last line instead of the image.
+      await _pump(
+        tester,
+        '<p style="margin:0">x<span style="display:inline-block">Go'
+        '<span style="display:inline-block;width:10px;height:30px"></span>'
+        '</span></p>',
+      );
+      expect(_baseline(tester, 'x', 14), closeTo(30, 0.6));
+      final (paragraph, _) = _glyph(tester, 'x');
+      expect(paragraph.size.height, closeTo(30 + 14 - _ascent(14), 0.6));
+    });
+
     testWidgets('that clip their overflow sit on their bottom edge', (
       tester,
     ) async {
@@ -226,6 +267,23 @@ void main() {
       final plain = _glyph(tester, 'x').$1.size.height;
       await _pump(tester, '<p>x<sup>2</sup></p>');
       expect(_glyph(tester, 'x').$1.size.height, greaterThan(plain));
+    });
+
+    testWidgets('a line-height:0 reset keeps the line as tall as without '
+        'the superscript', (tester) async {
+      // Chrome: the sup's zero-height inline box adds nothing to the line,
+      // and its glyphs are still raised by the super shift.
+      await _pump(tester, '<p style="margin:0">x2</p>');
+      final plain = _glyph(tester, 'x').$1.size.height;
+      await _pump(
+        tester,
+        '<p style="margin:0">x<sup style="line-height:0">2</sup></p>',
+      );
+      expect(_glyph(tester, 'x').$1.size.height, closeTo(plain, 0.01));
+      expect(
+        _baseline(tester, '2', 14 / 1.2),
+        closeTo(_baseline(tester, 'x', 14) - 14 / 3 - 1, 0.6),
+      );
     });
 
     testWidgets('an author vertical-align:baseline keeps sup in the line', (

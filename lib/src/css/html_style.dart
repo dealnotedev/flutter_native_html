@@ -1113,9 +1113,11 @@ class HtmlStyle {
       // An absolute px line-height resolves against THIS element's font size
       // (so an inherited fixed line-height isn't scaled by a child's larger
       // font); otherwise use the unitless/percent multiplier.
-      height: lineHeightPx != null && resolvedFontSize > 0
-          ? lineHeightPx! / resolvedFontSize
-          : lineHeight,
+      height: flutterLineHeight(
+        lineHeightPx != null && resolvedFontSize > 0
+            ? lineHeightPx! / resolvedFontSize
+            : lineHeight,
+      ),
       letterSpacing: letterSpacing,
       wordSpacing: wordSpacing,
       shadows: hidden || textShadows == null || textShadows!.isEmpty
@@ -1300,3 +1302,11 @@ final class _InheritedKey {
       listEquals(other._families, _families) &&
       listEquals(other._decorations, _decorations);
 }
+
+/// [height], a CSS line-height multiplier, as a Flutter `TextStyle.height`.
+///
+/// The text engine treats a height of exactly 0 as unset (the font's own
+/// line height), but CSS `line-height: 0` makes zero-height line boxes
+/// whose glyphs overflow them; a tiny positive multiplier does that.
+double? flutterLineHeight(double? height) =>
+    height == null || height > 0 ? height : (height == 0 ? 1e-3 : null);

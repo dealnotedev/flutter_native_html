@@ -54,7 +54,7 @@ StrutStyle? strutFor(HtmlStyle style, TextLeadingDistribution distribution) {
     fontWeight: font.fontWeight,
     fontStyle: font.fontStyle,
     fontSize: fontSize,
-    height: height,
+    height: flutterLineHeight(height),
     leadingDistribution: distribution,
     forceStrutHeight: false, // floor only; taller inline content can exceed
   );
