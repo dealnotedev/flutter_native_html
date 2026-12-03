@@ -59,6 +59,68 @@ class _CountingResolver extends StyleResolver {
 }
 
 void main() {
+  group('HtmlCollapsedMargin', () {
+    test('keeps the largest positive and the most negative margin', () {
+      const a = HtmlCollapsedMargin(20);
+      const b = HtmlCollapsedMargin(-5);
+      const c = HtmlCollapsedMargin(30);
+      const d = HtmlCollapsedMargin(-8);
+      final all = a.collapseWith(b).collapseWith(c).collapseWith(d);
+      expect(all.positive, 30);
+      expect(all.negative, -8);
+      expect(all.size, 22);
+      expect(a.collapseWith(b).size, 15);
+      // Collapsing is commutative and zero is neutral.
+      expect(d.collapseWith(c).collapseWith(b).collapseWith(a), all);
+      expect(a.collapseWith(HtmlCollapsedMargin.zero), a);
+      expect(const HtmlCollapsedMargin(0), HtmlCollapsedMargin.zero);
+    });
+
+    test('block margins compare by value', () {
+      const through = HtmlBlockMargins.collapsedThrough(
+        HtmlCollapsedMargin(12),
+      );
+      expect(through.top, through.bottom);
+      expect(through.collapsesThrough, isTrue);
+      expect(
+        through,
+        isNot(
+          const HtmlBlockMargins(
+            top: HtmlCollapsedMargin(12),
+            bottom: HtmlCollapsedMargin(12),
+          ),
+        ),
+      );
+      expect(HtmlBlockMargins.none.isZero, isTrue);
+    });
+
+    testWidgets('BlockResult.widget includes the reported margins', (
+      tester,
+    ) async {
+      const box = SizedBox(key: ValueKey('box'), height: 10);
+      final block = BlockResult.collapsible(
+        box,
+        margins: const HtmlBlockMargins(
+          top: HtmlCollapsedMargin(7),
+          bottom: HtmlCollapsedMargin(-3),
+        ),
+      );
+      expect(block.box, same(box));
+      await tester.pumpWidget(
+        Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(width: 100, child: block.widget),
+        ),
+      );
+      // A negative margin draws as none.
+      expect(tester.getRect(find.byKey(const ValueKey('box'))).top, 7);
+      expect(tester.getSize(find.byWidget(block.widget)).height, 17);
+      const plain = BlockResult(box);
+      expect(plain.box, same(plain.widget));
+      expect(plain.margins, HtmlBlockMargins.none);
+    });
+  });
+
   group('handler-built blocks', () {
     testWidgets('an hr margin collapses with paragraph margins', (
       tester,

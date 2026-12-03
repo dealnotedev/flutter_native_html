@@ -18,7 +18,12 @@
   - The trailing margin of the last child no longer counts inside a box of
     fixed `height`, and a box's `min-height`/`max-height` no longer include
     its own vertical margins.
-  - `<hr>`'s default `0.5em` margins use the rule's font size.
+  - `<hr>`'s default `0.5em` margins, and `em` margins of a centred block
+    image, use the element's font size.
+  - A message's body still paints its background behind the margins of
+    its first and last blocks, as a browser does.
+  - Net negative space between two blocks is drawn as none (the boxes
+    touch instead of overlapping).
 - **Fixed: white space follows CSS Text 3.** Only space, tab, line feed and
   carriage return collapse; non-breaking, full-width (`U+3000`), en/em
   (`U+2000`–`U+200A`), narrow no-break and zero-width no-break spaces are
@@ -73,7 +78,8 @@
   `HtmlEmailView` creates builders), `HtmlTreeBuilder.session`,
   `.recognizers`, `.maxDeclaredFixedWidth`, `.readsAvailableWidth`,
   `.lineHeightQuirk`, `.buildRoot` and `.linkRecognizer`, the
-  `HtmlRenderContext` constructor and `HtmlRenderContext.subtreeFacts`.
+  `HtmlRenderContext` constructor, `HtmlRenderContext.subtreeFacts` and
+  `HtmlRenderContext.formattingRoot`.
   They keep working; handlers should use the `HtmlRenderContext` members
   above.
 - **Deprecated:** the `HtmlTreeBuilder.maxDeclaredFixedWidth` setter. Use
