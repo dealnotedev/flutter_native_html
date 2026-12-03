@@ -860,10 +860,25 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       colorStrategy: config.colorTransform,
       honorsLightOnlyElements:
           config.lightOnlyPolicy != HtmlLightOnlyPolicy.ignore,
-      // The background image policy, as the box decoration applies it.
+      // The background image policy, as the box decoration applies it:
+      // the same request (element, kind, declared size), never counted in
+      // the image report.
       paintsBackgroundImage: (url) {
         final session = builder?.session;
-        return session == null || session.resolveCssImage(url) != null;
+        return session == null ||
+            session.resolveCssImageRequest(url, record: false).hasImage;
+      },
+      paintsElementBackgroundImage: (url, element, style) {
+        final session = builder?.session;
+        return session == null ||
+            session
+                .resolveCssImageRequest(
+                  url,
+                  element: element,
+                  style: style,
+                  record: false,
+                )
+                .hasImage;
       },
       linkColor: config.linkColor,
       documentColorScheme: parsed.colorScheme,

@@ -6,6 +6,7 @@ import 'package:html/dom.dart' as dom;
 
 import '../../config/html_image_info.dart';
 import '../../config/html_image_providers.dart';
+import '../../config/html_image_request.dart';
 import '../../config/html_image_resolver.dart';
 import '../../css/css_length.dart';
 import '../../css/html_style.dart';
@@ -103,13 +104,28 @@ class ImageHandler extends HtmlElementHandler {
       }
     }
 
-    final resolution = src.isEmpty
-        ? const HtmlImageResolution.unavailable()
-        : context.imageResolver.resolve(src, attrs);
-    final linkHref = _linkHref(element);
-    final resolver = context.builder.session.resolver;
-    final info = HtmlImageInfo(
+    final session = context.builder.session;
+    final hidden =
+        style.visibilityHidden == true || (style.opacity ?? 1) <= 0;
+    final request = HtmlImageRequest(
       src: htmlImageSourceForLoading(src),
+      tag: 'img',
+      attributes: attrs,
+      declaredWidth: width,
+      declaredHeight: height,
+      isHidden: hidden,
+      documentBaseUri: session.documentBaseUri,
+    );
+    final resolution = src.trim().isEmpty
+        ? const HtmlImageResolution.unavailable()
+        : context.imageResolver.resolveRequest(request);
+    if (src.trim().isNotEmpty) {
+      session.imageRecorder?.record(element, request, resolution);
+    }
+    final linkHref = _linkHref(element);
+    final resolver = session.resolver;
+    final info = HtmlImageInfo(
+      src: request.src,
       alt: alt,
       attributes: attrs,
       width: width,
@@ -155,6 +171,11 @@ class ImageHandler extends HtmlElementHandler {
             _fallback(context, alt),
       );
       pending = true;
+    } else if (resolution.blockReason == HtmlImageBlockReason.tracker) {
+      // A skipped tracking pixel lays out exactly like the loaded image
+      // (its declared box) and paints nothing, whatever the placeholder
+      // mode: the page looks as it does with images loaded.
+      child = const SizedBox.shrink();
     } else if (resolution.blockedRemote) {
       final emoji = _gmailEmojiGlyph(attrs, src, alt);
       if (emoji != null) {

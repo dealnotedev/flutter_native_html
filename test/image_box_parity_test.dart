@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/config/remote_image_provider.dart';
+import 'package:flutter_native_html/src/images/image_transport.dart';
 import 'package:flutter_native_html/src/widget/html_image_placeholder.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -425,7 +426,9 @@ void main() {
         provider.imageProvider,
         remoteImageProvider(
           Uri.parse('https://cdn.example.com/logo.png'),
-          resolver.maxRemoteImageBytes,
+          original: Uri.parse('https://cdn.example.com/logo.png'),
+          transport: HtmlImageTransport.of(HtmlRemoteImagePolicy.allowAll),
+          maxBytes: resolver.maxRemoteImageBytes,
         ),
       );
     });

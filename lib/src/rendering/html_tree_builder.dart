@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
 import '../config/html_image_resolver.dart';
+import '../images/image_report_recorder.dart';
 import '../config/html_render_config.dart';
 import '../css/css_values.dart';
 import '../css/html_style.dart';
@@ -55,6 +56,8 @@ class HtmlTreeBuilder {
     required StyleResolver resolver,
     bool lineHeightQuirk = false,
     bool? allowDataUriImages,
+    HtmlImageReportRecorder? imageRecorder,
+    Uri? documentBaseUri,
   }) {
     _session = BuildSession(
       owner: this,
@@ -65,6 +68,8 @@ class HtmlTreeBuilder {
       lineHeightQuirk: lineHeightQuirk,
       allowDataUriImages:
           allowDataUriImages ?? config.sanitizer.allowDataUriImages,
+      imageRecorder: imageRecorder,
+      documentBaseUri: documentBaseUri,
     );
   }
 

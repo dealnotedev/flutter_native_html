@@ -25,14 +25,17 @@ class ContextFactory {
     required HtmlStyle style,
     required HtmlStyle childInherited,
     bool formattingRoot = false,
-  }) => HtmlRenderContext(
-    element: element,
-    builder: session.owner,
-    buildContext: session.buildContext,
-    style: style,
-    childInherited: childInherited,
-    formattingRoot: formattingRoot,
-  );
+  }) {
+    if (element != null) session.noteStyleElement(style, element);
+    return HtmlRenderContext(
+      element: element,
+      builder: session.owner,
+      buildContext: session.buildContext,
+      style: style,
+      childInherited: childInherited,
+      formattingRoot: formattingRoot,
+    );
+  }
 
   /// A context for [element] whose computed style is already known.
   HtmlRenderContext withStyle(
