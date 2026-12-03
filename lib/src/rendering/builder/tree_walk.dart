@@ -29,6 +29,8 @@ class TreeWalk {
     if (parentStyle.display == CssDisplay.none) return const SizedBox.shrink();
     final style = resolver.resolve(body, parentStyle.inheritedOnly());
     if (style.display == CssDisplay.none) return const SizedBox.shrink();
+    // Fragment links find their targets in the rendered document.
+    session.documentRoot ??= body;
     final ctx = session.contexts.withStyle(body, style);
     // The message is the containing block of the absolutely positioned
     // boxes without a positioned ancestor.
@@ -218,7 +220,7 @@ class TreeWalk {
     dom.Element element,
     HtmlRenderContext ctx,
   ) {
-    final handler = session.registry.handlerFor(element.localName ?? '');
+    final handler = session.registry.handlerFor(element);
     // `position:relative`/`absolute` move or take out the element's box;
     // `width: fit-content | min-content | max-content` sizes a block's.
     return withIntrinsicWidths(
@@ -226,13 +228,42 @@ class TreeWalk {
         element,
         ctx,
         () => handler != null
-            ? handler.build(element, ctx)
+            ? handler.build(
+                element,
+                // A flex or grid item's box is laid out by its container.
+                ctx.forHandler(handler, parentLaysOut: ctx.formattingRoot),
+              )
             : buildGeneric(element, ctx),
       ),
       ctx.style,
       session.owner.computedDeclarationsFor(element),
       alignment: BoxDecorator.blockAlignment,
     );
+  }
+
+  /// [element] (the element of [ctx]) as it renders without the handler
+  /// [ctx] was handed to (`HtmlRenderContext.buildDefault`): the next
+  /// matching custom handler, else the built-in handler of its tag, else
+  /// the rendering of its display. Positioning is not applied again. An
+  /// element whose box its parent lays out gets its content.
+  List<HtmlBuildResult> buildDefault(
+    dom.Element element,
+    HtmlRenderContext ctx,
+  ) {
+    final registry = session.registry;
+    final current = ctx.handler;
+    final next = current == null
+        ? registry.customHandlerFor(element)
+        : registry.customHandlerFor(element, after: current);
+    if (next != null) return next.build(element, ctx.forHandler(next));
+    if (ctx.parentLaysOut) {
+      return ctx.forHandler(null).buildChildren(element);
+    }
+    final builtIn = registry.builtInFor(element.localName ?? '');
+    if (builtIn != null && !identical(builtIn, current)) {
+      return builtIn.build(element, ctx.forHandler(builtIn));
+    }
+    return buildGeneric(element, ctx.forHandler(null));
   }
 
   /// Generic fallback for tags without a dedicated handler: render as inline or
@@ -307,16 +338,15 @@ class TreeWalk {
   /// another display back to [buildGeneric], which builds the children).
   List<HtmlBuildResult> buildContents(dom.Element element, HtmlStyle style) {
     final tag = element.localName ?? '';
-    final handler = session.registry.handlerFor(tag);
-    if (handler == null || contentsHides.contains(tag)) {
-      return _contentsChildren(element, style);
-    }
+    if (contentsHides.contains(tag)) return _contentsChildren(element, style);
+    final handler = session.registry.handlerFor(element);
+    if (handler == null) return _contentsChildren(element, style);
     final ctx = session.contexts.withStyle(
       element,
       tag == 'a' ? withoutBox(style) : style,
     );
     // Without a box, `position` does not apply.
-    return handler.build(element, ctx);
+    return handler.build(element, ctx.forHandler(handler));
   }
 
   /// The children of [element] with `display: contents` ([style]), built
@@ -357,16 +387,24 @@ class TreeWalk {
     );
   }
 
-  /// Whether the host provided an override for this element name.
+  /// Whether a host handler lists this element name (or `'*'`); it may
+  /// still decline elements ([hasCustomHandlerFor]).
   bool hasCustomElementHandler(String tag) =>
-      session.registry.customHandlerFor(tag) != null;
+      session.registry.hasCustomHandlerForTag(tag);
+
+  /// Whether a host handler renders [element] (its tags and `matches`).
+  bool hasCustomHandlerFor(dom.Element element) =>
+      session.registry.customHandlerFor(element) != null;
 
   /// Invokes a host override for a child whose layout is owned by its parent.
   List<HtmlBuildResult>? buildCustomElement(
     dom.Element element,
     HtmlRenderContext context,
   ) {
-    final handler = session.registry.customHandlerFor(element.localName ?? '');
-    return handler?.build(element, context);
+    final handler = session.registry.customHandlerFor(element);
+    return handler?.build(
+      element,
+      context.forHandler(handler, parentLaysOut: true),
+    );
   }
 }

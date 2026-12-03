@@ -6,8 +6,10 @@ import '../css/css_selector.dart';
 import '../css/css_stylesheet.dart';
 import '../css/css_length.dart';
 import '../css/html_style.dart';
+import '../css/css_user_styles.dart';
 import '../css/style_resolver.dart';
 import '../parsing/html_email_parser.dart';
+import '../rendering/element_registry.dart';
 import '../parsing/html_table_attributes.dart';
 import '../rendering/layout/css_table/table_kind.dart';
 import 'email_color_policy.dart';
@@ -76,6 +78,7 @@ bool hasNoHtmlPageLayout(
       ).brightness,
       matchContext: CssMatchContext(maxVisits: config.maxCssMatchVisits),
       media: media,
+      userStyles: CssUserStyles.of(config),
     );
     final parent = resolver.documentParentStyle(document.root);
     if (parent.display == CssDisplay.none) return false;
@@ -94,6 +97,9 @@ class _PageLayoutAnalyzer {
 
   final HtmlRenderConfig config;
   final StyleResolver resolver;
+  late final ElementRegistry _registry = ElementRegistry.forHandlers(
+    config.handlers,
+  );
   bool hasCustomContent = false;
 
   static final _whitespace = RegExp(r'\s+');
@@ -130,9 +136,7 @@ class _PageLayoutAnalyzer {
         (style.overflowHidden == true && style.maxHeight?.value == 0)) {
       return (weight: 0, layoutWeight: 0);
     }
-    if (config.handlers.any((h) => h.tags.contains(element.localName))) {
-      hasCustomContent = true;
-    }
+    if (_registry.handlesForAnalysis(element)) hasCustomContent = true;
     final tag = element.localName;
     if (tag == 'img') {
       final width = style.width;

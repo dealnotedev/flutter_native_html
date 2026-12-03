@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show internal;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
@@ -54,7 +55,10 @@ class HtmlLinkTarget {
   HtmlLinkHoverCallback? get _onHover => _config.links?.onHover;
 
   /// Whether a tap is handled.
-  bool get hasTap => _config.links?.onTap != null || _config.onLinkTap != null;
+  bool get hasTap =>
+      _config.links?.onTap != null ||
+      _config.links?.onActivate != null ||
+      _config.onLinkTap != null;
 
   /// Whether a touch long press is handled.
   bool get hasLongPress => _config.links?.onLongPress != null;
@@ -65,8 +69,22 @@ class HtmlLinkTarget {
   /// Whether hovering is reported.
   bool get hasHover => _onHover != null;
 
-  /// Reports a tap.
-  void tap(Rect? rect) => _onTap?.call(info.withGlobalRect(rect));
+  /// Reports an activation (a tap, a click or a screen reader's tap). This
+  /// is the one place every link activation goes through: anchors,
+  /// auto-detected links, button cells, semantics taps and the links of
+  /// custom handlers. It calls `HtmlLinkCallbacks.onActivate` when it is
+  /// set (the view installs its activation routing there, which calls the
+  /// host's `onActivate` or `onTap` and runs the in-message default
+  /// action), otherwise `onTap` or the deprecated `onLinkTap`.
+  void tap(Rect? rect) {
+    final link = info.withGlobalRect(rect);
+    final activate = _config.links?.onActivate;
+    if (activate != null) {
+      activate(link);
+      return;
+    }
+    _onTap?.call(link);
+  }
 
   /// Reports a long press.
   void longPress(Rect? rect) =>
@@ -388,6 +406,12 @@ class HtmlLinkGroupSpan extends WrappingTextSpan {
 /// Makes [child] (a block, an inline box or an inline image) a link: a click
 /// cursor, the gestures of [target] and one link semantics node with the
 /// child's merged label.
+///
+/// With [ownBox] (the link's own box, built by the link while it marks its
+/// border box, see [CssBorderBox]), only the link's border box and
+/// whatever its content draws are the link, as in Chrome: its margins and
+/// the alignment space beside a narrower box are not. Otherwise (an inline
+/// image, `HtmlRenderContext.linkBox`) the whole child is.
 class HtmlLinkBox extends StatefulWidget {
   /// Creates a link box around [child].
   const HtmlLinkBox({
@@ -395,16 +419,21 @@ class HtmlLinkBox extends StatefulWidget {
     required this.target,
     required this.child,
     this.behavior,
+    this.ownBox = false,
   });
 
   /// The link.
   final HtmlLinkTarget target;
 
-  /// How the gesture detector behaves during hit testing; by default the
-  /// whole box is the link, its padding included where nothing is drawn
-  /// (Chrome hits a link's box, and a box inside a link, anywhere in its
-  /// border box).
+  /// How the gesture detector behaves during hit testing. When set, it
+  /// overrides the hit area ([HitTestBehavior.opaque]: the whole box is the
+  /// link). By default the link's border box (with [ownBox]) or the whole
+  /// child is the link, and so is wherever its content is hit.
   final HitTestBehavior? behavior;
+
+  /// Whether [child] is the link's own box, whose outermost [CssBorderBox]
+  /// bounds the hit area.
+  final bool ownBox;
 
   /// The link content.
   final Widget child;
@@ -417,6 +446,13 @@ class _HtmlLinkBoxState extends State<HtmlLinkBox> {
   Rect? _rect([Offset? _]) {
     final box = context.findRenderObject();
     if (box is! RenderBox || !box.attached || !box.hasSize) return null;
+    // The hit area sits a few single-child levels below (semantics, mouse
+    // region, gesture listener).
+    RenderObject? node = box;
+    for (var depth = 0; node != null && depth < 8; depth++) {
+      if (node is RenderHtmlLinkHitArea) return node.globalLinkRect;
+      node = _soleChild(node);
+    }
     return MatrixUtils.transformRect(
       box.getTransformTo(null),
       Offset.zero & box.size,
@@ -426,8 +462,13 @@ class _HtmlLinkBoxState extends State<HtmlLinkBox> {
   @override
   Widget build(BuildContext context) {
     final target = widget.target;
-    Widget child = RawGestureDetector(
-      behavior: widget.behavior ?? HitTestBehavior.opaque,
+    final behavior = widget.behavior;
+    Widget child = _LinkHitArea(
+      ownBox: widget.ownBox && behavior == null,
+      child: widget.child,
+    );
+    child = RawGestureDetector(
+      behavior: behavior ?? HitTestBehavior.deferToChild,
       excludeFromSemantics: true,
       gestures: {
         HtmlLinkRecognizer:
@@ -436,10 +477,11 @@ class _HtmlLinkBoxState extends State<HtmlLinkBox> {
               (recognizer) => recognizer.configure(target),
             ),
       },
-      child: widget.child,
+      child: child,
     );
     child = MouseRegion(
       cursor: SystemMouseCursors.click,
+      hitTestBehavior: behavior == null ? HitTestBehavior.deferToChild : null,
       onEnter: target.hasHover ? (_) => target.enter(_rect()) : null,
       onExit: target.hasHover ? (_) => target.exit() : null,
       child: child,
@@ -455,5 +497,145 @@ class _HtmlLinkBoxState extends State<HtmlLinkBox> {
         child: child,
       ),
     );
+  }
+}
+
+/// The only child of [node], or null when it has none or several.
+RenderObject? _soleChild(RenderObject node) {
+  RenderObject? only;
+  var count = 0;
+  node.visitChildren((child) {
+    count++;
+    only = child;
+  });
+  return count == 1 ? only : null;
+}
+
+/// Marks the border box of a CSS box (content, padding and border; not its
+/// margins or the alignment space around it). Internal: the box decoration
+/// puts it around the box of a link, and around every box inside a link,
+/// only while a link with host callbacks is built, so an [HtmlLinkBox]
+/// can limit its hit area to the link's own border box. It has no layout
+/// or paint effect.
+@internal
+class CssBorderBox extends SingleChildRenderObjectWidget {
+  /// Marks [child] as a border box.
+  const CssBorderBox({super.key, super.child});
+
+  @override
+  RenderCssBorderBox createRenderObject(BuildContext context) =>
+      RenderCssBorderBox();
+}
+
+/// The render object of [CssBorderBox]: a plain proxy.
+@internal
+class RenderCssBorderBox extends RenderProxyBox {}
+
+/// The hit area of an [HtmlLinkBox].
+class _LinkHitArea extends SingleChildRenderObjectWidget {
+  const _LinkHitArea({required this.ownBox, super.child});
+
+  final bool ownBox;
+
+  @override
+  RenderHtmlLinkHitArea createRenderObject(BuildContext context) =>
+      RenderHtmlLinkHitArea(ownBox: ownBox);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    RenderHtmlLinkHitArea renderObject,
+  ) {
+    renderObject.ownBox = ownBox;
+  }
+}
+
+/// Limits a link box's hit area to the link's border box. Internal.
+///
+/// A position hits when a descendant is hit (content overflowing the box
+/// included: Chrome follows a link from any of its descendants), or when it
+/// lies in the outermost [RenderCssBorderBox] on the single-child chain
+/// below. Without [ownBox], or when no marker is found, the whole box hits.
+@internal
+class RenderHtmlLinkHitArea extends RenderProxyBox {
+  /// Creates a hit area.
+  RenderHtmlLinkHitArea({bool ownBox = false}) {
+    _ownBox = ownBox;
+  }
+
+  /// The deepest single-child level searched for the border box.
+  static const int maxSearchDepth = 32;
+
+  /// Whether the child is the link's own box (see [HtmlLinkBox.ownBox]).
+  bool get ownBox => _ownBox;
+  late bool _ownBox;
+  set ownBox(bool value) {
+    if (value == _ownBox) return;
+    _ownBox = value;
+    _searched = false;
+  }
+
+  RenderCssBorderBox? _marker;
+  bool _searched = false;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    _searched = false;
+  }
+
+  /// The outermost border box below, searched once per layout.
+  RenderCssBorderBox? get _borderBox {
+    if (!_ownBox) return null;
+    final cached = _marker;
+    if (_searched && (cached == null || cached.attached)) return cached;
+    _searched = true;
+    _marker = null;
+    RenderObject? node = child;
+    for (var depth = 0; node != null && depth < maxSearchDepth; depth++) {
+      if (node is RenderCssBorderBox) {
+        _marker = node;
+        break;
+      }
+      node = _soleChild(node);
+    }
+    return _marker;
+  }
+
+  /// The link's border box in this box's coordinates, or null when the
+  /// whole box is the link.
+  Rect? get linkRect {
+    final marker = _borderBox;
+    if (marker == null || !marker.attached || !marker.hasSize) return null;
+    return MatrixUtils.transformRect(
+      marker.getTransformTo(this),
+      Offset.zero & marker.size,
+    );
+  }
+
+  /// The link's area in global coordinates: its border box, or the whole
+  /// box.
+  Rect? get globalLinkRect {
+    if (!attached || !hasSize) return null;
+    final marker = _borderBox;
+    if (marker != null && marker.attached && marker.hasSize) {
+      return MatrixUtils.transformRect(
+        marker.getTransformTo(null),
+        Offset.zero & marker.size,
+      );
+    }
+    return MatrixUtils.transformRect(getTransformTo(null), Offset.zero & size);
+  }
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    if (!size.contains(position)) return false;
+    final hitChild = hitTestChildren(result, position: position);
+    final area = hitChild ? null : linkRect;
+    if (hitChild || area == null || area.contains(position)) {
+      result.add(BoxHitTestEntry(this, position));
+      return true;
+    }
+    return false;
   }
 }

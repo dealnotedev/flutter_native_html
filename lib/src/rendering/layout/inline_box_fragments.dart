@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../css/css_background_values.dart';
 import '../../css/html_style.dart';
+import '../../widget/html_ink_overflow.dart';
 import '../html_build_result.dart';
 import '../link_gestures.dart';
 import '../paint/box_geometry.dart';
@@ -621,7 +622,69 @@ class InlineBoxDecorations extends SingleChildRenderObjectWidget {
 }
 
 /// The render object of [InlineBoxDecorations].
-class RenderInlineBoxDecorations extends RenderProxyBox {
+class RenderInlineBoxDecorations extends RenderProxyBox
+    implements HtmlInkOverflow {
+  // --- Ink overflow at the view's edges (HtmlInkOverflowScope) ---
+
+  Rect? _inkOverflow;
+  RenderHtmlInkOverflowScope? _inkScope;
+
+  /// The fragments (padding, borders and backgrounds) of this paragraph's
+  /// inline boxes united, in this box's coordinates, when one extends above
+  /// or below this box; null when all lie inside it.
+  @override
+  Rect? get inkOverflowRect => _inkOverflow;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    _updateInkOverflow();
+  }
+
+  /// Registers with the nearest [HtmlInkOverflowScope] after a layout in
+  /// which a fragment extends outside this box, and unregisters once none
+  /// does.
+  void _updateInkOverflow() {
+    Rect? overflow;
+    final paragraph = _paragraph();
+    if (paragraph != null && paragraph.hasSize) {
+      final origin = MatrixUtils.transformPoint(
+        paragraph.getTransformTo(this),
+        Offset.zero,
+      );
+      for (final (box, start, end) in _boxes(paragraph.text)) {
+        // Only vertical padding or borders draw beyond the line.
+        if (!box.isVisible ||
+            (box.paddingTop + box.top.width <= 0 &&
+                box.paddingBottom + box.bottom.width <= 0)) {
+          continue;
+        }
+        for (final fragment in fragments(paragraph, box, start, end)) {
+          final rect = fragment.shift(origin);
+          if (rect.top >= -0.01 && rect.bottom <= size.height + 0.01) {
+            continue;
+          }
+          overflow = overflow?.expandToInclude(rect) ?? rect;
+        }
+      }
+    }
+    _inkOverflow = overflow;
+    if (overflow != null) {
+      final scope = _inkScope ??= RenderHtmlInkOverflowScope.of(this);
+      scope?.register(this);
+    } else {
+      _inkScope?.unregister(this);
+      _inkScope = null;
+    }
+  }
+
+  @override
+  void detach() {
+    _inkScope?.unregister(this);
+    _inkScope = null;
+    super.detach();
+  }
+
   @override
   double computeMinIntrinsicWidth(double height) {
     final own = super.computeMinIntrinsicWidth(height);

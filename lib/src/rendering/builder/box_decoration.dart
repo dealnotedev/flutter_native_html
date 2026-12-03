@@ -6,6 +6,7 @@ import '../../css/html_style.dart';
 import '../css_background.dart';
 import '../css_border_decoration.dart';
 import '../css_border_radius.dart';
+import '../link_gestures.dart' show CssBorderBox;
 import '../layout/negative_margin.dart';
 import '../layout/percent_boxes.dart';
 import '../layout/positioned_box.dart' show CssOutlineLayer;
@@ -311,7 +312,9 @@ class BoxDecorator {
         style.opacity == null &&
         style.overflowHidden != true &&
         style.visibilityHidden != true) {
-      return content;
+      // Inside a link every box is marked, so the outermost marker under a
+      // link box is the link's own.
+      return session.marksBorderBoxes ? CssBorderBox(child: content) : content;
     }
 
     Widget child = applyPercentInside
@@ -335,8 +338,12 @@ class BoxDecorator {
         borders: style.borders,
       );
     }
+    // Inside a link the border box is marked for the link's hit area; the
+    // margin then moves to a Padding outside the marker (what Container
+    // builds for a margin anyway).
+    final marks = session.marksBorderBoxes;
     Widget result = Container(
-      margin: clipNonuniformBorder ? null : margin,
+      margin: clipNonuniformBorder || marks ? null : margin,
       padding: containerPadding,
       width: width,
       height: height,
@@ -358,6 +365,10 @@ class BoxDecorator {
     );
     if (clipNonuniformBorder) {
       result = ClipRRect(borderRadius: requestedRadius, child: result);
+      if (marks) result = CssBorderBox(child: result);
+      if (margin != null) result = Padding(padding: margin, child: result);
+    } else if (marks) {
+      result = CssBorderBox(child: result);
       if (margin != null) result = Padding(padding: margin, child: result);
     }
     if (hasPercentMargin) {

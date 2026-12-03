@@ -122,7 +122,7 @@ class ImageHandler extends HtmlElementHandler {
       declaredWidth: width,
       declaredHeight: height,
       isHidden: hidden,
-      documentBaseUri: session.documentBaseUri,
+      documentBaseUri: session.baseUri,
     );
     final resolution = src.trim().isEmpty
         ? const HtmlImageResolution.unavailable()

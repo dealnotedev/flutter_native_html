@@ -66,13 +66,101 @@ class HtmlDetectedLink {
 /// megabytes of text without spaces) and should return links in ascending,
 /// non-overlapping order with offsets inside the text. The renderer ignores
 /// links that overlap an earlier one or fall outside the text.
+///
+/// The renderer keeps a detected link only when its target has a scheme the
+/// sanitizer allows on links (`HtmlSanitizer.allowsLinkUrl`). There is no
+/// built-in date, address or tracking-number detection: such detectors
+/// depend heavily on the locale and give many false positives. A host adds
+/// its own and combines it with the default one ([combine]):
+///
+/// ```dart
+/// class OrderNumberDetector extends HtmlLinkDetector {
+///   const OrderNumberDetector();
+///
+///   static final _order = RegExp(r'\bORDER-\d+\b');
+///
+///   @override
+///   Iterable<HtmlDetectedLink> detect(String text, {Locale? locale}) => [
+///     for (final match in _order.allMatches(text))
+///       HtmlDetectedLink(
+///         start: match.start,
+///         end: match.end,
+///         url: 'https://shop.example/track/${match[0]}',
+///       ),
+///   ];
+/// }
+///
+/// HtmlRenderConfig(
+///   linkDetector: HtmlLinkDetector.combine(const [
+///     DefaultHtmlLinkDetector(phones: true),
+///     OrderNumberDetector(),
+///   ]),
+/// )
+/// ```
 abstract class HtmlLinkDetector {
   /// Allows subclasses to have const constructors.
   const HtmlLinkDetector();
 
+  /// A detector that runs every one of [detectors] and merges their links
+  /// (see [HtmlCompositeLinkDetector]).
+  static HtmlCompositeLinkDetector combine(
+    Iterable<HtmlLinkDetector> detectors,
+  ) => HtmlCompositeLinkDetector(List.unmodifiable(detectors));
+
   /// Returns the links in [text]. [locale] is the app's locale when known
   /// (useful, for example, for national phone number formats).
   Iterable<HtmlDetectedLink> detect(String text, {Locale? locale});
+}
+
+/// Runs several [HtmlLinkDetector]s over the same text and merges their
+/// links, sorted by start. Create one with [HtmlLinkDetector.combine] or
+/// the const constructor.
+///
+/// Where links overlap, the one that starts earlier wins, then the longer
+/// one, then the one of the earlier detector in [detectors]. Links outside
+/// the text are dropped. The renderer's rule against bare domains inside
+/// `<code>`, `<pre>`, `<kbd>` and `<samp>` also applies to the
+/// [DefaultHtmlLinkDetector]s in [detectors].
+class HtmlCompositeLinkDetector extends HtmlLinkDetector {
+  /// Combines [detectors], in priority order for equal links.
+  const HtmlCompositeLinkDetector(this.detectors);
+
+  /// The combined detectors.
+  final List<HtmlLinkDetector> detectors;
+
+  @override
+  List<HtmlDetectedLink> detect(String text, {Locale? locale}) {
+    final found = <(HtmlDetectedLink, int)>[];
+    for (var i = 0; i < detectors.length; i++) {
+      for (final link in detectors[i].detect(text, locale: locale)) {
+        if (link.start < 0 || link.end > text.length) continue;
+        found.add((link, i));
+      }
+    }
+    found.sort((a, b) {
+      final byStart = a.$1.start.compareTo(b.$1.start);
+      if (byStart != 0) return byStart;
+      final byLength = b.$1.end.compareTo(a.$1.end);
+      if (byLength != 0) return byLength;
+      return a.$2.compareTo(b.$2);
+    });
+    final links = <HtmlDetectedLink>[];
+    var last = 0;
+    for (final (link, _) in found) {
+      if (link.start < last) continue;
+      links.add(link);
+      last = link.end;
+    }
+    return links;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is HtmlCompositeLinkDetector &&
+      listEquals(other.detectors, detectors);
+
+  @override
+  int get hashCode => Object.hashAll(detectors);
 }
 
 /// The built-in [HtmlLinkDetector]: a linear-time scanner for web addresses,

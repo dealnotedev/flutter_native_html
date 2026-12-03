@@ -330,7 +330,7 @@ void main() {
                   rootStyle: rootStyle,
                   availableWidth: 400,
                 ),
-                documentBaseUri: base,
+                baseUri: base,
               ).buildRoot(parsed.root);
               return built;
             },

@@ -140,8 +140,10 @@ class HtmlDocumentFacts {
   final String? title;
 
   /// The `href` of the first `<base href>` anywhere in the document, as
-  /// authored. The sanitizer removes `<base>`, so it never changes how links
-  /// render; see [baseUri].
+  /// authored. The sanitizer removes `<base>` from the rendered tree; the
+  /// view reads this instead and resolves it against
+  /// `HtmlRenderConfig.baseUri` into the one document base its links and
+  /// images use. See [baseUri].
   final String? baseHref;
 
   /// [baseHref] normalized with [HtmlNormalizedUrl], kept only when it is an

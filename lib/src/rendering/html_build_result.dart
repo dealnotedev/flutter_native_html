@@ -79,6 +79,25 @@ class BlockResult extends HtmlBuildResult {
   /// of them when null.
   final String? clearSide;
 
+  /// This block with its [box] wrapped by [wrap]: the same [margins],
+  /// [clears] and [clearSide]. The vertical margins stay outside the
+  /// wrapper and keep collapsing with the blocks around it. For a block
+  /// built with the default constructor the whole [widget] is wrapped.
+  ///
+  /// ```dart
+  /// final block = context.buildDefault(element).whereType<BlockResult>();
+  /// block.first.mapBox((box) => DecoratedBox(decoration: d, child: box));
+  /// ```
+  BlockResult mapBox(Widget Function(Widget box) wrap) =>
+      identical(box, widget) && margins == HtmlBlockMargins.none
+      ? BlockResult(wrap(widget), clears: clears, clearSide: clearSide)
+      : BlockResult.collapsible(
+          wrap(box),
+          margins: margins,
+          clears: clears,
+          clearSide: clearSide,
+        );
+
   static Widget _withMargins(Widget box, HtmlBlockMargins margins) =>
       withVerticalMargins(
         box,

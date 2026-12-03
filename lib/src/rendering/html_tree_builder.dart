@@ -57,7 +57,8 @@ class HtmlTreeBuilder {
     bool lineHeightQuirk = false,
     bool? allowDataUriImages,
     @internal HtmlImageViewScope? imageScope,
-    @internal Uri? documentBaseUri,
+    Uri? baseUri,
+    Uri? documentUri,
   }) {
     _session = BuildSession(
       owner: this,
@@ -69,7 +70,8 @@ class HtmlTreeBuilder {
       allowDataUriImages:
           allowDataUriImages ?? config.sanitizer.allowDataUriImages,
       imageScope: imageScope,
-      documentBaseUri: documentBaseUri,
+      baseUri: baseUri,
+      documentUri: documentUri,
     );
   }
 
@@ -198,7 +200,15 @@ class HtmlTreeBuilder {
   HtmlRenderContext contextFor(dom.Element element, HtmlStyle inherited) =>
       _session.contexts.contextFor(element, inherited);
 
-  /// Whether the host provided an override for this element name.
+  /// The host handler that renders [element]: the first of
+  /// [HtmlRenderConfig.handlers] that lists its tag (or `'*'`) and whose
+  /// [HtmlElementHandler.matches] accepts it; null when none does.
+  HtmlElementHandler? customHandlerFor(dom.Element element) =>
+      _session.registry.customHandlerFor(element);
+
+  /// Whether a host handler lists this element name (or `'*'`). A handler
+  /// listing the tag may still decline elements through
+  /// [HtmlElementHandler.matches]; see [customHandlerFor].
   bool hasCustomElementHandler(String tag) =>
       _session.walk.hasCustomElementHandler(tag);
 

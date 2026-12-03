@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart'
@@ -29,10 +30,13 @@ import '../css/css_selector.dart';
 import '../css/css_stylesheet.dart';
 import '../css/email_color_transform.dart';
 import '../css/html_style.dart';
+import '../css/css_user_styles.dart';
 import '../css/style_resolver.dart';
 import '../images/image_view_scope.dart';
 import '../images/image_visibility.dart';
 import '../parsing/html_email_parser.dart';
+import '../parsing/url_normalizer.dart';
+import '../rendering/fragment_targets.dart';
 import '../rendering/html_link_info.dart';
 import '../rendering/builder/render_diagnostics.dart';
 import '../rendering/html_tree_builder.dart';
@@ -41,6 +45,7 @@ import '../rendering/layout/layout_nesting.dart';
 import 'fallback_horizontal_padding.dart';
 import 'fit_to_width.dart';
 import 'html_email_zoom.dart';
+import 'html_ink_overflow.dart';
 
 /// A native (no-WebView) widget that renders an HTML email body.
 ///
@@ -617,8 +622,9 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
         ),
       ),
     );
-    if (config.fallbackHorizontalPadding > 0 &&
-        config.handlers.every((handler) => handler.allowsFallbackPadding)) {
+    // Gutters are withheld only when a visible element is rendered by a
+    // handler that opts out (the estimator walks the message for it).
+    if (config.fallbackHorizontalPadding > 0) {
       final estimator = _estimator ??= HtmlInsetsEstimator(
         document,
         config: config,
@@ -628,7 +634,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       );
       body = HtmlFallbackHorizontalPadding(
         padding: config.fallbackHorizontalPadding,
-        estimateInsets: estimator.estimate,
+        estimateInsets: estimator.gutterEstimate,
         decisionKey: estimator,
         canvasColor: _canvasColor,
         child: body,
@@ -650,10 +656,18 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     }
     // Like a browser, the message's base direction is its own (LTR unless
     // configured), not the host app's.
-    return Directionality(
+    body = Directionality(
       textDirection: config.effectiveDocumentDirection,
       child: body,
     );
+    // The padding and background of inline boxes (a padded link on the
+    // first or last line) are drawn past the view's top and bottom edges,
+    // and tappable there where the host offers the space.
+    if (zoom == null &&
+        config.overflow != HtmlOverflowStrategy.horizontalScroll) {
+      body = HtmlInkOverflowScope(child: body);
+    }
+    return body;
   }
 
   void _invalidate() {
@@ -753,19 +767,29 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
   /// callbacks by presence, so a change in presence rebuilds the message.
   HtmlRenderConfig _builderConfig(HtmlRenderConfig config) {
     final links = config.links;
+    // Every activation (tap, click, screen reader tap) goes through
+    // [_activateLink], which calls the host's `onActivate`, `onTap` or
+    // deprecated `onLinkTap` and runs the in-message default action.
+    final activates =
+        links?.onTap != null ||
+        links?.onActivate != null ||
+        // ignore: deprecated_member_use_from_same_package
+        config.onLinkTap != null;
     return config.copyWith(
-      links: links == null
+      links: links == null && !activates
           ? null
           : HtmlLinkCallbacks(
-              onTap: links.onTap == null ? null : _linkCallbackTap,
-              onLongPress: links.onLongPress == null
+              onTap: links?.onTap == null ? null : _linkCallbackTap,
+              onLongPress: links?.onLongPress == null
                   ? null
                   : _linkCallbackLongPress,
-              onSecondaryTap: links.onSecondaryTap == null
+              onSecondaryTap: links?.onSecondaryTap == null
                   ? null
                   : _linkCallbackSecondaryTap,
-              onHover: links.onHover == null ? null : _linkCallbackHover,
+              onHover: links?.onHover == null ? null : _linkCallbackHover,
+              onActivate: activates ? _activateLink : null,
             ),
+      clearLinks: links == null && !activates,
       // ignore: deprecated_member_use_from_same_package
       onLinkTap: config.onLinkTap == null ? null : _linkTap,
       onImageInfoTap: config.onImageInfoTap == null ? null : _imageInfoTap,
@@ -804,6 +828,95 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
 
   void _linkCallbackHover(HtmlLinkInfo? link) =>
       widget.config.links?.onHover?.call(link);
+
+  /// Scrolls the view to a fragment of the message; null while the view
+  /// cannot scroll itself (the controller installs one). Links into the
+  /// message use it as their default action.
+  HtmlFragmentNavigator? _fragmentNavigator;
+
+  HtmlFragmentNavigator? get _navigator =>
+      _fragmentNavigator ?? HtmlFragmentNavigator.debugOverride;
+
+  /// Whether [link] points into the message at a target the view can
+  /// scroll to now.
+  bool _navigatesInMessage(HtmlLinkInfo link) {
+    final fragment = link.fragment;
+    if (fragment == null || !link.hasFragmentTarget) return false;
+    final navigator = _navigator;
+    return navigator != null && navigator.canNavigateTo(fragment);
+  }
+
+  /// The single routing of link activations (taps, clicks and screen
+  /// reader taps on anchors, auto-detected links, button cells and the
+  /// links of custom handlers), read at event time.
+  ///
+  /// With the host's `onActivate`, it is called and `onTap` is not; a false
+  /// result (now or later) runs the link's in-message default action. An
+  /// exception or a failed future is reported and counts as handled; a
+  /// result after the view is disposed does nothing. Without it, a link
+  /// into the message the view can scroll to is scrolled to, and every
+  /// other link goes to `onTap` or the deprecated `onLinkTap`.
+  bool _activateLink(HtmlLinkInfo link) {
+    final config = widget.config;
+    final activate = config.links?.onActivate;
+    if (activate != null) {
+      FutureOr<bool> result;
+      try {
+        result = activate(link);
+      } catch (error, stack) {
+        _report(error, stack);
+        return true;
+      }
+      if (result is Future<bool>) {
+        result.then(
+          (handled) {
+            if (!handled && mounted) _defaultLinkAction(link);
+          },
+          onError: (Object error, StackTrace stack) {
+            _report(error, stack);
+          },
+        );
+      } else if (!result) {
+        _defaultLinkAction(link);
+      }
+      return true;
+    }
+    if (_navigatesInMessage(link)) {
+      _navigate(link.fragment!);
+      return true;
+    }
+    final tap = config.links?.onTap;
+    if (tap != null) {
+      tap(link);
+      return true;
+    }
+    // ignore: deprecated_member_use_from_same_package
+    final legacy = config.onLinkTap;
+    // The legacy callback receives a string hosts pass to Uri.parse.
+    if (legacy != null && Uri.tryParse(link.url) != null) {
+      legacy(link.url, link.attributes);
+    }
+    return true;
+  }
+
+  /// The in-message default action of [link]: scroll to its fragment when
+  /// it points into the message. The view never opens URLs.
+  void _defaultLinkAction(HtmlLinkInfo link) {
+    if (_navigatesInMessage(link)) _navigate(link.fragment!);
+  }
+
+  void _navigate(String fragment) {
+    final navigator = _navigator;
+    if (navigator == null) return;
+    navigator
+        .navigateTo(fragment)
+        .then<void>(
+          (_) {},
+          onError: (Object error, StackTrace stack) {
+            _report(error, stack);
+          },
+        );
+  }
 
   void _linkTap(String url, Map<String, String> attributes) =>
       // ignore: deprecated_member_use_from_same_package
@@ -1083,9 +1196,16 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       color: config.defaultColor ?? colors.text,
       fontFamilies: rootFontFamily != null ? [rootFontFamily] : null,
       fallbackFontFamily: config.fallbackFontFamily,
+      appFontFamilyFallback: config.fontFamilyFallback.isEmpty
+          ? null
+          : config.fontFamilyFallback,
       // CSS `normal` (font metrics) unless the host asks for another.
       lineHeight: config.defaultLineHeight,
     );
+    // The host's user style sheet and custom styles, also seen by the
+    // colour policy and the layout analyses.
+    final userStyles = CssUserStyles.of(config);
+    _reportUserSheetLimit(userStyles);
     HtmlTreeBuilder? builder;
     final resolver = StyleResolver(
       stylesheet: parsed.stylesheet,
@@ -1132,6 +1252,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       },
       linkColor: config.linkColor,
       documentColorScheme: parsed.colorScheme,
+      userStyles: userStyles,
     );
 
     final tree = builder = HtmlTreeBuilder(
@@ -1142,6 +1263,8 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       lineHeightQuirk: parsed.lineHeightQuirk,
       allowDataUriImages: parsed.allowDataUriImages,
       imageScope: _images,
+      baseUri: _documentBaseUri(config, inputs.document),
+      documentUri: config.baseUri,
     );
     final Widget root;
     try {
@@ -1172,7 +1295,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       // whole by scaling it to fit, like a mobile mail client. Responsive
       // emails resolve their widths to percentages and normally stay at
       // scale 1; genuinely oversized minimum layouts are shrunk.
-      HtmlOverflowStrategy.fitToWidth => ClipRect(
+      HtmlOverflowStrategy.fitToWidth => HtmlInkOverflowClip(
         child: FitToWidth(
           declaredWidthHint: tree.maxDeclaredFixedWidth,
           minScale: config.fitToWidthMinScale,
@@ -1193,7 +1316,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       ),
       // Like a WebView frame, the message never paints over the host UI
       // around the view (a negative margin, a fixed 600px table).
-      HtmlOverflowStrategy.clip => ClipRect(child: root),
+      HtmlOverflowStrategy.clip => HtmlInkOverflowClip(child: root),
     };
     var canvas = colors.canvas;
     final html = parsed.root.parent;
@@ -1210,8 +1333,64 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     rendered = RepaintBoundary(
       child: ColoredBox(color: canvas, child: rendered),
     );
-    return (widget: rendered, widthDependent: tree.readsAvailableWidth);
+    return (
+      widget: rendered,
+      // The breakpoints of the user style sheet are not tracked: a sheet
+      // with `@media` rules rebuilds at every width.
+      widthDependent:
+          tree.readsAvailableWidth || userStyles.sheet.mediaQueries.isNotEmpty,
+    );
   }
+
+  /// The user style sheet text last reported as over a limit.
+  String? _reportedUserSheet;
+
+  /// Reports, once per text, a user style sheet ignored for being over the
+  /// `maxCssCharacters` or `maxCssRules` limit.
+  void _reportUserSheetLimit(CssUserStyles userStyles) {
+    final limit = userStyles.sheetLimit;
+    final text = widget.config.userStyleSheet;
+    if (limit == null || text == null || identical(text, _reportedUserSheet)) {
+      return;
+    }
+    _reportedUserSheet = text;
+    _report(limit, StackTrace.current, flutterError: false);
+  }
+}
+
+// --- The document base URL ---
+
+/// The trimmed `href` of the message's first `<base>` with one, or null.
+///
+/// The one place the view reads the message's base: the parser records it
+/// in [ParsedEmail.facts] before the sanitizer removes `<base>`, so a
+/// `<base>` in the body counts too.
+String? _documentBaseHref(ParsedEmail email) => email.facts.baseHref?.trim();
+
+/// The document's base URL: the message's `<base href>` resolved against
+/// [HtmlRenderConfig.baseUri] (or alone when it is absolute), otherwise
+/// that URL itself. Only absolute `http` and `https` URLs the sanitizer
+/// allows on links count.
+Uri? _documentBaseUri(HtmlRenderConfig config, ParsedEmail email) {
+  Uri? usable(Uri? uri) {
+    if (uri == null || !uri.hasScheme) return null;
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme != 'http' && scheme != 'https') return null;
+    if (uri.host.isEmpty) return null;
+    return config.sanitizer.allowsLinkUrl(uri.toString()) ? uri : null;
+  }
+
+  final own = config.baseUri;
+  final href = _documentBaseHref(email);
+  if (href != null && href.isNotEmpty) {
+    var url = HtmlNormalizedUrl.parse(href);
+    if (url.isRelative && own != null && own.hasScheme) {
+      url = url.resolveAgainst(own);
+    }
+    final resolved = url.isRelative ? null : usable(url.uri);
+    if (resolved != null) return resolved;
+  }
+  return usable(own);
 }
 
 // --- Plain text extraction for the error fallback ---

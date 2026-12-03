@@ -1387,6 +1387,8 @@ void main() {
         width: 400,
         config: HtmlRenderConfig(
           pauseOffscreenImageAnimations: false,
+          // Opt-in: Chrome hits the cell, not the link, in its padding.
+          linkHitArea: HtmlLinkHitArea.buttonCells,
           onLinkTap: (url, _) => tapped = url,
         ),
       ),
@@ -1401,6 +1403,43 @@ void main() {
     final rect = tester.getRect(box.first);
     // 3px in from the top edge — inside the gray ring, outside the centred icon.
     await tester.tapAt(Offset(rect.center.dx, rect.top + 3));
+    await tester.pump();
+    expect(tapped, 'https://x.test/social');
+  });
+
+  testWidgets('by default a button cell is tappable on its icon only', (
+    tester,
+  ) async {
+    // Chrome: a click on the cell's padding ring hits the TD; a click on
+    // the linked icon follows the link.
+    const png =
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAYAAABWdVznAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAAsSURBVChTlcixDQAgAASh339pHYDEiwUN23Y+EYUoRCEKUYhCFKIQhSjE0wXvUY9xLTP9qwAAAABJRU5ErkJggg==';
+    String? tapped;
+    await tester.pumpWidget(
+      _host(
+        '<table style="background:#bdc1c6;border-radius:50px;width:12px"><tbody>'
+        '<tr><td style="padding:8px;font-size:0;width:12px">'
+        '<a href="https://x.test/social"><img src="$png" width="12" height="12" '
+        'alt=""></a></td></tr></tbody></table>',
+        width: 400,
+        config: HtmlRenderConfig(
+          pauseOffscreenImageAnimations: false,
+          onLinkTap: (url, _) => tapped = url,
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    final box = find.byWidgetPredicate(
+      (w) =>
+          w is Container &&
+          w.decoration is BoxDecoration &&
+          (w.decoration as BoxDecoration).color == const Color(0xFFBDC1C6),
+    );
+    final rect = tester.getRect(box.first);
+    await tester.tapAt(Offset(rect.center.dx, rect.top + 3));
+    await tester.pump();
+    expect(tapped, isNull);
+    await tester.tapAt(rect.center);
     await tester.pump();
     expect(tapped, 'https://x.test/social');
   });

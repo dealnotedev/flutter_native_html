@@ -11,8 +11,10 @@ import '../css/css_selector.dart';
 import '../css/css_stylesheet.dart';
 import '../css/email_color_transform.dart';
 import '../css/html_style.dart';
+import '../css/css_user_styles.dart';
 import '../css/style_resolver.dart';
 import '../parsing/html_email_parser.dart';
+import '../rendering/element_registry.dart';
 
 /// A shared decision for rendering and pre-layout analysis at the same width.
 class EmailColorPolicy {
@@ -248,6 +250,7 @@ EmailColorPolicy _resolveDarkPolicy(
     // A policy decided on partial styles is not trusted: fall back below.
     degradeOnMatchLimit: false,
     documentColorScheme: document.colorScheme,
+    userStyles: CssUserStyles.of(config),
   );
   final (
     :darkRules,
@@ -306,11 +309,12 @@ EmailColorPolicy _resolveDarkPolicy(
     text: Color(0xff000000),
     treatment: HtmlEmailColorTreatment.authorDarkRules,
   );
-  // Handlers that paint colours of their own keep the message light.
-  final lightOnlyTags = {
-    for (final handler in config.handlers)
-      if (!handler.supportsAutoDarkMode) ...handler.tags,
-  };
+  // Handlers that paint colours of their own keep the message light, for
+  // the elements they render (their tags and `matches`).
+  final registry = ElementRegistry.forHandlers(config.handlers);
+  final lightOnlyHandlers = config.handlers.any(
+    (handler) => !handler.supportsAutoDarkMode,
+  );
   var simple = !optedOut;
   var why = optedOut
       ? HtmlEmailColorReason.senderPrefersLight
@@ -343,7 +347,8 @@ EmailColorPolicy _resolveDarkPolicy(
       continue;
     }
     final tag = element.localName ?? '';
-    if (lightOnlyTags.contains(tag)) {
+    if (lightOnlyHandlers &&
+        registry.tryCustomHandlerFor(element)?.supportsAutoDarkMode == false) {
       simple = false;
       if (!optedOut) why = HtmlEmailColorReason.customHandler;
     } else if (tag == 'img') {

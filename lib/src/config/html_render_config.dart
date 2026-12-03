@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart' show SelectedContent;
 import 'package:flutter/widgets.dart';
+import 'package:html/dom.dart' as dom;
 
 import '../analysis/html_render_report.dart';
 import '../parsing/html_content_limit.dart';
@@ -67,6 +68,12 @@ typedef HtmlBlockedImageBuilder =
 typedef HtmlRenderErrorCallback =
     void Function(Object error, StackTrace stackTrace);
 
+/// Returns extra CSS declarations for [element] (property → value, such as
+/// `{'max-width': '100%', 'color': '#c00 !important'}`), or null for none.
+/// See [HtmlRenderConfig.customStylesBuilder].
+typedef HtmlCustomStylesBuilder =
+    Map<String, String>? Function(dom.Element element);
+
 /// Builds the widget shown instead of a message that failed to render.
 ///
 /// [plainText] is a best-effort text extraction of the message (empty when
@@ -105,14 +112,32 @@ enum HtmlEmailColorMode {
 /// [HtmlRenderConfig.overflow]).
 ///
 /// Whatever the strategy, the message never paints outside the view's bounds,
-/// the way a WebView keeps a page inside its frame.
+/// the way a WebView keeps a page inside its frame, with one exception for
+/// [clip] and [fitToWidth] (see [clip]).
 enum HtmlOverflowStrategy {
   /// Lay the message out at the view's width and clip anything that overflows
   /// it (for example a fixed 600px table on a phone, or a negative margin).
+  ///
+  /// The clip is extended vertically, never horizontally, by the padding,
+  /// border and background of inline boxes (a padded link or span on the
+  /// first or last line) that reach past the view's top or bottom, so they
+  /// are drawn as Chrome draws them; the view's layout size does not
+  /// change. A tap in that strip reaches the link drawn there only when
+  /// the view's parent offers the position to the view: Flutter routes a
+  /// pointer only through render boxes whose bounds contain it, so a parent
+  /// larger than the view there (a `Padding`, a `Column`, a scroll view
+  /// with spare viewport) works, and a host that sizes the view tightly (a
+  /// `SizedBox`, a list item's `RepaintBoundary`) never offers those
+  /// positions. Such hosts should give the view some bottom space, for
+  /// example `Padding(padding: EdgeInsets.only(bottom: 8))`, the
+  /// counterpart of Chrome's 8px body margin. Ink inside an
+  /// `overflow: hidden` box of the message stays clipped by that box. With
+  /// [HtmlRenderConfig.zoom] or [horizontalScroll] nothing is extended.
   clip,
 
   /// Scale an oversized message down to fit the view's width, like a mobile
-  /// mail client. Equivalent to [HtmlRenderConfig.fitToWidth].
+  /// mail client. Equivalent to [HtmlRenderConfig.fitToWidth]. Its clip is
+  /// extended by the ink of inline boxes like [clip]'s.
   fitToWidth,
 
   /// Lay the message out at the view's width and let the user pan
@@ -233,8 +258,9 @@ class HtmlSelectionConfig {
 /// reads the current callbacks when an event happens, and when a builder
 /// changes (`!=`) it builds again only the widgets that builder made (the
 /// placeholders, the loading or failed images, or the SVG images).
-/// [imageResolver], [imageLoading], [sanitizer], [linkDetector] and
-/// [handlers] are compared with `==`.
+/// [imageResolver], [imageLoading], [sanitizer], [linkDetector], [handlers]
+/// and [customStylesBuilder] are compared with `==` (a different closure
+/// restyles the message).
 @immutable
 class HtmlRenderConfig {
   /// Creates a rendering configuration. The defaults are the privacy-first
@@ -247,6 +273,8 @@ class HtmlRenderConfig {
     this.links,
     @Deprecated('Use links: HtmlLinkCallbacks(onTap: ...) instead.')
     this.onLinkTap,
+    this.linkHitArea = HtmlLinkHitArea.borderBox,
+    this.baseUri,
     this.onImageInfoTap,
     @Deprecated(
       'Use onImageInfoTap, which also reports the size, link and bounds. '
@@ -272,8 +300,11 @@ class HtmlRenderConfig {
     this.defaultColor,
     this.defaultFontFamily,
     this.fallbackFontFamily = 'serif',
+    this.fontFamilyFallback = const [],
     this.defaultLineHeight,
     this.linkColor,
+    this.userStyleSheet,
+    this.customStylesBuilder,
     this.colorMode = HtmlEmailColorMode.auto,
     this.brightness,
     this.darkBackgroundColor = const Color(0xff181818),
@@ -377,6 +408,13 @@ class HtmlRenderConfig {
   final HtmlSanitizer sanitizer;
 
   /// Custom handlers; take precedence over built-ins for the same tag.
+  ///
+  /// Handlers are chosen per element: for each element, the handlers whose
+  /// `tags` contain its tag (or `'*'`, every element) are tried in list
+  /// order, and the first whose [HtmlElementHandler.matches] accepts the
+  /// element renders it. An element no handler matches keeps the built-in
+  /// rendering. A handler can wrap that rendering with
+  /// `HtmlRenderContext.buildDefault`.
   final List<HtmlElementHandler> handlers;
 
   // --- Links ---
@@ -386,9 +424,48 @@ class HtmlRenderConfig {
   /// by itself. Read when an event happens, so a new closure takes effect
   /// without rebuilding the message.
   ///
+  /// Use [HtmlLinkCallbacks.onActivate] to report whether the host handled
+  /// a link; links into the message (`#section`) then scroll there when the
+  /// host returns false. [HtmlLinkInfo.mailto] and [HtmlLinkInfo.tel] parse
+  /// `mailto:` and `tel:` links, and relative links resolve against
+  /// [baseUri] and the message's `<base href>`. Which area of a link reports
+  /// gestures is set by [linkHitArea].
+  ///
   /// Supersedes [onLinkTap]: when [links] has an `onTap`, [onLinkTap] is not
   /// called; otherwise taps still reach [onLinkTap].
   final HtmlLinkCallbacks? links;
+
+  /// Which area of a link reports taps, clicks, long presses and hovering.
+  ///
+  /// [HtmlLinkHitArea.borderBox] (the default) follows Chrome: a link's
+  /// border box (content, padding, border) and anything its content draws,
+  /// not its margins or the alignment space beside a centred link.
+  /// [HtmlLinkHitArea.buttonCells] also makes a table cell whose only
+  /// content is one link (an email button cell) that link across its whole
+  /// padded box: larger mobile touch targets, but not browser behaviour.
+  ///
+  /// Before this option, button cells were always tappable across the
+  /// cell; set [HtmlLinkHitArea.buttonCells] to keep that.
+  final HtmlLinkHitArea linkHitArea;
+
+  /// The message's own URL, such as the MIME part's `Content-Location` or
+  /// `Content-Base`; null (the default) when it has none.
+  ///
+  /// The document's base URL is the message's `<base href>` resolved
+  /// against it (or that `<base href>` alone when it is absolute), otherwise
+  /// [baseUri] itself. Only absolute `http` and `https` results count:
+  /// `javascript:`, `data:`, `cid:` and `file:` bases, and a relative
+  /// `<base href>` without [baseUri], are ignored.
+  ///
+  /// The base applies to authored link hrefs only: a relative href (not
+  /// empty and not `#fragment`) is resolved, so [HtmlLinkInfo.url] and
+  /// [HtmlLinkInfo.uri] are absolute and [HtmlLinkInfo.rawHref] stays as
+  /// authored. Fragment-only hrefs are never resolved (a browser would
+  /// leave the message; a mail view keeps a table of contents inside it),
+  /// and a link to [baseUri] plus a fragment points into the message
+  /// ([HtmlLinkInfo.fragment]). Auto-detected links, images and CSS are
+  /// not resolved. Resolving never fetches anything.
+  final Uri? baseUri;
 
   /// Called when the user taps a link, with the normalized target (see
   /// [HtmlLinkInfo.url]; `Uri.parse` accepts it) and the anchor's
@@ -512,6 +589,12 @@ class HtmlRenderConfig {
   /// family. Use `system-ui` for the platform's standard UI font.
   final String fallbackFontFamily;
 
+  /// Font families the app bundles for characters the message's fonts lack
+  /// (emoji, CJK, brand fonts), tried in order after the message's CSS
+  /// families and [fallbackFontFamily]. Empty by default; compared by
+  /// value.
+  final List<String> fontFamilyFallback;
+
   /// The line height of text without a CSS `line-height`, as a multiple of
   /// the font size (the root's `line-height`).
   ///
@@ -530,6 +613,58 @@ class HtmlRenderConfig {
   /// `<font color>` inside the link all win. Anchors without `href`
   /// (bookmarks) are not links and keep the surrounding colour.
   final Color? linkColor;
+
+  /// A style sheet of the user (the app), applied in the CSS cascade's user
+  /// origin; null (the default) for none. Compared by value.
+  ///
+  /// Its normal declarations sit above the user-agent styles and below the
+  /// message's presentational hints (`<font color>`, `width=`) and every
+  /// author declaration; its `!important` declarations win over the
+  /// author's `!important` ones (CSS Cascade 4). An author `revert` rolls
+  /// back to the user value. `@media` queries see the same environment as
+  /// the message's (width, `prefers-color-scheme`); `@import` and
+  /// `@font-face` are ignored; `url()` values follow the image policy; its
+  /// `a` rules also style auto-detected links.
+  ///
+  /// The sheet is parsed once per distinct text, under its own
+  /// [maxCssCharacters] and [maxCssRules] limits; a sheet over a limit is
+  /// ignored and reported to [onError] as an [HtmlContentLimitException].
+  /// It never counts as the message's own dark-mode support.
+  ///
+  /// ```dart
+  /// HtmlRenderConfig(userStyleSheet: 'img { max-width: 100% }')
+  /// ```
+  final String? userStyleSheet;
+
+  /// Adds CSS declarations to elements of the rendered message, as if they
+  /// were appended to the element's `style` attribute: above its normal
+  /// inline declarations and, with `!important`, above its important
+  /// inline ones. Null (the default) adds none.
+  ///
+  /// The builder receives sanitized elements of the rendered document
+  /// (`<html>` and `<body>` included) and returns property → value
+  /// declarations, or null. Keys are lower-cased; a trailing `!important`
+  /// is honoured; custom properties and shorthands are allowed; invalid
+  /// declarations are dropped like invalid author CSS; `url()` values follow
+  /// the image policy. The declarations count everywhere author CSS does
+  /// (`HtmlRenderContext.authoredValue`, dark mode and layout analyses).
+  ///
+  /// It runs lazily and is memoized per element and per style resolver, so
+  /// it may run more than once per element. It must be pure and must not
+  /// change the DOM. An exception is reported through
+  /// `FlutterError.reportError` and [onError] and counts as null.
+  ///
+  /// Compared with `==`: pass a top-level or static function or a stored
+  /// tear-off. An inline closure is a new value on every build and restyles
+  /// the message each time.
+  ///
+  /// ```dart
+  /// Map<String, String>? wideImages(dom.Element element) =>
+  ///     element.localName == 'img' ? const {'max-width': '100%'} : null;
+  ///
+  /// HtmlRenderConfig(customStylesBuilder: wideImages)
+  /// ```
+  final HtmlCustomStylesBuilder? customStylesBuilder;
 
   /// Body appearance, independent of the Flutter application's theme.
   final HtmlEmailColorMode colorMode;
@@ -828,6 +963,9 @@ class HtmlRenderConfig {
     @Deprecated('Use links: HtmlLinkCallbacks(onTap: ...) instead.')
     HtmlLinkTapCallback? onLinkTap,
     bool clearOnLinkTap = false,
+    HtmlLinkHitArea? linkHitArea,
+    Uri? baseUri,
+    bool clearBaseUri = false,
     HtmlImageInfoTapCallback? onImageInfoTap,
     bool clearOnImageInfoTap = false,
     @Deprecated('Use onImageInfoTap instead.') HtmlImageTapCallback? onImageTap,
@@ -859,10 +997,15 @@ class HtmlRenderConfig {
     String? defaultFontFamily,
     bool clearDefaultFontFamily = false,
     String? fallbackFontFamily,
+    List<String>? fontFamilyFallback,
     double? defaultLineHeight,
     bool clearDefaultLineHeight = false,
     Color? linkColor,
     bool clearLinkColor = false,
+    String? userStyleSheet,
+    bool clearUserStyleSheet = false,
+    HtmlCustomStylesBuilder? customStylesBuilder,
+    bool clearCustomStylesBuilder = false,
     HtmlEmailColorMode? colorMode,
     Brightness? brightness,
     bool clearBrightness = false,
@@ -934,6 +1077,8 @@ class HtmlRenderConfig {
       links: pick(links, this.links, clearLinks),
       // ignore: deprecated_member_use_from_same_package
       onLinkTap: pick(onLinkTap, this.onLinkTap, clearOnLinkTap),
+      linkHitArea: linkHitArea ?? this.linkHitArea,
+      baseUri: pick(baseUri, this.baseUri, clearBaseUri),
       onImageInfoTap: pick(
         onImageInfoTap,
         this.onImageInfoTap,
@@ -991,12 +1136,23 @@ class HtmlRenderConfig {
         clearDefaultFontFamily,
       ),
       fallbackFontFamily: fallbackFontFamily ?? this.fallbackFontFamily,
+      fontFamilyFallback: fontFamilyFallback ?? this.fontFamilyFallback,
       defaultLineHeight: pick(
         defaultLineHeight,
         this.defaultLineHeight,
         clearDefaultLineHeight,
       ),
       linkColor: pick(linkColor, this.linkColor, clearLinkColor),
+      userStyleSheet: pick(
+        userStyleSheet,
+        this.userStyleSheet,
+        clearUserStyleSheet,
+      ),
+      customStylesBuilder: pick(
+        customStylesBuilder,
+        this.customStylesBuilder,
+        clearCustomStylesBuilder,
+      ),
       colorMode: colorMode ?? this.colorMode,
       brightness: pick(brightness, this.brightness, clearBrightness),
       darkBackgroundColor: darkBackgroundColor ?? this.darkBackgroundColor,
@@ -1073,14 +1229,16 @@ class HtmlRenderConfig {
   /// at build time whether links get gesture recognizers and hover tracking,
   /// so presence is what affects rendering; the handlers themselves are read
   /// at event time.
-  static (bool, bool, bool, bool)? _linkHandlers(HtmlLinkCallbacks? links) =>
-      links == null || links.isEmpty
+  static (bool, bool, bool, bool, bool)? _linkHandlers(
+    HtmlLinkCallbacks? links,
+  ) => links == null || links.isEmpty
       ? null
       : (
           links.onTap != null,
           links.onLongPress != null,
           links.onSecondaryTap != null,
           links.onHover != null,
+          links.onActivate != null,
         );
 
   /// Value equality over every field that affects rendering. Callbacks and
@@ -1096,6 +1254,8 @@ class HtmlRenderConfig {
         _linkHandlers(other.links) == _linkHandlers(links) &&
         // ignore: deprecated_member_use_from_same_package
         (other.onLinkTap == null) == (onLinkTap == null) &&
+        other.linkHitArea == linkHitArea &&
+        other.baseUri == baseUri &&
         (other.onImageInfoTap == null) == (onImageInfoTap == null) &&
         // ignore: deprecated_member_use_from_same_package
         (other.onImageTap == null) == (onImageTap == null) &&
@@ -1116,8 +1276,11 @@ class HtmlRenderConfig {
         other.defaultColor == defaultColor &&
         other.defaultFontFamily == defaultFontFamily &&
         other.fallbackFontFamily == fallbackFontFamily &&
+        listEquals(other.fontFamilyFallback, fontFamilyFallback) &&
         other.defaultLineHeight == defaultLineHeight &&
         other.linkColor == linkColor &&
+        other.userStyleSheet == userStyleSheet &&
+        other.customStylesBuilder == customStylesBuilder &&
         other.colorMode == colorMode &&
         other.brightness == brightness &&
         other.darkBackgroundColor == darkBackgroundColor &&
@@ -1164,6 +1327,8 @@ class HtmlRenderConfig {
     _linkHandlers(links),
     // ignore: deprecated_member_use_from_same_package
     onLinkTap == null,
+    linkHitArea,
+    baseUri,
     onImageInfoTap == null,
     // ignore: deprecated_member_use_from_same_package
     onImageTap == null,
@@ -1184,8 +1349,11 @@ class HtmlRenderConfig {
     defaultColor,
     defaultFontFamily,
     fallbackFontFamily,
+    Object.hashAll(fontFamilyFallback),
     defaultLineHeight,
     linkColor,
+    userStyleSheet,
+    customStylesBuilder,
     colorMode,
     brightness,
     darkBackgroundColor,

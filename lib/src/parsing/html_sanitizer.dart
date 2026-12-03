@@ -3,6 +3,7 @@ import 'package:html/dom.dart' as dom;
 
 import '../images/srcset.dart';
 import '../images/svg_sanitizer.dart';
+import 'media_fallback.dart';
 
 /// Removes anything unsafe or unsupported from a parsed email DOM before it is
 /// rendered.
@@ -13,9 +14,11 @@ import '../images/svg_sanitizer.dart';
 /// Unsupported elements that carry readable fallback content keep it, as a
 /// browser with scripting and plugins disabled shows it: the text and links of
 /// a `<form>` (its controls are removed), a `<button>`'s label, `<noscript>`
-/// content, the fallback children of `<object>`, and a `<video>`'s `poster`
-/// as an image (under the image policy). `<details>` is kept for the renderer,
-/// which shows only its `<summary>` unless it has the `open` attribute.
+/// content, the fallback children of `<object>`, the fallback content of
+/// `<audio>` and `<canvas>`, and a `<video>`'s fallback elements or else its
+/// `poster` as an image (under the image policy). `<details>` is kept for the
+/// renderer, which shows only its `<summary>` unless it has the `open`
+/// attribute.
 ///
 /// Images:
 /// - an inline `<svg>` becomes an `<img>` whose `data:image/svg+xml` source
@@ -25,7 +28,8 @@ import '../images/svg_sanitizer.dart';
 ///   from its `aria-label` or `<title>`. Without [allowDataUriImages], or
 ///   above [maxInlineSvgCharacters], the SVG is removed;
 /// - `<picture>` keeps its `<source>` children (a `<source>` elsewhere is
-///   removed, except in `<video>` and `<audio>`); `srcset` is cleaned
+///   removed; a `<video>` or `<audio>` drops its sources when it is
+///   replaced by its fallback content); `srcset` is cleaned
 ///   candidate by candidate with the image URL policy;
 /// - image maps keep their `<map>` and `<area>` elements; an area's `href`
 ///   follows the link policy.
@@ -163,8 +167,11 @@ class HtmlSanitizer {
     'ms-officecmd',
   };
 
-  /// The tags removed by default. Inline `<svg>` (converted to an image),
-  /// `<picture>` sources and image maps are kept.
+  /// Elements removed with their whole subtree. Inline `<svg>` (converted
+  /// to an image), `<picture>` sources and image maps are kept. `<video>`,
+  /// `<audio>` and `<canvas>` are not removed either: they are replaced by
+  /// their fallback content (a video without an element in it by its poster
+  /// image); list them in [forbiddenTags] to drop them entirely.
   static const Set<String> defaultForbiddenTags = {
     'script',
     'iframe',
@@ -178,9 +185,7 @@ class HtmlSanitizer {
     'option',
     'optgroup',
     'textarea',
-    'audio',
     'track',
-    'canvas',
     'math',
     'base',
     'meta',
@@ -246,6 +251,16 @@ class HtmlSanitizer {
   /// Elements whose `<source>` children are kept.
   static const Set<String> _sourceParents = {'picture', 'video', 'audio'};
 
+  /// Whether [url] passes this sanitizer's `<a href>` policy: a scheme in
+  /// [allowedLinkSchemes], or with [allowUnknownLinkSchemes] any scheme not
+  /// in [blockedLinkSchemes]. `javascript:`, `vbscript:` and `data:` are
+  /// never allowed, also when obfuscated with spaces or control
+  /// characters. A relative URL (no scheme) is allowed, as on `<a href>`.
+  ///
+  /// The renderer applies it to auto-detected links; use it for links the
+  /// host builds from the message text itself.
+  bool allowsLinkUrl(String url) => !_isDangerousUrl('href', url, 'a');
+
   /// Sanitizes [root] in place and returns it for chaining.
   dom.Element sanitize(dom.Element root) {
     sanitizeRootAttributes(root);
@@ -273,6 +288,10 @@ class HtmlSanitizer {
     }
     switch (tag) {
       case 'video':
+        if (HtmlMediaFallback.unwrapVideo(child, _visit)) {
+          _log?.element(tag);
+          return;
+        }
         _replaceVideo(child);
         return;
       case 'svg':
@@ -285,6 +304,10 @@ class HtmlSanitizer {
           child.remove();
           return;
         }
+      case 'audio' || 'canvas':
+        _log?.element(tag);
+        HtmlMediaFallback.unwrap(child, _visit);
+        return;
       case 'object':
         // Show the fallback content, as a browser without the plugin does.
         final parent = child.parent;

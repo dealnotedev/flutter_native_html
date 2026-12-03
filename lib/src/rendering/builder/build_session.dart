@@ -13,6 +13,7 @@ import '../../config/html_render_config.dart';
 import '../../css/html_style.dart';
 import '../../css/style_resolver.dart';
 import '../element_registry.dart';
+import '../fragment_targets.dart';
 import '../html_tree_builder.dart';
 import 'auto_links.dart';
 import 'block_flow.dart';
@@ -58,7 +59,8 @@ class BuildSession {
     required this.lineHeightQuirk,
     required this.allowDataUriImages,
     this.imageScope,
-    this.documentBaseUri,
+    this.baseUri,
+    this.documentUri,
   });
 
   /// The public facade. It is also the key of the layout nesting budget
@@ -84,10 +86,61 @@ class BuildSession {
   /// Whether `data:` image URIs may be loaded (backgrounds included).
   final bool allowDataUriImages;
 
+  /// The document's base URL: the message's `<base href>` resolved against
+  /// `HtmlRenderConfig.baseUri`, or that alone (absolute `http` or `https`
+  /// only). Authored link hrefs resolve against it, and image requests
+  /// carry it as `HtmlImageRequest.documentBaseUri`.
+  final Uri? baseUri;
+
+  /// The message's own URL (`HtmlRenderConfig.baseUri`): a link to it with
+  /// a fragment points into the message.
+  final Uri? documentUri;
+
   /// Built-in and host element handlers.
-  late final ElementRegistry registry = ElementRegistry(
-    custom: config.handlers,
+  late final ElementRegistry registry = ElementRegistry.forHandlers(
+    config.handlers,
   );
+
+  /// The root of the document being built (its `<body>`), set when the
+  /// build starts; fragment links look their targets up under it.
+  dom.Element? documentRoot;
+
+  /// What the links of this build resolve against. Immutable, so a link's
+  /// description closure may keep it.
+  HtmlLinkScope get linkScope {
+    final root = documentRoot;
+    final cached = _linkScope;
+    if (cached != null && identical(cached.fragments?.root, root)) {
+      return cached;
+    }
+    return _linkScope = HtmlLinkScope(
+      baseUri: baseUri,
+      documentUri: documentUri,
+      fragments: root == null ? null : HtmlFragmentIndex.of(root),
+    );
+  }
+
+  HtmlLinkScope? _linkScope;
+
+  // --- Link hit areas (a scoped counter) ---
+
+  int _linkHitDepth = 0;
+
+  /// Whether the box being decorated now is, or is inside, a link whose
+  /// box reports gestures: its border box is then marked (`CssBorderBox`)
+  /// so the link's hit area excludes its margins.
+  bool get marksBorderBoxes => _linkHitDepth > 0;
+
+  /// Runs [build] with border boxes marked ([marksBorderBoxes]) and
+  /// restores the previous state afterwards.
+  T withLinkHitArea<T>(T Function() build) {
+    _linkHitDepth++;
+    try {
+      return build();
+    } finally {
+      _linkHitDepth--;
+    }
+  }
 
   /// The document-scoped image resolver (it owns the inline image cache).
   late final HtmlImageResolver imageResolver = config.imageResolver
@@ -100,10 +153,6 @@ class BuildSession {
   /// Records the image requests of this build for the view's
   /// `HtmlImageReport`. Null outside a view.
   HtmlImageReportRecorder? get imageRecorder => imageScope?.recorder;
-
-  /// The message's document base URL for relative image sources (see
-  /// `HtmlImageRequest.documentBaseUri`).
-  final Uri? documentBaseUri;
 
   /// The provider of a CSS image [url] (a background layer, a list marker
   /// image) under the image policy, or null when it is blocked: a data URI
@@ -146,7 +195,7 @@ class BuildSession {
       attributes: element == null ? const {} : attributesOf(element),
       declaredWidth: fixed(style?.width),
       declaredHeight: fixed(style?.height),
-      documentBaseUri: documentBaseUri,
+      documentBaseUri: baseUri,
     );
   }
 
