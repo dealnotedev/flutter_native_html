@@ -6,6 +6,7 @@ import '../html_build_result.dart';
 import '../html_render_context.dart';
 import '../layout/block_column.dart';
 import 'build_session.dart';
+import 'float_layout.dart' show floatFlowOf;
 import 'margin_collapse.dart';
 import 'predicates.dart';
 
@@ -25,6 +26,9 @@ class TreeWalk {
     final style = resolver.resolve(body, parentStyle.inheritedOnly());
     if (style.display == CssDisplay.none) return const SizedBox.shrink();
     final ctx = session.contexts.withStyle(body, style);
+    // The message is the containing block of the absolutely positioned
+    // boxes without a positioned ancestor.
+    session.positions.openRoot();
     final results = buildBoxChildren(body, ctx, boxed: !isBareBox(style));
     // The root element, not the body, is the formatting root: the body's
     // margins collapse with its first and last children's (CSS 2.1
@@ -66,14 +70,24 @@ class TreeWalk {
         outsideBottom = own.bottom;
       }
     }
-    // Negative margins at the canvas edges take no space.
-    content = withVerticalMargins(
-      content,
-      top: insideTop,
-      bottom: insideBottom,
-    );
+    // Negative margins at the canvas edges take no space. With floats, the
+    // root is their formatting root: it ends at the lower of the last
+    // margin and the floats.
+    HtmlCollapsedMargin canvasEdge(HtmlCollapsedMargin margin) =>
+        margin.dependsOnWidth || margin.size >= 0
+        ? margin
+        : HtmlCollapsedMargin.zero;
+    content = session.floats.floatMode
+        ? floatFlowOf(
+            [content],
+            before: canvasEdge(insideTop),
+            after: canvasEdge(insideBottom),
+          )
+        : withVerticalMargins(content, top: insideTop, bottom: insideBottom);
     final box = session.boxes.decorate(content, style, verticalMargins: false);
-    return withVerticalMargins(box, top: outsideTop, bottom: outsideBottom);
+    return session.positions.closeRoot(
+      withVerticalMargins(box, top: outsideTop, bottom: outsideBottom),
+    );
   }
 
   /// Builds all child nodes of [element] into a flat result list. [inherited]
@@ -136,7 +150,10 @@ class TreeWalk {
           continue;
         }
         flushAnonymousCells();
-        results.addAll(buildNode(node, inherited, resolvedStyle: style));
+        final built = buildNode(node, inherited, resolvedStyle: style);
+        // The content after a float flows around it.
+        session.floats.noteFloats(built);
+        results.addAll(built);
       } else {
         if (anonymousCells.isNotEmpty &&
             node is dom.Text &&
@@ -190,8 +207,14 @@ class TreeWalk {
     HtmlRenderContext ctx,
   ) {
     final handler = session.registry.handlerFor(element.localName ?? '');
-    if (handler != null) return handler.build(element, ctx);
-    return buildGeneric(element, ctx);
+    // `position:relative`/`absolute` move or take out the element's box.
+    return session.positions.build(
+      element,
+      ctx,
+      () => handler != null
+          ? handler.build(element, ctx)
+          : buildGeneric(element, ctx),
+    );
   }
 
   /// Generic fallback for tags without a dedicated handler: render as inline or

@@ -403,19 +403,31 @@ class TableHandler extends HtmlElementHandler {
   /// on `tr`, `tbody`, `thead` and `tfoot` to `text-align:
   /// -webkit-center` (and `-webkit-left`/`-webkit-right`), which the cells
   /// inherit and which places their child tables.
+  ///
+  /// The alignment inherits like `text-align`: through block wrappers
+  /// without an `align` or author `text-align` of their own (`<td
+  /// align="center"><div><table width="300">` centres the table).
   static String _containerAlign(
     dom.Element? parent,
     HtmlRenderContext context,
   ) {
-    if (parent == null) return '';
-    final own = parent.attributes['align'];
-    if (own != null) return own.trim().toLowerCase();
-    final tag = (parent.localName ?? '').toLowerCase();
-    if (tag != 'td' && tag != 'th') return '';
-    if (context.builder.computedDeclarationsFor(parent)['text-align'] != null) {
-      return '';
+    for (var node = parent; node != null; node = node.parent) {
+      final own = node.attributes['align'];
+      if (own != null) return own.trim().toLowerCase();
+      final tag = (node.localName ?? '').toLowerCase();
+      if (const {'table', 'center', 'body', 'html'}.contains(tag)) return '';
+      if (context.builder.computedDeclarationsFor(node)['text-align'] != null) {
+        return '';
+      }
+      if (tag == 'td' || tag == 'th') return _rowAlign(node, context);
     }
-    for (var node = parent.parent; node != null; node = node.parent) {
+    return '';
+  }
+
+  /// The `align` of the row or row group of [cell], a cell without an
+  /// `align` or author `text-align` of its own.
+  static String _rowAlign(dom.Element cell, HtmlRenderContext context) {
+    for (var node = cell.parent; node != null; node = node.parent) {
       final name = (node.localName ?? '').toLowerCase();
       if (name == 'table') break;
       if (name != 'tr' &&

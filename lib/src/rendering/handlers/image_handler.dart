@@ -13,6 +13,7 @@ import '../../parsing/url_normalizer.dart';
 import '../../widget/fit_to_width.dart';
 import '../../widget/html_image.dart';
 import '../../widget/html_image_placeholder.dart';
+import '../builder/margin_collapse.dart' show marginOf;
 import '../css_border_radius.dart';
 import '../element_handler.dart';
 import '../html_build_result.dart';
@@ -334,7 +335,7 @@ class ImageHandler extends HtmlElementHandler {
             heightFactor: 1.0,
             child: child,
           ),
-          margins: _blockMargins(m, resolveMargin),
+          margins: _blockMargins(m, style, config.baseFontSize),
         ),
       ];
     }
@@ -350,13 +351,22 @@ class ImageHandler extends HtmlElementHandler {
       );
     }
 
-    if (style.display == CssDisplay.block || style.float != null) {
+    if (style.float case final side?) {
+      // A float: the content after it wraps around its margin box.
+      return [
+        context.builder.session.floats.floatedImage(
+          child,
+          side,
+          width: width == null || widthFactor != null
+              ? null
+              : width + box.horizontal + ml + mr,
+        ),
+      ];
+    }
+
+    if (style.display == CssDisplay.block) {
       Widget block = Align(
-        alignment: switch (style.float) {
-          'right' => Alignment.topRight,
-          'left' => Alignment.topLeft,
-          _ => _blockAlignment(style),
-        },
+        alignment: _blockAlignment(style),
         heightFactor: 1,
         child: child,
       );
@@ -375,7 +385,7 @@ class ImageHandler extends HtmlElementHandler {
         collapses
             ? BlockResult.collapsible(
                 block,
-                margins: _blockMargins(m, resolveMargin),
+                margins: _blockMargins(m, style, config.baseFontSize),
               )
             : BlockResult(block),
       ];
@@ -408,12 +418,16 @@ class ImageHandler extends HtmlElementHandler {
     ];
   }
 
+  /// The vertical margins of a block image: negative ones pull the boxes
+  /// together and percentages resolve against the containing block's width,
+  /// as for any block.
   static HtmlBlockMargins _blockMargins(
     CssEdges? margin,
-    double Function(CssLength?) resolve,
+    HtmlStyle style,
+    double rootFontSize,
   ) => HtmlBlockMargins(
-    top: HtmlCollapsedMargin(resolve(margin?.top)),
-    bottom: HtmlCollapsedMargin(resolve(margin?.bottom)),
+    top: marginOf(margin?.top, style, rootFontSize),
+    bottom: marginOf(margin?.bottom, style, rootFontSize),
   );
 
   /// Placement of a block-level image. CSS `text-align` aligns inline content

@@ -16,6 +16,7 @@ import 'flex_layout.dart';
 import 'grid_layout.dart';
 import 'float_layout.dart';
 import 'inline_flow.dart';
+import 'positioned_layout.dart';
 import 'subtree_facts.dart';
 import 'tree_walk.dart';
 
@@ -173,6 +174,9 @@ class BuildSession {
 
   /// Floats and percent/legacy float columns.
   late final FloatLayout floats = FloatLayout(this);
+
+  /// Relatively and absolutely positioned boxes.
+  late final PositionedLayout positions = PositionedLayout(this);
 
   /// Per-element facts about subtrees and ancestors, computed once.
   late final SubtreeFacts facts = SubtreeFacts(this);
