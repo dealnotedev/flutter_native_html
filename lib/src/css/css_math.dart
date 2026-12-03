@@ -75,13 +75,31 @@ final class CssMathExpression {
     'clamp',
   };
 
+  /// Parses [source], one math function such as `calc(100% - 40px)`, as
+  /// [type]. Returns null when [source] is not a single math function, is
+  /// malformed, or computes to another type (`calc(1px * 2px)`).
+  static CssMathExpression? parse(
+    String source, [
+    CssMathType type = CssMathType.lengthPercentage,
+  ]) {
+    CssComponentValue? single;
+    for (final value in parseComponentValues(source)) {
+      if (value is CssToken && value.isWhitespace) continue;
+      if (single != null) return null;
+      single = value;
+    }
+    return single == null ? null : tryParse(single, type);
+  }
+
   /// Whether [value] is a math function (`calc()`, `min()`, ...).
+  @internal
   static bool isMathFunction(CssComponentValue value) =>
       value is CssFunction &&
       functionNames.contains(cssAsciiLowerCase(value.name));
 
   /// Parses the math function [value] as [type], or returns null when it is
   /// not a math function, is malformed, or computes to another type.
+  @internal
   static CssMathExpression? tryParse(
     CssComponentValue value,
     CssMathType type,

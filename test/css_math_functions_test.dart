@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
-import 'package:flutter_native_html/src/css/css_math.dart';
 import 'package:flutter_native_html/src/css/css_parser.dart';
 import 'package:flutter_native_html/src/css/css_tokenizer.dart';
 import 'package:flutter_native_html/src/css/style_resolver.dart';
@@ -132,6 +131,17 @@ void main() {
         expect(_parse(source), isNull);
       });
     }
+
+    test('the public parse() reads one math function', () {
+      final expression = CssMathExpression.parse(' calc(100% - 2em) ')!;
+      expect(expression.evaluate(fontSize: 10, percentBase: 300), 280);
+      expect(CssMathExpression.parse('calc(1px) calc(2px)'), isNull);
+      expect(CssMathExpression.parse('10px'), isNull);
+      expect(
+        CssMathExpression.parse('max(1, 2)', CssMathType.number)!.evaluate(),
+        2,
+      );
+    });
 
     test('nesting deeper than the limit is invalid', () {
       final deep = '${'calc(' * 40}1px${')' * 40}';

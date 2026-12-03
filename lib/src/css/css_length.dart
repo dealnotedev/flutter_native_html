@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show internal;
 import 'package:flutter/widgets.dart';
 
 import 'css_math.dart';
@@ -125,6 +126,7 @@ class CssLength {
 
   /// Reads a length from one component value of a declaration (see
   /// [tryParse]). `auto` is accepted; percentages and math functions too.
+  @internal
   static CssLength? fromComponent(
     CssComponentValue value, {
     bool allowUnitless = false,
