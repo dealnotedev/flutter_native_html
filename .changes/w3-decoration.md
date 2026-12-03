@@ -49,7 +49,10 @@
 - **New:** `outline`, `outline-style`, `outline-width`, `outline-color` and
   `outline-offset`, painted outside the border box (following its radius)
   without affecting layout. `overflow: hidden` clips the box's content but
-  not its own shadow or outline. Images (block and inline) draw their
+  not its own shadow or outline; it clips at the padding box, inside the
+  border and its inner radii (a child's shadow no longer shows in the
+  box's margin, and content no longer covers a rounded border's corners).
+  Images (block and inline) draw their
   `box-shadow` and `outline`, and inline elements (links, spans) draw their
   outline around each line fragment.
 - **Fixed:** a block with a translucent background (`rgba(...)`) no longer

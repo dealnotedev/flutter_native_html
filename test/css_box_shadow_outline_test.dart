@@ -269,6 +269,47 @@ void main() {
     });
   });
 
+  group('overflow clipping', () {
+    testWidgets('clips the shadow of a child at the padding box', (
+      tester,
+    ) async {
+      // Chrome: the child's 15px red spread stops at the clipping box's
+      // edge (x=10): white at (5,20) and (8,20); red inside it.
+      var pixel = await _render(
+        tester,
+        '<div style="margin:10px;width:80px;height:50px;overflow:hidden;'
+        'background:#eee"><div style="margin:10px;width:40px;height:20px;'
+        'box-shadow:0 0 0 15px red"></div></div>',
+      );
+      expect(pixel(5, 20), _rgb(255, 255, 255));
+      expect(pixel(8, 20), _rgb(255, 255, 255));
+      expect(pixel(12, 20), _rgb(255, 0, 0));
+      pixel = await _render(
+        tester,
+        '<div style="margin:10px;width:80px;height:50px;overflow:hidden;'
+        'background:#eee"><div style="margin:10px;width:40px;height:20px;'
+        'outline:6px solid red"></div></div>',
+      );
+      expect(pixel(7, 20), _rgb(255, 255, 255));
+    });
+
+    testWidgets('a rounded border is not covered by the content', (
+      tester,
+    ) async {
+      // Chrome: the content is clipped inside the 5px border, whose
+      // rounded corner stays blue at (9,9), (10,10) and (11,11).
+      final pixel = await _render(
+        tester,
+        '<div style="width:90px;height:50px;border:5px solid #00f;'
+        'border-radius:30px;overflow:hidden"><div style="height:60px;'
+        'background:#f00"></div></div>',
+      );
+      expect(pixel(10, 10), _rgb(0, 0, 255, tolerance: 40));
+      expect(pixel(11, 11), _rgb(0, 0, 255, tolerance: 40));
+      expect(pixel(50, 30), _rgb(255, 0, 0));
+    });
+  });
+
   group('inline outlines', () {
     testWidgets('a link and a span draw their outline', (tester) async {
       // Chrome: red left of the text at (7..9, 20) and above and below it

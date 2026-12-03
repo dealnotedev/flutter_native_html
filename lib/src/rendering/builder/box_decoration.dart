@@ -8,6 +8,7 @@ import '../css_border_decoration.dart';
 import '../css_border_radius.dart';
 import '../layout/negative_margin.dart';
 import '../layout/percent_boxes.dart';
+import '../paint/box_geometry.dart';
 import '../paint/css_box_decoration.dart';
 import 'build_session.dart';
 import 'predicates.dart';
@@ -299,6 +300,27 @@ class BoxDecorator {
       return content;
     }
 
+    Widget child = applyPercentInside
+        ? PercentPadding(
+            fractions: percentInsets,
+            offsets: percentOffsets,
+            functions: percentFunctions,
+            fromContainingBlock: fromContainingBlock,
+            child: content,
+          )
+        : content;
+    // `overflow` other than visible clips the content at the padding box
+    // (inside the border, with the radii the border leaves), not at the
+    // margin or at the outer border edge.
+    final clipsOverflow = style.overflowHidden == true && !clipNonuniformBorder;
+    if (clipsOverflow) {
+      child = _paddingBoxClip(
+        child,
+        padding: fixedPadding ?? EdgeInsets.zero,
+        radius: requestedRadius,
+        borders: style.borders,
+      );
+    }
     Widget result = Container(
       margin: clipNonuniformBorder ? null : margin,
       padding: containerPadding,
@@ -311,20 +333,14 @@ class BoxDecorator {
               outline: outline,
               borderRadius: requestedRadius,
             ),
-      clipBehavior: radius != null && hasDecoration
+      clipBehavior: clipsOverflow
+          ? Clip.none
+          : radius != null && hasDecoration
           ? Clip.antiAlias
           : clipContentInside
           ? Clip.hardEdge
           : Clip.none,
-      child: applyPercentInside
-          ? PercentPadding(
-              fractions: percentInsets,
-              offsets: percentOffsets,
-              functions: percentFunctions,
-              fromContainingBlock: fromContainingBlock,
-              child: content,
-            )
-          : content,
+      child: child,
     );
     if (clipNonuniformBorder) {
       result = ClipRRect(borderRadius: requestedRadius, child: result);
@@ -428,7 +444,7 @@ class BoxDecorator {
       );
     }
 
-    if (style.overflowHidden == true && !clipContentInside) {
+    if (style.overflowHidden == true && !clipsOverflow && !clipContentInside) {
       result = ClipRect(child: result);
     }
     final opacity = style.opacity;
@@ -505,4 +521,67 @@ class BoxDecorator {
     if (align == TextAlign.right) return Alignment.topRight;
     return centerByMaxWidth ? Alignment.topCenter : Alignment.topLeft;
   }
+}
+
+/// [child], the content of a box that clips its overflow, clipped at the
+/// box's padding box: [padding] outside the content, rounded with the
+/// inner radii that [radius] leaves inside [borders].
+Widget _paddingBoxClip(
+  Widget child, {
+  required EdgeInsets padding,
+  required BorderRadius? radius,
+  required CssBorders? borders,
+}) {
+  double width(CssBorderSide? side) =>
+      side == null || side.style.isNone || !side.width.isFinite
+      ? 0
+      : side.width.clamp(0.0, double.infinity);
+  final border = EdgeInsets.fromLTRB(
+    width(borders?.left),
+    width(borders?.top),
+    width(borders?.right),
+    width(borders?.bottom),
+  );
+  return radius == null || radius == BorderRadius.zero
+      ? ClipRect(clipper: _PaddingBoxRectClipper(padding), child: child)
+      : ClipRRect(
+          clipper: _PaddingBoxClipper(padding, border, radius),
+          child: child,
+        );
+}
+
+class _PaddingBoxRectClipper extends CustomClipper<Rect> {
+  const _PaddingBoxRectClipper(this.padding);
+
+  final EdgeInsets padding;
+
+  @override
+  Rect getClip(Size size) => padding.inflateRect(Offset.zero & size);
+
+  @override
+  bool shouldReclip(_PaddingBoxRectClipper oldClipper) =>
+      oldClipper.padding != padding;
+}
+
+/// The padding box of a rounded box around content of a given size: its
+/// border box's rounded rectangle (percentage radii of that box) inside
+/// the border.
+class _PaddingBoxClipper extends CustomClipper<RRect> {
+  const _PaddingBoxClipper(this.padding, this.border, this.radius);
+
+  final EdgeInsets padding;
+  final EdgeInsets border;
+  final BorderRadius radius;
+
+  @override
+  RRect getClip(Size size) {
+    final borderBox = (padding + border).inflateRect(Offset.zero & size);
+    return deflateRRect(cssOuterRRect(borderBox, radius), border);
+  }
+
+  @override
+  bool shouldReclip(_PaddingBoxClipper oldClipper) =>
+      oldClipper.padding != padding ||
+      oldClipper.border != border ||
+      oldClipper.radius != radius;
 }
