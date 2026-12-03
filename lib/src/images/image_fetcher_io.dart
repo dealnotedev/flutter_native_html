@@ -103,7 +103,7 @@ class HtmlImageFetchCancelled implements Exception {
 }
 
 typedef _FetchKey = (Uri, HtmlImageTransport, int);
-typedef _ClientKey = (String, Duration, int, int, bool);
+typedef _ClientKey = (String, Duration, int, int, bool, String?);
 
 enum _State { waiting, queued, active, done }
 
@@ -119,6 +119,9 @@ class _Entry {
   bool cancelled = false;
   HttpClientRequest? request;
   StreamSubscription<List<int>>? subscription;
+
+  /// Ends the body read in flight when the fetch is cancelled.
+  VoidCallback? abortBody;
   _Client? client;
 
   Uri get uri => key.$1;
@@ -150,7 +153,6 @@ class _HtmlImageNetwork {
   final _clients = <_ClientKey, _Client>{};
   final _entries = <_FetchKey, _Entry>{};
   final _scopes = <Object, Set<_Entry>>{};
-  final _exemptHosts = <String>{};
   int _peakActive = 0;
 
   void reset() {
@@ -164,7 +166,6 @@ class _HtmlImageNetwork {
       client.http.close(force: true);
     }
     _clients.clear();
-    _exemptHosts.clear();
     _peakActive = 0;
   }
 
@@ -239,6 +240,7 @@ class _HtmlImageNetwork {
     }
     entry.request?.abort(const HtmlImageFetchCancelled());
     unawaited(entry.subscription?.cancel());
+    entry.abortBody?.call();
     _finish(entry, error: const HtmlImageFetchCancelled());
   }
 
@@ -295,8 +297,8 @@ class _HtmlImageNetwork {
       transport.maxConnectionsPerHost,
       transport.maxConcurrentRequests,
       transport.blockPrivateNetworks,
+      transport.blockPrivateNetworks ? transport.exemptHost : null,
     );
-    if (transport.exemptHost case final host?) _exemptHosts.add(host);
     return _clients[key] ??= _Client(key, _newClient(transport));
   }
 
@@ -309,7 +311,8 @@ class _HtmlImageNetwork {
     if (transport.blockPrivateNetworks) {
       http
         ..findProxy = ((_) => 'DIRECT')
-        ..connectionFactory = _vettedConnection;
+        ..connectionFactory = (url, proxyHost, proxyPort) =>
+            _vettedConnection(url, transport.exemptHost);
     }
     return http;
   }
@@ -318,13 +321,15 @@ class _HtmlImageNetwork {
   /// must be public, and the socket is opened to the address that was
   /// checked, so a DNS answer cannot change between the check and the
   /// connection. TLS is verified against the URL's host.
-  Future<ConnectionTask<Socket>> _vettedConnection(
+  ///
+  /// [exemptHost] (the URL rewriter's endpoint, which the host app chose) is
+  /// not checked.
+  static Future<ConnectionTask<Socket>> _vettedConnection(
     Uri url,
-    String? proxyHost,
-    int? proxyPort,
+    String? exemptHost,
   ) async {
     final host = htmlNormalizeHost(url.host);
-    final exempt = _exemptHosts.contains(host);
+    final exempt = exemptHost != null && host == exemptHost;
     final InternetAddress target;
     final literal = htmlIpLiteral(host);
     if (literal != null) {
@@ -446,7 +451,14 @@ class _HtmlImageNetwork {
             request.headers.set(key, value);
           }
         }
-        final response = await request.close();
+        // No response headers for idleTimeout: the server stalled.
+        final response = await request.close().timeout(
+          transport.idleTimeout,
+          onTimeout: () {
+            request.abort();
+            throw TimeoutException('No response', transport.idleTimeout);
+          },
+        );
         if (entry.cancelled) return;
         final status = response.statusCode;
         final location = response.headers.value(HttpHeaders.locationHeader);
@@ -531,8 +543,10 @@ class _HtmlImageNetwork {
       final blocked = _unwrapBlocked(error);
       _finish(entry, error: blocked ?? error, stack: stack);
     } finally {
-      entry.request = null;
-      entry.subscription = null;
+      entry
+        ..request = null
+        ..subscription = null
+        ..abortBody = null;
     }
   }
 
@@ -638,7 +652,11 @@ class _HtmlImageNetwork {
           },
           cancelOnError: true,
         );
-    entry.subscription = subscription;
+    entry
+      ..subscription = subscription
+      ..abortBody = () {
+        if (!completer.isCompleted) completer.complete(null);
+      };
     if (entry.cancelled) {
       unawaited(subscription.cancel());
       return Future.value();

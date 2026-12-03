@@ -122,7 +122,15 @@ void main() {
   });
 
   group('tracking pixels and spacers', () {
-    testWidgets('a 1x1 tracker takes no space', (tester) async {
+    testWidgets('a skipped 1x1 tracker lays out like the loaded pixel', (
+      tester,
+    ) async {
+      // Trackers are skipped (HtmlRemoteImagePolicy.skipTrackers) and keep
+      // the box the loaded image would take, painting nothing. In Chrome
+      // the loaded pixels sit on a line of their own after the paragraph,
+      // whose line box takes the strut height: the message gets taller by
+      // one line, as it does here (the earlier "no space" rule made the
+      // layout differ from the loaded message).
       await _pump(tester, '<p style="margin:0">Hello</p>');
       final textOnly = _viewHeight(tester);
       await _pump(
@@ -133,7 +141,8 @@ void main() {
         '<img src="$_remote" width="1">',
       );
       expect(_placeholder, findsNothing);
-      expect(_viewHeight(tester), textOnly);
+      expect(_viewHeight(tester), greaterThan(textOnly));
+      expect(_viewHeight(tester), lessThan(textOnly * 2 + 1));
     });
 
     testWidgets('hidden and decorative size-less images take no space', (

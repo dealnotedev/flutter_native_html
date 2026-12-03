@@ -174,7 +174,11 @@ class ImageHandler extends HtmlElementHandler {
     } else if (resolution.blockReason == HtmlImageBlockReason.tracker) {
       // A skipped tracking pixel lays out exactly like the loaded image
       // (its declared box) and paints nothing, whatever the placeholder
-      // mode: the page looks as it does with images loaded.
+      // mode: the page looks as it does with images loaded. A hidden image
+      // without a declared box has no box to keep.
+      if (width == null && height == null && widthFactor == null) {
+        return const [];
+      }
       child = const SizedBox.shrink();
     } else if (resolution.blockedRemote) {
       final emoji = _gmailEmojiGlyph(attrs, src, alt);

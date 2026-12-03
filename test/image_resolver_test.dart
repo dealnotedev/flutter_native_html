@@ -60,7 +60,9 @@ void main() {
   test('custom resolvers retain attribute-dependent results', () {
     final source = _AttributeResolver();
     final resolver = source.forDocument();
-    expect(identical(source, resolver), isTrue);
+    // A DefaultHtmlImageResolver subclass gets the per-document cache too;
+    // its key is the whole request, attributes included.
+    expect(identical(source, resolver), isFalse);
     expect(
       resolver.resolve('same', const {'blocked': 'true'}).blockedRemote,
       isTrue,
