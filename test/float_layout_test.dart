@@ -448,6 +448,27 @@ void main() {
     });
   });
 
+  group('intrinsic heights', () {
+    testWidgets('match the laid-out height of text beside floats', (
+      tester,
+    ) async {
+      // An IntrinsicHeight host or a table row asks the flow's intrinsic
+      // height: the lines beside the floats, as laid out (60px), not the
+      // whole paragraph narrowed beside them.
+      for (final html in [
+        '<img align="left" width="100" height="40">Alpha Bravo Charlie Delta '
+            'Echo Foxtrot Golf Hotel',
+        '<p style="margin:0">Alpha Bravo Charlie Delta Echo<img align="left" '
+            'width="100" height="40"> Foxtrot Golf Hotel India</p>',
+      ]) {
+        await _pump(tester, html);
+        final view = tester.renderObject<RenderBox>(find.byType(HtmlEmailView));
+        expect(view.getMaxIntrinsicHeight(400), view.size.height, reason: html);
+        expect(view.size.height, 60, reason: html);
+      }
+    });
+  });
+
   group('render boxes', () {
     testWidgets('a message with floats passes the intrinsic size checks', (
       tester,

@@ -867,11 +867,11 @@ class RenderFloatFlow extends RenderBox
       // its intrinsic height, a participant is estimated as a block beside
       // the floats.
       final participant = _participantIn(child);
+      // Its intrinsic height too, once a layout set its floats: the lines
+      // beside them, not the whole block narrowed.
       final usesFloats =
           participant != null &&
-          (layout ||
-              (measure == _Measure.dry &&
-                  participant.$1.floatExclusions != null));
+          (layout || participant.$1.floatExclusions != null);
       final host = usesFloats && participant.$1 is CssFloatAnchorHost
           ? participant.$1 as CssFloatAnchorHost
           : null;

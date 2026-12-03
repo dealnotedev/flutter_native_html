@@ -77,3 +77,7 @@
   takes its content's width (it took half the line), so a logo table and a
   navigation table share a header row and the text after a small float
   table starts beside it.
+- **Fixed: intrinsic heights of flows with floats** follow the laid-out
+  lines beside the floats (an `IntrinsicHeight` host or a table row no
+  longer reserves the height of the whole paragraph narrowed beside a
+  float) once the flow has been laid out.
