@@ -11,6 +11,7 @@ import '../text_wrapping.dart';
 import '../builder/inline_flow.dart' show InlineWrap;
 import '../html_render_context.dart';
 import '../layout/percent_boxes.dart';
+import '../fragment_targets.dart';
 import '../link_gestures.dart';
 import 'handler_utils.dart';
 
@@ -37,6 +38,24 @@ class AnchorHandler extends HtmlElementHandler {
         href != null &&
         context.style.visibilityHidden != true &&
         context.style.pointerEventsNone != true;
+    // While an interactive link is built, its box and the boxes inside it
+    // mark their border boxes, which bound the link's hit area (its
+    // margins and alignment space are not the link). Without link
+    // callbacks nothing is marked.
+    if (interactive && HtmlLinkTarget.hasHandlers(context.config)) {
+      return context.builder.session.withLinkHitArea(
+        () => _build(element, context, href, interactive: true),
+      );
+    }
+    return _build(element, context, href, interactive: interactive);
+  }
+
+  List<HtmlBuildResult> _build(
+    dom.Element element,
+    HtmlRenderContext context,
+    String? href, {
+    required bool interactive,
+  }) {
     final session = context.builder.session;
 
     // A floated link (a button floated beside the text) is a float like any
@@ -44,7 +63,7 @@ class AnchorHandler extends HtmlElementHandler {
     if (context.style.float != null &&
         context.style.display != CssDisplay.listItem) {
       final link = interactive
-          ? _linkTarget(context.config, href, element, null)
+          ? _linkTarget(context, href!, element, null)
           : null;
       return session.floats.buildFloatElement(
         element,
@@ -72,7 +91,7 @@ class AnchorHandler extends HtmlElementHandler {
     final children = context.buildChildren(element);
 
     final link = interactive
-        ? _linkTarget(context.config, href, element, children)
+        ? _linkTarget(context, href!, element, children)
         : null;
 
     final hasBlock = children.any((r) => r is! InlineResult);
@@ -121,7 +140,9 @@ class AnchorHandler extends HtmlElementHandler {
       // A full-width inline-block: a box in the line, margins included.
       var widget = context.builder.flow(children, context.style);
       widget = context.builder.decorate(widget, context.style);
-      if (link != null) widget = HtmlLinkBox(target: link, child: widget);
+      if (link != null) {
+        widget = HtmlLinkBox(target: link, ownBox: true, child: widget);
+      }
       return [
         InlineResult(
           WidgetSpan(
@@ -204,7 +225,8 @@ class AnchorHandler extends HtmlElementHandler {
               ),
             );
       var box = context.builder.decorate(content, boxStyle, inline: true);
-      if (link != null) box = HtmlLinkBox(target: link, child: box);
+      if (link != null)
+        box = HtmlLinkBox(target: link, ownBox: true, child: box);
       // Placed in the line by its `vertical-align`, like any inline-block:
       // the baseline of its last line on the line's baseline by default.
       return [session.inline.inlineBlockOf(box, element, context.style)];
@@ -274,7 +296,24 @@ class AnchorHandler extends HtmlElementHandler {
   /// [build] would share its context with closures capturing the render
   /// context, and keep the whole tree builder (and its style caches) alive.
   static HtmlLinkTarget? _linkTarget(
+    HtmlRenderContext context,
+    String href,
+    dom.Element element,
+    List<HtmlBuildResult>? children,
+  ) => _target(
+    context.config,
+    context.builder.session.linkScope,
+    href,
+    element,
+    children,
+  );
+
+  /// The target of [_linkTarget], whose closure captures only its
+  /// arguments: the link's data and the immutable link [scope] (base URL,
+  /// fragment targets).
+  static HtmlLinkTarget? _target(
     HtmlRenderConfig config,
+    HtmlLinkScope scope,
     String href,
     dom.Element element,
     List<HtmlBuildResult>? children,
@@ -282,7 +321,7 @@ class AnchorHandler extends HtmlElementHandler {
     final attributes = attributesOf(element);
     return HtmlLinkTarget.maybeCreate(
       config,
-      () => HtmlLinkInfo.fromHref(
+      () => scope.describe(
         href,
         text: _linkText(element, children),
         attributes: attributes,
@@ -292,26 +331,28 @@ class AnchorHandler extends HtmlElementHandler {
 
   /// The tap target the link [element] (with [config]) puts around a box,
   /// or null when it is not an active link: for the boxes a
-  /// `display:contents` link leaves in a flex container.
+  /// `display:contents` link leaves in a flex container. [scope] resolves
+  /// the link like the message's other links.
   static Widget Function(Widget box)? linkBoxOf(
     dom.Element element,
     HtmlStyle style,
-    HtmlRenderConfig config,
-  ) {
+    HtmlRenderConfig config, {
+    HtmlLinkScope scope = HtmlLinkScope.none,
+  }) {
     final href = element.attributes['href'];
     if (href == null ||
         style.visibilityHidden == true ||
         style.pointerEventsNone == true) {
       return null;
     }
-    final link = _linkTarget(config, href, element, null);
+    final link = _target(config, scope, href, element, null);
     return link == null ? null : _linkBox(link);
   }
 
   /// Wraps a block link's box in its tap target. Static for the same reason
   /// as [_linkTarget]: the closure captures only [link].
   static Widget Function(Widget box) _linkBox(HtmlLinkTarget link) =>
-      (box) => HtmlLinkBox(target: link, child: box);
+      (box) => HtmlLinkBox(target: link, ownBox: true, child: box);
 
   /// Whether [span] has a text-bearing [TextSpan] a recognizer would go on.
   static bool _carriesText(InlineSpan span) =>
@@ -527,7 +568,7 @@ class _LinkWrap implements InlineWrap {
         : children.sublist(start, end);
     final href = this.href;
     if (href != null) {
-      _link = AnchorHandler._linkTarget(context.config, href, element, content);
+      _link = AnchorHandler._linkTarget(context, href, element, content);
     }
     return content;
   }
@@ -553,6 +594,8 @@ class _LinkWrap implements InlineWrap {
   @override
   Widget box(Widget box) {
     final link = _link;
-    return link == null ? box : HtmlLinkBox(target: link, child: box);
+    return link == null
+        ? box
+        : HtmlLinkBox(target: link, ownBox: true, child: box);
   }
 }

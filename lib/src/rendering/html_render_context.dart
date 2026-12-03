@@ -18,17 +18,35 @@ import 'link_gestures.dart';
 ///
 /// This is the extension surface of a custom [HtmlElementHandler]:
 /// - build the element's content: [buildChildren], [buildInline],
-///   [buildBlock];
+///   [buildBlock]; or the element as it renders without the handler:
+///   [buildDefault];
 /// - lay results out and draw the element's CSS box: [flow], [decorate],
 ///   and for a block in normal flow [flowBlock] or [decorateBlock], whose
 ///   vertical margins collapse with the blocks around it;
 /// - read styles: [style], [childInherited], [contextFor], [styleFor],
 ///   [authoredValue];
 /// - read the layout width: [availableWidth];
-/// - make a link: [linkRecognizer] for text, [linkBox] for a widget.
+/// - make a link: [linkInfo] describes one (resolved against [baseUri]),
+///   [linkRecognizer] makes text a link, [linkBox] a widget, and
+///   [decorate] or [decorateBlock] with `link:` a CSS box whose border box
+///   is the link.
 ///
 /// A context describes one element's place in the build; nothing about it
 /// depends on what was built before it.
+///
+/// Wrapping the default rendering (here, collapsing a quote behind a host
+/// widget) keeps the element's float, flex or table layout and its margin
+/// collapsing:
+///
+/// ```dart
+/// @override
+/// List<HtmlBuildResult> build(dom.Element element, HtmlRenderContext context) => [
+///   for (final result in context.buildDefault(element))
+///     result is BlockResult
+///         ? result.mapBox((box) => CollapsedQuote(child: box))
+///         : result,
+/// ];
+/// ```
 class HtmlRenderContext {
   /// Creates a context. Internal: the builder creates one for each element.
   @internal
@@ -39,6 +57,8 @@ class HtmlRenderContext {
     required this.childInherited,
     this.element,
     this.formattingRoot = false,
+    this.handler,
+    this.parentLaysOut = false,
   });
 
   /// Whether the element establishes a formatting context of its own
@@ -46,6 +66,33 @@ class HtmlRenderContext {
   /// inside it ([flowBlock]).
   @internal
   final bool formattingRoot;
+
+  /// The handler this context was handed to, if any: [buildDefault] builds
+  /// the element as it renders without it.
+  @internal
+  final HtmlElementHandler? handler;
+
+  /// Whether the element's box is laid out by its parent (a table cell, row
+  /// or caption, a flex item): the default rendering of a host handler is
+  /// then the element's content.
+  @internal
+  final bool parentLaysOut;
+
+  /// This context handed to [handler]. Internal.
+  @internal
+  HtmlRenderContext forHandler(
+    HtmlElementHandler? handler, {
+    bool? parentLaysOut,
+  }) => HtmlRenderContext(
+    builder: builder,
+    buildContext: buildContext,
+    style: style,
+    childInherited: childInherited,
+    element: element,
+    formattingRoot: formattingRoot,
+    handler: handler,
+    parentLaysOut: parentLaysOut ?? this.parentLaysOut,
+  );
 
   /// The builder of the current build (box budget, author declarations,
   /// lower-level building blocks).
@@ -78,6 +125,12 @@ class HtmlRenderContext {
   /// output depends on it.
   double get availableWidth => builder.availableWidth;
 
+  /// The document's base URL, which authored links resolve against: the
+  /// message's `<base href>` resolved against `HtmlRenderConfig.baseUri`,
+  /// or that alone. Only absolute `http` and `https` URLs count; null when
+  /// the message has no base.
+  Uri? get baseUri => builder.session.baseUri;
+
   /// Builds the element's children into a flat result list (inline + block).
   ///
   /// The children of a flex container (`display: flex` on a link, say)
@@ -87,6 +140,30 @@ class HtmlRenderContext {
           ? builder.session.flex.buildFlexChildren(element, this)
           : null) ??
       builder.buildChildNodes(element, childInherited);
+
+  /// Builds [element], which must be this context's own element, as it
+  /// renders without the calling handler: by the next custom handler in
+  /// `HtmlRenderConfig.handlers` that matches it, else by the built-in
+  /// handler of its tag, else by the rendering of its `display` (floats,
+  /// flex, tables and lists included).
+  ///
+  /// `position: relative` and `absolute` are applied once, around the
+  /// outermost handler, not again here. An element whose box its parent
+  /// lays out (a table cell, row or caption, a flex item) gets its content
+  /// ([buildChildren]) as its default rendering.
+  ///
+  /// Throws an [ArgumentError] for any other element: build descendants
+  /// with [buildChildren] or [builder].
+  List<HtmlBuildResult> buildDefault(dom.Element element) {
+    if (!identical(element, this.element)) {
+      throw ArgumentError.value(
+        element,
+        'element',
+        "buildDefault builds only the context's own element",
+      );
+    }
+    return builder.session.walk.buildDefault(element, this);
+  }
 
   /// Flows the element's children into a single block widget, applying this
   /// element's box decoration (margin/padding/background/border/alignment).
@@ -102,8 +179,21 @@ class HtmlRenderContext {
   Widget flow(List<HtmlBuildResult> results) => builder.flow(results, style);
 
   /// Applies this element's CSS box to a widget.
-  Widget decorate(Widget content, {bool inline = false}) =>
-      builder.decorate(content, style, inline: inline);
+  ///
+  /// With a [link], the box is that link: its border box (content, padding
+  /// and border, not its margins) and whatever [content] draws report the
+  /// link's gestures to the host. Without link callbacks the box is
+  /// returned as without [link].
+  Widget decorate(Widget content, {bool inline = false, HtmlLinkInfo? link}) {
+    final target = link == null ? null : _linkTarget(config, link);
+    if (target == null) {
+      return builder.decorate(content, style, inline: inline);
+    }
+    final box = builder.session.withLinkHitArea(
+      () => builder.decorate(content, style, inline: inline),
+    );
+    return HtmlLinkBox(target: target, ownBox: true, child: box);
+  }
 
   /// Applies a CSS box to [content] like [decorate], except its vertical
   /// margins: the returned block reports them to the block flow, which
@@ -111,9 +201,25 @@ class HtmlRenderContext {
   /// so `<p>` text followed by this block is one margin apart, not two.
   ///
   /// [box] is the style whose box is applied; this element's [style] when
-  /// omitted.
-  BlockResult decorateBlock(Widget content, {HtmlStyle? box}) =>
-      builder.session.blocks.decorateBlock(content, box ?? style);
+  /// omitted. With a [link], the box is that link, as in [decorate].
+  BlockResult decorateBlock(
+    Widget content, {
+    HtmlStyle? box,
+    HtmlLinkInfo? link,
+  }) {
+    final target = link == null ? null : _linkTarget(config, link);
+    if (target == null) {
+      return builder.session.blocks.decorateBlock(content, box ?? style);
+    }
+    return builder.session
+        .withLinkHitArea(
+          () => builder.session.blocks.decorateBlock(content, box ?? style),
+        )
+        .mapBox(
+          (decorated) =>
+              HtmlLinkBox(target: target, ownBox: true, child: decorated),
+        );
+  }
 
   /// Flows [results] (usually [buildChildren]) into this element's box,
   /// like [flow] followed by [decorate], as a block whose vertical margins
@@ -142,6 +248,21 @@ class HtmlRenderContext {
     return target == null ? null : builder.authoredValueFor(target, property);
   }
 
+  /// Describes a link to [href] whose visible text is [text], the way the
+  /// renderer describes the message's own links: resolved against
+  /// [baseUri], with its fragment ([HtmlLinkInfo.fragment]) and whether the
+  /// message has its target ([HtmlLinkInfo.hasFragmentTarget]). Hand the
+  /// result to [linkRecognizer], [linkBox], [decorate] or [decorateBlock].
+  HtmlLinkInfo linkInfo(
+    String href, {
+    required String text,
+    Map<String, String> attributes = const {},
+  }) => builder.session.linkScope.describe(
+    href,
+    text: text,
+    attributes: attributes,
+  );
+
   /// A recognizer that reports gestures on text to the host's link
   /// callbacks ([HtmlRenderConfig.links]) as [link], for a [TextSpan] of
   /// link text; null when the host has no link callback.
@@ -155,7 +276,9 @@ class HtmlRenderContext {
 
   /// [child] as a link: a click cursor, the host's link callbacks
   /// ([HtmlRenderConfig.links]) reporting [link], and one link semantics
-  /// node. Returns [child] unchanged when the host has no link callback.
+  /// node. The whole of [child] is the link, margins included; use
+  /// [decorate] or [decorateBlock] with `link:` for a CSS box whose margins
+  /// are not. Returns [child] unchanged when the host has no link callback.
   Widget linkBox(HtmlLinkInfo link, Widget child) {
     final target = _linkTarget(config, link);
     return target == null ? child : HtmlLinkBox(target: target, child: child);

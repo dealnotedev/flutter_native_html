@@ -36,21 +36,13 @@ class AutoLinks {
   ) {
     final config = session.config;
     var detector = config.linkDetector ?? const DefaultHtmlLinkDetector();
-    if (detector is DefaultHtmlLinkDetector &&
-        detector.bareDomains &&
-        session.facts.insideCode(parent)) {
+    if (session.facts.insideCode(parent)) {
       // `config.py`, `example.com` in code samples are names, not links.
-      detector = DefaultHtmlLinkDetector(
-        bareDomains: false,
-        emails: detector.emails,
-        phones: detector.phones,
-        idn: detector.idn,
-        maxTokenLength: detector.maxTokenLength,
-      );
+      detector = _withoutBareDomains(detector);
     }
-    Iterable<HtmlDetectedLink> found;
+    final List<HtmlDetectedLink> found;
     try {
-      found = detector.detect(text, locale: session.locale);
+      found = detector.detect(text, locale: session.locale).toList();
     } catch (error, stack) {
       FlutterError.reportError(
         FlutterErrorDetails(
@@ -60,27 +52,62 @@ class AutoLinks {
           context: ErrorDescription('while detecting links in text'),
         ),
       );
+      final onError = config.onError;
+      if (onError != null) {
+        try {
+          onError(error, stack);
+        } catch (callbackError, callbackStack) {
+          FlutterError.reportError(
+            FlutterErrorDetails(
+              exception: callbackError,
+              stack: callbackStack,
+              library: 'flutter_native_html',
+              context: ErrorDescription('in HtmlRenderConfig.onError'),
+            ),
+          );
+        }
+      }
       return const [];
     }
-    final allowed = config.sanitizer.allowedLinkSchemes;
+    final sanitizer = config.sanitizer;
     final links = <(HtmlDetectedLink, String)>[];
     var last = 0;
     for (final link in found) {
       if (link.start < last || link.end > text.length) continue;
       final url = HtmlNormalizedUrl.parse(link.url);
       final scheme = url.uri?.scheme.toLowerCase();
+      // The sanitizer's `<a href>` policy, which never allows script or
+      // data URLs; a detected link must have a scheme.
       if (scheme == null ||
           scheme.isEmpty ||
-          !allowed.contains(scheme) ||
-          scheme == 'javascript' ||
-          scheme == 'vbscript' ||
-          scheme == 'data') {
+          !sanitizer.allowsLinkUrl(url.value)) {
         continue;
       }
       links.add((link, url.value));
       last = link.end;
     }
     return links;
+  }
+
+  /// [detector] without bare-domain detection: its
+  /// [DefaultHtmlLinkDetector]s (also inside a composite) skip bare domains.
+  static HtmlLinkDetector _withoutBareDomains(HtmlLinkDetector detector) {
+    if (detector is DefaultHtmlLinkDetector) {
+      if (!detector.bareDomains) return detector;
+      return DefaultHtmlLinkDetector(
+        bareDomains: false,
+        emails: detector.emails,
+        phones: detector.phones,
+        idn: detector.idn,
+        maxTokenLength: detector.maxTokenLength,
+      );
+    }
+    if (detector is HtmlCompositeLinkDetector) {
+      return HtmlCompositeLinkDetector([
+        for (final inner in detector.detectors) _withoutBareDomains(inner),
+      ]);
+    }
+    return detector;
   }
 
   /// Joins text separated only by `<wbr>` into one text node (with U+200B
@@ -133,7 +160,7 @@ class AutoLinks {
       node is dom.Element &&
       (node.localName ?? '').toLowerCase() == 'wbr' &&
       node.nodes.isEmpty &&
-      session.registry.handlerFor('wbr') is BreakHandler;
+      session.registry.handlerFor(node) is BreakHandler;
 
   /// The style an auto-detected email/URL should render with.
   ///

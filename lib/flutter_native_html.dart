@@ -34,9 +34,11 @@ export 'src/parsing/html_sanitizer.dart';
 export 'src/parsing/html_email_parser.dart';
 export 'src/parsing/url_normalizer.dart' show HtmlNormalizedUrl;
 export 'src/rendering/html_link_info.dart';
+export 'src/rendering/html_link_targets.dart' show HtmlMailtoInfo, HtmlTelInfo;
 export 'src/rendering/link_detector.dart'
     show
         DefaultHtmlLinkDetector,
+        HtmlCompositeLinkDetector,
         HtmlDetectedLink,
         HtmlDetectedLinkKind,
         HtmlLinkDetector;

@@ -4,11 +4,13 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../../config/html_render_config.dart';
 import '../../css/bidi_direction.dart';
 import '../../css/css_length.dart';
 import '../../css/html_style.dart';
 import '../../parsing/html_table_attributes.dart';
 import '../css_border_radius.dart';
+import '../fragment_targets.dart';
 import '../handlers/handler_utils.dart';
 import '../html_build_result.dart';
 import '../html_link_info.dart';
@@ -1325,7 +1327,7 @@ class CssTableLayout {
           cellCtx.childInherited,
         );
         if (child.localName == 'span' &&
-            !session.walk.hasCustomElementHandler('span') &&
+            !session.walk.hasCustomHandlerFor(child) &&
             childCtx.style.display == CssDisplay.inline &&
             childCtx.style.preventsWrapping) {
           // Keep the inline text in this paragraph so ellipsis can remove
@@ -1354,12 +1356,16 @@ class CssTableLayout {
     return IntrinsicWidth(child: content);
   }
 
-  /// Makes a cell tappable across its whole padded area when its sole
-  /// content is a single `<a href>` link: an email "button" or social icon,
-  /// where the visual box (the cell's background, padding and radius) is
-  /// what the user aims at, but the link itself only wraps a small label.
+  /// With `HtmlLinkHitArea.buttonCells`, makes a cell tappable across its
+  /// whole padded area when its sole content is a single `<a href>` link:
+  /// an email "button" or social icon, where the visual box (the cell's
+  /// background, padding and radius) is what the user aims at, but the link
+  /// itself only wraps a small label. This is not browser behaviour (Chrome
+  /// hits the cell in its padding), so the default
+  /// `HtmlLinkHitArea.borderBox` leaves cells alone.
   Widget wrapCellLink(Widget child, dom.Element cell, HtmlRenderContext ctx) {
-    if (!HtmlLinkTarget.hasHandlers(ctx.config) ||
+    if (ctx.config.linkHitArea != HtmlLinkHitArea.buttonCells ||
+        !HtmlLinkTarget.hasHandlers(ctx.config) ||
         ctx.style.visibilityHidden == true ||
         ctx.style.pointerEventsNone == true) {
       return child;
@@ -1390,13 +1396,12 @@ class CssTableLayout {
     // has none; a text button's label matches); otherwise the cell mixes
     // the link with other content and the whole box shouldn't navigate.
     if (cell.text.trim() != link.text.trim()) return child;
-    final target = HtmlLinkTarget.maybeCreate(
+    final target = _cellLinkTarget(
       ctx.config,
-      () => HtmlLinkInfo.fromHref(
-        link.attributes['href']!,
-        text: link.text,
-        attributes: attributesOf(link),
-      ),
+      session.linkScope,
+      link.attributes['href']!,
+      link.text,
+      attributesOf(link),
     );
     if (target == null) return child;
     return HtmlLinkBox(
@@ -1405,6 +1410,19 @@ class CssTableLayout {
       child: child,
     );
   }
+
+  /// The target of a button cell's link. Static, so the description
+  /// closure captures only the link's own data.
+  static HtmlLinkTarget? _cellLinkTarget(
+    HtmlRenderConfig config,
+    HtmlLinkScope scope,
+    String href,
+    String text,
+    Map<String, String> attributes,
+  ) => HtmlLinkTarget.maybeCreate(
+    config,
+    () => scope.describe(href, text: text, attributes: attributes),
+  );
 
   // --- Collapsed borders ---
 

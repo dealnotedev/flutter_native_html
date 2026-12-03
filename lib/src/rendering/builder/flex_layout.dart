@@ -305,7 +305,12 @@ class FlexLayout {
           }
           flushRun();
           final link = tag == 'a'
-              ? AnchorHandler.linkBoxOf(node, style, ctx.config)
+              ? AnchorHandler.linkBoxOf(
+                  node,
+                  style,
+                  ctx.config,
+                  scope: session.linkScope,
+                )
               : null;
           collect(
             node.nodes,
@@ -443,9 +448,7 @@ class FlexLayout {
           continue;
         }
         final itemStyle = source.style;
-        final custom = session.walk.hasCustomElementHandler(
-          node.localName ?? '',
-        );
+        final custom = session.walk.hasCustomHandlerFor(node);
         // A host handler draws the whole element itself.
         final usedStyle = custom
             ? itemStyle

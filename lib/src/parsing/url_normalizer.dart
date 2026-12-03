@@ -61,6 +61,60 @@ class HtmlNormalizedUrl {
   /// Whether the normalized value is empty (for example `href=" "`).
   bool get isEmpty => value.isEmpty;
 
+  /// This URL resolved against the absolute [base], the way a browser
+  /// resolves a link against the document's base URL (WHATWG URL parsing):
+  /// a relative path, query or `//host` reference becomes absolute, and an
+  /// absolute URL is kept. [raw] stays as authored.
+  ///
+  /// An empty value and a fragment-only value (`#top`) are returned
+  /// unchanged, and so is everything when [base] has no scheme. Resolving
+  /// never fetches anything.
+  ///
+  /// ```dart
+  /// HtmlNormalizedUrl.parse('issue.html')
+  ///     .resolveAgainst(Uri.parse('https://news.example/2026/'))
+  ///     .value; // 'https://news.example/2026/issue.html'
+  /// ```
+  HtmlNormalizedUrl resolveAgainst(Uri base) {
+    if (!base.hasScheme || value.isEmpty || isFragment) return this;
+    final baseScheme = base.scheme.toLowerCase();
+    String resolved;
+    if (isRelative) {
+      var reference = value;
+      if (_specialSchemes.contains(baseScheme)) {
+        // Backslashes count as slashes before the query and fragment.
+        final queryAt = reference.indexOf(RegExp('[?#]'));
+        final head = queryAt < 0 ? reference : reference.substring(0, queryAt);
+        if (head.contains('\\')) {
+          reference =
+              head.replaceAll('\\', '/') +
+              (queryAt < 0 ? '' : reference.substring(queryAt));
+        }
+      }
+      try {
+        resolved = base.resolve(reference).toString();
+      } on FormatException {
+        return this;
+      }
+    } else if (_isProtocolRelative(raw) &&
+        _specialSchemes.contains(baseScheme)) {
+      // `//host/path` takes the base's scheme, not the `https:` assumed
+      // without a base.
+      resolved = '$baseScheme${value.substring(value.indexOf(':'))}';
+    } else {
+      return this;
+    }
+    final normalized = _normalize(resolved);
+    return HtmlNormalizedUrl._(raw, normalized, _parse(normalized));
+  }
+
+  static bool _isProtocolRelative(String raw) {
+    final value = raw.replaceAll(_tabOrNewline, '').trimLeft();
+    return value.length > 1 &&
+        _isSlash(value.codeUnitAt(0)) &&
+        _isSlash(value.codeUnitAt(1));
+  }
+
   /// Converts a host name to its ASCII form: each label with non-ASCII
   /// characters becomes `xn--` + its punycode encoding (RFC 3492). The host
   /// is lower-cased and the ideographic full stops `。`, `．` and `｡` are

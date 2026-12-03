@@ -170,6 +170,16 @@ class HtmlSanitizer {
     'lang',
   };
 
+  /// Whether [url] passes this sanitizer's `<a href>` policy: a scheme in
+  /// [allowedLinkSchemes], or with [allowUnknownLinkSchemes] any scheme not
+  /// in [blockedLinkSchemes]. `javascript:`, `vbscript:` and `data:` are
+  /// never allowed, also when obfuscated with spaces or control
+  /// characters. A relative URL (no scheme) is allowed, as on `<a href>`.
+  ///
+  /// The renderer applies it to auto-detected links; use it for links the
+  /// host builds from the message text itself.
+  bool allowsLinkUrl(String url) => !_isDangerousUrl('href', url, 'a');
+
   /// Sanitizes [root] in place and returns it for chaining.
   dom.Element sanitize(dom.Element root) {
     sanitizeRootAttributes(root);

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart'
@@ -26,6 +27,8 @@ import '../css/email_color_transform.dart';
 import '../css/html_style.dart';
 import '../css/style_resolver.dart';
 import '../parsing/html_email_parser.dart';
+import '../parsing/url_normalizer.dart';
+import '../rendering/fragment_targets.dart';
 import '../rendering/html_link_info.dart';
 import '../rendering/html_tree_builder.dart';
 import '../rendering/layout/inline_selection.dart';
@@ -596,19 +599,29 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
   /// callbacks by presence, so a change in presence rebuilds the message.
   HtmlRenderConfig _builderConfig(HtmlRenderConfig config) {
     final links = config.links;
+    // Every activation (tap, click, screen reader tap) goes through
+    // [_activateLink], which calls the host's `onActivate`, `onTap` or
+    // deprecated `onLinkTap` and runs the in-message default action.
+    final activates =
+        links?.onTap != null ||
+        links?.onActivate != null ||
+        // ignore: deprecated_member_use_from_same_package
+        config.onLinkTap != null;
     return config.copyWith(
-      links: links == null
+      links: links == null && !activates
           ? null
           : HtmlLinkCallbacks(
-              onTap: links.onTap == null ? null : _linkCallbackTap,
-              onLongPress: links.onLongPress == null
+              onTap: links?.onTap == null ? null : _linkCallbackTap,
+              onLongPress: links?.onLongPress == null
                   ? null
                   : _linkCallbackLongPress,
-              onSecondaryTap: links.onSecondaryTap == null
+              onSecondaryTap: links?.onSecondaryTap == null
                   ? null
                   : _linkCallbackSecondaryTap,
-              onHover: links.onHover == null ? null : _linkCallbackHover,
+              onHover: links?.onHover == null ? null : _linkCallbackHover,
+              onActivate: activates ? _activateLink : null,
             ),
+      clearLinks: links == null && !activates,
       // ignore: deprecated_member_use_from_same_package
       onLinkTap: config.onLinkTap == null ? null : _linkTap,
       onImageInfoTap: config.onImageInfoTap == null ? null : _imageInfoTap,
@@ -636,6 +649,95 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
 
   void _linkCallbackHover(HtmlLinkInfo? link) =>
       widget.config.links?.onHover?.call(link);
+
+  /// Scrolls the view to a fragment of the message; null while the view
+  /// cannot scroll itself (the controller installs one). Links into the
+  /// message use it as their default action.
+  HtmlFragmentNavigator? _fragmentNavigator;
+
+  HtmlFragmentNavigator? get _navigator =>
+      _fragmentNavigator ?? HtmlFragmentNavigator.debugOverride;
+
+  /// Whether [link] points into the message at a target the view can
+  /// scroll to now.
+  bool _navigatesInMessage(HtmlLinkInfo link) {
+    final fragment = link.fragment;
+    if (fragment == null || !link.hasFragmentTarget) return false;
+    final navigator = _navigator;
+    return navigator != null && navigator.canNavigateTo(fragment);
+  }
+
+  /// The single routing of link activations (taps, clicks and screen
+  /// reader taps on anchors, auto-detected links, button cells and the
+  /// links of custom handlers), read at event time.
+  ///
+  /// With the host's `onActivate`, it is called and `onTap` is not; a false
+  /// result (now or later) runs the link's in-message default action. An
+  /// exception or a failed future is reported and counts as handled; a
+  /// result after the view is disposed does nothing. Without it, a link
+  /// into the message the view can scroll to is scrolled to, and every
+  /// other link goes to `onTap` or the deprecated `onLinkTap`.
+  bool _activateLink(HtmlLinkInfo link) {
+    final config = widget.config;
+    final activate = config.links?.onActivate;
+    if (activate != null) {
+      FutureOr<bool> result;
+      try {
+        result = activate(link);
+      } catch (error, stack) {
+        _report(error, stack);
+        return true;
+      }
+      if (result is Future<bool>) {
+        result.then(
+          (handled) {
+            if (!handled && mounted) _defaultLinkAction(link);
+          },
+          onError: (Object error, StackTrace stack) {
+            _report(error, stack);
+          },
+        );
+      } else if (!result) {
+        _defaultLinkAction(link);
+      }
+      return true;
+    }
+    if (_navigatesInMessage(link)) {
+      _navigate(link.fragment!);
+      return true;
+    }
+    final tap = config.links?.onTap;
+    if (tap != null) {
+      tap(link);
+      return true;
+    }
+    // ignore: deprecated_member_use_from_same_package
+    final legacy = config.onLinkTap;
+    // The legacy callback receives a string hosts pass to Uri.parse.
+    if (legacy != null && Uri.tryParse(link.url) != null) {
+      legacy(link.url, link.attributes);
+    }
+    return true;
+  }
+
+  /// The in-message default action of [link]: scroll to its fragment when
+  /// it points into the message. The view never opens URLs.
+  void _defaultLinkAction(HtmlLinkInfo link) {
+    if (_navigatesInMessage(link)) _navigate(link.fragment!);
+  }
+
+  void _navigate(String fragment) {
+    final navigator = _navigator;
+    if (navigator == null) return;
+    navigator
+        .navigateTo(fragment)
+        .then<void>(
+          (_) {},
+          onError: (Object error, StackTrace stack) {
+            _report(error, stack);
+          },
+        );
+  }
 
   void _linkTap(String url, Map<String, String> attributes) =>
       // ignore: deprecated_member_use_from_same_package
@@ -876,6 +978,8 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       resolver: resolver,
       lineHeightQuirk: parsed.lineHeightQuirk,
       allowDataUriImages: parsed.allowDataUriImages,
+      baseUri: _documentBaseUri(config, inputs.document),
+      documentUri: config.baseUri,
     );
     final Widget root;
     try {
@@ -931,6 +1035,53 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     );
     return (widget: rendered, widthDependent: tree.readsAvailableWidth);
   }
+}
+
+// --- The document base URL ---
+
+/// The trimmed `href` of the message's first `<base>` with one, or null.
+///
+/// The one place the view reads the message's base: the parser removes
+/// `<base>` from the rendered body, so this reads the document head.
+// Integration note: point this at the parser's facts (`facts.baseHref`),
+// read before sanitizing, once they exist.
+String? _documentBaseHref(ParsedEmail email) {
+  final html = email.root.parent;
+  if (html == null) return null;
+  for (final section in html.children) {
+    if (section.localName != 'head') continue;
+    for (final base in section.getElementsByTagName('base')) {
+      final href = base.attributes['href'];
+      if (href != null) return href.trim();
+    }
+  }
+  return null;
+}
+
+/// The document's base URL: the message's `<base href>` resolved against
+/// [HtmlRenderConfig.baseUri] (or alone when it is absolute), otherwise
+/// that URL itself. Only absolute `http` and `https` URLs the sanitizer
+/// allows on links count.
+Uri? _documentBaseUri(HtmlRenderConfig config, ParsedEmail email) {
+  Uri? usable(Uri? uri) {
+    if (uri == null || !uri.hasScheme) return null;
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme != 'http' && scheme != 'https') return null;
+    if (uri.host.isEmpty) return null;
+    return config.sanitizer.allowsLinkUrl(uri.toString()) ? uri : null;
+  }
+
+  final own = config.baseUri;
+  final href = _documentBaseHref(email);
+  if (href != null && href.isNotEmpty) {
+    var url = HtmlNormalizedUrl.parse(href);
+    if (url.isRelative && own != null && own.hasScheme) {
+      url = url.resolveAgainst(own);
+    }
+    final resolved = url.isRelative ? null : usable(url.uri);
+    if (resolved != null) return resolved;
+  }
+  return usable(own);
 }
 
 // --- Plain text extraction for the error fallback ---

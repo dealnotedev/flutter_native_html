@@ -1,3 +1,5 @@
+import 'package:html/dom.dart' as dom;
+
 import 'element_handler.dart';
 import 'handlers/anchor_handler.dart';
 import 'handlers/break_handler.dart';
@@ -8,28 +10,46 @@ import 'handlers/rule_handler.dart';
 import 'handlers/sub_sup_handler.dart';
 import 'handlers/table_handler.dart';
 
-/// Maps tag names to the [HtmlElementHandler] responsible for them.
+/// Chooses the [HtmlElementHandler] responsible for an element.
 ///
-/// Custom handlers (from config) are registered first so they win over the
-/// built-ins for any overlapping tag. Tags with no registered handler fall
-/// back to the builder's generic display-based rendering (which already covers
-/// `div`, `p`, `span`, headings, `b/i/u`, `blockquote`, `pre`, …).
+/// Custom handlers (from config) are tried first, in their list order: a
+/// handler whose [HtmlElementHandler.tags] contain the element's tag (or
+/// `'*'`) and whose [HtmlElementHandler.matches] accepts the element wins.
+/// Then the built-in handler of the tag, if any. Elements with no handler
+/// fall back to the builder's generic display-based rendering (which already
+/// covers `div`, `p`, `span`, headings, `b/i/u`, `blockquote`, `pre`, …).
 class ElementRegistry {
-  ElementRegistry({List<HtmlElementHandler> custom = const []}) {
-    for (final handler in custom) {
+  ElementRegistry({List<HtmlElementHandler> custom = const []})
+    : _customHandlers = List.unmodifiable(custom) {
+    for (final handler in _customHandlers) {
       for (final tag in handler.tags) {
-        _custom.putIfAbsent(tag.toLowerCase(), () => handler);
+        _customTags.add(tag.toLowerCase());
       }
     }
-    for (final handler in _builtIns) {
-      for (final tag in handler.tags) {
-        _handlers.putIfAbsent(tag, () => handler);
-      }
-    }
+    _hasWildcard = _customTags.contains('*');
   }
 
-  final Map<String, HtmlElementHandler> _handlers = {};
-  final Map<String, HtmlElementHandler> _custom = {};
+  /// The registry of [handlers], shared by every build and analysis that
+  /// uses the same list.
+  static ElementRegistry forHandlers(List<HtmlElementHandler> handlers) =>
+      handlers.isEmpty
+      ? _empty
+      : _cache[handlers] ??= ElementRegistry(custom: handlers);
+
+  static final ElementRegistry _empty = ElementRegistry();
+  static final Expando<ElementRegistry> _cache = Expando();
+
+  final List<HtmlElementHandler> _customHandlers;
+  final Set<String> _customTags = {};
+  late final bool _hasWildcard;
+
+  /// Custom handlers that may render each tag, in config order.
+  final Map<String, List<HtmlElementHandler>> _candidates = {};
+
+  static final Map<String, HtmlElementHandler> _builtInByTag = {
+    for (final handler in _builtIns)
+      for (final tag in handler.tags) tag: handler,
+  };
 
   static final List<HtmlElementHandler> _builtIns = [
     const AnchorHandler(),
@@ -42,9 +62,58 @@ class ElementRegistry {
     const DetailsHandler(),
   ];
 
-  HtmlElementHandler? customHandlerFor(String tag) =>
-      _custom[tag.toLowerCase()];
+  /// Whether any custom handler is registered.
+  bool get hasCustomHandlers => _customHandlers.isNotEmpty;
 
-  HtmlElementHandler? handlerFor(String tag) =>
-      customHandlerFor(tag) ?? _handlers[tag.toLowerCase()];
+  /// Whether a custom handler lists [tag] (or `'*'`); it may still decline
+  /// elements through [HtmlElementHandler.matches].
+  bool hasCustomHandlerForTag(String tag) =>
+      _customHandlers.isNotEmpty &&
+      (_hasWildcard || _customTags.contains(tag.toLowerCase()));
+
+  List<HtmlElementHandler> _candidatesFor(String tag) => _candidates[tag] ??= [
+    for (final handler in _customHandlers)
+      if (handler.tags.any((t) {
+        final lower = t.toLowerCase();
+        return lower == tag || lower == '*';
+      }))
+        handler,
+  ];
+
+  /// The custom handler that renders [element]: the first one, in config
+  /// order, that lists its tag (or `'*'`) and whose
+  /// [HtmlElementHandler.matches] accepts it. With [after], the search
+  /// starts after that handler (the next one in line). Null when none does.
+  ///
+  /// An exception thrown by [HtmlElementHandler.matches] propagates like one
+  /// from [HtmlElementHandler.build].
+  HtmlElementHandler? customHandlerFor(
+    dom.Element element, {
+    HtmlElementHandler? after,
+  }) {
+    if (_customHandlers.isEmpty) return null;
+    final tag = (element.localName ?? '').toLowerCase();
+    if (!_hasWildcard && !_customTags.contains(tag)) return null;
+    final candidates = _candidatesFor(tag);
+    var start = 0;
+    if (after != null) {
+      final index = candidates.indexOf(after);
+      if (index < 0) return null;
+      start = index + 1;
+    }
+    for (var i = start; i < candidates.length; i++) {
+      final handler = candidates[i];
+      if (handler.matches(element)) return handler;
+    }
+    return null;
+  }
+
+  /// The built-in handler of [tag], if any.
+  HtmlElementHandler? builtInFor(String tag) =>
+      _builtInByTag[tag.toLowerCase()];
+
+  /// The handler that renders [element]: its custom handler
+  /// ([customHandlerFor]), else the built-in handler of its tag.
+  HtmlElementHandler? handlerFor(dom.Element element) =>
+      customHandlerFor(element) ?? builtInFor(element.localName ?? '');
 }
