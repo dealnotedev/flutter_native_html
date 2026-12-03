@@ -20,8 +20,9 @@
 /// Margins never collapse across a line box, a block that reports none (a
 /// plain [BlockResult]) or a box that separates them with a border or
 /// padding, nor out of a box that establishes a new formatting context
-/// (floats, inline-blocks, table cells, flex and table containers,
-/// `overflow:hidden`).
+/// (floats, inline-blocks, table cells, flex items, flex and table
+/// containers, `overflow:hidden`) or out of the body, whose background a
+/// browser paints behind them.
 library;
 
 import '../../css/css_length.dart';
