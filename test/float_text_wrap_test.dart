@@ -512,4 +512,40 @@ void main() {
       });
     });
   });
+
+  group('performance', () {
+    testWidgets('a long paragraph beside a narrow band lays out in linear '
+        'time', (tester) async {
+      // Past a 40px band beside a 340px image, the rest of the paragraph
+      // has a line per word at the band's width; only the lines beside the
+      // band are measured (5 s for 2000 words when every line was).
+      Widget app(String html) => MaterialApp(
+        home: SingleChildScrollView(
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(width: 390, child: HtmlEmailView(html: html)),
+          ),
+        ),
+      );
+      String text(int words) =>
+          List.generate(words, (i) => 'abc'.substring(0, 1 + i % 2)).join(' ');
+      await tester.pumpWidget(
+        app('<p><img align="left" width="340" height="200" hspace="5">x</p>'),
+      );
+      final watch = Stopwatch()..start();
+      await tester.pumpWidget(
+        app(
+          '<p><img align="left" width="340" height="200" hspace="5">'
+          '${text(2000)}</p>'
+          '<div>${List.generate(8, (i) => '<img align="${i.isEven ? 'left' : 'right'}" width="120" height="100">${text(150)}').join()}</div>',
+        ),
+      );
+      // Debug build: about 0.1 s; 2 s and more when every line was measured.
+      expect(
+        watch.elapsedMilliseconds,
+        lessThan(800),
+        reason: 'took ${watch.elapsedMilliseconds} ms',
+      );
+    });
+  });
 }

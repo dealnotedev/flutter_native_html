@@ -400,6 +400,8 @@ class FloatLayout {
     // The margin placed before a float, which the margin of the next box
     // collapses with.
     HtmlCollapsedMargin? ahead;
+    // Whether a float was placed in this run.
+    var floated = false;
 
     void space(HtmlCollapsedMargin gap) {
       if (gap.dependsOnWidth || gap.size < 0) {
@@ -442,6 +444,7 @@ class FloatLayout {
     }
 
     void placeFloat(Widget item) {
+      floated = true;
       // A float starts below the margin of the box before it.
       if (ahead == null && !margins.isEmpty) {
         ahead = margins.pending;
@@ -452,10 +455,19 @@ class FloatLayout {
 
     void placeBlock(BlockResult block) {
       final m = block.margins;
+      // The first block of the run, clearing the floats before it: its
+      // top margin would collapse with its parent's, which puts its border
+      // edge above the floats' bottom, so it gets clearance instead (CSS
+      // 2.1 §9.5.2). Its border edge is then at the floats' bottom however
+      // large the margin (the clearance may be negative), and the margin no
+      // longer collapses with the parent's.
+      final cleared =
+          block.clears && floated && margins.isEmpty && !m.collapsesThrough;
+      if (cleared) margins.start();
       if (m.collapsesThrough) {
         margins.through(m.top);
       } else {
-        placeBefore(m.top);
+        placeBefore(cleared ? HtmlCollapsedMargin.zero : m.top);
         margins.after(m.bottom);
       }
       final clear = block.clears
@@ -475,6 +487,7 @@ class FloatLayout {
       final paragraph = paragraphs.build(buffer);
       if (paragraph != null) {
         placeContent();
+        if (queued.isNotEmpty) floated = true;
         queued.forEach(out.add);
         out.add(wrappingParagraph(paragraph));
       } else {

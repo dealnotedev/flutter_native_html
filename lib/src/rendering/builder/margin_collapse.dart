@@ -189,6 +189,17 @@ class MarginRun {
   void after([HtmlCollapsedMargin bottom = HtmlCollapsedMargin.zero]) =>
       _pending = bottom;
 
+  /// Starts the run before its first box: the margins pending so far are
+  /// its [leading] margin, and the next box's top margin stays inside the
+  /// run (a block with clearance after a float: its margin does not
+  /// collapse with its parent's, CSS 2.1 §8.3.1).
+  void start() {
+    if (_started) return;
+    _started = true;
+    _leading = _pending;
+    _pending = HtmlCollapsedMargin.zero;
+  }
+
   /// An empty block whose margins collapse through it into [margin].
   void through(HtmlCollapsedMargin margin) =>
       _pending = _pending.collapseWith(margin);

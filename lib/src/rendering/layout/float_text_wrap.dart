@@ -459,13 +459,18 @@ class RenderFloatWrapText extends RenderBox
         BoxConstraints.tightFor(width: width),
         parentUsesSize: true,
       );
-      final lines = _linesOf(_lastRunParagraph(), available);
-      if (lines == null) {
+      final measured = _linesOf(
+        _lastRunParagraph(),
+        available,
+        until: band.end - y,
+      );
+      if (measured == null) {
         // Content this box cannot split: the whole rest in this band.
         runs.add(rest);
         start = length;
         break;
       }
+      final (:lines, :total) = measured;
       if (y != remeasuredAt &&
           lines.first.height > lineHeight + 1e-6 &&
           _band(floats, y, width, height: lines.first.height) != band) {
@@ -495,7 +500,7 @@ class RenderFloatWrapText extends RenderBox
         y = band.end;
         continue;
       }
-      if (tooNarrow < 0 && inBand >= lines.length) {
+      if (tooNarrow < 0 && inBand >= total) {
         runs.add(rest);
         start = length;
         break;
@@ -545,10 +550,23 @@ class RenderFloatWrapText extends RenderBox
     return null;
   }
 
-  /// The lines of [paragraph] laid out [width] px wide: each line's top,
-  /// its first offset, and whether it ends inside a word.
-  static List<({double top, double height, int start, bool brokenWord})>?
-  _linesOf(RenderParagraph? paragraph, double width) {
+  /// The lines of [paragraph] laid out [width] px wide, as far as the
+  /// first line that starts at or below [until] (the lines beside a band
+  /// of floats and the one after them): each line's top, its first offset,
+  /// and whether it ends inside a word; and how many lines it has in all.
+  ///
+  /// Only those lines are measured: past a narrow band the rest of a long
+  /// paragraph has hundreds of lines, and measuring each of them for every
+  /// band made wrapping quadratic in the paragraph's length.
+  static ({
+    List<({double top, double height, int start, bool brokenWord})> lines,
+    int total,
+  })?
+  _linesOf(
+    RenderParagraph? paragraph,
+    double width, {
+    double until = double.infinity,
+  }) {
     if (paragraph == null || !paragraph.hasSize) return null;
     final painter = TextPainter(
       text: paragraph.text,
@@ -605,6 +623,8 @@ class RenderFloatWrapText extends RenderBox
           <({double top, double height, int start, bool brokenWord})>[];
       var top = 0.0;
       for (var i = 0; i < metrics.length; i++) {
+        // The first line at or below [until] is the last one needed.
+        if (i > 0 && lines.last.top >= until - 1e-6) break;
         final line = metrics[i];
         final int start;
         if (i == 0) {
@@ -641,7 +661,7 @@ class RenderFloatWrapText extends RenderBox
           );
         }
       }
-      return lines;
+      return (lines: lines, total: metrics.length);
     } finally {
       painter.dispose();
     }

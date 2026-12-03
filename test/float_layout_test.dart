@@ -221,6 +221,30 @@ void main() {
       expect(_height(tester), 152);
     });
 
+    testWidgets('clearance absorbs the top margin of the first block', (
+      tester,
+    ) async {
+      // Chrome: the clearing paragraph would collapse its margin with its
+      // parent's, which puts it above the float's bottom, so it gets
+      // clearance: its border edge at the float's bottom whatever its top
+      // margin, and the float stays at the top. Alpha@0,60, height 90;
+      // with a 50px margin after a 30px float, Alpha@0,30, height 50.
+      await _pump(
+        tester,
+        '<div style="float:left;width:100px;height:60px"></div>'
+        '<p style="margin:10px 0;clear:left">Alpha</p>',
+      );
+      expect(_word(tester, 'Alpha'), const Offset(0, 60));
+      expect(_height(tester), 90);
+      await _pump(
+        tester,
+        '<div style="float:left;width:100px;height:30px"></div>'
+        '<p style="margin:50px 0 0;clear:left">Alpha</p>',
+      );
+      expect(_word(tester, 'Alpha'), const Offset(0, 30));
+      expect(_height(tester), 50);
+    });
+
     testWidgets('clear:right keeps a block beside the left floats', (
       tester,
     ) async {
