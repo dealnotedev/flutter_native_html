@@ -2,6 +2,8 @@ import 'package:flutter/widgets.dart';
 
 import '../../css/html_style.dart';
 import '../html_build_result.dart';
+import '../../css/css_length.dart';
+import '../layout/inline_text_indent.dart';
 import '../layout/paragraph_min_width.dart';
 import '../layout/tab_stops.dart';
 import '../text_wrapping.dart';
@@ -43,6 +45,14 @@ class ParagraphAssembler {
   /// `white-space:nowrap; overflow:hidden; text-overflow:ellipsis`.
   final bool ellipsized;
 
+  /// Whether the next line box is the block's first, which `text-indent`
+  /// indents.
+  bool _firstLine = true;
+
+  /// Tells the assembler that a block (or a row of columns) was placed in
+  /// the flow: the paragraphs after it do not start the block's first line.
+  void noteBlock() => _firstLine = false;
+
   /// The widget for one run of inline results, or null when the run creates
   /// no line box (it is empty or only collapsible white space).
   Widget? build(List<InlineResult> buffer) {
@@ -68,6 +78,7 @@ class ParagraphAssembler {
       // empty rich paragraph can combine fallback metrics with the strut,
       // so measure a normal line and reserve its space without extra text,
       // at the text scale of where it is placed (like its text would be).
+      _firstLine = false;
       return _BlankLines(
         lines: '\n'.allMatches(plain).length,
         containerStyle: containerStyle,
@@ -99,6 +110,22 @@ class ParagraphAssembler {
         start: true,
         preserveNewlines: containerStyle.preservesNewlines,
       );
+    }
+    // `text-indent` of the block's first line (and, with `each-line`, of
+    // the line after each forced break).
+    final indent = _firstLine ? containerStyle.textIndent : null;
+    _firstLine = false;
+    var indentFirstLine = false;
+    if (indent != null && !indent.isZero) {
+      final positive = indent.length.value > 0;
+      if (positive && !indent.hanging) {
+        InlineSpan spacer() =>
+            InlineSpacerSpan(child: TextIndentSpacer(length: indent.length));
+        if (indent.eachLine) indentAfterLineFeeds(spans, spacer);
+        spans.insert(0, spacer());
+      } else if (positive || !indent.hanging) {
+        indentFirstLine = true;
+      }
     }
     // Preserved tabs advance to the next tab stop (TabStops); Flutter
     // would draw each as one space.
@@ -143,6 +170,16 @@ class ParagraphAssembler {
       textHeightBehavior: TextHeightBehavior(leadingDistribution: distribution),
       style: baseStyle,
     );
+    if (indentFirstLine) {
+      // A negative indent moves the first line towards the start edge;
+      // `hanging` indents the other lines instead.
+      paragraph = TextIndent(
+        firstLine: indent!.hanging ? CssLength.zero : indent.length,
+        otherLines: indent.hanging ? indent.length : CssLength.zero,
+        textDirection: containerStyle.textDirection ?? TextDirection.ltr,
+        child: paragraph,
+      );
+    }
     if (tabs) {
       paragraph = TabStops(
         tabSize: containerStyle.tabSize,

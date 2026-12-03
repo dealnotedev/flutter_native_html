@@ -186,3 +186,47 @@ InlineSpan trimSpanWhitespace(
   final content = detach(source, preserveWhitespace) as TextSpan;
   return (content: content, breakCount: breakCount);
 }
+
+/// Inserts the span [make] gives after every line feed (a forced line
+/// break) in the text of [spans]: the indentation of `text-indent:
+/// each-line`.
+void indentAfterLineFeeds(List<InlineSpan> spans, InlineSpan Function() make) {
+  InlineSpan visit(InlineSpan span) {
+    if (span is! TextSpan) return span;
+    final text = span.text;
+    List<InlineSpan>? pieces;
+    String? head;
+    if (text != null && text.contains('\n')) {
+      final parts = text.split('\n');
+      head = '${parts.first}\n';
+      pieces = [];
+      for (var i = 1; i < parts.length; i++) {
+        pieces.add(make());
+        final last = i == parts.length - 1;
+        final part = last ? parts[i] : '${parts[i]}\n';
+        if (part.isNotEmpty) {
+          pieces.add(copyTextSpan(span, text: part, children: const []));
+        }
+      }
+    }
+    List<InlineSpan>? children;
+    if (span.children case final original?) {
+      for (var i = 0; i < original.length; i++) {
+        final child = visit(original[i]);
+        if (!identical(child, original[i])) {
+          (children ??= List.of(original))[i] = child;
+        }
+      }
+    }
+    if (pieces == null && children == null) return span;
+    return copyTextSpan(
+      span,
+      text: head,
+      children: [...?pieces, ...?(children ?? span.children)],
+    );
+  }
+
+  for (var i = 0; i < spans.length; i++) {
+    spans[i] = visit(spans[i]);
+  }
+}
