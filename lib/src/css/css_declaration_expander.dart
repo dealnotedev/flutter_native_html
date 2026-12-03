@@ -469,30 +469,34 @@ class CssDeclarationExpander {
   /// `list-style: <type> || <position> || <image>`.
   static Map<String, String>? _listStyle(_Source source) {
     String? type;
-    var position = false, image = false;
+    String? position;
+    String? image;
     var nones = 0;
     for (final word in source.words) {
       final name = CssValues.ident(word);
       if (name == 'none') {
         nones++;
-      } else if (!position && (name == 'inside' || name == 'outside')) {
-        position = true;
-      } else if (!image && CssValues.url(word) != null) {
-        image = true;
+      } else if (position == null && (name == 'inside' || name == 'outside')) {
+        position = name;
+      } else if (image == null && CssValues.url(word) != null) {
+        image = source.text(word);
       } else if (type == null &&
           CssValues.listStyleType(source.text(word)) != null) {
-        type = CssValues.listStyleType(source.text(word));
+        // The text as written: a string marker stays a string.
+        type = source.text(word);
       } else {
         return null;
       }
     }
     // `none` sets whichever of the type and image is not otherwise given.
-    final free = (type == null ? 1 : 0) + (image ? 0 : 1);
+    final free = (type == null ? 1 : 0) + (image == null ? 1 : 0);
     if (nones > free) return null;
-    if (type == null && nones > 0 && (image ? nones >= 1 : nones >= 1)) {
-      type = 'none';
-    }
-    return {'list-style-type': type ?? 'disc'};
+    if (type == null && nones > 0) type = 'none';
+    return {
+      'list-style-type': type ?? 'disc',
+      'list-style-position': position ?? 'outside',
+      'list-style-image': image ?? 'none',
+    };
   }
 
   /// `text-decoration: <line> || <style> || <color> || <thickness>`. Every

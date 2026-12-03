@@ -151,9 +151,12 @@ abstract final class UserAgentStyles {
   static const _listTags = {'ul', 'ol', 'menu', 'dir', 'dl'};
 
   /// `ul`, `ol`, `menu`, `dir`: `margin-block: 1em; padding-inline-start:
-  /// 40px`, without the vertical margins inside another list. An unordered
-  /// list nested in one list is `circle`, in two or more `square`:
+  /// 40px`, without the vertical margins inside another list. `ol` is
+  /// `decimal` and the others `disc`; an unordered list nested in one list
+  /// is `circle`, in two or more `square`:
   /// `:is(dir,menu,ol,ul) :is(dir,menu,ul) { list-style-type: circle }`.
+  /// The type is set on the list, so an inherited `none` (or any other
+  /// type) of an enclosing list does not reach the items of a nested one.
   static HtmlStyle _list(_Ua ua) {
     final tag = (ua.element.localName ?? '').toLowerCase();
     final depth = tag == 'ol' ? 0 : _listDepth(ua.element);
@@ -161,8 +164,10 @@ abstract final class UserAgentStyles {
       display: CssDisplay.block,
       margin: _nestedList(ua.element) ? _zeroBlockMargins : _blockMargins,
       padding: _inlineStart(ua, _px40),
-      listStyleType: depth == 0
-          ? null
+      listStyleType: tag == 'ol'
+          ? 'decimal'
+          : depth == 0
+          ? 'disc'
           : depth == 1
           ? 'circle'
           : 'square',

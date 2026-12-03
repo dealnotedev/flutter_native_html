@@ -9,6 +9,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_native_html/flutter_native_html.dart';
+import 'package:flutter_native_html/src/css/list_counter_styles.dart';
+import 'package:flutter_native_html/src/rendering/layout/list_item.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Future<void> _pump(
@@ -616,7 +618,8 @@ void main() {
       expect(_rect(tester, 'Item').right, closeTo(360, 0.5));
       expect(_rect(tester, 'Inner').right, closeTo(360, 0.5));
       expect(_rect(tester, 'Desc').right, closeTo(360, 0.5));
-      final marker = tester.getRect(find.text('1.'));
+      // The marker reads "1. " (with Chrome's suffix) right of the text.
+      final marker = tester.getRect(find.text('1. '));
       expect(marker.left, greaterThanOrEqualTo(360));
     });
 
@@ -630,9 +633,14 @@ void main() {
         '<ul type="circle"><li>t1</li></ul><ul type="square"><li>t2</li></ul>'
         '<ul><li type="square">t3</li></ul>',
       );
-      expect(find.text('•'), findsOneWidget);
-      expect(find.text('◦'), findsNWidgets(3));
-      expect(find.text('▪'), findsNWidgets(3));
+      // Chrome draws the bullets as shapes (disc, circle, square), not as
+      // a font's glyphs; so does the renderer.
+      Finder symbols(CssMarkerSymbol symbol) => find.byWidgetPredicate(
+        (w) => w is CssListMarkerSymbol && w.symbol == symbol,
+      );
+      expect(symbols(CssMarkerSymbol.disc), findsOneWidget);
+      expect(symbols(CssMarkerSymbol.circle), findsNWidgets(3));
+      expect(symbols(CssMarkerSymbol.square), findsNWidgets(3));
     });
   });
 }

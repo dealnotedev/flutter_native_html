@@ -39,16 +39,7 @@ class BlockFlow {
     // A bare wrapper around one narrow floated table (Constant Contact's
     // `<div><table align="left">image</table></div>` before the text
     // block) passes the float on, so the next block wraps beside it.
-    final clear = session.resolver
-        .computedDeclarationsFor(element)['clear']
-        ?.trim()
-        .toLowerCase();
-    final clears =
-        clear == 'both' ||
-        clear == 'left' ||
-        clear == 'right' ||
-        clear == 'inline-start' ||
-        clear == 'inline-end';
+    final (:clears, :clearSide) = clearanceOf(element, ctx.style);
     final content = results
         .where((r) => r is! InlineResult || !r.isWhitespaceOnly)
         .toList();
@@ -67,11 +58,30 @@ class BlockFlow {
         ctx.style,
         results,
         clears: clears,
-        // `clear:left`/`right` starts below the floats of that side only.
-        clearSide: _clearSide(clear, ctx.style),
+        clearSide: clearSide,
         formattingRoot: ctx.formattingRoot,
       ),
     ];
+  }
+
+  /// The `clear` of [element] (computed [style]): whether it starts below
+  /// the floats before it, and the side of the floats it clears (null for
+  /// both). `clear:left`/`right` starts below the floats of that side only.
+  ({bool clears, String? clearSide}) clearanceOf(
+    dom.Element element,
+    HtmlStyle style,
+  ) {
+    final clear = session.resolver
+        .computedDeclarationsFor(element)['clear']
+        ?.trim()
+        .toLowerCase();
+    final clears =
+        clear == 'both' ||
+        clear == 'left' ||
+        clear == 'right' ||
+        clear == 'inline-start' ||
+        clear == 'inline-end';
+    return (clears: clears, clearSide: _clearSide(clear, style));
   }
 
   /// The physical side a `clear` value clears, or null for both.
@@ -118,6 +128,12 @@ class BlockFlow {
   /// vertical margins do not apply to it. [wrap] wraps the box (a link
   /// target) inside the margins; [wrapContent] wraps the content inside the
   /// box (a list item's marker beside it).
+  ///
+  /// With [keepsEmptyLine] the box has a line of its own even when its
+  /// content has none (a list item with an outside marker): the margin of
+  /// content that collapses through, such as an empty `<p>`, then leaves
+  /// both through the box's top and through its bottom, as Chrome places
+  /// it above and below the marker's line.
   BlockResult flowBlock(
     dom.Element? element,
     HtmlStyle style,
@@ -128,6 +144,7 @@ class BlockFlow {
     String? clearSide,
     Widget Function(Widget box)? wrap,
     Widget Function(Widget content)? wrapContent,
+    bool keepsEmptyLine = false,
   }) {
     final flowed = flowContent(results, style);
     final run = flowed.margins;
@@ -153,9 +170,12 @@ class BlockFlow {
       );
     } else {
       final passTop = shares && passesTopMargin(edges);
-      // An empty run is one margin: it leaves through the top if it can.
+      // An empty run is one margin: it leaves through the top if it can
+      // (and also through the bottom beside a line of the box's own).
       final passBottom =
-          shares && passesBottomMargin(edges) && !(run.isEmpty && passTop);
+          shares &&
+          passesBottomMargin(edges) &&
+          !(run.isEmpty && passTop && !keepsEmptyLine);
       // Inside a box of fixed height the last margin changes nothing.
       final height = style.height;
       final fixedHeight =

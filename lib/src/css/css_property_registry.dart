@@ -239,10 +239,12 @@ abstract final class CssPropertyRegistry {
     CssPropertyInfo('pointer-events', inherited: true, initial: 'auto'),
     // Lists.
     CssPropertyInfo('list-style-type', inherited: true, initial: 'disc'),
+    CssPropertyInfo('list-style-position', inherited: true, initial: 'outside'),
+    CssPropertyInfo('list-style-image', inherited: true, initial: 'none'),
     CssPropertyInfo(
       'list-style',
       inherited: true,
-      longhands: ['list-style-type'],
+      longhands: ['list-style-type', 'list-style-position', 'list-style-image'],
     ),
     // Box model.
     CssPropertyInfo('display', inherited: false, initial: 'inline'),
@@ -455,6 +457,12 @@ abstract final class CssPropertyRegistry {
       'bounding-box',
     }),
     'list-style-type': (v) => CssValues.listStyleType(v) != null,
+    'list-style-position': (v) => _keywordIn(v, const {'inside', 'outside'}),
+    'list-style-image': (v) {
+      if (CssValues.keyword(v) == 'none') return true;
+      final component = CssValues.single(v);
+      return component != null && CssValues.url(component) != null;
+    },
     'display': (v) => CssValues.display(v) != null,
     'box-sizing': (v) => CssValues.boxSizing(v) != null,
     for (final name in const ['width', 'height', 'min-width', 'min-height'])
