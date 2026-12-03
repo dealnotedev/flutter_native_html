@@ -276,8 +276,9 @@ abstract final class CssValues {
   /// is a [CssDisplay.flex]. A grid container without explicit column
   /// tracks is laid out as a block (an inline one as an inline-block): its
   /// items stack, but it keeps the box behaviour of its display type (a
-  /// new formatting context, an atomic inline). `table-caption` outside a
-  /// table is a block, and `table-column`/`table-column-group` render
+  /// new formatting context, an atomic inline). A `table-caption` outside
+  /// a table sits in an anonymous table, so it is laid out as a table
+  /// (shrink-to-fit), and `table-column`/`table-column-group` render
   /// nothing, as in Chrome. See [renderedAsDisplayed] for `@supports`.
   static CssDisplay? display(String value) => switch (displayKeyword(value)) {
     'none' || 'table-column' || 'table-column-group' => CssDisplay.none,
@@ -286,11 +287,11 @@ abstract final class CssValues {
     'inline-flex' ||
     'inline-grid' ||
     '-webkit-inline-box' => CssDisplay.inlineBlock,
-    'block' || 'flow-root' || 'grid' || 'table-caption' => CssDisplay.block,
+    'block' || 'flow-root' || 'grid' => CssDisplay.block,
     'flex' || '-webkit-box' => CssDisplay.flex,
     'contents' => CssDisplay.contents,
     'list-item' || 'flow-root list-item' => CssDisplay.listItem,
-    'table' => CssDisplay.table,
+    'table' || 'table-caption' => CssDisplay.table,
     // An inline-level table flows in line with siblings (treated like
     // inline-block: content-sized, horizontal flow).
     'inline-table' => CssDisplay.inlineBlock,

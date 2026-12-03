@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
@@ -27,6 +28,7 @@ class CssFlexSpec {
     this.rootFontSize = 16,
     this.textDirection,
     this.shrinkWrap = false,
+    this.lineClamp,
   });
 
   /// `flex-direction`.
@@ -59,6 +61,10 @@ class CssFlexSpec {
   /// width (an `inline-flex` box) instead of filling it.
   final bool shrinkWrap;
 
+  /// `-webkit-line-clamp` of a vertical legacy box: the container ends
+  /// below its first [lineClamp] lines of text. Null for no clamp.
+  final int? lineClamp;
+
   @override
   bool operator ==(Object other) =>
       other is CssFlexSpec &&
@@ -72,7 +78,8 @@ class CssFlexSpec {
       other.fontSize == fontSize &&
       other.rootFontSize == rootFontSize &&
       other.textDirection == textDirection &&
-      other.shrinkWrap == shrinkWrap;
+      other.shrinkWrap == shrinkWrap &&
+      other.lineClamp == lineClamp;
 
   @override
   int get hashCode => Object.hash(
@@ -87,6 +94,7 @@ class CssFlexSpec {
     rootFontSize,
     textDirection,
     shrinkWrap,
+    lineClamp,
   );
 }
 
@@ -380,6 +388,7 @@ class RenderCssFlexBox extends RenderBox
   void markNeedsLayout() {
     _mayHaveChanged = true;
     _laidOut = null;
+    _clampedSizes.clear();
     super.markNeedsLayout();
   }
 
@@ -1224,7 +1233,57 @@ class RenderCssFlexBox extends RenderBox
 
   @override
   Size computeDryLayout(covariant BoxConstraints constraints) =>
-      _dryLayout(constraints).size;
+      _clampedSizes[constraints] ?? _dryLayout(constraints).size;
+
+  /// The sizes line-clamped layouts had, by constraints: the lines are
+  /// found in the laid-out text, so a dry layout reuses them.
+  final _clampedSizes = <BoxConstraints, Size>{};
+
+  /// The bottom of the [lines]th line of text in [layout]'s items, in
+  /// document order, or null when they have fewer lines.
+  static double? _clampBottom(_Layout layout, int lines) {
+    var remaining = lines;
+    double? result;
+    void visit(RenderObject node, double top, int depth) {
+      if (result != null || depth > 64) return;
+      if (node is RenderParagraph) {
+        final length = node.text
+            .toPlainText(includeSemanticsLabels: false)
+            .length;
+        if (length == 0) return;
+        final bottoms = <double>[];
+        for (final box in node.getBoxesForSelection(
+          TextSelection(baseOffset: 0, extentOffset: length),
+          boxHeightStyle: ui.BoxHeightStyle.max,
+        )) {
+          if (bottoms.every((bottom) => (bottom - box.bottom).abs() > 0.5)) {
+            bottoms.add(box.bottom);
+          }
+        }
+        bottoms.sort();
+        if (bottoms.length >= remaining) {
+          result = top + bottoms[remaining - 1];
+        } else {
+          remaining -= bottoms.length;
+        }
+        return;
+      }
+      node.visitChildren((child) {
+        final data = child.parentData;
+        visit(
+          child,
+          top + (data is BoxParentData ? data.offset.dy : 0),
+          depth + 1,
+        );
+      });
+    }
+
+    for (final item in layout.items) {
+      visit(item.child, item.offset.dy, 0);
+      if (result != null) break;
+    }
+    return result;
+  }
 
   @override
   double? computeDryBaseline(
@@ -1279,7 +1338,16 @@ class RenderCssFlexBox extends RenderBox
       data.offset = item.offset;
     }
     _laidOut = layout;
-    size = layout.size;
+    var size = layout.size;
+    final clamp = _spec.lineClamp;
+    if (clamp != null && clamp > 0 && _isColumn) {
+      final bottom = _clampBottom(layout, clamp);
+      if (bottom != null && bottom < size.height) {
+        size = constraints.constrain(Size(size.width, bottom));
+      }
+      _clampedSizes[constraints] = size;
+    }
+    this.size = size;
   }
 
   @override

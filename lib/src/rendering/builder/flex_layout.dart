@@ -152,6 +152,10 @@ class FlexLayout {
         rootFontSize: rootFontSize,
         textDirection: style.textDirection,
         shrinkWrap: shrinkWrap,
+        // `-webkit-line-clamp` works in a vertical box only.
+        lineClamp: column && (flexbox.lineClamp ?? 0) > 0
+            ? flexbox.lineClamp
+            : null,
       );
     }
     final column = style.flexDirection == Axis.vertical;
