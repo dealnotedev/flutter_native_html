@@ -36,7 +36,7 @@ bool isBareBox(HtmlStyle style) {
   final padding = style.padding;
   final borders = style.borders;
   bool noBorder(CssBorderSide? side) =>
-      side == null || side.width <= 0 || side.style == CssBorderStyle.none;
+      side == null || side.width <= 0 || side.style.isNone;
   return (padding == null ||
           zero(padding.top) &&
               zero(padding.right) &&

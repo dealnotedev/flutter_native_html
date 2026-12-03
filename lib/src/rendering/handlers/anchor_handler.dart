@@ -295,7 +295,7 @@ class AnchorHandler extends HtmlElementHandler {
             [borders.top, borders.right, borders.bottom, borders.left].any(
               (side) =>
                   side != null &&
-                  side.style != CssBorderStyle.none &&
+                  !side.style.isNone &&
                   (side.width > 0 || side.hairline),
             )) ||
         style.backgroundColor != null ||

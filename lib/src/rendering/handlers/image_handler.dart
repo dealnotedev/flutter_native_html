@@ -654,7 +654,7 @@ class ImageHandler extends HtmlElementHandler {
     if (borders == null) return EdgeInsets.zero;
     double width(CssBorderSide? side) =>
         side == null ||
-            side.style == CssBorderStyle.none ||
+            side.style.isNone ||
             side.hairline ||
             !side.width.isFinite ||
             side.width <= 0

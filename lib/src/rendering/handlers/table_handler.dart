@@ -622,7 +622,7 @@ class TableHandler extends HtmlElementHandler {
         side == null ||
             !side.width.isFinite ||
             side.width <= 0 ||
-            side.style == CssBorderStyle.none
+            side.style.isNone
         ? 0
         : side.width;
     final borders = border(style.borders?.left) + border(style.borders?.right);

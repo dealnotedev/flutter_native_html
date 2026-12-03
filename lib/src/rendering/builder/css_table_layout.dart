@@ -746,7 +746,7 @@ class CssTableLayout {
     );
     double side(CssBorderSide? border) =>
         border == null ||
-            border.style == CssBorderStyle.none ||
+            border.style.isNone ||
             !border.width.isFinite ||
             border.width <= 0
         ? 0
@@ -954,7 +954,7 @@ class CssTableLayout {
         : (style.borders ?? defaultBorder);
     double side(CssBorderSide? border) =>
         border == null ||
-            border.style == CssBorderStyle.none ||
+            border.style.isNone ||
             !border.width.isFinite ||
             border.width <= 0
         ? 0

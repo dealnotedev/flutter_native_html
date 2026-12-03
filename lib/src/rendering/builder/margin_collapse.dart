@@ -72,10 +72,7 @@ double _length(CssLength? length) =>
     length == null || length.isAuto ? 0 : length.value;
 
 double _border(CssBorderSide? side) =>
-    side == null ||
-        !side.width.isFinite ||
-        side.width <= 0 ||
-        side.style == CssBorderStyle.none
+    side == null || !side.width.isFinite || side.width <= 0 || side.style.isNone
     ? 0
     : side.width;
 
