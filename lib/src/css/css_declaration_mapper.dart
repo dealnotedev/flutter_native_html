@@ -216,7 +216,11 @@ class CssDeclarationMapper {
 
     CssLength? sizing(String value, {bool none = false}) {
       final keyword = CssValues.keyword(value);
-      if (keyword == 'auto' || (none && keyword == 'none')) {
+      // An intrinsic sizing keyword is `auto` (`none`) here, over a
+      // presentational `width`; the layout sizes the box from it.
+      if (keyword == 'auto' ||
+          (none && keyword == 'none') ||
+          CssValues.sizingKeyword(value) != null) {
         return CssLength.auto;
       }
       return box(value, negative: false);

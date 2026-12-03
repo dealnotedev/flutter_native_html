@@ -7,6 +7,8 @@ import '../handlers/list_handler.dart';
 import '../html_build_result.dart';
 import '../html_render_context.dart';
 import '../layout/block_column.dart';
+import '../layout/intrinsic_sizing.dart';
+import 'box_decoration.dart';
 import 'build_session.dart';
 import 'float_layout.dart' show floatFlowOf;
 import 'margin_collapse.dart';
@@ -217,13 +219,19 @@ class TreeWalk {
     HtmlRenderContext ctx,
   ) {
     final handler = session.registry.handlerFor(element.localName ?? '');
-    // `position:relative`/`absolute` move or take out the element's box.
-    return session.positions.build(
-      element,
-      ctx,
-      () => handler != null
-          ? handler.build(element, ctx)
-          : buildGeneric(element, ctx),
+    // `position:relative`/`absolute` move or take out the element's box;
+    // `width: fit-content | min-content | max-content` sizes a block's.
+    return withIntrinsicWidths(
+      session.positions.build(
+        element,
+        ctx,
+        () => handler != null
+            ? handler.build(element, ctx)
+            : buildGeneric(element, ctx),
+      ),
+      ctx.style,
+      session.owner.computedDeclarationsFor(element),
+      alignment: BoxDecorator.blockAlignment,
     );
   }
 

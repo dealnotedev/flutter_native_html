@@ -15,6 +15,7 @@ import '../text_wrapping.dart';
 import '../../css/css_values.dart';
 import '../layout/inline_box_fragments.dart';
 import '../layout/inline_typography.dart';
+import '../layout/intrinsic_sizing.dart';
 import '../layout/inline_vertical_align.dart';
 import 'build_session.dart';
 import 'predicates.dart';
@@ -1204,9 +1205,19 @@ class InlineFlow {
         ColumnResult(column, pct, verticalAlign: ctx.style.verticalAlign),
       ];
     }
+    // `width: min-content | max-content` is that width of its content (a
+    // max-content box may overflow the line), `stretch`
+    // (`-webkit-fill-available`) the line's width less its margins;
+    // `fit-content` is its auto width.
+    final sizes = CssIntrinsicSizes.of(
+      session.owner.computedDeclarationsFor(element),
+    );
+    final box = boxes.decorate(content, ctx.style, inline: true);
     return [
       _inlineBlock(
-        boxes.decorate(content, ctx.style, inline: true),
+        sizes == null
+            ? box
+            : CssIntrinsicWidth(sizes: sizes, block: false, child: box),
         element,
         ctx.style,
       ),

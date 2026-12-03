@@ -513,13 +513,19 @@ abstract final class CssPropertyRegistry {
     },
     'display': (v) => CssValues.display(v) != null,
     'box-sizing': (v) => CssValues.boxSizing(v) != null,
+    // The intrinsic sizing keywords (`fit-content`, `min-content`,
+    // `max-content`, `stretch` and the `-webkit-` forms Chrome accepts) are
+    // valid too: `width:600px; width:-webkit-fill-available` fills the
+    // containing block, as in Chrome.
     for (final name in const ['width', 'height', 'min-width', 'min-height'])
       name: (v) =>
           CssValues.keyword(v) == 'auto' ||
+          CssValues.sizingKeyword(v) != null ||
           CssValues.lengthOf(v, negative: false) != null,
     for (final name in const ['max-width', 'max-height'])
       name: (v) =>
           CssValues.keyword(v) == 'none' ||
+          CssValues.sizingKeyword(v) != null ||
           CssValues.lengthOf(v, negative: false) != null,
     'aspect-ratio': _aspectRatio,
     for (final side in const ['top', 'right', 'bottom', 'left']) ...{
