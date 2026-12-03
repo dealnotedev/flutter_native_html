@@ -367,43 +367,58 @@ class _CssOutlinePainter extends BoxPainter {
   @override
   void paint(Canvas canvas, Offset offset, ImageConfiguration configuration) {
     final size = configuration.size;
-    final outline = decoration.outline;
-    if (size == null || !outline.isVisible) return;
-    final borderBox = offset & size;
-    final grow = outline.offset + outline.width;
-    final rect = borderBox.inflate(grow);
-    if (rect.width <= 0 || rect.height <= 0) return;
-    // Chrome rounds an outline like the border: each rounded corner of the
-    // border box grows by the outline's offset and width.
-    final radius = decoration.borderRadius;
-    RRect shape;
-    if (radius == null) {
-      shape = RRect.fromRectAndRadius(rect, Radius.zero);
-    } else {
-      final inner = cssOuterRRect(borderBox, radius);
-      Radius corner(Radius r) => r == Radius.zero
-          ? Radius.zero
-          : Radius.elliptical(
-              (r.x + grow).clamp(0.0, double.infinity),
-              (r.y + grow).clamp(0.0, double.infinity),
-            );
-      shape = RRect.fromRectAndCorners(
-        rect,
-        topLeft: corner(inner.tlRadius),
-        topRight: corner(inner.trRadius),
-        bottomRight: corner(inner.brRadius),
-        bottomLeft: corner(inner.blRadius),
-      ).scaleRadii();
-    }
-    final side = CssBorderSide(
-      width: outline.width,
-      color: outline.color,
-      style: outline.style,
-    );
-    paintCssBorders(
+    if (size == null) return;
+    paintCssOutline(
       canvas,
-      shape,
-      CssBorders(top: side, right: side, bottom: side, left: side),
+      offset & size,
+      decoration.outline,
+      borderRadius: decoration.borderRadius,
     );
   }
+}
+
+/// Paints [outline] around [borderBox], whose corners are rounded by
+/// [borderRadius].
+void paintCssOutline(
+  Canvas canvas,
+  Rect borderBox,
+  CssOutline outline, {
+  BorderRadius? borderRadius,
+}) {
+  if (!outline.isVisible) return;
+  final grow = outline.offset + outline.width;
+  final rect = borderBox.inflate(grow);
+  if (rect.width <= 0 || rect.height <= 0) return;
+  // Chrome rounds an outline like the border: each rounded corner of the
+  // border box grows by the outline's offset and width.
+  final radius = borderRadius;
+  RRect shape;
+  if (radius == null) {
+    shape = RRect.fromRectAndRadius(rect, Radius.zero);
+  } else {
+    final inner = cssOuterRRect(borderBox, radius);
+    Radius corner(Radius r) => r == Radius.zero
+        ? Radius.zero
+        : Radius.elliptical(
+            (r.x + grow).clamp(0.0, double.infinity),
+            (r.y + grow).clamp(0.0, double.infinity),
+          );
+    shape = RRect.fromRectAndCorners(
+      rect,
+      topLeft: corner(inner.tlRadius),
+      topRight: corner(inner.trRadius),
+      bottomRight: corner(inner.brRadius),
+      bottomLeft: corner(inner.blRadius),
+    ).scaleRadii();
+  }
+  final side = CssBorderSide(
+    width: outline.width,
+    color: outline.color,
+    style: outline.style,
+  );
+  paintCssBorders(
+    canvas,
+    shape,
+    CssBorders(top: side, right: side, bottom: side, left: side),
+  );
 }

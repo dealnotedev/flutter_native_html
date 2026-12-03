@@ -11,6 +11,7 @@ import '../html_build_result.dart';
 import '../link_gestures.dart';
 import '../paint/box_geometry.dart';
 import '../paint/css_border_painter.dart';
+import '../paint/css_box_decoration.dart' show paintCssOutline;
 import '../paint/css_shadow_painter.dart';
 import '../text_wrapping.dart';
 import 'inline_advances.dart';
@@ -99,7 +100,11 @@ class InlineBoxStyle {
     this.paddingBottom = 0,
     this.shadows = const [],
     this.lines = const [],
+    this.outline,
   });
+
+  /// The outline drawn around each fragment, or null for none.
+  final CssOutline? outline;
 
   /// The background colour, or null for none.
   final Color? color;
@@ -129,6 +134,7 @@ class InlineBoxStyle {
   bool get isVisible =>
       (color != null && color!.a > 0) ||
       lines.isNotEmpty ||
+      (outline?.isVisible ?? false) ||
       shadows.any((shadow) => shadow.color.a > 0) ||
       [top, right, bottom, left].any((side) => side.width > 0);
 
@@ -142,6 +148,7 @@ class InlineBoxStyle {
     BorderRadius? radius,
     List<CssBoxShadow>? shadows,
     List<InlineDecorationLine>? lines,
+    CssOutline? outline,
   }) => InlineBoxStyle(
     color: color ?? this.color,
     top: top ?? this.top,
@@ -157,6 +164,7 @@ class InlineBoxStyle {
     paddingBottom: paddingBottom,
     shadows: shadows ?? this.shadows,
     lines: lines ?? this.lines,
+    outline: outline ?? this.outline,
   );
 
   /// This box, or the piece of it that lacks its start edge (unless
@@ -193,7 +201,8 @@ class InlineBoxStyle {
       other.paddingTop == paddingTop &&
       other.paddingBottom == paddingBottom &&
       listEquals(other.shadows, shadows) &&
-      listEquals(other.lines, lines);
+      listEquals(other.lines, lines) &&
+      other.outline == outline;
 
   @override
   int get hashCode => Object.hash(
@@ -207,7 +216,7 @@ class InlineBoxStyle {
     paddingTop,
     paddingBottom,
     Object.hashAll(shadows),
-    Object.hashAll(lines),
+    Object.hash(Object.hashAll(lines), outline),
   );
 }
 
@@ -330,6 +339,7 @@ InlineSpan fadedSpan(InlineSpan span, double opacity) {
           for (final shadow in box.shadows)
             shadow.mapColor((color) => fade(color)!),
         ],
+        outline: box.outline?.mapColor((color) => fade(color)!),
         lines: [
           for (final line in box.lines)
             InlineDecorationLine(
@@ -783,6 +793,10 @@ class RenderInlineBoxDecorations extends RenderProxyBox {
       bottomRight: last ? box.radius.bottomRight : Radius.zero,
     );
     final rrect = radius.toRRect(rect);
+    // The outline around the fragment (Chrome draws one per line box).
+    if (box.outline case final outline?) {
+      paintCssOutline(canvas, rect, outline, borderRadius: radius);
+    }
     final left = first ? box.left : BorderSide.none;
     final right = last ? box.right : BorderSide.none;
     if (box.shadows.isNotEmpty) paintOuterShadows(canvas, rrect, box.shadows);

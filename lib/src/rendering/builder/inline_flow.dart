@@ -765,6 +765,11 @@ class InlineFlow {
                   (color) => color.withValues(alpha: color.a * opacity),
                 ),
             ],
+      outline: hidden || !(style.outline?.isVisible ?? false)
+          ? null
+          : style.outline!.mapColor(
+              (color) => color.withValues(alpha: color.a * opacity),
+            ),
     );
     final inner = start ? left.width + padding.left : 0.0;
     final outer = end ? right.width + padding.right : 0.0;
@@ -1087,6 +1092,7 @@ class InlineFlow {
         hasBorder ||
         style.backgroundImage != null ||
         (style.boxShadows?.isNotEmpty ?? false) ||
+        (style.outline?.isVisible ?? false) ||
         ((style.backgroundColor != null || hasBorder) && hasRadius) ||
         style.opacity != null ||
         style.overflowHidden == true;

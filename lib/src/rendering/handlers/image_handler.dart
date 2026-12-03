@@ -201,6 +201,9 @@ class ImageHandler extends HtmlElementHandler {
         borderRadiusPercent: style.borderRadiusPercent,
         borderRadiusGeometry: style.borderRadiusGeometry,
         opacity: style.opacity,
+        // Shadows and the outline are drawn around the image's border box.
+        boxShadows: style.boxShadows,
+        outline: style.outline,
       ),
       inline: true,
     );

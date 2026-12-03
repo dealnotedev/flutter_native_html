@@ -228,6 +228,68 @@ void main() {
     });
   });
 
+  group('images', () {
+    // A 1x1 transparent PNG.
+    const png =
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAf'
+        'FcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
+    testWidgets('a block image draws its box-shadow and outline', (
+      tester,
+    ) async {
+      // Chrome: the 5px spread shadow around the 40x20 image at (12,12):
+      // green at (7,20), (9,20) and (30,7).
+      var pixel = await _render(
+        tester,
+        '<div style="padding:12px"><img src="$png" width="40" height="20" '
+        'style="display:block;box-shadow:0 0 0 5px #0f0"></div>',
+      );
+      expect(pixel(8, 20), _rgb(0, 255, 0));
+      expect(pixel(30, 8), _rgb(0, 255, 0));
+      expect(pixel(30, 2), _rgb(255, 255, 255));
+      // The outline 2px outside it: green at (8,20) and (30,8).
+      pixel = await _render(
+        tester,
+        '<div style="padding:12px"><img src="$png" width="40" height="20" '
+        'style="display:block;outline:3px solid #0f0;outline-offset:2px">'
+        '</div>',
+      );
+      expect(pixel(8, 20), _rgb(0, 255, 0));
+      expect(pixel(30, 8), _rgb(0, 255, 0));
+      expect(pixel(30, 4), _rgb(255, 255, 255));
+    });
+
+    testWidgets('an inline image draws its box-shadow', (tester) async {
+      final pixel = await _render(
+        tester,
+        '<div style="padding:12px;line-height:0"><img src="$png" '
+        'width="40" height="20" style="box-shadow:0 0 0 5px #0f0"></div>',
+      );
+      expect(pixel(8, 20), _rgb(0, 255, 0));
+    });
+  });
+
+  group('inline outlines', () {
+    testWidgets('a link and a span draw their outline', (tester) async {
+      // Chrome: red left of the text at (7..9, 20) and above and below it
+      // at x=30.
+      for (final element in [
+        '<a href="https://example.com" style="outline:3px solid red">xxxx</a>',
+        '<span style="outline:3px solid red;background:#ff0">xxxx</span>',
+      ]) {
+        final pixel = await _render(
+          tester,
+          '<div style="margin:10px;font-size:16px;line-height:20px">'
+          '$element</div>',
+        );
+        expect(pixel(8, 20), _rgb(255, 0, 0), reason: element);
+        expect(pixel(30, 10), _rgb(255, 0, 0), reason: element);
+        expect(pixel(30, 29), _rgb(255, 0, 0), reason: element);
+        expect(pixel(3, 20), _rgb(255, 255, 255), reason: element);
+      }
+    });
+  });
+
   group('opacity and visibility', () {
     testWidgets('opacity applies to the shadow and outline too', (
       tester,
