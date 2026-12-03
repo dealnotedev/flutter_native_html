@@ -25,9 +25,27 @@ void main() {
         HtmlTrackerHeuristics.classify(
           _u('https://example.com/a.gif'),
           declaredWidth: HtmlTrackerHeuristics.maxTrackerSide,
-          declaredHeight: 40,
+          declaredHeight: HtmlTrackerHeuristics.maxTrackerSide,
         ),
         {HtmlTrackerSignal.tinyImage},
+      );
+      // The image policy's rule: a spacer or a rule larger along its other
+      // side is not a tracking pixel.
+      expect(
+        HtmlTrackerHeuristics.classify(
+          _u('https://example.com/a.gif'),
+          declaredWidth: HtmlTrackerHeuristics.maxTrackerSide,
+          declaredHeight: 40,
+        ),
+        isEmpty,
+      );
+      expect(
+        HtmlTrackerHeuristics.classify(
+          _u('https://example.com/a.gif'),
+          declaredWidth: 600,
+          declaredHeight: 1,
+        ),
+        isEmpty,
       );
       expect(
         HtmlTrackerHeuristics.classify(

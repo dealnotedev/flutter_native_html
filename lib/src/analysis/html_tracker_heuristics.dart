@@ -3,8 +3,10 @@ import '../parsing/url_normalizer.dart';
 /// Why an image looks like a tracking pixel (see
 /// [HtmlTrackerHeuristics.classify]).
 enum HtmlTrackerSignal {
-  /// A declared side of at most [HtmlTrackerHeuristics.maxTrackerSide] px,
-  /// such as `width="1" height="1"` or `width:0`.
+  /// A tracking pixel's declared size ([HtmlTrackerHeuristics.isTrackerSize]):
+  /// every declared side at most [HtmlTrackerHeuristics.maxTrackerSide] px,
+  /// such as `width="1" height="1"` or a lone `width:0`. A `1x20` spacer and
+  /// a `600x1` rule are not.
   tinyImage,
 
   /// The image is not visible: `visibility:hidden`, `opacity:0`, or inside
@@ -41,6 +43,19 @@ abstract final class HtmlTrackerHeuristics {
   /// small.
   static const double maxTrackerSide = 2;
 
+  /// Whether a declared size is a tracking pixel's: at least one side is
+  /// declared and every declared side is at most [maxTrackerSide] px. So
+  /// `1x1`, `0x0`, a lone `width=1` and a lone `height=1` are, while a
+  /// `1x20` spacer and a `600x1` rule are not.
+  ///
+  /// The image policy skips such images (`HtmlImageRequest.looksLikeTracker`)
+  /// and [classify] reports them as [HtmlTrackerSignal.tinyImage].
+  static bool isTrackerSize({double? declaredWidth, double? declaredHeight}) {
+    if (declaredWidth == null && declaredHeight == null) return false;
+    return (declaredWidth == null || declaredWidth <= maxTrackerSide) &&
+        (declaredHeight == null || declaredHeight <= maxTrackerSide);
+  }
+
   /// The tracker signals of an image at [uri]. Only `http:` and `https:`
   /// URIs get signals; a null or other URI gives an empty set.
   ///
@@ -57,9 +72,11 @@ abstract final class HtmlTrackerHeuristics {
     if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
       return const {};
     }
-    bool tiny(double? side) => side != null && side <= maxTrackerSide;
     final signals = <HtmlTrackerSignal>{
-      if (tiny(declaredWidth) || tiny(declaredHeight))
+      if (isTrackerSize(
+        declaredWidth: declaredWidth,
+        declaredHeight: declaredHeight,
+      ))
         HtmlTrackerSignal.tinyImage,
       if (hidden) HtmlTrackerSignal.hiddenImage,
       if (isTrackingUrl(uri)) HtmlTrackerSignal.trackingUrl,

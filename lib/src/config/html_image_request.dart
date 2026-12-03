@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart' show Size;
 
+import '../analysis/html_tracker_heuristics.dart';
+
 /// What an image request paints.
 enum HtmlImageKind {
   /// An `<img>` element: its `src`, or the candidate chosen from its
@@ -141,19 +143,23 @@ class HtmlImageRequest {
   ///
   /// Only images ([HtmlImageKind.image]) can be trackers; backgrounds and
   /// list markers never are. An image is one when it is hidden ([isHidden])
-  /// or when at least one side is declared and every declared side is at
-  /// most 2 CSS px. So `1x1`, `0x0`, a lone `width=1` and a lone `height=1`
-  /// are trackers, while a `1x20` spacer and a `600x1` rule are not.
+  /// or when its declared size is a tracking pixel's
+  /// ([HtmlTrackerHeuristics.isTrackerSize]: at least one side is declared
+  /// and every declared side is at most
+  /// [HtmlTrackerHeuristics.maxTrackerSide] CSS px). So `1x1`, `0x0`, a lone
+  /// `width=1` and a lone `height=1` are trackers, while a `1x20` spacer and
+  /// a `600x1` rule are not.
   ///
-  /// The message analysis uses the same rule.
-  bool get looksLikeTracker {
-    if (kind != HtmlImageKind.image) return false;
-    if (isHidden) return true;
-    final width = declaredWidth;
-    final height = declaredHeight;
-    if (width == null && height == null) return false;
-    return (width == null || width <= 2) && (height == null || height <= 2);
-  }
+  /// These are the size and hidden signals of [HtmlTrackerHeuristics.classify],
+  /// which the message analysis uses. Its URL and tracker-host signals are
+  /// not applied here, so the policy never skips an image only for its URL.
+  bool get looksLikeTracker =>
+      kind == HtmlImageKind.image &&
+      (isHidden ||
+          HtmlTrackerHeuristics.isTrackerSize(
+            declaredWidth: declaredWidth,
+            declaredHeight: declaredHeight,
+          ));
 
   /// A copy with the given fields replaced.
   HtmlImageRequest copyWith({

@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../../analysis/html_tracker_heuristics.dart';
 import '../../config/html_image_info.dart';
 import '../../config/html_image_providers.dart';
 import '../../config/html_image_request.dart';
@@ -646,7 +647,8 @@ class ImageHandler extends HtmlElementHandler {
     final config = context.config;
     final style = context.style;
     final mode = config.blockedImagePlaceholder;
-    bool tiny(double? size) => size != null && size <= 2;
+    bool tiny(double? size) =>
+        size != null && size <= HtmlTrackerHeuristics.maxTrackerSide;
 
     // Tracking pixels and spacers (at most 2 px on a side) never show a
     // placeholder. A spacer that is larger along its other side keeps that
@@ -1075,7 +1077,8 @@ class ImageHandler extends HtmlElementHandler {
     required double? widthFactor,
   }) {
     if (height == null) return _fallback(context, alt);
-    bool tiny(double? size) => size != null && size <= 2;
+    bool tiny(double? size) =>
+        size != null && size <= HtmlTrackerHeuristics.maxTrackerSide;
     if (tiny(width) || tiny(height)) return const SizedBox.shrink();
     if (alt != null && alt.trim().isEmpty) return const SizedBox.shrink();
     final style = context.style;
