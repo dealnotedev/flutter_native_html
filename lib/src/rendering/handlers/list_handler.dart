@@ -3,7 +3,6 @@ import 'package:html/dom.dart' as dom;
 
 import '../../css/html_style.dart';
 import '../../css/list_counter_styles.dart';
-import '../builder/build_session.dart';
 import '../builder/predicates.dart';
 import '../builder/text_style_application.dart';
 import '../builder/whitespace.dart';
@@ -186,9 +185,10 @@ class _ItemMarker {
     final style = ctx.style;
     final type = style.listStyleType ?? 'disc';
     final url = style.listStyleImage;
+    // A blocked image falls back to the type's marker.
     final image = url == null || url == 'none'
         ? null
-        : _resolveImage(ctx.builder.session, url);
+        : ctx.builder.session.resolveCssImage(url);
     final kind = CssCounterStyles.markerFor(
       type,
       CssCounterStyles.isOrdinal(type)
@@ -197,17 +197,6 @@ class _ItemMarker {
     );
     if (kind == null && image == null) return null;
     return _ItemMarker(kind, image);
-  }
-
-  /// The provider of a marker image [url] under the image policy, or null
-  /// when it is blocked: the marker then falls back to the type.
-  static ImageProvider? _resolveImage(BuildSession session, String url) {
-    if (url.trimLeft().toLowerCase().startsWith('data:') &&
-        !session.allowDataUriImages) {
-      return null;
-    }
-    final resolution = session.imageResolver.resolve(url, const {});
-    return resolution.hasImage ? resolution.provider : null;
   }
 
   /// The marker as the first inline box of an inside marker's line.

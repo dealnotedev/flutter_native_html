@@ -130,7 +130,7 @@ class BoxDecorator {
     // box, and rounded borders Flutter cannot round.
     final paintLayers = hidden
         ? const <CssPaintLayer>[]
-        : cssPaintLayers(style, resolveUrl: _resolveBackgroundUrl);
+        : cssPaintLayers(style, resolveUrl: session.resolveCssImage);
     final shadows = hidden
         ? const <CssBoxShadow>[]
         : style.boxShadows ?? const <CssBoxShadow>[];
@@ -451,18 +451,6 @@ class BoxDecorator {
       );
     }
     return result;
-  }
-
-  /// The provider of a background image [url] under the image policy, or
-  /// null when it is blocked (data URIs when not allowed, remote images
-  /// when remote images are off).
-  ImageProvider? _resolveBackgroundUrl(String url) {
-    if (url.trimLeft().toLowerCase().startsWith('data:') &&
-        !session.allowDataUriImages) {
-      return null;
-    }
-    final resolution = session.imageResolver.resolve(url, const {});
-    return resolution.hasImage ? resolution.provider : null;
   }
 
   static bool _canRoundBorder(Border border) {

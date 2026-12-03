@@ -863,12 +863,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       // The background image policy, as the box decoration applies it.
       paintsBackgroundImage: (url) {
         final session = builder?.session;
-        if (session == null) return true;
-        if (url.trimLeft().toLowerCase().startsWith('data:') &&
-            !session.allowDataUriImages) {
-          return false;
-        }
-        return session.imageResolver.resolve(url, const {}).hasImage;
+        return session == null || session.resolveCssImage(url) != null;
       },
       linkColor: config.linkColor,
       documentColorScheme: parsed.colorScheme,

@@ -84,6 +84,17 @@ class BuildSession {
   late final HtmlImageResolver imageResolver = config.imageResolver
       .forDocument();
 
+  /// The provider of a CSS image [url] (a background layer, a list marker
+  /// image) under the image policy, or null when it is blocked: a data URI
+  /// when they are not allowed, a remote image when remote images are off.
+  ImageProvider? resolveCssImage(String url) {
+    if (url.trimLeft().toLowerCase().startsWith('data:') &&
+        !allowDataUriImages) {
+      return null;
+    }
+    return imageResolver.resolve(url, const {}).provider;
+  }
+
   /// The locale of the surrounding [Localizations], used by link detection.
   late final Locale? locale = buildContext
       .findAncestorWidgetOfExactType<Localizations>()
