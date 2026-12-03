@@ -878,6 +878,10 @@ class _RenderImageSlot extends RenderProxyBox {
   void performLayout() {
     super.performLayout();
     if (size.width > 0) onLaidOut(size.width);
+    // The image moved or changed size: its cached offset is stale (an
+    // enclosing relayout boundary may keep the message root from laying out
+    // again).
+    _tracker?.visibility.markLayout();
   }
 
   // A bitmap has no baseline; the error widget's is the child's.
