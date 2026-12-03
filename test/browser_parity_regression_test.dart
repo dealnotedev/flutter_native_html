@@ -1253,7 +1253,8 @@ void main() {
         .widgetList<RichText>(find.byType(RichText))
         .singleWhere((text) => text.text.toPlainText() == label)
         .textAlign;
-    expect(alignment('Support'), TextAlign.start);
+    // `start`, resolved against the LTR direction by the cascade.
+    expect(alignment('Support'), TextAlign.left);
     expect(alignment('CSS aligned'), TextAlign.center);
   });
 

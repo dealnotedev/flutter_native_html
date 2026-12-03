@@ -35,6 +35,98 @@ enum CssBackgroundRepeat { repeat, repeatX, repeatY, noRepeat }
 
 enum CssBorderStyle { none, solid, dashed, dotted, doubleLine }
 
+/// CSS `unicode-bidi` values.
+///
+/// The computed value is recorded on [HtmlStyle.unicodeBidi]. Flutter's
+/// paragraph engine lays out each paragraph with the Unicode bidirectional
+/// algorithm; the embedding levels these values open are not applied yet.
+enum CssUnicodeBidi {
+  /// `normal`: no embedding level of its own.
+  normal,
+
+  /// `embed`: opens an embedding level in the element's `direction`.
+  embed,
+
+  /// `isolate`: lays the content out as a separate paragraph would be
+  /// (`<bdi>`, and elements with a `dir` attribute).
+  isolate,
+
+  /// `bidi-override`: orders the content strictly in the element's
+  /// `direction`, ignoring the characters' own directionality (`<bdo>`).
+  bidiOverride,
+
+  /// `isolate-override`: [isolate] and [bidiOverride] together.
+  isolateOverride,
+
+  /// `plaintext`: each paragraph takes the direction of its first strong
+  /// character.
+  plaintext,
+}
+
+/// One text decoration that a decorating box draws over its text and the
+/// text of its in-flow descendants (CSS Text Decoration 3 §2.1).
+///
+/// `text-decoration` is not inherited: it is propagated. A box with
+/// `text-decoration-line: underline` draws one underline, in its own
+/// decoration colour and style, across all of its inline content, nested
+/// elements included. A descendant may add a line of its own but cannot
+/// remove the ancestor's (`text-decoration: none` on a child of `<u>` keeps
+/// the underline). Propagation stops at inline-blocks, floats and absolutely
+/// positioned boxes, whose content starts afresh.
+///
+/// [HtmlStyle.propagatedDecorations] lists the decorations a text run
+/// receives from its ancestors, outermost first.
+@immutable
+class HtmlTextDecoration {
+  /// A decoration drawing [line] in [color] with [style].
+  const HtmlTextDecoration({
+    required this.line,
+    this.color,
+    this.style = TextDecorationStyle.solid,
+    this.thickness,
+    this.underlineOffset,
+  });
+
+  /// The lines drawn (underline, overline, line-through, or a combination).
+  final TextDecoration line;
+
+  /// The colour of the lines: the decorating box's `text-decoration-color`,
+  /// which defaults to its own `color`. Null draws them in the text colour.
+  final Color? color;
+
+  /// The stroke style (`text-decoration-style`).
+  final TextDecorationStyle style;
+
+  /// The stroke thickness in logical px (`text-decoration-thickness`), or
+  /// null for the font's own thickness (`auto` / `from-font`).
+  final double? thickness;
+
+  /// `text-underline-offset` in logical px, or null for `auto`.
+  ///
+  /// Recorded for custom handlers. Flutter's text engine places the
+  /// underline from the font's metrics and offers no offset, so the
+  /// built-in rendering does not move the line.
+  final double? underlineOffset;
+
+  @override
+  bool operator ==(Object other) =>
+      other is HtmlTextDecoration &&
+      other.line == line &&
+      other.color == color &&
+      other.style == style &&
+      other.thickness == thickness &&
+      other.underlineOffset == underlineOffset;
+
+  @override
+  int get hashCode =>
+      Object.hash(line, color, style, thickness, underlineOffset);
+
+  @override
+  String toString() =>
+      'HtmlTextDecoration($line, color: $color, style: $style'
+      '${thickness == null ? '' : ', thickness: $thickness'})';
+}
+
 /// A simplified, side-aware box edge (margin/padding) expressed in CSS lengths
 /// so it can be resolved against the current font size and container width.
 @immutable
@@ -169,10 +261,16 @@ class HtmlStyle {
     this.fallbackFontFamily,
     this.textDecoration,
     this.textDecorationColor,
+    this.textDecorationStyle,
+    this.textDecorationThickness,
+    this.textUnderlineOffset,
+    this.propagatedDecorations,
+    this.locale,
     this.lineHeight,
     this.lineHeightPx,
     this.letterSpacing,
     this.textAlign,
+    this.logicalTextAlign,
     this.legacyTextAlign,
     this.blockAlign,
     this.cellTextAlign,
@@ -183,6 +281,12 @@ class HtmlStyle {
     this.visibilityHidden,
     this.pointerEventsNone,
     this.textDirection,
+    this.unicodeBidi,
+    @Deprecated(
+      'Links no longer force their colour onto descendants: <font color> '
+      'and author colours inside a link win, as in a browser. The field is '
+      'ignored.',
+    )
     this.anchorColor,
     this.display,
     this.alignItems,
@@ -227,12 +331,56 @@ class HtmlStyle {
   final FontStyle? fontStyle;
   final List<String>? fontFamilies;
   final String? fallbackFontFamily;
+
+  /// This element's own `text-decoration-line` (not inherited).
+  ///
+  /// [TextDecoration.none] when the element sets `none`; null when unset.
+  /// The decorations its text receives from ancestors are
+  /// [propagatedDecorations]; [inheritedOnly] appends this element's own
+  /// decoration to the list its children receive.
   final TextDecoration? textDecoration;
+
+  /// This element's own `text-decoration-color`; null for `currentcolor`
+  /// (the element's [color]).
   final Color? textDecorationColor;
+
+  /// This element's own `text-decoration-style`; null for `solid`.
+  final TextDecorationStyle? textDecorationStyle;
+
+  /// This element's own `text-decoration-thickness` in logical px; null for
+  /// `auto` / `from-font`.
+  final double? textDecorationThickness;
+
+  /// This element's own `text-underline-offset` in logical px; null for
+  /// `auto`. See [HtmlTextDecoration.underlineOffset].
+  final double? textUnderlineOffset;
+
+  /// The decorations propagated to this element's text by its decorating
+  /// ancestors, outermost first (see [HtmlTextDecoration]). Null when no
+  /// ancestor decorates its content.
+  final List<HtmlTextDecoration>? propagatedDecorations;
+
+  /// The language of the element's text, from the nearest `lang` (or
+  /// `xml:lang`) attribute (inherited). Selects locale-specific glyphs,
+  /// such as the Japanese or the Chinese form of a Han character, through
+  /// [TextStyle.locale]. Null when the language is unknown.
+  final Locale? locale;
+
   final double? lineHeight; // multiplier (CSS unitless / percent line-height)
   final double? lineHeightPx; // absolute line-height in px (inherited as-is)
   final double? letterSpacing;
+
+  /// The used `text-align`. The logical values `start` and `end` are
+  /// resolved against this element's [textDirection] into
+  /// [TextAlign.left] or [TextAlign.right]; the keyword itself is kept in
+  /// [logicalTextAlign], so a descendant with another direction resolves
+  /// it against its own.
   final TextAlign? textAlign;
+
+  /// The logical `text-align` keyword ([TextAlign.start] or
+  /// [TextAlign.end]) behind [textAlign] (inherited), or null when the
+  /// alignment is physical or unset.
+  final TextAlign? logicalTextAlign;
 
   /// HTML alignment hints inherit through blocks, but reset at a table.
   /// Authored CSS text-align continues to inherit into table cells.
@@ -251,9 +399,19 @@ class HtmlStyle {
   // right-to-left, the email trick for "image on the right" with image-first
   // source order.
   final TextDirection? textDirection;
-  // The enclosing `<a>`'s colour, propagated to descendants so a block inside a
-  // link (e.g. a `<p>` with `p{color:#666}`) still shows the link colour, as
-  // email clients render it. Overrides author element rules, not inline colour.
+
+  /// The computed `unicode-bidi` (not inherited): [CssUnicodeBidi.isolate]
+  /// for `<bdi>` and elements with a `dir` attribute,
+  /// [CssUnicodeBidi.bidiOverride] for `<bdo>`, or the author's value.
+  final CssUnicodeBidi? unicodeBidi;
+
+  /// Formerly the enclosing link's colour, forced onto every descendant.
+  /// Ignored: colours inside a link follow the cascade, as in a browser.
+  @Deprecated(
+    'Links no longer force their colour onto descendants: <font color> and '
+    'author colours inside a link win, as in a browser. The field is '
+    'ignored.',
+  )
   final Color? anchorColor;
 
   // --- Non-inherited (box) properties ---
@@ -328,10 +486,15 @@ class HtmlStyle {
 
   /// Returns a cached copy carrying only inherited CSS properties. Box
   /// properties are dropped so they don't leak down the tree.
+  ///
+  /// This element's own text decoration ([textDecoration] with its colour,
+  /// style and thickness) is not inherited: it is appended to the
+  /// [propagatedDecorations] the children receive ([decorationsForText]).
   HtmlStyle inheritedOnly() => _inheritedStyles[this] ??= HtmlStyle(
     resets: {
       if (resets.contains('line-height')) 'line-height',
       if (resets.contains('letter-spacing')) 'letter-spacing',
+      if (resets.contains('lang')) 'lang',
     },
     color: color,
     fontSize: fontSize,
@@ -339,12 +502,13 @@ class HtmlStyle {
     fontStyle: fontStyle,
     fontFamilies: fontFamilies,
     fallbackFontFamily: fallbackFontFamily,
-    textDecoration: textDecoration,
-    textDecorationColor: textDecorationColor,
+    propagatedDecorations: decorationsForText,
+    locale: locale,
     lineHeight: lineHeight,
     lineHeightPx: lineHeightPx,
     letterSpacing: letterSpacing,
     textAlign: textAlign,
+    logicalTextAlign: logicalTextAlign,
     legacyTextAlign: legacyTextAlign,
     textTransform: textTransform,
     whiteSpace: whiteSpace,
@@ -353,9 +517,38 @@ class HtmlStyle {
     visibilityHidden: visibilityHidden,
     pointerEventsNone: pointerEventsNone,
     textDirection: textDirection,
-    anchorColor: anchorColor,
     listStyleType: listStyleType,
   );
+
+  /// This element's own decoration as an [HtmlTextDecoration] (its colour
+  /// defaulting to [color]), or null when it draws none.
+  HtmlTextDecoration? get ownDecoration {
+    final line = textDecoration;
+    if (line == null || line == TextDecoration.none) return null;
+    return HtmlTextDecoration(
+      line: line,
+      color: textDecorationColor ?? color,
+      style: textDecorationStyle ?? TextDecorationStyle.solid,
+      thickness: textDecorationThickness,
+      underlineOffset: textUnderlineOffset,
+    );
+  }
+
+  /// The decorations drawn on this element's text and on the text of its
+  /// in-flow descendants: [propagatedDecorations] followed by
+  /// [ownDecoration], outermost first. Null when there are none.
+  List<HtmlTextDecoration>? get decorationsForText {
+    final own = ownDecoration;
+    final propagated = propagatedDecorations;
+    if (own == null) {
+      return propagated == null || propagated.isEmpty ? null : propagated;
+    }
+    if (propagated == null || propagated.isEmpty) return [own];
+    // `<u><u>` draws one underline: repeating the same decoration adds
+    // nothing but work.
+    if (propagated.last == own) return propagated;
+    return List.unmodifiable([...propagated, own]);
+  }
 
   /// Cascades [other] over this style: any property [other] sets wins, the rest
   /// fall through to this.
@@ -377,6 +570,15 @@ class HtmlStyle {
       other.lineHeight != null || other.lineHeightPx != null,
     );
     specified('letter-spacing', other.letterSpacing != null);
+    specified('lang', other.locale != null);
+    specified('text-decoration', other.propagatedDecorations != null);
+    specified('text-decoration-color', other.textDecorationColor != null);
+    specified('text-decoration-style', other.textDecorationStyle != null);
+    specified(
+      'text-decoration-thickness',
+      other.textDecorationThickness != null,
+    );
+    specified('text-underline-offset', other.textUnderlineOffset != null);
     return HtmlStyle(
       resets: mergedResets,
       color: other.color ?? color,
@@ -397,7 +599,23 @@ class HtmlStyle {
       fontFamilies: other.fontFamilies ?? fontFamilies,
       fallbackFontFamily: other.fallbackFontFamily ?? fallbackFontFamily,
       textDecoration: other.textDecoration ?? textDecoration,
-      textDecorationColor: other.textDecorationColor ?? textDecorationColor,
+      textDecorationColor: other.resets.contains('text-decoration-color')
+          ? null
+          : other.textDecorationColor ?? textDecorationColor,
+      textDecorationStyle: other.resets.contains('text-decoration-style')
+          ? null
+          : other.textDecorationStyle ?? textDecorationStyle,
+      textDecorationThickness:
+          other.resets.contains('text-decoration-thickness')
+          ? null
+          : other.textDecorationThickness ?? textDecorationThickness,
+      textUnderlineOffset: other.resets.contains('text-underline-offset')
+          ? null
+          : other.textUnderlineOffset ?? textUnderlineOffset,
+      propagatedDecorations: other.resets.contains('text-decoration')
+          ? null
+          : other.propagatedDecorations ?? propagatedDecorations,
+      locale: other.resets.contains('lang') ? null : other.locale ?? locale,
       lineHeight:
           other.resets.contains('line-height') || other.lineHeightPx != null
           ? null
@@ -410,6 +628,9 @@ class HtmlStyle {
           ? null
           : other.letterSpacing ?? letterSpacing,
       textAlign: other.textAlign ?? textAlign,
+      logicalTextAlign: other.textAlign != null
+          ? other.logicalTextAlign
+          : other.logicalTextAlign ?? logicalTextAlign,
       legacyTextAlign: other.textAlign != null
           ? other.legacyTextAlign ?? false
           : other.legacyTextAlign ?? legacyTextAlign,
@@ -422,7 +643,7 @@ class HtmlStyle {
       visibilityHidden: other.visibilityHidden ?? visibilityHidden,
       pointerEventsNone: other.pointerEventsNone ?? pointerEventsNone,
       textDirection: other.textDirection ?? textDirection,
-      anchorColor: other.anchorColor ?? anchorColor,
+      unicodeBidi: other.unicodeBidi ?? unicodeBidi,
       display: other.display ?? display,
       alignItems: other.alignItems ?? alignItems,
       justifyContent: other.justifyContent ?? justifyContent,
@@ -461,8 +682,17 @@ class HtmlStyle {
   }
 
   /// Projects the text-affecting properties into a Flutter [TextStyle].
+  ///
+  /// The decorations are [decorationsForText]. A [TextStyle] has one
+  /// decoration colour, style and thickness, so when the decorating boxes
+  /// disagree the lines take those of the innermost one (Chrome draws each
+  /// box's lines in its own colour).
   TextStyle toTextStyle() {
     final families = _resolvedFontFamilies();
+    final decorations = decorationsForText;
+    final innermost = decorations?.last;
+    final thickness = innermost?.thickness;
+    final hidden = visibilityHidden == true;
     return TextStyle(
       // CSS inheritance has already been resolved in HtmlStyle. Inheriting a
       // second time from Flutter would reintroduce theme height/letter spacing
@@ -479,10 +709,23 @@ class HtmlStyle {
       fontFamilyFallback: (families != null && families.length > 1)
           ? families.sublist(1)
           : null,
-      decoration: textDecoration,
-      decorationColor: visibilityHidden == true
+      decoration: decorations == null
+          ? TextDecoration.none
+          : decorations.length == 1
+          ? innermost!.line
+          : TextDecoration.combine([
+              for (final decoration in decorations) decoration.line,
+            ]),
+      decorationColor: hidden
           ? const Color(0x00000000)
-          : textDecorationColor ?? (textDecoration == null ? null : color),
+          : innermost?.color ?? (innermost == null ? null : color),
+      decorationStyle: innermost?.style,
+      // Flutter scales the font's own stroke; Skia falls back to a stroke
+      // of fontSize / 14 for fonts without underline metrics.
+      decorationThickness: thickness == null || resolvedFontSize <= 0
+          ? null
+          : thickness / (resolvedFontSize / 14),
+      locale: locale,
       // An absolute px line-height resolves against THIS element's font size
       // (so an inherited fixed line-height isn't scaled by a child's larger
       // font); otherwise use the unitless/percent multiplier.

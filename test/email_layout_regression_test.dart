@@ -653,9 +653,11 @@ void main() {
       <div align="center"><div><table width="400" cellpadding="0" cellspacing="0"><tr><td>Legacy</td></tr></table></div></div>
       <div style="text-align:center"><table width="400" cellpadding="0" cellspacing="0"><tr><td>Authored</td></tr></table></div>
     ''');
+      // The table resets the alignment to `start`, which the cascade
+      // resolves against the (LTR) direction: left, as in Chrome.
       expect(
         tester.widget<Text>(find.text('Legacy')).textAlign,
-        TextAlign.start,
+        TextAlign.left,
       );
       expect(
         tester.widget<Text>(find.text('Authored')).textAlign,

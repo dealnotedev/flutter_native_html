@@ -1042,15 +1042,24 @@ class CssDeclarationMapper {
     return decorations.isEmpty ? null : TextDecoration.combine(decorations);
   }
 
+  /// `start` and `end` stay logical: the style resolver resolves them
+  /// against the element's direction (and `match-parent` against the
+  /// parent's; the `-webkit-` values also align block children there).
   static TextAlign? _textAlign(String value) {
     switch (value.trim().toLowerCase()) {
       case 'left':
-      case 'start':
+      case '-webkit-left':
         return TextAlign.left;
       case 'right':
-      case 'end':
+      case '-webkit-right':
         return TextAlign.right;
+      case 'start':
+      case 'match-parent':
+        return TextAlign.start;
+      case 'end':
+        return TextAlign.end;
       case 'center':
+      case '-webkit-center':
         return TextAlign.center;
       case 'justify':
         return TextAlign.justify;

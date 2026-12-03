@@ -33,24 +33,11 @@ class AnchorHandler extends HtmlElementHandler {
   List<HtmlBuildResult> build(dom.Element element, HtmlRenderContext context) {
     final href = element.attributes['href'];
 
-    // Apply optional link-color override before building children so it
-    // cascades into the link's text.
-    var childInherited = context.childInherited;
-    final linkColor = context.config.linkColor;
-    if (linkColor != null) {
-      childInherited = childInherited.merge(HtmlStyle(color: linkColor));
-    }
-    // Propagate the link's colour as `anchorColor` so a block inside the link
-    // (e.g. a `<p>` matched by `p{color:#666}`) still renders in the link
-    // colour, the way email clients colour an entire link.
-    final anchorColor = linkColor ?? context.style.color;
-    if (anchorColor != null) {
-      childInherited = childInherited.merge(
-        HtmlStyle(anchorColor: anchorColor),
-      );
-    }
-
-    final children = context.builder.buildChildNodes(element, childInherited);
+    // The link's colour (the user-agent link colour, `HtmlRenderConfig
+    // .linkColor`, below the author's) is inherited like any colour: a
+    // `<font color>` or an author colour inside the link wins, as in a
+    // browser.
+    final children = context.buildChildren(element);
 
     final interactive =
         href != null &&
@@ -140,7 +127,10 @@ class AnchorHandler extends HtmlElementHandler {
             : null;
         final inlineImage =
             image != null &&
-            context.builder.contextFor(image, childInherited).style.display !=
+            context.builder
+                    .contextFor(image, context.childInherited)
+                    .style
+                    .display !=
                 CssDisplay.block;
         // An icon-only button (a single <img> in an inline-block <a>). Lay the
         // image out directly instead of through a text run — a WidgetSpan in a

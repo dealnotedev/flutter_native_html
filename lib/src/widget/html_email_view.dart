@@ -809,6 +809,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       colorTransform: colors.adapt
           ? EmailColorTransform(darkBackgroundColor: colors.canvas)
           : null,
+      linkColor: config.linkColor,
     );
 
     final builder = HtmlTreeBuilder(

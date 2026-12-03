@@ -1,23 +1,28 @@
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
-import 'css_color.dart';
 import 'css_declaration_mapper.dart';
 import 'css_length.dart';
 import 'css_parser.dart';
 import 'css_selector.dart';
 import 'css_stylesheet.dart';
 import 'css_variables.dart';
+import 'bidi_direction.dart';
 import 'email_color_transform.dart';
 import 'html_style.dart';
+import 'legacy_html_values.dart';
+import 'text_decoration_values.dart';
+import 'user_agent_styles.dart';
 
 enum _BitmapBackdrop { visible, behindOpacityGroup }
 
 /// Runs the CSS cascade for a single element.
 ///
 /// Order (lowest priority first): inherited parent text properties → user-agent
-/// defaults for the tag → presentational HTML attributes (`align`, `bgcolor`,
-/// `<font>` …) → author stylesheet rules (by specificity) → inline `style=""`.
+/// defaults for the tag (`user_agent_styles.dart`) → presentational HTML
+/// attributes (`align`, `bgcolor`, `<font>` …, each only on the elements the
+/// HTML Rendering section maps it for) → author stylesheet rules (by
+/// specificity) → inline `style=""`.
 class StyleResolver {
   StyleResolver({
     required this.stylesheet,
@@ -26,6 +31,7 @@ class StyleResolver {
     this.brightness = Brightness.light,
     this.canvasColor = const Color(0xffffffff),
     this.colorTransform,
+    this.linkColor,
     CssMatchContext? matchContext,
     CssMediaEnvironment? media,
   }) : rootFontSize = rootStyle.resolvedFontSize,
@@ -49,6 +55,12 @@ class StyleResolver {
   final Color canvasColor;
   final EmailColorTransform? colorTransform;
   final CssMatchContext _matches;
+
+  /// The user-agent colour of links (`a[href]`, `area[href]`), the host's
+  /// `HtmlRenderConfig.linkColor`. Null selects a blue that stays readable
+  /// on the link's background ([defaultLinkColorFor]). A `<body link>`
+  /// colour and any author `color` win over it, as in a browser.
+  final Color? linkColor;
 
   /// The environment `@media` rules are evaluated in: [availableWidth],
   /// [brightness] and the host's other media features.
@@ -98,6 +110,7 @@ class StyleResolver {
     rootStyle: rootStyle.merge(const HtmlStyle(color: Color(0xff000000))),
     availableWidth: availableWidth,
     brightness: brightness,
+    linkColor: linkColor,
     matchContext: _matches,
     media: mediaEnvironment,
   );
@@ -223,6 +236,20 @@ class StyleResolver {
       ? const Color(0xff1155cc)
       : const Color(0xff1a0dab);
 
+  /// The quotation marks the user agent generates around [element]'s
+  /// content (`q::before` / `q::after`), or null for elements without
+  /// generated content and for a `<q>` whose author `quotes` is `none`.
+  /// [childInherited] is the style the element's children inherit.
+  (String, String)? quotesFor(dom.Element element, HtmlStyle childInherited) {
+    final tag = (element.localName ?? '').toLowerCase();
+    if (tag != 'q') return null;
+    if (computedDeclarationsFor(element)['quotes']?.trim().toLowerCase() ==
+        'none') {
+      return null;
+    }
+    return UserAgentStyles.quotesFor(element, tag, childInherited.locale);
+  }
+
   /// Per-instance memo of resolved styles. A [StyleResolver] is created fresh
   /// per build at a fixed [availableWidth], so an element always resolves to the
   /// same style given the same [inherited]. The table handler resolves the same
@@ -230,6 +257,11 @@ class StyleResolver {
   /// caching removes a large amount of redundant cascade work. Guarded by
   /// identity of [inherited] so a different inherited context never hits.
   final Map<dom.Element, ({HtmlStyle inherited, HtmlStyle result})> _cache = {};
+
+  /// The computed font size of [element]'s parent (the root font size for
+  /// the root).
+  double parentFontSizeOf(dom.Element element) =>
+      (_resolveParentStyle(element) ?? rootStyle).resolvedFontSize;
 
   HtmlStyle? _resolveParentStyle(dom.Element element) {
     final parent = element.parent;
@@ -258,7 +290,12 @@ class StyleResolver {
 
     final sheet = sheetDeclarationsFor(element);
     final inline = _inlineFor(element);
-    final ua = _userAgentStyle(tag, parentFontSize, inherited);
+    final ua = UserAgentStyles.of(
+      element,
+      tag,
+      parentFontSize: parentFontSize,
+      inherited: inherited,
+    );
     final parentCellAlignment = _parentCellAlignment(element, tag);
     final presentational = _presentationalStyle(
       element,
@@ -269,14 +306,6 @@ class StyleResolver {
           !inline.values.containsKey('text-align'),
     );
 
-    // The enclosing link's colour (if any) wins over author element rules like
-    // `p{color:#666}` — email clients colour the whole link — but still yields
-    // to the element's own inline colour. Applied between the author-normal and
-    // inline-normal layers.
-    final anchor = inherited.anchorColor != null
-        ? HtmlStyle(color: inherited.anchorColor)
-        : HtmlStyle.empty;
-
     // Cascade: normal layers in source priority, then `!important` layers on top
     // (author-important then inline-important) so a responsive `!important`
     // override beats an inline desktop value.
@@ -285,18 +314,15 @@ class StyleResolver {
     // element's own UA default — so an element that sets its own alignment
     // (e.g. `<center>`, whose UA is text-align:center) keeps it inside a
     // `<td align="left">` instead of being overridden by the cell.
+    //
+    // The `dir` and `lang` attributes act at the user-agent level
+    // (`[dir=rtl] { direction: rtl }`), so author CSS overrides them.
     final base = inherited
         .merge(parentCellAlignment)
+        .merge(_languageAndDirection(element, tag))
         .merge(ua)
-        .merge(presentational)
-        .merge(anchor);
+        .merge(presentational);
     final declarations = computedDeclarationsFor(element);
-    // Preserve the email-specific enclosing-anchor colour priority.
-    if (inherited.anchorColor != null &&
-        !inline.values.containsKey('color') &&
-        !sheet.important.contains('color')) {
-      declarations.remove('color');
-    }
     // Compute related values together: line-height and letter-spacing depend
     // on the final font-size even when they originate in different layers.
     var result = base.merge(
@@ -325,6 +351,7 @@ class StyleResolver {
         HtmlStyle(fontSize: fontSize.clamp(minFontSize, maxFontSize)),
       );
     }
+    result = _textAfterCascade(element, result, inherited, declarations);
     // Table padding has no used value in the collapsing border model. A
     // table element styled as a block still has ordinary box padding.
     if (result.borderCollapse == true &&
@@ -381,8 +408,20 @@ class StyleResolver {
       _backgrounds[element.parent] ?? canvasColor,
     );
     _backgrounds[element] = background;
-    if (tag == 'a' && !declarations.containsKey('color')) {
-      result = result.merge(HtmlStyle(color: defaultLinkColorFor(element)));
+    // The user-agent `:link` colour: below every author colour (a
+    // `color:inherit` included) and the `<body link>` hint, above the
+    // inherited colour. Text inside the link inherits it like any colour,
+    // so a `<font color>` or an author colour inside the link wins.
+    if (UserAgentStyles.isLink(element, tag) &&
+        !declarations.containsKey('color')) {
+      result = result.merge(
+        HtmlStyle(
+          color:
+              _bodyLinkColor(element) ??
+              linkColor ??
+              defaultLinkColorFor(element),
+        ),
+      );
     }
     if (colorTransform != null && !hasImage) {
       result = colorTransform!.apply(result, background);
@@ -390,6 +429,154 @@ class StyleResolver {
     _cache[element] = (inherited: inherited, result: result);
     return result;
   }
+
+  /// The `dir` and `lang` attributes of [element]: its direction (`dir=auto`
+  /// and `<bdi>` resolved from the first strong character of the text) and
+  /// its language (`lang=""` declares it unknown).
+  HtmlStyle _languageAndDirection(dom.Element element, String tag) {
+    final lang = BidiDirection.langAttribute(element);
+    final direction = BidiDirection.of(element, tag);
+    if (lang == null && direction == null) return HtmlStyle.empty;
+    final locale = lang == null ? null : BidiDirection.localeOf(lang);
+    return HtmlStyle(
+      textDirection: direction,
+      locale: locale,
+      resets: lang != null && locale == null ? const {'lang'} : const {},
+    );
+  }
+
+  /// Applies the computed values the declaration mapper leaves to the
+  /// cascade: the element's own text decoration (the shorthand and its
+  /// longhands, in cascade order), `unicode-bidi`, the logical `text-align`
+  /// values (`start`, `end`, `match-parent`) resolved against the element's
+  /// direction, the `-webkit-` alignments, and the end of decoration
+  /// propagation at inline-blocks, floats and absolutely positioned boxes.
+  HtmlStyle _textAfterCascade(
+    dom.Element element,
+    HtmlStyle style,
+    HtmlStyle inherited,
+    Map<String, String> declarations,
+  ) {
+    var result = style;
+    final decoration = DeclaredTextDecoration.from(
+      declarations,
+      fontSize: result.resolvedFontSize,
+      rootFontSize: rootFontSize,
+    );
+    if (decoration != null) {
+      // A declared `currentcolor` or `auto` replaces a user-agent value
+      // (`abbr[title]` is dotted until `text-decoration: underline`).
+      result = result.merge(
+        HtmlStyle(
+          resets: {
+            if (decoration.colorDeclared && decoration.color == null)
+              'text-decoration-color',
+            if (decoration.thicknessDeclared && decoration.thickness == null)
+              'text-decoration-thickness',
+            if (decoration.offsetDeclared && decoration.underlineOffset == null)
+              'text-underline-offset',
+            if (decoration.styleDeclared && decoration.style == null)
+              'text-decoration-style',
+          },
+          textDecoration: decoration.line,
+          textDecorationStyle: decoration.style,
+          textDecorationColor: decoration.color,
+          textDecorationThickness: decoration.thickness,
+          textUnderlineOffset: decoration.underlineOffset,
+        ),
+      );
+    }
+    final bidi = _unicodeBidi(declarations['unicode-bidi']);
+    if (bidi != null) result = result.merge(HtmlStyle(unicodeBidi: bidi));
+
+    final direction = result.textDirection ?? TextDirection.ltr;
+    TextAlign physical(TextAlign logical) =>
+        (logical == TextAlign.start) == (direction == TextDirection.ltr)
+        ? TextAlign.left
+        : TextAlign.right;
+    final declaredAlign = declarations['text-align']?.trim().toLowerCase();
+    switch (declaredAlign) {
+      case 'match-parent':
+        // The parent's alignment, with start/end resolved in the parent.
+        result = result.merge(
+          HtmlStyle(
+            textAlign: inherited.textAlign ?? _startOf(inherited),
+            logicalTextAlign: null,
+          ),
+        );
+      case '-webkit-left' || '-webkit-right' || '-webkit-center':
+        // Also aligns block children, like the HTML `align` attribute.
+        result = result.merge(
+          HtmlStyle(
+            textAlign: switch (declaredAlign) {
+              '-webkit-left' => TextAlign.left,
+              '-webkit-right' => TextAlign.right,
+              _ => TextAlign.center,
+            },
+            legacyTextAlign: true,
+          ),
+        );
+      default:
+        final align = result.textAlign;
+        final logical = align == TextAlign.start || align == TextAlign.end
+            ? align!
+            : result.logicalTextAlign;
+        if (logical != null) {
+          result = result.merge(
+            HtmlStyle(textAlign: physical(logical), logicalTextAlign: logical),
+          );
+        }
+    }
+
+    // Decorations of ancestors do not reach the content of an atomic inline
+    // or an out-of-flow box (CSS Text Decoration 3 §2.1).
+    final position = declarations['position']?.trim().toLowerCase();
+    if (result.propagatedDecorations != null &&
+        (result.display == CssDisplay.inlineBlock ||
+            result.float != null ||
+            position == 'absolute' ||
+            position == 'fixed')) {
+      result = result.merge(const HtmlStyle(resets: {'text-decoration'}));
+    }
+    return result;
+  }
+
+  /// The physical side `start` means in a box with [style]'s direction.
+  static TextAlign _startOf(HtmlStyle style) =>
+      style.textDirection == TextDirection.rtl
+      ? TextAlign.right
+      : TextAlign.left;
+
+  static CssUnicodeBidi? _unicodeBidi(String? value) =>
+      switch (value?.trim().toLowerCase()) {
+        'normal' => CssUnicodeBidi.normal,
+        'embed' => CssUnicodeBidi.embed,
+        'isolate' => CssUnicodeBidi.isolate,
+        'bidi-override' => CssUnicodeBidi.bidiOverride,
+        'isolate-override' => CssUnicodeBidi.isolateOverride,
+        'plaintext' => CssUnicodeBidi.plaintext,
+        _ => null,
+      };
+
+  /// The `<body link>` colour: a presentational hint for the colour of
+  /// `:link` elements (the author origin, below every author rule). The
+  /// `vlink` and `alink` colours apply to visited and active links, which a
+  /// message never has.
+  Color? _bodyLinkColor(dom.Element element) {
+    if (_bodyLink case final known?) return known.$1;
+    dom.Element? body;
+    for (dom.Element? e = element; e != null; e = e.parent) {
+      if ((e.localName ?? '').toLowerCase() == 'body') {
+        body = e;
+        break;
+      }
+    }
+    final color = LegacyHtmlValues.color(body?.attributes['link']);
+    _bodyLink = (color,);
+    return color;
+  }
+
+  (Color?,)? _bodyLink;
 
   /// A td/th `align` presentation hint applies to an immediate block child's
   /// box placement and text (e.g. `<td align=center><h3>...</h3>`). Keep box
@@ -426,201 +613,62 @@ class StyleResolver {
         : HtmlStyle(textAlign: value, blockAlign: value, legacyTextAlign: true);
   }
 
-  // --- User-agent default styles ---
-
-  HtmlStyle _userAgentStyle(
-    String tag,
-    double parentFontSize,
-    HtmlStyle inherited,
-  ) {
-    CssEdges blockMargin(double em) => CssEdges(
-      top: CssLength(em, CssLengthUnit.em),
-      bottom: CssLength(em, CssLengthUnit.em),
-    );
-
-    switch (tag) {
-      case 'h1':
-        return _heading(2.0, 0.67, parentFontSize);
-      case 'h2':
-        return _heading(1.5, 0.75, parentFontSize);
-      case 'h3':
-        return _heading(1.17, 0.83, parentFontSize);
-      case 'h4':
-        return _heading(1.0, 1.12, parentFontSize);
-      case 'h5':
-        return _heading(0.83, 1.5, parentFontSize);
-      case 'h6':
-        return _heading(0.75, 1.67, parentFontSize);
-      case 'p':
-        return HtmlStyle(display: CssDisplay.block, margin: blockMargin(1.0));
-      case 'div':
-      case 'section':
-      case 'article':
-      case 'header':
-      case 'footer':
-      case 'main':
-      case 'nav':
-      case 'aside':
-      case 'figure':
-      case 'dl':
-      // Containers the sanitizer keeps for their fallback content.
-      case 'form':
-      case 'fieldset':
-      case 'legend':
-      case 'details':
-      case 'summary':
-      case 'figcaption':
-        return const HtmlStyle(display: CssDisplay.block);
-      case 'button':
-        return const HtmlStyle(display: CssDisplay.inlineBlock);
-      case 'dt':
-        return const HtmlStyle(
-          display: CssDisplay.block,
-          fontWeight: FontWeight.bold,
-        );
-      case 'dd':
-        return const HtmlStyle(
-          display: CssDisplay.block,
-          margin: CssEdges(left: CssLength(2.5, CssLengthUnit.em)),
-        );
-      case 'b':
-      case 'strong':
-        return const HtmlStyle(fontWeight: FontWeight.bold);
-      case 'i':
-      case 'em':
-      case 'cite':
-      case 'var':
-      case 'address':
-        return const HtmlStyle(fontStyle: FontStyle.italic);
-      case 'u':
-      case 'ins':
-        return const HtmlStyle(textDecoration: TextDecoration.underline);
-      case 's':
-      case 'strike':
-      case 'del':
-        return const HtmlStyle(textDecoration: TextDecoration.lineThrough);
-      case 'mark':
-        return const HtmlStyle(backgroundColor: Color(0xFFFFFF00));
-      case 'a':
-        return const HtmlStyle(
-          color: Color(0xFF1A0DAB),
-          textDecoration: TextDecoration.underline,
-        );
-      case 'code':
-      case 'kbd':
-      case 'samp':
-      case 'tt':
-        return const HtmlStyle(fontFamilies: ['monospace']);
-      case 'pre':
-        return HtmlStyle(
-          display: CssDisplay.block,
-          fontFamilies: const ['monospace'],
-          whiteSpace: CssWhiteSpace.pre,
-          margin: blockMargin(1.0),
-        );
-      case 'blockquote':
-        return HtmlStyle(
-          display: CssDisplay.block,
-          margin: const CssEdges(
-            top: CssLength(1, CssLengthUnit.em),
-            bottom: CssLength(1, CssLengthUnit.em),
-            left: CssLength(2.5, CssLengthUnit.em),
-            right: CssLength(2.5, CssLengthUnit.em),
-          ),
-        );
-      case 'ul':
-      case 'ol':
-        return HtmlStyle(
-          display: CssDisplay.block,
-          margin: blockMargin(1.0),
-          padding: const CssEdges(left: CssLength(40, CssLengthUnit.px)),
-        );
-      case 'li':
-        return const HtmlStyle(display: CssDisplay.listItem);
-      case 'table':
-        return HtmlStyle(
-          display: CssDisplay.table,
-          textAlign: inherited.legacyTextAlign == true ? TextAlign.start : null,
-        );
-      case 'thead':
-      case 'tbody':
-      case 'tfoot':
-        return const HtmlStyle(display: CssDisplay.tableRowGroup);
-      case 'tr':
-        return const HtmlStyle(display: CssDisplay.tableRow);
-      case 'td':
-        // No UA text-align: a cell inherits text-align from its ancestors
-        // (CSS behaviour), so a `text-align:center` container centers cell
-        // content. A cell's own `align`/`text-align` still wins via the cascade.
-        return const HtmlStyle(display: CssDisplay.tableCell);
-      case 'th':
-        return HtmlStyle(
-          display: CssDisplay.tableCell,
-          fontWeight: FontWeight.bold,
-          // Browser UA styles center table headers by default. Email templates,
-          // however, often set `text-align` on the table itself (GitHub's
-          // `text-left` tables do this) and expect header cells to follow it.
-          // Keep the UA default only when no ancestor alignment exists.
-          textAlign: inherited.textAlign == null ? TextAlign.center : null,
-        );
-      case 'center':
-        return const HtmlStyle(
-          display: CssDisplay.block,
-          textAlign: TextAlign.center,
-          legacyTextAlign: true,
-        );
-      case 'small':
-        return HtmlStyle(fontSize: parentFontSize * 0.833);
-      case 'big':
-        return HtmlStyle(fontSize: parentFontSize * 1.2);
-      case 'hr':
-        return HtmlStyle(display: CssDisplay.block, margin: blockMargin(0.5));
-      case 'img':
-        return const HtmlStyle(display: CssDisplay.inlineBlock);
-      case 'br':
-      case 'span':
-      case 'label':
-        return const HtmlStyle(display: CssDisplay.inline);
-      case 'sub':
-        return HtmlStyle(
-          display: CssDisplay.inline,
-          fontSize: parentFontSize * 0.75,
-          verticalAlign: 'sub',
-        );
-      case 'sup':
-        return HtmlStyle(
-          display: CssDisplay.inline,
-          fontSize: parentFontSize * 0.75,
-          verticalAlign: 'super',
-        );
-      case 'head':
-      case 'style':
-      case 'script':
-      case 'title':
-      case 'meta':
-      case 'link':
-        return const HtmlStyle(display: CssDisplay.none);
-      default:
-        return HtmlStyle.empty;
-    }
-  }
-
-  // A heading's UA font-size is an `em` multiple of the PARENT font-size (CSS
-  // `em` semantics), not the root — so an `<h6>` inside a `font-size:24px`
-  // block is 0.75x24, not 0.75x root.
-  HtmlStyle _heading(double sizeEm, double marginEm, double parentFontSize) =>
-      HtmlStyle(
-        display: CssDisplay.block,
-        fontWeight: FontWeight.bold,
-        fontSize: parentFontSize * sizeEm,
-        margin: CssEdges(
-          top: CssLength(marginEm, CssLengthUnit.em),
-          bottom: CssLength(marginEm, CssLengthUnit.em),
-        ),
-      );
-
   // --- Presentational HTML attributes ---
 
+  /// Elements whose `bgcolor` maps to `background-color`.
+  static const _bgcolorTags = {
+    'body',
+    'table',
+    'thead',
+    'tbody',
+    'tfoot',
+    'tr',
+    'td',
+    'th',
+    'col',
+    'colgroup',
+    'marquee',
+  };
+
+  /// Table elements whose `width`/`height` the table layout reads.
+  static const _tableSizedTags = {
+    'table',
+    'thead',
+    'tbody',
+    'tfoot',
+    'tr',
+    'td',
+    'th',
+    'col',
+    'colgroup',
+  };
+
+  /// Replaced elements whose `width`/`height` map to the dimension
+  /// properties.
+  static const _replacedSizedTags = {
+    'img',
+    'video',
+    'canvas',
+    'iframe',
+    'embed',
+    'object',
+    'marquee',
+  };
+
+  /// Elements whose `align` floats them or aligns them vertically instead
+  /// of setting `text-align`.
+  static const _replacedAlignTags = {
+    'img',
+    'object',
+    'embed',
+    'iframe',
+    'input',
+    'applet',
+  };
+
+  /// The presentational hints of [element]'s attributes (HTML Rendering
+  /// §15.3), each on the elements that support it. Attributes of other
+  /// elements are ignored, as in a browser (`<div bgcolor>`, `<p width>`).
   HtmlStyle _presentationalStyle(
     dom.Element element,
     String tag,
@@ -628,6 +676,7 @@ class StyleResolver {
     required bool useCellAlign,
   }) {
     final attrs = element.attributes;
+    if (attrs.isEmpty) return HtmlStyle.empty;
     Color? backgroundColor;
     String? backgroundImage;
     Color? color;
@@ -636,15 +685,40 @@ class StyleResolver {
     TextAlign? textAlign;
     TextAlign? cellTextAlign;
     String? verticalAlign;
+    String? float;
     CssLength? width;
     CssLength? height;
+    CssEdges? margin;
     CssBorders? borders;
 
     // `align` on most elements maps to text-align; but on <table> it positions
     // the table box itself (handled separately) and must NOT become a text-align
-    // that would inherit into and centre the cells' text.
-    final align = tag == 'table' ? null : attrs['align'];
-    if (align != null) {
+    // that would inherit into and centre the cells' text. On replaced
+    // elements it floats or aligns vertically; on <hr> it sets the margins.
+    final align = tag == 'table' || tag == 'hr' ? null : attrs['align'];
+    if (align != null && _replacedAlignTags.contains(tag)) {
+      // Chrome's mapping (HTMLElement::ApplyAlignmentAttributeToStyle).
+      switch (align.trim().toLowerCase()) {
+        case 'left':
+          float = 'left';
+          verticalAlign = 'top';
+        case 'right':
+          float = 'right';
+          verticalAlign = 'top';
+        case 'top':
+          verticalAlign = 'top';
+        case 'texttop':
+          verticalAlign = 'text-top';
+        // `middle` is `-webkit-baseline-middle` (the box's middle on the
+        // baseline); the closest alignment rendered is `middle`.
+        case 'middle' || 'center' || 'absmiddle' || 'abscenter':
+          verticalAlign = 'middle';
+        case 'absbottom':
+          verticalAlign = 'bottom';
+        case 'bottom' || 'baseline':
+          verticalAlign = 'baseline';
+      }
+    } else if (align != null) {
       final value = switch (align.toLowerCase()) {
         'left' => TextAlign.left,
         'right' => TextAlign.right,
@@ -675,29 +749,49 @@ class StyleResolver {
       verticalAlign = valign.toLowerCase();
     }
 
-    final bgcolor = attrs['bgcolor'];
-    if (bgcolor != null) backgroundColor = _legacyAttrColor(bgcolor);
+    if (_bgcolorTags.contains(tag)) {
+      backgroundColor = LegacyHtmlValues.color(attrs['bgcolor']);
+    }
     if (tag == 'body' || tag == 'table' || tag == 'td' || tag == 'th') {
       backgroundImage = attrs['background'];
     }
+    if (tag == 'body') color = LegacyHtmlValues.color(attrs['text']);
 
     if (tag == 'font') {
-      color = _legacyAttrColor(attrs['color']);
+      color = LegacyHtmlValues.color(attrs['color']);
       final face = attrs['face'];
       if (face != null) {
-        fontFamilies = face
+        final families = face
             .split(',')
             .map((e) => e.trim())
             .where((e) => e.isNotEmpty)
             .toList();
+        if (families.isNotEmpty) fontFamilies = families;
       }
-      fontSize = _fontTagSize(attrs['size'], parentFontSize);
+      final keyword = LegacyHtmlValues.fontSizeKeyword(attrs['size']);
+      if (keyword != null) {
+        fontSize = LegacyHtmlValues.fontSizeKeywordPx(keyword);
+      }
     }
 
-    final widthAttr = attrs['width'];
-    if (widthAttr != null) width = _dimensionAttr(widthAttr);
-    final heightAttr = attrs['height'];
-    if (heightAttr != null) height = _dimensionAttr(heightAttr);
+    if (_tableSizedTags.contains(tag)) {
+      final widthAttr = attrs['width'];
+      if (widthAttr != null) width = _dimensionAttr(widthAttr);
+      final heightAttr = attrs['height'];
+      if (heightAttr != null) height = _dimensionAttr(heightAttr);
+    } else if (_replacedSizedTags.contains(tag)) {
+      width = LegacyHtmlValues.dimension(attrs['width']);
+      height = LegacyHtmlValues.dimension(attrs['height']);
+    }
+
+    if (tag == 'img') {
+      // `hspace`/`vspace` map to the horizontal and vertical margins.
+      final h = LegacyHtmlValues.dimension(attrs['hspace']);
+      final v = LegacyHtmlValues.dimension(attrs['vspace']);
+      if (h != null || v != null) {
+        margin = CssEdges(top: v, right: h, bottom: v, left: h);
+      }
+    }
 
     final borderAttr = attrs['border'];
     if (borderAttr != null && (tag == 'table' || tag == 'img')) {
@@ -706,6 +800,15 @@ class StyleResolver {
         final side = CssBorderSide(width: w, color: const Color(0xFF808080));
         borders = CssBorders(top: side, right: side, bottom: side, left: side);
       }
+    }
+
+    if (tag == 'hr') {
+      final hr = _ruleHints(attrs);
+      margin = hr.margin;
+      width = hr.width;
+      height = hr.height;
+      borders = hr.borders;
+      backgroundColor = hr.background;
     }
 
     // `cellspacing` is a presentational hint for border-spacing, so any author
@@ -721,11 +824,6 @@ class StyleResolver {
     return HtmlStyle(
       borderSpacingH: spacing,
       borderSpacingV: spacing,
-      textDirection: switch (attrs['dir']?.toLowerCase()) {
-        'ltr' => TextDirection.ltr,
-        'rtl' => TextDirection.rtl,
-        _ => null,
-      },
       backgroundColor: backgroundColor,
       backgroundImage: backgroundImage,
       color: color,
@@ -735,30 +833,72 @@ class StyleResolver {
       legacyTextAlign: textAlign != null ? true : null,
       cellTextAlign: cellTextAlign,
       verticalAlign: verticalAlign,
+      float: float,
       width: width,
       height: height,
+      margin: margin,
       borders: borders,
     );
   }
 
-  /// Colors from presentational attributes (`bgcolor`, `<font color>`) accept
-  /// bare hex without the leading `#` per the HTML legacy color algorithm — old
-  /// emails still write `bgcolor="336699"` / `bgcolor="EEE"`.
-  static Color? _legacyAttrColor(String? raw) {
-    if (raw == null) return null;
-    final direct = CssColor.tryParse(raw);
-    if (direct != null) return direct;
-    final trimmed = raw.trim();
-    if (_bareHexColor.hasMatch(trimmed)) {
-      return CssColor.tryParse('#$trimmed');
+  /// The `<hr>` hints (HTML Rendering §15.3.11): `align` sets the auto
+  /// margins, `width` the width (`0` is 1px, as in Chrome); `color` and
+  /// `noshade` make the rule solid (a colour or gray), and `size` then
+  /// sets the border widths to half of it; without them `size` sets the
+  /// height between the two 1px borders (`size=1` drops the bottom one).
+  static ({
+    CssEdges? margin,
+    CssLength? width,
+    CssLength? height,
+    CssBorders? borders,
+    Color? background,
+  })
+  _ruleHints(Map<Object, String> attrs) {
+    CssEdges? margin;
+    switch (attrs['align']?.trim().toLowerCase()) {
+      case 'left':
+        margin = const CssEdges(left: CssLength.zero, right: CssLength.auto);
+      case 'right':
+        margin = const CssEdges(left: CssLength.auto, right: CssLength.zero);
+      case 'center':
+        margin = const CssEdges(left: CssLength.auto, right: CssLength.auto);
     }
-    return null;
+    final widthAttr = attrs['width'];
+    final width = widthAttr?.trim() == '0'
+        ? const CssLength(1, CssLengthUnit.px)
+        : LegacyHtmlValues.dimension(widthAttr);
+    final colorAttr = attrs['color'];
+    final color = LegacyHtmlValues.color(colorAttr);
+    final solid = colorAttr != null || attrs.containsKey('noshade');
+    final size = LegacyHtmlValues.nonNegativeInteger(attrs['size']);
+    CssBorders? borders;
+    CssLength? height;
+    Color? background;
+    if (solid) {
+      // Chrome paints a coloured rule's content area too, so a sized rule
+      // is one solid bar; `noshade` alone is dark gray.
+      final paint = color ?? const Color(0xff808080);
+      final edge = size == null ? 1.0 : size / 2;
+      final side = CssBorderSide(width: edge, color: paint);
+      borders = CssBorders(top: side, right: side, bottom: side, left: side);
+      background = paint;
+    } else if (size == 1) {
+      borders = const CssBorders(
+        bottom: CssBorderSide(width: 0, color: Color(0xff808080)),
+      );
+    } else if (size != null && size > 1) {
+      height = CssLength(size - 2.0, CssLengthUnit.px);
+    }
+    return (
+      margin: margin,
+      width: width,
+      height: height,
+      borders: borders,
+      background: background,
+    );
   }
 
   static final RegExp _leadingNumber = RegExp(r'^\s*(-?\d+(?:\.\d+)?)');
-  static final RegExp _bareHexColor = RegExp(
-    r'^(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$',
-  );
 
   static CssLength? _dimensionAttr(String raw) {
     // HTML width/height attributes are bare pixels (`width="600"`) or percent,
@@ -771,26 +911,5 @@ class StyleResolver {
             value.value > 1000000
         ? null
         : value;
-  }
-
-  static double? _fontTagSize(String? raw, double parentFontSize) {
-    if (raw == null) return null;
-    const sizes = {
-      1: 10.0,
-      2: 13.0,
-      3: 16.0,
-      4: 18.0,
-      5: 24.0,
-      6: 32.0,
-      7: 48.0,
-    };
-    final value = raw.trim();
-    if (value.startsWith('+') || value.startsWith('-')) {
-      final delta = int.tryParse(value);
-      if (delta == null) return null;
-      return sizes[(3 + delta).clamp(1, 7)];
-    }
-    final abs = int.tryParse(value);
-    return abs == null ? null : sizes[abs.clamp(1, 7)];
   }
 }
