@@ -309,6 +309,30 @@ void main() {
       expect(weight, FontWeight.bold);
     });
 
+    testWidgets('a linked float wraps the text and opens its link', (
+      tester,
+    ) async {
+      // Chrome: Alpha@100,0 Foxtrot@0,40; a click on the lower part of the
+      // float (beside the second line) opens the float's link.
+      final taps = <String>[];
+      await _pump(
+        tester,
+        '<a href="https://example.com/i"><div style="float:left;width:100px;'
+        'height:40px;background:#cccccc"></div></a>'
+        'Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel',
+        config: HtmlRenderConfig(
+          enableTextSelection: false,
+          onLinkTap: (url, attributes) => taps.add(url),
+        ),
+      );
+      expect(_word(tester, 'Alpha'), const Offset(100, 0));
+      expect(_word(tester, 'Foxtrot'), const Offset(0, 40));
+      final view = tester.getTopLeft(find.byType(HtmlEmailView));
+      await tester.tapAt(view + const Offset(50, 30));
+      await tester.pump(const Duration(seconds: 1));
+      expect(taps, ['https://example.com/i']);
+    });
+
     testWidgets('semantics read the text in order', (tester) async {
       final semantics = tester.ensureSemantics();
       await _pump(
