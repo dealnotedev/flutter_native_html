@@ -241,21 +241,34 @@ class RenderCssInlineBlockBaseline extends RenderProxyBox {
   double? computeDistanceToActualBaseline(TextBaseline baseline) {
     final child = this.child;
     if (child == null) return null;
-    if (_probe) return 0;
-    if (_lineBaseline case final line?) {
-      _laidOutBaseline = (constraints, baseline, line);
-      return line;
-    }
-    final last = _clipsOverflow ? null : _lastBaseline(child, baseline, 0);
-    final result = (last ?? child.size.height) + _shift;
-    _laidOutBaseline = (constraints, baseline, result);
+    final result = _baselineOf(child, baseline);
+    // Both kinds of baseline, so that a dry query of the other kind at
+    // these constraints gets the line boxes' too, not the estimate.
+    final other = baseline == TextBaseline.alphabetic
+        ? TextBaseline.ideographic
+        : TextBaseline.alphabetic;
+    _laidOutBaseline = (
+      constraints,
+      baseline == TextBaseline.alphabetic ? result : _baselineOf(child, other),
+      baseline == TextBaseline.ideographic ? result : _baselineOf(child, other),
+    );
     return result;
   }
 
-  /// The baseline [computeDistanceToActualBaseline] gave at the constraints
-  /// of the current layout. Flutter keeps dry and real baselines in one
-  /// cache and expects them to agree at the same constraints.
-  (BoxConstraints, TextBaseline, double)? _laidOutBaseline;
+  /// The baseline of the laid-out box: the baseline of its last line box
+  /// (or its bottom), shifted, or the one that aligns it with its line.
+  double _baselineOf(RenderBox child, TextBaseline baseline) {
+    if (_probe) return 0;
+    if (_lineBaseline case final line?) return line;
+    final last = _clipsOverflow ? null : _lastBaseline(child, baseline, 0);
+    return (last ?? child.size.height) + _shift;
+  }
+
+  /// The alphabetic and ideographic baselines of the current layout, at its
+  /// constraints, once [computeDistanceToActualBaseline] gave one. Flutter
+  /// keeps dry and real baselines in one cache and expects them to agree at
+  /// the same constraints.
+  (BoxConstraints, double, double)? _laidOutBaseline;
 
   @override
   void markNeedsLayout() {
@@ -363,10 +376,10 @@ class RenderCssInlineBlockBaseline extends RenderProxyBox {
     if (child == null) return null;
     if (_laidOutBaseline case (
       final at,
-      final kind,
-      final value,
-    ) when at == constraints && kind == baseline) {
-      return value;
+      final alphabetic,
+      final ideographic,
+    ) when at == constraints) {
+      return baseline == TextBaseline.alphabetic ? alphabetic : ideographic;
     }
     final height = computeDryLayout(constraints).height;
     final descent = _clipsOverflow ? null : _dryDescent;

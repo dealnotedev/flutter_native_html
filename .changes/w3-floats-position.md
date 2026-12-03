@@ -67,3 +67,8 @@
   takes that share of the line and the text wraps beside it (it was
   shrink-to-fit). A clearing block that is the first in its parent has
   its top margin absorbed by the clearance, as in Chrome.
+- **Fixed: float tables without a width are shrink-to-fit.** A
+  `<table align=left|right>` or `float:left|right` table without a width
+  takes its content's width (it took half the line), so a logo table and a
+  navigation table share a header row and the text after a small float
+  table starts beside it.

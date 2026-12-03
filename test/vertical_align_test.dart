@@ -553,4 +553,34 @@ void main() {
       expect(_baseline(tester, '9', 14), lessThan(_baseline(tester, '\$', 28)));
     });
   });
+
+  group('dry layout', () {
+    testWidgets('inline-blocks and inline-flex boxes pass the intrinsic size '
+        'checks', (tester) async {
+      // Their dry baselines are those of their line boxes, of both kinds:
+      // a float in the box or padding below its last line used to put the
+      // dry baseline below the real one.
+      for (final html in [
+        '<div style="display:inline-block;width:300px"><div style="float:'
+            'left;width:100px;height:60px"></div>Alpha</div><div>Bravo</div>',
+        '<p style="margin:0">Hi <span style="display:inline-flex;'
+            'align-items:center;padding:0 10px;height:40px">Btn</span> End</p>',
+        '<p style="margin:0">Hi <span style="display:inline-flex;'
+            'flex-direction:column"><span>Aa</span><span>Bb</span></span> '
+            'End</p>',
+        '<p style="margin:0">Hi <span style="display:inline-flex;width:40px;'
+            'height:40px"></span> End</p>',
+        '<p style="margin:0">Hi <sup style="display:inline-flex">Aa</sup> '
+            'End</p>',
+      ]) {
+        debugCheckIntrinsicSizes = true;
+        try {
+          await _pump(tester, html);
+        } finally {
+          debugCheckIntrinsicSizes = false;
+        }
+        expect(tester.takeException(), isNull, reason: html);
+      }
+    });
+  });
 }
