@@ -406,7 +406,7 @@ class RenderTabStops extends RenderProxyBox {
       textDirection: paragraph.textDirection,
       textScaler: paragraph.textScaler,
       maxLines: paragraph.maxLines,
-      ellipsis: paragraph.overflow == TextOverflow.ellipsis ? '…' : null,
+      ellipsis: paragraph.overflow == TextOverflow.ellipsis ? '\u2026' : null,
       locale: paragraph.locale,
       strutStyle: paragraph.strutStyle,
       textWidthBasis: paragraph.textWidthBasis,

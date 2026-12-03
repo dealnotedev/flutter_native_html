@@ -320,6 +320,7 @@ abstract final class CssValues {
         'uppercase' => CssTextTransform.uppercase,
         'lowercase' => CssTextTransform.lowercase,
         'capitalize' => CssTextTransform.capitalize,
+        'full-width' => CssTextTransform.fullWidth,
         _ => null,
       };
 

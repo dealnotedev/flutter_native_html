@@ -47,7 +47,26 @@ class CssTabSize {
 }
 
 /// CSS `text-transform` values.
-enum CssTextTransform { none, uppercase, lowercase, capitalize }
+/// CSS `text-transform` values.
+enum CssTextTransform {
+  /// `none`.
+  none,
+
+  /// `uppercase`: Unicode upper case, with special casing (German `ß` is
+  /// `SS`; Turkish and Azeri `i` is `İ`).
+  uppercase,
+
+  /// `lowercase`: Unicode lower case, with special casing (Greek final
+  /// sigma; Turkish and Azeri `I` is `ı`).
+  lowercase,
+
+  /// `capitalize`: the first letter of each word in upper case.
+  capitalize,
+
+  /// `full-width`: ASCII characters as their full-width forms (U+FF01 to
+  /// U+FF5E, and U+3000 for the space).
+  fullWidth,
+}
 
 enum CssWhiteSpace { normal, nowrap, pre, preWrap, preLine }
 

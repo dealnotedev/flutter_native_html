@@ -101,22 +101,147 @@ bool hasUniformTextMetrics(
       true;
 }
 
-final RegExp _wordStart = RegExp(r'\b\w');
+final RegExp _letter = RegExp(r'^\p{L}', unicode: true);
+final RegExp _wordPart = RegExp(r'^[\p{L}\p{M}\p{N}]', unicode: true);
 
-/// Applies CSS `text-transform` to [text].
-String transformText(String text, CssTextTransform? transform) {
+/// Whether [char] (one code point) is a letter.
+bool _isLetter(String char) {
+  final unit = char.codeUnitAt(0);
+  if (unit < 0x80) {
+    return (unit >= 0x41 && unit <= 0x5a) || (unit >= 0x61 && unit <= 0x7a);
+  }
+  return _letter.hasMatch(char);
+}
+
+/// Whether [char] (one code point) belongs to a word: a letter, a mark or
+/// a number.
+bool _isWordPart(String char) {
+  final unit = char.codeUnitAt(0);
+  if (unit < 0x80) {
+    return (unit >= 0x30 && unit <= 0x39) ||
+        (unit >= 0x41 && unit <= 0x5a) ||
+        (unit >= 0x61 && unit <= 0x7a);
+  }
+  return _wordPart.hasMatch(char);
+}
+
+/// Whether [char] joins the letters on either side into one word (an
+/// apostrophe or a full stop between letters, as in "don't" or "e.g.").
+bool _isMidWord(String char) =>
+    char == "'" || char == '\u2019' || char == '.' || char == '\u00b7';
+
+/// Whether [locale] uses the Turkish and Azeri dotted and dotless `i`.
+bool _turkic(Locale? locale) =>
+    locale != null &&
+    (locale.languageCode == 'tr' || locale.languageCode == 'az');
+
+String _upper(String text, Locale? locale) {
+  if (_turkic(locale)) text = text.replaceAll('i', '\u0130');
+  final upper = text.toUpperCase();
+  // German sharp s has no single upper-case letter (Unicode SpecialCasing).
+  return upper.contains('\u00df') ? upper.replaceAll('\u00df', 'SS') : upper;
+}
+
+String _lower(String text, Locale? locale) {
+  if (_turkic(locale)) {
+    text = text.replaceAll('I', '\u0131').replaceAll('\u0130', 'i');
+  }
+  final lower = text.toLowerCase();
+  if (!text.contains('\u03a3')) return lower;
+  // Greek capital sigma at the end of a word is the final sigma.
+  final chars = lower.runes.toList();
+  final original = text.runes.toList();
+  if (chars.length != original.length) return lower;
+  for (var i = 0; i < chars.length; i++) {
+    if (original[i] != 0x03a3) continue;
+    final before = i > 0 && _isLetter(String.fromCharCode(original[i - 1]));
+    final after =
+        i + 1 < original.length &&
+        _isWordPart(String.fromCharCode(original[i + 1]));
+    if (before && !after) chars[i] = 0x03c2;
+  }
+  return String.fromCharCodes(chars);
+}
+
+/// [text] with the first letter of each word in upper case. A word that
+/// [continuesWord] started in text before this run (a word split by an
+/// inline element, like `wo<b>rd</b>`) is not capitalized again.
+String _capitalize(String text, Locale? locale, bool continuesWord) {
+  final buffer = StringBuffer();
+  var inWord = continuesWord;
+  // A mid-word character after a letter: whether the word goes on.
+  var pendingJoin = false;
+  for (final rune in text.runes) {
+    final char = String.fromCharCode(rune);
+    if (_isWordPart(char)) {
+      if (!inWord && !pendingJoin && _isLetter(char)) {
+        buffer.write(_upper(char, locale));
+        inWord = true;
+        pendingJoin = false;
+        continue;
+      }
+      inWord = true;
+      pendingJoin = false;
+      buffer.write(char);
+      continue;
+    }
+    if (inWord && _isMidWord(char)) {
+      // "don't": the apostrophe keeps the word open for a letter.
+      pendingJoin = true;
+      inWord = false;
+      buffer.write(char);
+      continue;
+    }
+    inWord = false;
+    pendingJoin = false;
+    buffer.write(char);
+  }
+  return buffer.toString();
+}
+
+String _fullWidth(String text) {
+  final buffer = StringBuffer();
+  for (final unit in text.codeUnits) {
+    if (unit == 0x20) {
+      buffer.writeCharCode(0x3000);
+    } else if (unit >= 0x21 && unit <= 0x7e) {
+      buffer.writeCharCode(unit + 0xfee0);
+    } else {
+      buffer.writeCharCode(unit);
+    }
+  }
+  return buffer.toString();
+}
+
+/// Applies CSS `text-transform` to [text], with the special casing of
+/// [locale] (the element's `lang`). [continuesWord] tells `capitalize`
+/// that the text before this run ended inside a word.
+String transformText(
+  String text,
+  CssTextTransform? transform, {
+  Locale? locale,
+  bool continuesWord = false,
+}) {
   switch (transform) {
     case CssTextTransform.uppercase:
-      return text.toUpperCase();
+      return _upper(text, locale);
     case CssTextTransform.lowercase:
-      return text.toLowerCase();
+      return _lower(text, locale);
     case CssTextTransform.capitalize:
-      return text.replaceAllMapped(
-        _wordStart,
-        (m) => m.group(0)!.toUpperCase(),
-      );
+      return _capitalize(text, locale, continuesWord);
+    case CssTextTransform.fullWidth:
+      return _fullWidth(text);
     case CssTextTransform.none:
     case null:
       return text;
   }
+}
+
+/// Whether [text] ends inside a word: its last character is a letter, a
+/// mark or a number, so `capitalize` does not start a word in the text
+/// that follows it directly.
+bool endsInWord(String text) {
+  if (text.isEmpty) return false;
+  final last = String.fromCharCode(text.runes.last);
+  return _isWordPart(last);
 }

@@ -36,7 +36,7 @@ class InlineFlow {
     final preserveNewlines = inherited.preservesNewlines;
     final textStyle = inherited.toTextStyle();
     if (preserve) {
-      return _spansFor(raw, textStyle, linkify, inherited, parent);
+      return _spansFor(raw, textStyle, linkify, inherited, parent, raw);
     }
     final collapsed = collapseWhiteSpace(
       raw,
@@ -58,7 +58,7 @@ class InlineFlow {
         ),
       ];
     }
-    return _spansFor(collapsed, textStyle, linkify, inherited, parent);
+    return _spansFor(collapsed, textStyle, linkify, inherited, parent, raw);
   }
 
   /// Builds spans for a text run, optionally turning bare emails/URLs into
@@ -69,6 +69,7 @@ class InlineFlow {
     bool linkify,
     HtmlStyle inherited,
     dom.Element? parent,
+    String raw,
   ) {
     final transform = inherited.textTransform;
     final wrapping = inherited.preventsWrapping
@@ -90,12 +91,30 @@ class InlineFlow {
           link == null ? null : links.linkRecognizer(link),
         );
 
+    // `capitalize` starts no word inside one that an inline element split
+    // (`wo<b>rd</b>`): the text before this node decides.
+    var continuesWord =
+        transform == CssTextTransform.capitalize && _continuesWord(parent, raw);
+    String transformed(String piece) {
+      if (transform == null || transform == CssTextTransform.none) {
+        return piece;
+      }
+      final result = transformText(
+        piece,
+        transform,
+        locale: inherited.locale,
+        continuesWord: continuesWord,
+      );
+      continuesWord = endsInWord(piece);
+      return result;
+    }
+
     if (!linkify || inherited.visibilityHidden == true) {
-      return [run(transformText(text, transform), style)];
+      return [run(transformed(text), style)];
     }
     final detected = links.detectLinks(text, parent);
     if (detected.isEmpty) {
-      return [run(transformText(text, transform), style)];
+      return [run(transformed(text), style)];
     }
 
     final results = <HtmlBuildResult>[];
@@ -104,22 +123,81 @@ class InlineFlow {
     var last = 0;
     for (final (link, url) in detected) {
       if (link.start > last) {
-        results.add(
-          run(
-            transformText(text.substring(last, link.start), transform),
-            style,
-          ),
-        );
+        results.add(run(transformed(text.substring(last, link.start)), style));
       }
       final visible = text.substring(link.start, link.end);
       final target = _autoLinkTarget(config, url, visible, link.kind);
-      results.add(run(transformText(visible, transform), linkStyle, target));
+      results.add(run(transformed(visible), linkStyle, target));
       last = link.end;
     }
     if (last < text.length) {
-      results.add(run(transformText(text.substring(last), transform), style));
+      results.add(run(transformed(text.substring(last)), style));
     }
     return results;
+  }
+
+  static const _wordSeparatingTags = {
+    'address', 'article', 'aside', 'blockquote', 'body', 'br', 'button', //
+    'caption', 'center', 'dd', 'details', 'dialog', 'dir', 'div', 'dl',
+    'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1', 'h2',
+    'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'html', 'iframe', 'img',
+    'input', 'legend', 'li', 'main', 'menu', 'nav', 'ol', 'p', 'pre',
+    'section', 'select', 'summary', 'table', 'tbody', 'td', 'textarea',
+    'tfoot', 'th', 'thead', 'tr', 'ul', 'video',
+  };
+
+  /// Whether [element] separates the words of the text around it: a
+  /// block, a line break, a replaced or form element, or an inline-block.
+  bool _separatesWords(dom.Element element) {
+    if (_wordSeparatingTags.contains(element.localName?.toLowerCase())) {
+      return true;
+    }
+    final display = session.owner.authoredValueFor(element, 'display');
+    return display != null && display != 'inline' && display != 'contents';
+  }
+
+  /// Whether the text node of [parent] with [raw] text follows text that
+  /// ends inside a word, with nothing that separates words in between.
+  bool _continuesWord(dom.Element? parent, String raw) {
+    if (parent == null) return false;
+    dom.Node? node;
+    for (final child in parent.nodes) {
+      if (child is dom.Text && child.text == raw) {
+        node = child;
+        break;
+      }
+    }
+    if (node == null) return false;
+    // Back through the document, to the nearest text.
+    var current = node;
+    for (var steps = 0; steps < 256; steps++) {
+      final container = current.parentNode;
+      if (container == null) return false;
+      final index = container.nodes.indexOf(current);
+      if (index <= 0) {
+        if (container is! dom.Element || _separatesWords(container)) {
+          return false;
+        }
+        current = container;
+        continue;
+      }
+      var previous = container.nodes[index - 1];
+      // Into the last descendants of the previous sibling.
+      while (true) {
+        if (previous is dom.Text) {
+          final text = previous.text;
+          if (text.isEmpty) break;
+          return endsInWord(text);
+        }
+        if (previous is! dom.Element || _separatesWords(previous)) {
+          return false;
+        }
+        if (previous.nodes.isEmpty) break;
+        previous = previous.nodes.last;
+      }
+      current = previous;
+    }
+    return false;
   }
 
   /// One run of text, a link's text when [link] is set. Static, so the
