@@ -91,7 +91,7 @@ class _RenderTextIndentSpacer extends RenderBox {
 /// that much more text, as in Chrome. Copied and read as nothing.
 class TextIndentShiftSpan extends CopyAsTextSpan {
   /// The start of a moved line in a paragraph of [direction].
-  TextIndentShiftSpan(TextDirection direction, {super.style})
+  const TextIndentShiftSpan(TextDirection direction, {super.style})
     : super(
         // A strong right-to-left mark sits at the right end of a line of
         // right-to-left text; a word joiner at the left end otherwise.
@@ -418,7 +418,21 @@ class RenderTextIndent extends RenderProxyBox {
     Offset position,
     double bottom,
   ) {
-    if (paragraph.hitTestInlineChildren(result, position)) return true;
+    // The inline boxes, last painted first (the paragraph's own inline
+    // child hit test is protected).
+    final children = <RenderBox>[];
+    paragraph.visitChildren((child) => children.add(child as RenderBox));
+    for (final child in children.reversed) {
+      final offset = (child.parentData! as TextParentData).offset;
+      if (offset == null) continue;
+      final hit = result.addWithPaintOffset(
+        offset: offset,
+        position: position,
+        hitTest: (result, transformed) =>
+            child.hitTest(result, position: transformed),
+      );
+      if (hit) return true;
+    }
     final text = paragraph.text;
     final length = text.toPlainText(includeSemanticsLabels: false).length;
     for (var i = 0; i < length && i < 1024; i++) {
