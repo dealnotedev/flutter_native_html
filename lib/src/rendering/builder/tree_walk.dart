@@ -262,7 +262,10 @@ class TreeWalk {
       case CssDisplay.table:
         return [session.cssTables.buildCssTableBlock(element, ctx)];
       case CssDisplay.contents:
-        return buildContents(element, ctx.style);
+        // Reached without a handler, or from a handler (lists, table parts)
+        // that leaves the element to its display: no box, so the children
+        // take its place. Going back to the handler would recurse.
+        return _contentsChildren(element, ctx.style);
     }
   }
 
@@ -292,13 +295,13 @@ class TreeWalk {
   /// its children are built in its place, inheriting from it. Replaced
   /// elements render nothing. A link keeps its link around its children,
   /// as an inline box without decoration; other elements with a handler
-  /// (tables, lists) are left to their handler.
+  /// are left to their handler (lists and table parts hand an element of
+  /// another display back to [buildGeneric], which builds the children).
   List<HtmlBuildResult> buildContents(dom.Element element, HtmlStyle style) {
     final tag = element.localName ?? '';
-    if (_contentsHides.contains(tag)) return const [];
     final handler = session.registry.handlerFor(tag);
-    if (handler == null) {
-      return buildChildNodes(element, style.inheritedOnly());
+    if (handler == null || _contentsHides.contains(tag)) {
+      return _contentsChildren(element, style);
     }
     final ctx = session.contexts.withStyle(
       element,
@@ -306,6 +309,16 @@ class TreeWalk {
     );
     // Without a box, `position` does not apply.
     return handler.build(element, ctx);
+  }
+
+  /// The children of [element] with `display: contents` ([style]), built
+  /// in its place and inheriting from it; nothing for a replaced element.
+  List<HtmlBuildResult> _contentsChildren(
+    dom.Element element,
+    HtmlStyle style,
+  ) {
+    if (_contentsHides.contains(element.localName ?? '')) return const [];
+    return buildChildNodes(element, style.inheritedOnly());
   }
 
   /// [style] as an inline element without a box of its own: no margins,

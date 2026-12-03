@@ -12,6 +12,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
+import 'package:flutter_native_html/src/rendering/layout/list_item.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Future<void> _pump(WidgetTester tester, String html) async {
@@ -224,6 +225,70 @@ void main() {
       );
       expect(find.byType(Image), findsNothing);
       expect(_height(tester), 20);
+    });
+
+    testWidgets('a list with display:contents promotes its items', (
+      tester,
+    ) async {
+      // The list's margins and 40px padding go with its box; the items
+      // keep their outside markers. Chrome: One [0,0], Two [0,20].
+      await _pump(
+        tester,
+        '<ul style="display:contents"><li>One</li><li>Two</li></ul>',
+      );
+      expect(_at(tester, 'One'), Offset.zero);
+      expect(_at(tester, 'Two'), const Offset(0, 20));
+      expect(find.byType(CssListMarkerSymbol), findsNWidgets(2));
+    });
+
+    testWidgets('a list item with display:contents has no marker', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        '<ul style="margin:0"><li style="display:contents">One</li></ul>',
+      );
+      expect(_at(tester, 'One'), const Offset(40, 0));
+      expect(find.byType(CssListMarkerSymbol), findsNothing);
+    });
+
+    testWidgets('a table row with display:contents promotes its cells', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        '<table style="display:block"><tbody style="display:block">'
+        '<tr style="display:contents"><td style="display:block;padding:0">'
+        'Cell</td></tr></tbody></table>',
+      );
+      expect(_at(tester, 'Cell'), Offset.zero);
+    });
+  });
+
+  group('lists as flex containers', () {
+    testWidgets('a flex list lays its items out as flex items', (tester) async {
+      // Chrome: A [0,0,50,20], B [50,0,16,20].
+      await _pump(
+        tester,
+        '<ul style="display:flex;margin:0;padding:0;list-style:none">'
+        '<li style="width:50px">A</li><li>B</li></ul>',
+      );
+      expect(_rect(tester, 'A'), const Rect.fromLTWH(0, 0, 50, 20));
+      expect(_rect(tester, 'B'), const Rect.fromLTWH(50, 0, 16, 20));
+    });
+
+    testWidgets('a flex list item lays its children out as flex items', (
+      tester,
+    ) async {
+      // A flex item has no marker. Chrome: A [40,0,50,20], B [90,0,16,20].
+      await _pump(
+        tester,
+        '<ul style="margin:0"><li style="display:flex">'
+        '<span style="width:50px">A</span><span>B</span></li></ul>',
+      );
+      expect(_rect(tester, 'A'), const Rect.fromLTWH(40, 0, 50, 20));
+      expect(_rect(tester, 'B'), const Rect.fromLTWH(90, 0, 16, 20));
+      expect(find.byType(CssListMarkerSymbol), findsNothing);
     });
   });
 
