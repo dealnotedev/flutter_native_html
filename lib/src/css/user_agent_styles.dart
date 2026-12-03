@@ -449,6 +449,9 @@ abstract final class UserAgentStyles {
     // attribute hints.
     'table': (ua) => HtmlStyle(
       display: CssDisplay.table,
+      // `table { text-indent: initial }`: cells do not inherit the indent
+      // of the text around the table.
+      textIndent: CssTextIndent.zero,
       // Quirks: a table does not inherit a legacy `align`-based alignment.
       textAlign: ua.inherited.legacyTextAlign == true ? TextAlign.start : null,
     ),

@@ -110,9 +110,9 @@ void main() {
       );
       expect(indent.debugFirstLineShift, -24);
       expect(indent.debugOtherLinesInset, 0);
-      // The paragraph lays out at the margin; its first line is drawn 24px
+      // The paragraph lays out at the margin; its first line starts 24px
       // further left.
-      expect(_left(tester, '*'), 48);
+      expect(_left(tester, '*'), closeTo(24, 0.01));
       expect(_left(tester, 'w', nth: 0), greaterThanOrEqualTo(48));
     });
 
@@ -157,6 +157,86 @@ void main() {
       // The link is drawn at the left edge, 100px before its layout box.
       await tester.tapAt(const Offset(20, 7));
       expect(tapped, 'https://example.com/a');
+    });
+  });
+
+  group('text-indent applies to block containers only', () {
+    testWidgets('a superscript or shifted span does not indent again', (
+      tester,
+    ) async {
+      // Chrome: the sup and the shifted span follow "x" directly; only the
+      // paragraph's first line is indented.
+      for (final inline in const [
+        '<sup>2</sup>',
+        '<span style="vertical-align:4px">2</span>',
+        '<span style="overflow:hidden;display:inline">2</span>',
+      ]) {
+        await _pump(
+          tester,
+          '<p style="text-indent:30px;margin:0">x${inline}y</p>',
+        );
+        expect(_left(tester, 'x'), 30, reason: inline);
+        expect(_left(tester, '2'), closeTo(44, 0.5), reason: inline);
+      }
+    });
+
+    testWidgets('table cells do not inherit it', (tester) async {
+      // Chrome's `table { text-indent: initial }`.
+      await _pump(
+        tester,
+        '<div style="text-indent:30px"><table cellspacing="0" '
+        'cellpadding="0"><tr><td>cell</td></tr></table></div>',
+      );
+      expect(_left(tester, 'c'), 0);
+    });
+  });
+
+  group('a negative text-indent with inline boxes', () {
+    testWidgets('hangs the bullet of an item with a footnote or a padded '
+        'span', (tester) async {
+      // Chrome: the bullet at 24px, the superscript right after "text",
+      // and the wrapped line at 48px.
+      for (final inline in const [
+        '<sup>1</sup>',
+        '<span style="background:#eee;padding:0 2px">1</span>',
+      ]) {
+        await _pump(
+          tester,
+          '<p style="margin:0 0 0 48px;text-indent:-24px">*&nbsp;'
+          'text$inline and more words that wrap here</p>',
+          width: 300,
+        );
+        expect(_left(tester, '*'), closeTo(24, 0.01), reason: inline);
+        expect(_left(tester, '1'), greaterThan(_left(tester, 't')));
+        expect(_left(tester, '1'), lessThan(_left(tester, 'a')));
+        expect(_left(tester, 'w'), greaterThanOrEqualTo(48));
+      }
+    });
+
+    testWidgets('gives the first line the extra width', (tester) async {
+      // Chrome: the first line starts 24px before the others and is 24px
+      // wider, so "bb" (which needs 238..266 of 290) stays on it.
+      await _pump(
+        tester,
+        '<p style="margin:0;padding-left:24px;text-indent:-24px">'
+        'aaaaaaaaaaaaaaaa bb cc</p>',
+        width: 290,
+      );
+      expect(_left(tester, 'a'), 0);
+      expect(_left(tester, 'b'), closeTo(238, 0.01));
+    });
+
+    testWidgets('select-all paints the selection once', (tester) async {
+      await _pump(
+        tester,
+        '<p style="margin-left:48px;text-indent:-24px">Item one two</p>',
+      );
+      tester
+          .state<SelectableRegionState>(find.byType(SelectableRegion))
+          .selectAll();
+      await tester.pump();
+      await tester.pump();
+      expect(tester.takeException(), isNull);
     });
   });
 }

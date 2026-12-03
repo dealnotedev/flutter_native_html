@@ -541,7 +541,8 @@ class InlineFlow {
       )) {
         return const [];
       }
-      final content = session.blocks.flow(children, style);
+      // An inline box, not a block container: no text-indent.
+      final content = session.blocks.flow(children, style.withoutTextIndent);
       // A box Flutter text cannot draw (a background image, clipping) or a
       // shifted baseline: an atomic inline box, without CSS box dimensions
       // (which do not apply to a non-replaced inline span).

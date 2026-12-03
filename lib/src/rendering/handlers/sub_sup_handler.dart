@@ -58,7 +58,8 @@ class SubSupHandler extends HtmlElementHandler {
         ),
       ];
     }
-    final content = builder.flow(results, style);
+    // An inline box, not a block container: no text-indent.
+    final content = builder.flow(results, style.withoutTextIndent);
     final parentSize = builder.session.resolver.parentFontSizeOf(element);
     final shift = verticalAlignShift(
       verticalAlign,

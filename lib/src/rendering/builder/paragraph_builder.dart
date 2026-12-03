@@ -130,6 +130,12 @@ class ParagraphAssembler {
         if (indent.eachLine) indentAfterLineFeeds(spans, spacer);
         spans.insert(0, spacer());
       } else if (positive || !indent.hanging) {
+        // The moved lines start with a span whose letter spacing
+        // TextIndent sets to the distance.
+        final direction = containerStyle.textDirection ?? TextDirection.ltr;
+        InlineSpan shift() => TextIndentShiftSpan(direction);
+        if (indent.eachLine) indentAfterLineFeeds(spans, shift);
+        spans.insert(0, shift());
         indentFirstLine = true;
       }
     }

@@ -801,6 +801,13 @@ class HtmlStyle {
 
   static const HtmlStyle empty = HtmlStyle();
 
+  /// This style for the content of an inline box that is not a block
+  /// container (`<sub>`, `<sup>`, a shifted or boxed span): `text-indent`
+  /// applies to block containers only, so the inherited indent is dropped.
+  HtmlStyle get withoutTextIndent => textIndent == null || textIndent!.isZero
+      ? this
+      : merge(const HtmlStyle(textIndent: CssTextIndent.zero));
+
   static final _inheritedStyles = Expando<HtmlStyle>();
 
   /// Returns a cached copy carrying only inherited CSS properties. Box
