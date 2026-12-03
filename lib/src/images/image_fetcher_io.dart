@@ -44,6 +44,14 @@ int get debugHtmlImageClientCount => _HtmlImageNetwork.instance._clients.length;
 int get debugHtmlImagePeakActiveRequests =>
     _HtmlImageNetwork.instance._peakActive;
 
+/// The fetches in flight or queued, with whether each is retained by no
+/// view (for tests).
+@visibleForTesting
+List<({Uri uri, bool pinned, int scopes})> get debugHtmlImageFetches => [
+  for (final entry in _HtmlImageNetwork.instance._entries.values)
+    (uri: entry.uri, pinned: entry.pinned, scopes: entry.scopes.length),
+];
+
 /// Fetches the remote image [uri] under [transport], at most [maxBytes]
 /// long. Concurrent fetches of one URL with equal settings share one
 /// request. A fetch started for a view's [scope] is cancelled when every
@@ -450,7 +458,12 @@ class _HtmlImageNetwork {
             throw TimeoutException('No response', transport.idleTimeout);
           },
         );
-        if (entry.cancelled) return;
+        if (entry.cancelled) {
+          // The response arrived as the fetch was cancelled: cancelling its
+          // body closes the connection.
+          unawaited(response.listen(null).cancel());
+          return;
+        }
         final status = response.statusCode;
         final location = response.headers.value(HttpHeaders.locationHeader);
         if (_isRedirect(status) && location != null) {
