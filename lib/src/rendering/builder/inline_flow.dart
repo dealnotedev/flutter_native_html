@@ -511,6 +511,7 @@ class InlineFlow {
           start: start,
           end: end,
           unbreakable: nowrap,
+          link: wrap != null,
         );
       }
       if (!spaced) return span;
@@ -698,13 +699,15 @@ class InlineFlow {
   /// borders and padding as spacers inside the box, its horizontal margins
   /// as spacers outside, and its background, borders and vertical padding
   /// drawn per line fragment. [start] and [end] tell whether this fragment
-  /// has the box's start and end edges.
+  /// has the box's start and end edges; [link] that the box is a link's
+  /// own box (its padding is tappable).
   InlineSpan _decorated(
     InlineSpan span,
     HtmlStyle style, {
     bool start = true,
     bool end = true,
     bool unbreakable = false,
+    bool link = false,
   }) {
     final fontSize = style.resolvedFontSize;
     final rootFontSize = session.rootStyle.resolvedFontSize;
@@ -792,6 +795,7 @@ class InlineFlow {
         InlineBoxSpan(
           box: box,
           unbreakable: unbreakable,
+          linkBox: link,
           children: [
             if (inner > 0) inlineSpace(inner),
             content,

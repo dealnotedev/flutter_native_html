@@ -116,6 +116,82 @@ void main() {
       expect(_taps, ['https://example.com/w']);
     });
 
+    testWidgets('are tapped anywhere in their padding', (tester) async {
+      // Chrome (and 2681559): the anchor is hit in its padding left of,
+      // above (outside the paragraph, in its top margin) and right of the
+      // glyphs; the text before and after is not the link.
+      Future<List<String>> tap(Offset position) async {
+        _taps.clear();
+        await tester.tapAt(position);
+        await tester.pump(const Duration(milliseconds: 500));
+        return List.of(_taps);
+      }
+
+      await _pump(
+        tester,
+        '<p style="margin:30px 0 0">Run <a href="https://example.com/a" '
+        'style="padding:10px 20px;background:#eee">link</a> after</p>',
+      );
+      final link = _glyphs(tester, 'link');
+      expect(link.top, closeTo(30, 0.01));
+      for (final point in [
+        link.centerLeft - const Offset(10, 0),
+        link.topCenter - const Offset(0, 5),
+        link.centerRight + const Offset(10, 0),
+        link.center,
+      ]) {
+        expect(await tap(point), ['https://example.com/a'], reason: '$point');
+      }
+      expect(await tap(_glyphs(tester, 'Run').center), isEmpty);
+      expect(await tap(_glyphs(tester, 'after').center), isEmpty);
+
+      // The padding of a span around a link is the span's, not the link's.
+      await _pump(
+        tester,
+        '<p style="margin:30px 0 0">Run <span style="padding:10px 20px;'
+        'background:#eee"><a href="https://example.com/a">link</a></span> '
+        'after</p>',
+      );
+      final inner = _glyphs(tester, 'link');
+      expect(await tap(inner.centerLeft - const Offset(10, 0)), isEmpty);
+      expect(await tap(inner.center), ['https://example.com/a']);
+      // A padded span inside a link is part of the link.
+      await _pump(
+        tester,
+        '<p style="margin:30px 0 0">Run <a href="https://example.com/a">x '
+        '<span style="padding:10px 20px;background:#eee">link</span></a> '
+        'after</p>',
+      );
+      final span = _glyphs(tester, 'link');
+      expect(await tap(span.topCenter - const Offset(0, 5)), [
+        'https://example.com/a',
+      ]);
+    });
+
+    testWidgets('block boxes of a link are tapped in their padding', (
+      tester,
+    ) async {
+      // Chrome: the padding of a block link, and of a block inside a
+      // display:contents link (in a flex container too), is the link.
+      for (final html in [
+        '<a href="https://example.com/a" style="display:block;padding:10px">'
+            'Cd</a>',
+        '<div><a href="https://example.com/a" style="display:contents"><div '
+            'style="padding:10px">Cd</div></a></div>',
+        '<div style="display:flex"><a href="https://example.com/a" '
+            'style="display:contents"><div>Ab</div><div style="padding:10px">'
+            'Cd</div></a></div>',
+      ]) {
+        await _pump(tester, html);
+        _taps.clear();
+        await tester.tapAt(
+          _glyphs(tester, 'Cd').centerLeft - const Offset(5, 0),
+        );
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(_taps, ['https://example.com/a'], reason: html);
+      }
+    });
+
     testWidgets('margin-right adds a horizontal gap', (tester) async {
       await _pump(
         tester,

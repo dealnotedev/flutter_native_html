@@ -400,7 +400,10 @@ class HtmlLinkBox extends StatefulWidget {
   /// The link.
   final HtmlLinkTarget target;
 
-  /// How the gesture detector behaves during hit testing.
+  /// How the gesture detector behaves during hit testing; by default the
+  /// whole box is the link, its padding included where nothing is drawn
+  /// (Chrome hits a link's box, and a box inside a link, anywhere in its
+  /// border box).
   final HitTestBehavior? behavior;
 
   /// The link content.
@@ -424,7 +427,7 @@ class _HtmlLinkBoxState extends State<HtmlLinkBox> {
   Widget build(BuildContext context) {
     final target = widget.target;
     Widget child = RawGestureDetector(
-      behavior: widget.behavior,
+      behavior: widget.behavior ?? HitTestBehavior.opaque,
       excludeFromSemantics: true,
       gestures: {
         HtmlLinkRecognizer:

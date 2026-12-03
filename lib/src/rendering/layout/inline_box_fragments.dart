@@ -227,6 +227,7 @@ class InlineBoxSpan extends WrappingTextSpan {
   const InlineBoxSpan({
     required this.box,
     this.unbreakable = false,
+    this.linkBox = false,
     super.wrapping,
     super.preserveWhitespace,
     super.text,
@@ -249,6 +250,11 @@ class InlineBoxSpan extends WrappingTextSpan {
   /// paragraph's min-content width must hold.
   final bool unbreakable;
 
+  /// Whether the box is a link's own box (`<a style="padding:10px 20px">`):
+  /// its padding and borders are part of the link, which a tap there
+  /// follows ([InlineBoxDecorations]), as one on its text does.
+  final bool linkBox;
+
   /// A copy with the given fields replaced (see `copyTextSpan`).
   InlineBoxSpan copy({
     InlineBoxStyle? box,
@@ -260,6 +266,7 @@ class InlineBoxSpan extends WrappingTextSpan {
   }) => InlineBoxSpan(
     box: box ?? this.box,
     unbreakable: unbreakable,
+    linkBox: linkBox,
     wrapping: wrapping,
     preserveWhitespace: preserveWhitespace,
     text: text ?? this.text,
@@ -286,10 +293,13 @@ class InlineBoxSpan extends WrappingTextSpan {
 
   @override
   bool operator ==(Object other) =>
-      super == other && other is InlineBoxSpan && other.box == box;
+      super == other &&
+      other is InlineBoxSpan &&
+      other.box == box &&
+      other.linkBox == linkBox;
 
   @override
-  int get hashCode => Object.hash(super.hashCode, box);
+  int get hashCode => Object.hash(super.hashCode, box, linkBox);
 }
 
 /// [span] with every colour of its text and inline boxes multiplied by
@@ -354,6 +364,7 @@ InlineSpan fadedSpan(InlineSpan span, double opacity) {
         ],
       ),
       unbreakable: span.unbreakable,
+      linkBox: span.linkBox,
       wrapping: span.wrapping,
       preserveWhitespace: span.preserveWhitespace,
       text: span.text,
@@ -669,6 +680,131 @@ class RenderInlineBoxDecorations extends RenderProxyBox {
       if (node is RenderParagraph) return node;
       if (node is! RenderObjectWithChildMixin) return null;
       node = node.child;
+    }
+    return null;
+  }
+
+  // The padding and borders of a link's inline box, and of an inline box
+  // inside a link, are part of the link (Chrome hits the anchor there),
+  // also where they are drawn outside the paragraph (the vertical padding
+  // of a link on the first line): a tap there goes to the link's text.
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    if (size.contains(position)) {
+      return super.hitTest(result, position: position);
+    }
+    final link = _linkAt(position);
+    if (link == null) return false;
+    result
+      ..add(HitTestEntry(link))
+      ..add(BoxHitTestEntry(this, position));
+    return true;
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    final hit = super.hitTestChildren(result, position: position);
+    final link = _linkAt(position);
+    if (link == null) return hit;
+    // The link's own text under the pointer already takes the tap.
+    for (final entry in result.path) {
+      final target = entry.target;
+      if (target is TextSpan && identical(target.recognizer, link.recognizer)) {
+        return true;
+      }
+    }
+    result.add(HitTestEntry(link));
+    return true;
+  }
+
+  /// A text span of the link whose inline box (or an inline box inside
+  /// it) has a fragment under [position] (in this box), the innermost
+  /// box first; null when no link's box is there.
+  TextSpan? _linkAt(Offset position) {
+    final paragraph = _paragraph();
+    if (paragraph == null || !paragraph.hasSize) return null;
+    final text = paragraph.text;
+    if (!identical(text, _linkBoxesOf)) {
+      _linkBoxesOf = text;
+      _linkBoxList = _linkBoxes(text);
+    }
+    final boxes = _linkBoxList;
+    if (boxes.isEmpty) return null;
+    final local =
+        position -
+        MatrixUtils.transformPoint(paragraph.getTransformTo(this), Offset.zero);
+    // Inner boxes come after the boxes around them.
+    for (final (box, start, end, link) in boxes.reversed) {
+      for (final rect in fragments(paragraph, box, start, end)) {
+        if (rect.contains(local)) return link;
+      }
+    }
+    return null;
+  }
+
+  // The link boxes of the paragraph's text, found once per text.
+  InlineSpan? _linkBoxesOf;
+  List<(InlineBoxStyle, int, int, TextSpan)> _linkBoxList = const [];
+
+  /// The inline boxes of [text] that belong to a link (a link's own box or
+  /// one inside a link), with their text ranges and a text span carrying
+  /// the link's recognizer, outermost first.
+  static List<(InlineBoxStyle, int, int, TextSpan)> _linkBoxes(
+    InlineSpan text,
+  ) {
+    final result = <(InlineBoxStyle, int, int, TextSpan)>[];
+    var offset = 0;
+    void visit(InlineSpan span, TextSpan? link) {
+      if (span is! TextSpan) {
+        offset++;
+        return;
+      }
+      var current = link;
+      if (span is HtmlLinkGroupSpan) {
+        current = _recognizerSpan(span, span.linkRecognizer) ?? current;
+      } else if (span is InlineBoxSpan && span.linkBox && current == null) {
+        current = _firstLinkSpan(span);
+      }
+      final start = offset;
+      final index = result.length;
+      final box = span is InlineBoxSpan && current != null ? span.box : null;
+      if (box != null) result.add((box, start, start, current!));
+      offset += span.text?.length ?? 0;
+      for (final child in span.children ?? const <InlineSpan>[]) {
+        visit(child, current);
+      }
+      if (box != null) result[index] = (box, start, offset, current!);
+    }
+
+    visit(text, null);
+    return result;
+  }
+
+  /// The first text span in [span] that carries [recognizer].
+  static TextSpan? _recognizerSpan(
+    InlineSpan span,
+    GestureRecognizer recognizer,
+  ) {
+    TextSpan? found;
+    span.visitChildren((child) {
+      if (child is TextSpan && identical(child.recognizer, recognizer)) {
+        found = child;
+      }
+      return found == null;
+    });
+    return found;
+  }
+
+  /// A text span carrying the recognizer of the first link group in
+  /// [span] ([InlineSpan.visitChildren] skips spans without text).
+  static TextSpan? _firstLinkSpan(InlineSpan span, [int depth = 0]) {
+    if (span is! TextSpan || depth > 64) return null;
+    if (span is HtmlLinkGroupSpan) {
+      return _recognizerSpan(span, span.linkRecognizer);
+    }
+    for (final child in span.children ?? const <InlineSpan>[]) {
+      final found = _firstLinkSpan(child, depth + 1);
+      if (found != null) return found;
     }
     return null;
   }
