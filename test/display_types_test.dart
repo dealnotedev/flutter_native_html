@@ -10,6 +10,7 @@
 // of its 20px line; the paragraphs found here are the whole line.
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -45,9 +46,9 @@ Future<void> _pump(WidgetTester tester, String html) async {
 Finder _text(String text) => find.text(text, findRichText: true);
 
 /// Where an inline box whose baseline is its text's sits in a 20px line,
-/// and the line's height. The test font's baseline puts any inline-block
-/// (not only a flex one) 1px lower than Chrome with Ahem, which also makes
-/// the line 1px taller; Chrome's values are 0 and 20.
+/// and the line's height. The test font's baseline puts such a box (any
+/// inline-block, not only a flex one) 1px lower than Chrome with Ahem,
+/// which also makes the line 1px taller; Chrome's values are 0 and 20.
 const _lineTop = 1.0;
 const _lineHeight = 21.0;
 
@@ -87,26 +88,44 @@ void main() {
         'align-items:center;gap:4px;padding:0 6px"><span style="width:10px;'
         'height:10px;background:red"></span><span>Next</span></span> now</p>',
       );
+      // The box's baseline is its first item's, the square's bottom edge
+      // (it has no text), so the box is not affected by the font.
       final box = _inlineBoxOf(tester, 'Next');
       expect((box.left, box.width, box.height), (54, 78, 20));
-      expect(box.top, _lineTop);
+      expect(box.top, 0);
       expect(_at(tester, 'Next').dx, 68);
-      expect(_height(tester), _lineHeight);
+      expect(_height(tester), 20);
     });
 
     testWidgets('a column inline-flex box sits on the line by its first '
         'item', (tester) async {
       // Chrome: the box [48,0,48,40], One at 0, Two at 20; the line is 40px
-      // tall (the box's baseline is One's), the next paragraph at 40.
+      // tall and "Go" is on its first line (the box's baseline is One's),
+      // the next paragraph at 40. An inline-block of two blocks sits on its
+      // last line instead: "Go" 20px lower.
       await _pump(
         tester,
         '<p style="margin:0">Go <span style="display:inline-flex;'
         'flex-direction:column"><span>One</span><span>Two</span></span> now'
-        '</p><p style="margin:0">Delta</p>',
+        '</p><p style="margin:0">Delta</p>'
+        '<p style="margin:0">Go <span style="display:inline-block">'
+        '<span style="display:block">Three</span>'
+        '<span style="display:block">Four</span></span> now</p>',
       );
-      expect(_at(tester, 'One'), const Offset(48, 0));
-      expect(_at(tester, 'Two'), const Offset(48, 20));
-      expect(_at(tester, 'Delta'), const Offset(0, 40));
+      expect(_at(tester, 'One'), const Offset(48, _lineTop));
+      expect(_at(tester, 'Two'), const Offset(48, 20 + _lineTop));
+      expect(_at(tester, 'Delta'), const Offset(0, 20 + _lineHeight));
+      double goTop(int index) {
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.textContaining('Go ', findRichText: true).at(index),
+        );
+        return paragraph
+            .getOffsetForCaret(const TextPosition(offset: 0), Rect.zero)
+            .dy;
+      }
+
+      expect(goTop(0), closeTo(0, 2));
+      expect(goTop(1), closeTo(20, 2));
     });
 
     testWidgets('with a width it aligns its items inside it', (tester) async {
