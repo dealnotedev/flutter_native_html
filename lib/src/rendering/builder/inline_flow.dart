@@ -439,7 +439,9 @@ class InlineFlow {
     // `vertical-align: super | sub | <length> | <percentage>` moves the
     // span's baseline, which only an atomic inline box can do in Flutter:
     // the shift then also raises the line, as in a browser.
-    final shifted = _shiftsBaseline(style.verticalAlign);
+    final shifted =
+        _shiftsBaseline(style.verticalAlign) ||
+        _movedByParentText(style, element);
     final boxed = ((needsBox && !fragments) || shifted) && session.canNestBox;
     // Each decorated level nests a TextSpan with placeholders, which
     // Flutter walks recursively (and, with many levels, at a super-linear
@@ -825,6 +827,42 @@ class InlineFlow {
     }
     final length = verticalAlignLength(value);
     return length != null && length.value != 0;
+  }
+
+  /// Whether `vertical-align: text-top | middle | text-bottom` moves the
+  /// text of an inline element with [style] off the parent's baseline by
+  /// half a pixel or more: its font size differs from its parent's, or
+  /// (`text-top`, `text-bottom`) its line height gives it half-leading.
+  /// Such a span is an atomic inline box placed by the text engine's top,
+  /// middle and bottom alignments against the parent's font, as for
+  /// inline-blocks; a span the value would not move stays text (and keeps
+  /// wrapping).
+  bool _movedByParentText(HtmlStyle style, dom.Element element) {
+    final value = style.verticalAlign;
+    if (value != 'text-top' && value != 'middle' && value != 'text-bottom') {
+      return false;
+    }
+    final fontSize = style.resolvedFontSize;
+    final parentFontSize = session.resolver.parentFontSizeOf(element);
+    if (!fontSize.isFinite || !parentFontSize.isFinite) return false;
+    // The font's share of its content area above the baseline, as if the
+    // parent's text used the same font.
+    final share = ascentShare(style.toTextStyle());
+    final lineHeight =
+        style.lineHeightPx ??
+        (style.lineHeight == null ? null : style.lineHeight! * fontSize);
+    final halfLeading = lineHeight == null || !lineHeight.isFinite
+        ? 0.0
+        : (lineHeight - fontSize) / 2;
+    final moved = switch (value) {
+      // The box's top (with its half-leading) on the parent's text top.
+      'text-top' => share * (fontSize - parentFontSize) + halfLeading,
+      // Its bottom on the parent's text bottom.
+      'text-bottom' => (1 - share) * (fontSize - parentFontSize) + halfLeading,
+      // Its middle on the middle of the parent's text.
+      _ => (2 * share - 1) * (fontSize - parentFontSize) / 2,
+    };
+    return moved.abs() >= 0.5;
   }
 
   /// Whether [element] sets its own `white-space` (author CSS, or the

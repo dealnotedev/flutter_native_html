@@ -476,6 +476,45 @@ void main() {
       expect(_baseline(tester, 'd', 14), closeTo(base + 10, 0.01));
     });
 
+    testWidgets('spans: text-top, text-bottom and middle', (tester) async {
+      // Chrome: a 7px span with text-top starts at the top of the 14px
+      // parent text ("x"), with text-bottom ends at its bottom, beside a
+      // 28px "Y" that makes the line taller; a 28px middle-aligned "M"
+      // sits lower than on the baseline (its middle on the middle of the
+      // parent text). They stayed on the baseline.
+      Future<void> pump(String verticalAlign, String size, String text) =>
+          _pump(
+            tester,
+            '<p style="margin:0">x<span style="vertical-align:$verticalAlign;'
+            'font-size:$size">$text</span><span style="font-size:28px">Y'
+            '</span></p>',
+          );
+      double bottom(String char) {
+        final (paragraph, box) = _glyph(tester, char);
+        return paragraph.localToGlobal(Offset(box.left, box.bottom)).dy;
+      }
+
+      await pump('text-top', '7px', 'Lab');
+      expect(_top(tester, 'L'), closeTo(_top(tester, 'x'), 0.5));
+      await pump('text-bottom', '7px', 'Lab');
+      expect(bottom('L'), closeTo(bottom('x'), 0.5));
+      await pump('baseline', '7px', 'Lab');
+      expect(_top(tester, 'L') - _top(tester, 'x'), greaterThan(4));
+      await pump('middle', '28px', 'M');
+      final middle = _baseline(tester, 'M', 28) - _baseline(tester, 'x', 14);
+      expect(middle, greaterThan(2));
+      expect(middle, lessThan(5));
+      // A middle-aligned span of the parent's font is not moved: it stays
+      // text of the paragraph.
+      await _pump(
+        tester,
+        '<p style="margin:0">x<span style="vertical-align:middle">M</span>'
+        '</p>',
+      );
+      final (paragraph, _) = _glyph(tester, 'x');
+      expect(paragraph.text.toPlainText(), 'xM');
+    });
+
     testWidgets('inline images: lengths, percentages, sub and super', (
       tester,
     ) async {
