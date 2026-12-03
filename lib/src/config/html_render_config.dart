@@ -7,6 +7,7 @@ import '../parsing/html_sanitizer.dart';
 import '../rendering/element_handler.dart';
 import '../rendering/html_link_info.dart';
 import '../rendering/link_detector.dart';
+import 'html_color_transform.dart';
 import 'html_image_info.dart';
 import 'html_image_resolver.dart';
 import 'html_media_features.dart';
@@ -252,6 +253,7 @@ class HtmlRenderConfig {
     this.colorMode = HtmlEmailColorMode.auto,
     this.brightness,
     this.darkBackgroundColor = const Color(0xff181818),
+    this.colorTransform = const HtmlOklabColorTransform(),
     this.mediaFeatures,
     this.autoLinkify = true,
     this.autoLinkColor,
@@ -471,6 +473,14 @@ class HtmlRenderConfig {
   /// Use an opaque dark surface from the host theme. Author dark-theme colors,
   /// bitmap backdrops and Original mode retain their own backgrounds.
   final Color darkBackgroundColor;
+
+  /// How the colours of a light message are adapted to the dark canvas
+  /// when the view adapts it ([HtmlEmailColorMode.dark], and simple
+  /// messages in [HtmlEmailColorMode.auto]). Defaults to the perceptual
+  /// [HtmlOklabColorTransform]; pass one with other contrast targets, or
+  /// your own [HtmlColorTransform]. Messages rendered with their author's
+  /// own dark styles are not transformed.
+  final HtmlColorTransform colorTransform;
 
   /// Overrides for the media features the message's `@media` queries see,
   /// such as the viewport height, the pixel ratio, reduced motion or the
@@ -705,6 +715,7 @@ class HtmlRenderConfig {
     Brightness? brightness,
     bool clearBrightness = false,
     Color? darkBackgroundColor,
+    HtmlColorTransform? colorTransform,
     HtmlMediaFeatures? mediaFeatures,
     bool clearMediaFeatures = false,
     bool? autoLinkify,
@@ -808,6 +819,7 @@ class HtmlRenderConfig {
       colorMode: colorMode ?? this.colorMode,
       brightness: pick(brightness, this.brightness, clearBrightness),
       darkBackgroundColor: darkBackgroundColor ?? this.darkBackgroundColor,
+      colorTransform: colorTransform ?? this.colorTransform,
       mediaFeatures: pick(
         mediaFeatures,
         this.mediaFeatures,
@@ -909,6 +921,7 @@ class HtmlRenderConfig {
         other.colorMode == colorMode &&
         other.brightness == brightness &&
         other.darkBackgroundColor == darkBackgroundColor &&
+        other.colorTransform == colorTransform &&
         other.mediaFeatures == mediaFeatures &&
         other.autoLinkify == autoLinkify &&
         other.autoLinkColor == autoLinkColor &&
@@ -964,6 +977,7 @@ class HtmlRenderConfig {
     colorMode,
     brightness,
     darkBackgroundColor,
+    colorTransform,
     mediaFeatures,
     autoLinkify,
     autoLinkColor,

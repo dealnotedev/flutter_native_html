@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import 'css_background_values.dart';
 import 'css_declaration_expander.dart';
 import 'css_declaration_mapper.dart';
 import 'css_length.dart';
@@ -14,6 +15,7 @@ import 'css_values.dart';
 import 'css_variables.dart';
 import '../analysis/media_breakpoints.dart';
 import 'bidi_direction.dart';
+import '../config/html_color_transform.dart';
 import 'email_color_transform.dart';
 import 'html_style.dart';
 import 'legacy_html_values.dart';
@@ -243,9 +245,12 @@ class StyleResolver {
   final _backgrounds = <dom.Element, Color>{};
   final _imageBackgrounds = <dom.Element, _BitmapBackdrop>{};
   final _sourceStyles = <dom.Element, HtmlStyle>{};
+
+  /// The original presentation of this message: the same cascade without
+  /// colour adaptation, on a white canvas, with black default text.
   StyleResolver get _sourceResolver => _source ??= StyleResolver(
     stylesheet: stylesheet,
-    rootStyle: rootStyle.merge(const HtmlStyle(color: Color(0xff000000))),
+    rootStyle: rootStyle.merge(HtmlStyle(color: _defaultInk)),
     availableWidth: availableWidth,
     brightness: brightness,
     linkColor: linkColor,
@@ -255,6 +260,16 @@ class StyleResolver {
     media: mediaEnvironment,
   );
   StyleResolver? _source;
+
+  /// The default text colour of the original presentation: black, told
+  /// apart from an author's black so that default text takes the host's
+  /// default colour ([rootStyle]) when adapted.
+  static final Color _defaultInk = Color.from(
+    alpha: 1,
+    red: 0,
+    green: 0,
+    blue: 1e-9,
+  );
 
   HtmlStyle _sourceStyleFor(dom.Element element) =>
       _sourceStyles.putIfAbsent(element, () {
@@ -392,12 +407,17 @@ class StyleResolver {
         : colorSchemeFor(element.parent!);
   }
 
+  /// [color] (a colour chosen for the original light presentation, such as
+  /// a host link colour) made readable on [element]'s adapted background.
   Color readableColor(Color color, dom.Element? element) =>
       _imageBackgrounds.containsKey(element)
       ? color
       : colorTransform?.foreground(
               color,
               _backgrounds[element] ?? canvasColor,
+              sourceBackground: element == null
+                  ? EmailColorTransform.sourceCanvas
+                  : _sourceBackdropOf(element),
             ) ??
             color;
 
@@ -725,7 +745,12 @@ class StyleResolver {
           ? base.color!
           : _linkColorOn(
               Color.alphaBlend(
-                colorTransform?.surface(own) ?? own,
+                colorTransform?.surface(
+                      own,
+                      sourceBackdrop: _sourceBackdropOf(element.parent),
+                      backdrop: _backgrounds[element.parent] ?? canvasColor,
+                    ) ??
+                    own,
                 _backgrounds[element.parent] ?? canvasColor,
               ),
             );
@@ -781,40 +806,155 @@ class StyleResolver {
       _imageBackgrounds[element] = bitmap;
     }
     final hasImage = bitmap != null;
-    if (colorTransform != null && hasImage) {
+    final transform = colorTransform;
+    final parentBackdrop = _backgrounds[element.parent] ?? canvasColor;
+    if (transform != null && hasImage) {
       // Bitmap contrast is unknown. Preserve source colors across its backdrop.
       final source = _sourceStyleFor(element);
       result = result.merge(
         HtmlStyle(
-          color: source.color,
+          color: _painted(source.color),
           backgroundColor:
               source.backgroundColor ??
               (result.backgroundImage == null
                   ? null
                   : _sourceResolver._backgrounds[element]),
-          textDecorationColor: source.textDecorationColor,
+          textDecorationColor: _painted(source.textDecorationColor),
           borders: source.borders,
         ),
       );
     }
-    if (colorTransform != null && !hasImage) {
+    if (transform != null && !hasImage) {
       final surface = result.backgroundColor;
       if (surface != null) {
+        // Adapted from the author's colour over the original backdrop, so
+        // `currentColor` and translucent fills are judged as painted.
+        final source = _sourceStyleFor(element).backgroundColor ?? surface;
         result = result.merge(
-          HtmlStyle(backgroundColor: colorTransform!.surface(surface)),
+          HtmlStyle(
+            backgroundColor: transform.surface(
+              source,
+              sourceBackdrop: _sourceBackdropOf(element.parent),
+              backdrop: parentBackdrop,
+            ),
+          ),
         );
       }
     }
     final background = Color.alphaBlend(
       result.backgroundColor ?? const Color(0x00000000),
-      _backgrounds[element.parent] ?? canvasColor,
+      parentBackdrop,
     );
     _backgrounds[element] = background;
     if (tag == 'hr') result = _ruleBorderColors(element, result, declarations);
-    if (colorTransform != null && !hasImage) {
-      result = colorTransform!.apply(result, background);
+    if (transform != null && !hasImage) {
+      result = _adaptForeground(element, result, background, transform);
     }
     return result;
+  }
+
+  /// [color] as painted: the original presentation's default text colour
+  /// is black.
+  static Color? _painted(Color? color) =>
+      color == _defaultInk ? const Color(0xff000000) : color;
+
+  /// The composited background of [element] in the original (light)
+  /// presentation: the source canvas when it is null.
+  Color _sourceBackdropOf(dom.Element? element) {
+    if (element == null) return EmailColorTransform.sourceCanvas;
+    _sourceStyleFor(element);
+    return _sourceResolver._backgrounds[element] ??
+        EmailColorTransform.sourceCanvas;
+  }
+
+  /// [result] with its text, decoration, border and outline colours adapted
+  /// from the author's colours over [background] (the element's adapted
+  /// composited background).
+  HtmlStyle _adaptForeground(
+    dom.Element element,
+    HtmlStyle result,
+    Color background,
+    EmailColorTransform transform,
+  ) {
+    final source = _sourceStyleFor(element);
+    final sourceBackground = _sourceBackdropOf(element);
+    final fontSize = result.fontSize ?? rootFontSize;
+    final bold = (result.fontWeight?.value ?? 400) >= 700;
+    // WCAG large-scale text: 18pt, or 14pt bold.
+    final large = fontSize >= 24 || (bold && fontSize >= 18.66);
+    Color? text(Color? color) => color == null
+        ? null
+        : transform.foreground(
+            color,
+            background,
+            sourceBackground: sourceBackground,
+            largeText: large,
+          );
+    CssBorderSide? edge(CssBorderSide? side, CssBorderSide? original) =>
+        side == null
+        ? null
+        : CssBorderSide(
+            width: side.width,
+            color: transform.border(
+              original?.color ?? side.color,
+              background,
+              sourceBackground: sourceBackground,
+            ),
+            style: side.style,
+            hairline: side.hairline,
+          );
+    final borders = result.borders;
+    final sourceBorders = source.borders;
+    final outline = result.outline;
+    final sourceColor = source.color ?? result.color;
+    final defaultColor = rootStyle.color;
+    final Color? color;
+    if (sourceColor == _defaultInk &&
+        defaultColor != null &&
+        HtmlOklabColorTransform.contrast(
+              const Color(0xff000000),
+              sourceBackground,
+            ) >=
+            1.2) {
+      // Default text: the host's default colour, kept where it is readable.
+      color = transform.foreground(
+        defaultColor,
+        background,
+        sourceBackground: background,
+        largeText: large,
+      );
+    } else {
+      color = text(sourceColor);
+    }
+    return result.merge(
+      HtmlStyle(
+        color: color,
+        textDecorationColor: result.textDecorationColor == null
+            ? null
+            : text(source.textDecorationColor ?? result.textDecorationColor),
+        borders: borders == null
+            ? null
+            : CssBorders(
+                top: edge(borders.top, sourceBorders?.top),
+                right: edge(borders.right, sourceBorders?.right),
+                bottom: edge(borders.bottom, sourceBorders?.bottom),
+                left: edge(borders.left, sourceBorders?.left),
+              ),
+        // The outline is drawn outside the box, over the parent's backdrop.
+        outline: outline == null || !outline.isVisible
+            ? null
+            : CssOutline(
+                style: outline.style,
+                width: outline.width,
+                color: transform.border(
+                  source.outline?.color ?? outline.color,
+                  _backgrounds[element.parent] ?? canvasColor,
+                  sourceBackground: _sourceBackdropOf(element.parent),
+                ),
+                offset: outline.offset,
+              ),
+      ),
+    );
   }
 
   /// The user-agent borders of an `<hr>` are `currentColor` (`color: gray;

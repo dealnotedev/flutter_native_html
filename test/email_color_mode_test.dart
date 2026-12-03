@@ -120,7 +120,17 @@ void main() {
               .whereType<Color>()
               .toList();
           expect(backgrounds, isNotEmpty);
-          expect(backgrounds, everyElement(background));
+          // The page's white becomes the host canvas exactly; the #f4f4f4
+          // panel keeps a small lightness step above it instead of
+          // collapsing into it.
+          expect(backgrounds, contains(background));
+          final panels = backgrounds.where((c) => c != background).toList();
+          expect(panels, hasLength(1));
+          expect(
+            panels.single.computeLuminance(),
+            greaterThan(background.computeLuminance()),
+          );
+          expect(_contrast(panels.single, background), lessThan(1.3));
           expect(
             _contrast(_textColor(tester, 'Host-themed message'), background),
             greaterThanOrEqualTo(4.49),
@@ -174,25 +184,33 @@ void main() {
     'host surface adaptation retains alpha and existing colored surfaces',
     () {
       const surface = Color(0xff262629);
-      const transform = EmailColorTransform(darkBackgroundColor: surface);
+      final transform = EmailColorTransform(darkBackgroundColor: surface);
+      // A translucent light fill keeps its alpha; judged by its composite
+      // over the page (#f7f7f7), it paints a small step above the canvas.
       const translucent = Color(0x80eeeeee);
+      final adapted = transform.surface(translucent);
+      expect(adapted.a, translucent.a);
+      final composite = Color.alphaBlend(adapted, surface);
       expect(
-        transform.surface(translucent),
-        surface.withValues(alpha: translucent.a),
+        composite.computeLuminance(),
+        greaterThan(surface.computeLuminance()),
       );
+      expect(_contrast(composite, surface), lessThan(1.2));
       expect(transform.surface(Colors.transparent), Colors.transparent);
+      // Dark surfaces are kept exactly, whatever the canvas.
       const dark = Color(0xff121212);
       expect(transform.surface(dark), dark);
+      // Light colours keep their hue on the host canvas.
       const brand = Color(0xff00ffff);
-      expect(
-        transform.surface(brand),
-        const EmailColorTransform().surface(brand),
-      );
+      final tinted = transform.surface(brand);
+      expect(tinted.computeLuminance(), lessThan(0.18));
+      expect(tinted.b, greaterThan(tinted.r));
+      expect(tinted.g, greaterThan(tinted.r));
     },
   );
 
   test('adaptation preserves text hierarchy and invisible colors', () {
-    const transform = EmailColorTransform();
+    final transform = EmailColorTransform();
     const background = Color(0xff181818);
     final primary = transform.foreground(Colors.black, background);
     final muted = transform.foreground(const Color(0xff777777), background);
@@ -331,9 +349,7 @@ void main() {
     ''');
     await tester.pumpWidget(_host(document, brightness: Brightness.dark));
     expect(_canvas(tester).computeLuminance(), lessThan(.05));
-    final surface = const EmailColorTransform().surface(
-      const Color(0xfff4f4f4),
-    );
+    final surface = EmailColorTransform().surface(const Color(0xfff4f4f4));
     expect(
       _contrast(_textColor(tester, 'Plain message'), surface),
       greaterThanOrEqualTo(4.49),
@@ -379,7 +395,7 @@ void main() {
         rootStyle: const HtmlStyle(color: Color(0xffeeeeee)),
         brightness: Brightness.dark,
         canvasColor: const Color(0xff181818),
-        colorTransform: const EmailColorTransform(),
+        colorTransform: EmailColorTransform(),
       );
       final body = resolver.resolve(document.root, const HtmlStyle());
       final div = resolver.resolve(
@@ -466,7 +482,7 @@ void main() {
       rootStyle: const HtmlStyle(color: Color(0xffeeeeee)),
       brightness: Brightness.dark,
       canvasColor: const Color(0xff181818),
-      colorTransform: const EmailColorTransform(),
+      colorTransform: EmailColorTransform(),
     );
     final body = resolver.resolve(document.root, const HtmlStyle());
     final backdrop = resolver.resolve(
@@ -507,7 +523,7 @@ void main() {
         rootStyle: const HtmlStyle(color: Color(0xffeeeeee)),
         brightness: Brightness.dark,
         canvasColor: const Color(0xff181818),
-        colorTransform: const EmailColorTransform(),
+        colorTransform: EmailColorTransform(),
       );
       final parent = document.root.children.single;
       final bodyStyle = resolver.resolve(document.root, const HtmlStyle());

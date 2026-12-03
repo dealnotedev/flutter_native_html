@@ -378,7 +378,7 @@ void main() {
     final layers = CssBackgroundLayers(
       images: [_gradient('linear-gradient(#fff, #f5f5f5)'), null],
     );
-    const transform = EmailColorTransform();
+    final transform = EmailColorTransform();
     final adapted = transform.backgroundLayers(layers)!;
     final colors = (adapted.images![0]! as CssGradient).colors;
     expect(colors, [

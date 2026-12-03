@@ -1,96 +1,106 @@
 import 'package:flutter/painting.dart';
 
+import '../config/html_color_transform.dart';
 import 'css_background_values.dart';
-import 'html_style.dart';
 
-/// Color-only adaptation, applied after the author cascade. Images and geometry
-/// are untouched. Contrast is evaluated against the composited local surface.
+/// The colour adaptation of one dark build: the host's
+/// [HtmlColorTransform] with the build's dark canvas, applied after the
+/// author cascade. Images and geometry are untouched.
+///
+/// Every colour is adapted from the author's original colour, with the
+/// original (light) and the adapted backdrop behind it, so nothing is
+/// adapted twice. Results are memoized for the build: messages repeat the
+/// same few colours on the same few surfaces.
 class EmailColorTransform {
-  const EmailColorTransform({
+  EmailColorTransform({
     this.darkBackgroundColor = const Color(0xff181818),
+    this.strategy = const HtmlOklabColorTransform(),
   });
 
+  /// The canvas the page's white becomes.
   final Color darkBackgroundColor;
 
-  Color surface(Color color) {
-    if (color.a == 0 || color.computeLuminance() < 0.18) return color;
-    final hsl = HSLColor.fromColor(color);
-    if (hsl.saturation < 0.15) {
-      return darkBackgroundColor.withValues(alpha: color.a);
-    }
-    return hsl.withLightness(0.25).toColor();
-  }
+  /// The host's transform.
+  final HtmlColorTransform strategy;
 
-  Color foreground(Color color, Color background, [double minimum = 4.5]) {
-    if (color.a == 0) return color;
-    var hsl = HSLColor.fromColor(color);
-    // Preserve primary/muted hierarchy for source grays instead of pushing
-    // every dark text color to the same minimum contrast threshold.
-    if (minimum >= 4.5 &&
-        background.computeLuminance() < 0.18 &&
-        hsl.saturation < 0.15 &&
-        hsl.lightness < 0.65) {
-      hsl = hsl.withLightness((0.92 - hsl.lightness * 0.45).clamp(0.68, 0.92));
-      color = hsl.toColor();
-    }
-    if (_contrast(color, background) >= minimum) return color;
-    final target = background.computeLuminance() < 0.18 ? 1.0 : 0.0;
-    var low = 0.0, high = 1.0;
-    for (var i = 0; i < 16; i++) {
-      final mid = (low + high) / 2;
-      final candidate = hsl
-          .withLightness(hsl.lightness + (target - hsl.lightness) * mid)
-          .toColor();
-      if (_contrast(candidate, background) < minimum) {
-        low = mid;
-      } else {
-        high = mid;
-      }
-    }
-    return hsl
-        .withLightness(hsl.lightness + (target - hsl.lightness) * high)
-        .toColor();
-  }
+  final _memo = <(int, Color, Color, Color), Color>{};
 
-  static double _contrast(Color color, Color background) {
-    final a = Color.alphaBlend(color, background).computeLuminance();
-    final b = background.computeLuminance();
-    return a > b ? (a + 0.05) / (b + 0.05) : (b + 0.05) / (a + 0.05);
-  }
+  /// The source canvas: what an element without backgrounds is painted on
+  /// in the original presentation.
+  static const Color sourceCanvas = Color(0xffffffff);
 
-  /// [layers] with every gradient colour stop adapted like a background
-  /// colour ([surface]). This is the single colour hook for background
-  /// images: URL images are left as they are.
-  CssBackgroundLayers? backgroundLayers(CssBackgroundLayers? layers) =>
-      layers?.mapColors(surface);
+  HtmlColorContext _context(Color sourceBackdrop, Color? backdrop) =>
+      HtmlColorContext(
+        canvas: darkBackgroundColor,
+        sourceBackdrop: sourceBackdrop,
+        backdrop: backdrop ?? darkBackgroundColor,
+      );
 
-  HtmlStyle apply(HtmlStyle style, Color background) {
-    CssBorderSide? edge(CssBorderSide? side) => side == null
-        ? null
-        : CssBorderSide(
-            width: side.width,
-            color: foreground(side.color, background, 1.8),
-            style: side.style,
-            hairline: side.hairline,
-          );
-    final borders = style.borders;
-    return style.merge(
-      HtmlStyle(
-        color: style.color == null
-            ? null
-            : foreground(style.color!, background),
-        textDecorationColor: style.textDecorationColor == null
-            ? null
-            : foreground(style.textDecorationColor!, background),
-        borders: borders == null
-            ? null
-            : CssBorders(
-                top: edge(borders.top),
-                right: edge(borders.right),
-                bottom: edge(borders.bottom),
-                left: edge(borders.left),
-              ),
-      ),
+  Color _cached(
+    int kind,
+    Color color,
+    Color sourceBackdrop,
+    Color? backdrop,
+    Color Function(HtmlColorContext context) adapt,
+  ) {
+    final behind = backdrop ?? darkBackgroundColor;
+    return _memo[(kind, color, sourceBackdrop, behind)] ??= adapt(
+      _context(sourceBackdrop, behind),
     );
   }
+
+  /// [color] adapted as a background painted over [backdrop] (the canvas by
+  /// default), which was [sourceBackdrop] originally.
+  Color surface(
+    Color color, {
+    Color sourceBackdrop = sourceCanvas,
+    Color? backdrop,
+  }) => _cached(
+    0,
+    color,
+    sourceBackdrop,
+    backdrop,
+    (context) => strategy.background(color, context),
+  );
+
+  /// [color] adapted as text over [background], which was
+  /// [sourceBackground] originally.
+  Color foreground(
+    Color color,
+    Color background, {
+    Color sourceBackground = sourceCanvas,
+    bool largeText = false,
+  }) => _cached(
+    largeText ? 2 : 1,
+    color,
+    sourceBackground,
+    background,
+    (context) => strategy.text(color, context, largeText: largeText),
+  );
+
+  /// [color] adapted as a border or outline over [background], which was
+  /// [sourceBackground] originally.
+  Color border(
+    Color color,
+    Color background, {
+    Color sourceBackground = sourceCanvas,
+  }) => _cached(
+    3,
+    color,
+    sourceBackground,
+    background,
+    (context) => strategy.border(color, context),
+  );
+
+  /// [layers] with every gradient colour stop adapted like a background
+  /// colour ([surface]) over [backdrop]. This is the single colour hook for
+  /// background images: URL images are left as they are.
+  CssBackgroundLayers? backgroundLayers(
+    CssBackgroundLayers? layers, {
+    Color sourceBackdrop = sourceCanvas,
+    Color? backdrop,
+  }) => layers?.mapColors(
+    (color) =>
+        surface(color, sourceBackdrop: sourceBackdrop, backdrop: backdrop),
+  );
 }

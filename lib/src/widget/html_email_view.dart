@@ -821,7 +821,10 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       media: media,
       canvasColor: colors.canvas,
       colorTransform: colors.adapt
-          ? EmailColorTransform(darkBackgroundColor: colors.canvas)
+          ? EmailColorTransform(
+              darkBackgroundColor: colors.canvas,
+              strategy: config.colorTransform,
+            )
           : null,
       linkColor: config.linkColor,
       documentColorScheme: parsed.colorScheme,
