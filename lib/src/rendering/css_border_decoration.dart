@@ -19,6 +19,14 @@ bool cssBordersNeedPainter(CssBorders? borders, {BorderRadius? radius}) {
   )) {
     return true;
   }
+  // Neighbouring sides of different colours meet on a diagonal, which
+  // Flutter's border painter draws with a light anti-aliased seam.
+  for (var i = 0; i < 4; i++) {
+    final side = sides[i], next = sides[(i + 1) % 4];
+    if (visible(side) && visible(next) && side!.color != next!.color) {
+      return true;
+    }
+  }
   if (radius == null) return false;
   final border = borders.toBorder();
   if (border == null || border.isUniform) return false;

@@ -232,13 +232,50 @@ Path _wedge(Rect rect, EdgeInsets widths, _Edge edge) {
     _Edge.left => (bl, tl, dBL, dTL),
   };
   final ja = join(a, da), jb = join(b, db);
-  return Path()
+  // The sides are painted in order (top, right, bottom, left), each
+  // clipped with anti-aliasing. Where two sides share a diagonal, the
+  // side painted first reaches 1px past it, so the second one's
+  // anti-aliased edge blends over that side instead of leaving a light
+  // seam on the diagonal.
+  Offset across(Offset corner, Offset join, Offset towards) {
+    final along = join - corner;
+    final length = along.distance;
+    if (length <= 0) return Offset.zero;
+    var normal = Offset(-along.dy, along.dx) / length;
+    final inside = towards - corner;
+    if (normal.dx * inside.dx + normal.dy * inside.dy > 0) normal = -normal;
+    return normal;
+  }
+
+  final (extendA, extendB) = switch (edge) {
+    _Edge.top => (true, true),
+    _Edge.right => (false, true),
+    _Edge.bottom => (false, true),
+    _Edge.left => (false, false),
+  };
+  final path = Path()
     ..moveTo(a.dx, a.dy)
-    ..lineTo(b.dx, b.dy)
-    ..lineTo(jb.dx, jb.dy)
-    ..lineTo(center.dx, center.dy)
-    ..lineTo(ja.dx, ja.dy)
-    ..close();
+    ..lineTo(b.dx, b.dy);
+  if (extendB) {
+    final shift = across(b, jb, a);
+    final b2 = b + shift, jb2 = jb + shift;
+    path
+      ..lineTo(b2.dx, b2.dy)
+      ..lineTo(jb2.dx, jb2.dy);
+  } else {
+    path.lineTo(jb.dx, jb.dy);
+  }
+  path.lineTo(center.dx, center.dy);
+  if (extendA) {
+    final shift = across(a, ja, b);
+    final ja2 = ja + shift, a2 = a + shift;
+    path
+      ..lineTo(ja2.dx, ja2.dy)
+      ..lineTo(a2.dx, a2.dy);
+  } else {
+    path.lineTo(ja.dx, ja.dy);
+  }
+  return path..close();
 }
 
 void _paintSide(
@@ -252,8 +289,10 @@ void _paintSide(
   final style = side.style;
   if (side.banded) {
     if (style == CssBorderStyle.groove || style == CssBorderStyle.ridge) {
-      // The outer half: ceil(width / 2) of a whole width (Chrome draws 2px
-      // + 1px for a 3px groove).
+      // Chrome splits a band of a whole width at ceil(width / 2) from its
+      // top or left edge on every side: a 3px groove is 2px outer + 1px
+      // inner at the top and left, 2px inner + 1px outer at the bottom
+      // and right.
       double half(double width) => width == width.roundToDouble()
           ? (width / 2).ceilToDouble()
           : width / 2;
@@ -262,8 +301,8 @@ void _paintSide(
         EdgeInsets.fromLTRB(
           half(widths.left),
           half(widths.top),
-          half(widths.right),
-          half(widths.bottom),
+          widths.right - half(widths.right),
+          widths.bottom - half(widths.bottom),
         ),
       );
       canvas.drawDRRect(

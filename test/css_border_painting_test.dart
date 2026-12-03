@@ -155,6 +155,24 @@ void main() {
       expect(pixel(10, 1), _rgb(0, 0, 171));
       expect(pixel(10, 2), _rgb(0, 0, 255));
     });
+
+    testWidgets('the bottom and right sides split from their top and left '
+        'edges too', (tester) async {
+      // Chrome, `border:3px groove #888` on 100x40: bottom rows 37 and 38
+      // dark (52), row 39 light (221); right columns 97 and 98 dark, 99
+      // light.
+      final pixel = await _render(
+        tester,
+        '<div style="margin:0;width:94px;height:34px;border:3px groove #888">'
+        '</div>',
+      );
+      expect(pixel(50, 37), _rgb(52, 52, 52));
+      expect(pixel(50, 38), _rgb(52, 52, 52));
+      expect(pixel(50, 39), _rgb(221, 221, 221));
+      expect(pixel(97, 20), _rgb(52, 52, 52));
+      expect(pixel(98, 20), _rgb(52, 52, 52));
+      expect(pixel(99, 20), _rgb(221, 221, 221));
+    });
   });
 
   group('double, dashed and dotted', () {
@@ -272,6 +290,35 @@ void main() {
       expect(pixel(6, 2), _rgb(255, 0, 0));
       expect(pixel(30, 5), _rgb(255, 0, 0));
       expect(pixel(5, 30), _rgb(0, 0, 255));
+    });
+
+    testWidgets('the diagonal joins leave no light seam', (tester) async {
+      // Chrome: no seam on the diagonals. `10px inset #00f`: (3,3), (5,5),
+      // (7,7) rgb(0,0,171), (96,46) rgb(0,0,255); `10px double #000`:
+      // (1,1), (2,2) black; `10px solid #000` with a #010101 left side:
+      // (5,5) black.
+      var pixel = await _render(
+        tester,
+        '<div style="margin:0;width:80px;height:30px;border:10px inset #00f">'
+        '</div>',
+      );
+      for (final d in [3, 5, 7]) {
+        expect(pixel(d, d), _rgb(0, 0, 171), reason: '($d,$d)');
+      }
+      expect(pixel(96, 46), _rgb(0, 0, 255));
+      pixel = await _render(
+        tester,
+        '<div style="margin:0;width:80px;height:30px;border:10px double #000">'
+        '</div>',
+      );
+      expect(pixel(1, 1), _rgb(0, 0, 0));
+      expect(pixel(2, 2), _rgb(0, 0, 0));
+      pixel = await _render(
+        tester,
+        '<div style="margin:0;width:80px;height:30px;border:10px solid #000;'
+        'border-left-color:#010101"></div>',
+      );
+      expect(pixel(5, 5), _rgb(0, 0, 0));
     });
 
     testWidgets('rounded sides of different colours', (tester) async {
