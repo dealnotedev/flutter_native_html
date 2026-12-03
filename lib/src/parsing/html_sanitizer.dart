@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:html/dom.dart' as dom;
 
+import 'media_fallback.dart';
+
 /// Removes anything unsafe or unsupported from a parsed email DOM before it is
 /// rendered.
 ///
@@ -111,6 +113,10 @@ class HtmlSanitizer {
     'ms-officecmd',
   };
 
+  /// Elements removed with their whole subtree. `<video>`, `<audio>` and
+  /// `<canvas>` are not: they are replaced by their fallback content (a
+  /// video without an element in it by its poster image); list them in
+  /// [forbiddenTags] to drop them entirely.
   static const Set<String> defaultForbiddenTags = {
     'script',
     'iframe',
@@ -124,10 +130,8 @@ class HtmlSanitizer {
     'option',
     'optgroup',
     'textarea',
-    'audio',
     'source',
     'track',
-    'canvas',
     'svg',
     'math',
     'base',
@@ -206,7 +210,11 @@ class HtmlSanitizer {
     }
     switch (tag) {
       case 'video':
+        if (HtmlMediaFallback.unwrapVideo(child, _visit)) return;
         _replaceVideo(child);
+        return;
+      case 'audio' || 'canvas':
+        HtmlMediaFallback.unwrap(child, _visit);
         return;
       case 'object':
         // Show the fallback content, as a browser without the plugin does.

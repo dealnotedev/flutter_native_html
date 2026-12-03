@@ -337,6 +337,63 @@ void main() {
       expect(noData.root.querySelector('img'), isNull);
     });
 
+    test('a video with element fallback content shows it, not the poster', () {
+      final parsed = _parse(
+        '<video poster="https://example.com/poster.jpg" autoplay controls '
+        'src="https://example.com/a.mp4">'
+        '<source src="https://example.com/a.mp4" type="video/mp4">'
+        '<track src="https://example.com/a.vtt">'
+        '<a href="https://example.com/watch"><img alt="Play video" '
+        'src="https://example.com/play.png"></a></video>',
+      );
+      expect(parsed.root.querySelector('video'), isNull);
+      expect(parsed.root.querySelector('source'), isNull);
+      expect(parsed.root.querySelector('track'), isNull);
+      final image = parsed.root.querySelector('img')!;
+      expect(image.attributes['alt'], 'Play video');
+      expect(image.parent?.localName, 'a');
+      expect(parsed.root.outerHtml, isNot(contains('poster.jpg')));
+      expect(parsed.root.outerHtml, isNot(contains('a.mp4')));
+    });
+
+    test('audio and canvas become their fallback content', () {
+      final parsed = _parse(
+        '<audio src="https://example.com/a.mp3" autoplay>'
+        '<source src="https://example.com/a.ogg">'
+        'Listen <a href="https://example.com/listen">online</a></audio>'
+        '<canvas width="300" height="150"><p>Chart: sales doubled</p></canvas>'
+        '<audio src="https://example.com/b.mp3"></audio>',
+      );
+      expect(parsed.root.querySelector('audio'), isNull);
+      expect(parsed.root.querySelector('canvas'), isNull);
+      expect(parsed.root.querySelector('source'), isNull);
+      expect(parsed.root.text, contains('Listen online'));
+      expect(
+        parsed.root.querySelector('a')?.attributes['href'],
+        'https://example.com/listen',
+      );
+      expect(parsed.root.querySelector('p')?.text, 'Chart: sales doubled');
+      expect(parsed.root.outerHtml, isNot(contains('.mp3')));
+    });
+
+    test('forbidding audio or canvas drops them with their content', () {
+      final parsed = _parse(
+        '<audio>Listen</audio><canvas><p>Chart</p></canvas><p>Kept</p>',
+        sanitizer: HtmlSanitizer(
+          forbiddenTags: {
+            ...HtmlSanitizer.defaultForbiddenTags,
+            'audio',
+            'canvas',
+          },
+        ),
+      );
+      expect(parsed.root.text, 'Kept');
+      expect(HtmlSanitizer.defaultForbiddenTags, isNot(contains('audio')));
+      expect(HtmlSanitizer.defaultForbiddenTags, isNot(contains('canvas')));
+      expect(HtmlSanitizer.defaultForbiddenTags, contains('source'));
+      expect(HtmlSanitizer.defaultForbiddenTags, contains('track'));
+    });
+
     testWidgets('a video poster goes through the image resolver', (
       tester,
     ) async {

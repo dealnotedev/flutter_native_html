@@ -367,7 +367,52 @@ abstract final class UserAgentStyles {
         ),
       ),
     ),
-    'button': _fixed(const HtmlStyle(display: CssDisplay.inlineBlock)),
+    // Chrome's html.css `button` (its `-webkit-small-control` font is the
+    // system UI family at 13.333px); the 2px outset border and fills are
+    // the light-scheme ButtonBorder and ButtonFace.
+    'button': _fixed(
+      const HtmlStyle(
+        display: CssDisplay.inlineBlock,
+        textAlign: TextAlign.center,
+        padding: CssEdges(
+          top: CssLength(1, CssLengthUnit.px),
+          right: CssLength(6, CssLengthUnit.px),
+          bottom: CssLength(1, CssLengthUnit.px),
+          left: CssLength(6, CssLengthUnit.px),
+        ),
+        borders: CssBorders(
+          top: CssBorderSide(
+            width: 2,
+            color: Color(0xff767676),
+            style: CssBorderStyle.outset,
+          ),
+          right: CssBorderSide(
+            width: 2,
+            color: Color(0xff767676),
+            style: CssBorderStyle.outset,
+          ),
+          bottom: CssBorderSide(
+            width: 2,
+            color: Color(0xff767676),
+            style: CssBorderStyle.outset,
+          ),
+          left: CssBorderSide(
+            width: 2,
+            color: Color(0xff767676),
+            style: CssBorderStyle.outset,
+          ),
+        ),
+        backgroundColor: Color(0xffefefef),
+        color: Color(0xff000000),
+        fontSize: 13.333,
+        fontFamilies: ['system-ui'],
+        resets: {'line-height', 'letter-spacing'},
+        wordSpacing: 0,
+        textIndent: CssTextIndent.zero,
+        textTransform: CssTextTransform.none,
+        boxSizing: CssBoxSizing.borderBox,
+      ),
+    ),
     // A modal dialog is shown in the flow where it is written: `position:
     // absolute` and the top layer have no meaning in a message.
     'dialog': (ua) => ua.element.attributes.containsKey('open')
