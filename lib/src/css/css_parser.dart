@@ -133,6 +133,11 @@ void _declarationList(
   void Function(_Declaration) add,
 ) {
   var i = start;
+  // The next top-level `;` (or [end]) at or after [i]. Every position the
+  // loop visits is a top-level token, so the `;` found from one of them is
+  // the next one for all positions up to it: remembering it keeps a run of
+  // junk without semicolons (`a{} a{} ...`) linear.
+  var semicolon = start - 1;
   while (i < end) {
     final token = t[i];
     final type = token.type;
@@ -145,10 +150,13 @@ void _declarationList(
       continue;
     }
     if (token is CssIdentToken) {
-      var j = i;
-      while (j < end && t[j].type != CssTokenType.semicolon) {
-        j = t.skip(j);
+      if (semicolon < i) {
+        semicolon = i;
+        while (semicolon < end && t[semicolon].type != CssTokenType.semicolon) {
+          semicolon = t.skip(semicolon);
+        }
       }
+      final j = semicolon;
       final declaration = _declaration(t, i, math.min(j, end));
       if (declaration != null) {
         add(declaration);
@@ -204,7 +212,21 @@ _Declaration? _declaration(CssTokenList t, int start, int end) {
       }
     }
   }
-  if (valueStart >= valueEnd) return null;
+  if (valueStart >= valueEnd) {
+    // A custom property may be empty (`--on: ;`, the "space toggle"
+    // idiom): `var(--on)` then substitutes nothing.
+    return name.startsWith('--')
+        ? (name: name, value: '', important: important)
+        : null;
+  }
+  if (!name.startsWith('--')) {
+    // A `{}` block is never part of a supported property's value. Checked
+    // first, so junk such as `a:b{} a:b{} ...` fails at its first block
+    // instead of after scanning to the next `;`.
+    for (var k = valueStart; k < valueEnd; k = t.skip(k)) {
+      if (t[k].type == CssTokenType.leftBrace) return null;
+    }
+  }
   for (var k = valueStart; k < valueEnd; k++) {
     switch (t[k].type) {
       // A bad string or URL can never be part of a valid value.
@@ -219,12 +241,6 @@ _Declaration? _declaration(CssTokenList t, int start, int end) {
         break;
     }
   }
-  if (!name.startsWith('--')) {
-    // A `{}` block is never part of a supported property's value.
-    for (var k = valueStart; k < valueEnd; k = t.skip(k)) {
-      if (t[k].type == CssTokenType.leftBrace) return null;
-    }
-  }
   return (
     name: name,
     value: t.text(valueStart, valueEnd),
@@ -235,18 +251,45 @@ _Declaration? _declaration(CssTokenList t, int start, int end) {
 /// A cascade layer (CSS Cascade 5 `@layer`), with its sublayers in the
 /// order they were first declared.
 final class _Layer {
-  _Layer();
+  _Layer(this._all) : id = _all.length {
+    _all.add(this);
+  }
+
+  /// Every layer of the stylesheet, by [id].
+  final List<_Layer> _all;
+
+  /// The layer's index in [_all]; the root is 0.
+  final int id;
 
   final children = <_Layer>[];
   final _named = <String, _Layer>{};
+
+  /// Every declaration of a sublayer, in source order, with the `@media`
+  /// condition around it (null when unconditional).
+  final events = <(_Layer, CssMediaQuery?)>[];
   int rank = 0;
 
-  _Layer named(String name) => _named[name] ??= anonymous();
+  _Layer named(String name, CssMediaQuery? media) {
+    final existing = _named[name];
+    if (existing != null) {
+      _declared(existing, media);
+      return existing;
+    }
+    return _named[name] = anonymous(media);
+  }
 
-  _Layer anonymous() {
-    final child = _Layer();
+  _Layer anonymous(CssMediaQuery? media) {
+    final child = _Layer(_all);
     children.add(child);
+    _declared(child, media);
     return child;
+  }
+
+  void _declared(_Layer child, CssMediaQuery? media) {
+    final last = events.isEmpty ? null : events.last;
+    // Repeating the last declaration changes nothing.
+    if (last != null && identical(last.$1, child) && last.$2 == media) return;
+    events.add((child, media));
   }
 }
 
@@ -264,7 +307,8 @@ final class _StylesheetBuilder {
   final int? maxRules;
   final _rules = <_PendingRule>[];
   final _fontFaces = <CssFontFaceRule>[];
-  final _root = _Layer();
+  final _layers = <_Layer>[];
+  late final _root = _Layer(_layers);
   var _order = 0;
   late CssTokenList _t;
 
@@ -298,16 +342,32 @@ final class _StylesheetBuilder {
       }
     }
     _root.rank = CssRule.unlayered;
-    return CssStylesheet([
-      for (final rule in _rules)
-        CssRule(
-          selector: rule.selector,
-          declarations: rule.declarations,
-          order: rule.order,
-          media: rule.media,
-          layer: rule.layer.rank,
-        ),
-    ], fontFaces: List.unmodifiable(_fontFaces));
+    // A layer declared under a `@media` condition makes the order depend on
+    // the media environment; the stylesheet then ranks the layers per
+    // environment.
+    final conditional = _layers.any(
+      (layer) => layer.events.any((event) => event.$2 != null),
+    );
+    return CssStylesheet(
+      [
+        for (final rule in _rules)
+          CssRule(
+            selector: rule.selector,
+            declarations: rule.declarations,
+            order: rule.order,
+            media: rule.media,
+            layer: rule.layer.rank,
+            layerId: identical(rule.layer, _root) ? -1 : rule.layer.id,
+          ),
+      ],
+      fontFaces: List.unmodifiable(_fontFaces),
+      layerOrder: conditional
+          ? CssLayerOrder([
+              for (final layer in _layers)
+                [for (final (child, media) in layer.events) (child.id, media)],
+            ])
+          : null,
+    );
   }
 
   /// Consumes a list of rules in tokens `[start, end)`.
@@ -382,7 +442,9 @@ final class _StylesheetBuilder {
     if (!hasBlock) {
       // Statement at-rules: `@layer a, b;` declares layer order; `@import`,
       // `@namespace` and `@charset` have no effect here.
-      if (name == 'layer') _declareLayers(start + 1, preludeEnd, layer);
+      if (name == 'layer') {
+        _declareLayers(start + 1, preludeEnd, layer, media);
+      }
       return math.min(j + 1, end);
     }
     final blockStart = j + 1;
@@ -404,7 +466,7 @@ final class _StylesheetBuilder {
           _ruleList(blockStart, blockEnd, media, layer, depth + 1);
         }
       case 'layer':
-        final target = _blockLayer(start + 1, preludeEnd, layer);
+        final target = _blockLayer(start + 1, preludeEnd, layer, media);
         if (target != null) {
           _ruleList(blockStart, blockEnd, media, target, depth + 1);
         }
@@ -449,22 +511,22 @@ final class _StylesheetBuilder {
     return parts;
   }
 
-  _Layer _descend(_Layer layer, List<String> path) {
+  _Layer _descend(_Layer layer, List<String> path, CssMediaQuery? media) {
     var current = layer;
     for (final part in path) {
-      current = current.named(part);
+      current = current.named(part, media);
     }
     return current;
   }
 
   /// The layer of an `@layer` block: a named one, or a new anonymous one.
-  _Layer? _blockLayer(int start, int end, _Layer parent) {
-    if (_t.skipWhitespace(start, end) >= end) return parent.anonymous();
+  _Layer? _blockLayer(int start, int end, _Layer parent, CssMediaQuery? media) {
+    if (_t.skipWhitespace(start, end) >= end) return parent.anonymous(media);
     final path = _layerName(start, end);
-    return path == null ? null : _descend(parent, path);
+    return path == null ? null : _descend(parent, path, media);
   }
 
-  void _declareLayers(int start, int end, _Layer parent) {
+  void _declareLayers(int start, int end, _Layer parent, CssMediaQuery? media) {
     final paths = <List<String>>[];
     var partStart = start;
     while (true) {
@@ -479,7 +541,7 @@ final class _StylesheetBuilder {
       partStart = j + 1;
     }
     for (final path in paths) {
-      _descend(parent, path);
+      _descend(parent, path, media);
     }
   }
 

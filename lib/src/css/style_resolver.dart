@@ -10,6 +10,7 @@ import 'css_parser.dart';
 import 'css_property_registry.dart';
 import 'css_selector.dart';
 import 'css_stylesheet.dart';
+import 'css_values.dart';
 import 'css_variables.dart';
 import '../analysis/media_breakpoints.dart';
 import 'bidi_direction.dart';
@@ -38,6 +39,7 @@ class StyleResolver {
     this.colorTransform,
     this.linkColor,
     this.degradeOnMatchLimit = true,
+    this.documentColorScheme,
     CssMatchContext? matchContext,
     CssMediaEnvironment? media,
   }) : rootFontSize = rootStyle.resolvedFontSize,
@@ -47,6 +49,11 @@ class StyleResolver {
              width: availableWidth,
              colorScheme: brightness,
            );
+
+  /// The document's `<meta name="color-scheme">` content, if any: the
+  /// colour schemes of the root element when its own `color-scheme` is not
+  /// set (see [colorSchemeFor]).
+  final String? documentColorScheme;
 
   /// Whether an exhausted selector budget degrades the cascade (the
   /// default, see [matchLimitReached]) rather than throwing the
@@ -228,6 +235,7 @@ class StyleResolver {
     brightness: brightness,
     linkColor: linkColor,
     degradeOnMatchLimit: degradeOnMatchLimit,
+    documentColorScheme: documentColorScheme,
     matchContext: _matches,
     media: mediaEnvironment,
   );
@@ -256,6 +264,13 @@ class StyleResolver {
           for (final source in [sheet, inline]) {
             for (final entry in source.values.entries) {
               if (source.important.contains(entry.key) != important) continue;
+              // The style attribute is the last layer: `revert-layer` in it
+              // rolls back to the stylesheet's value.
+              if (identical(source, inline) &&
+                  values.containsKey(entry.key) &&
+                  CssValues.wideKeyword(entry.value) == 'revert-layer') {
+                continue;
+              }
               values.remove(entry.key);
               values[entry.key] = entry.value;
               if (source.pendingShorthands[entry.key] case final shorthand?) {
@@ -356,7 +371,10 @@ class StyleResolver {
   String? colorSchemeFor(dom.Element element) {
     final own = computedDeclarationsFor(element)['color-scheme'];
     if (own != null && own != 'inherit' && own != 'unset') return own;
-    return element.parent == null ? null : colorSchemeFor(element.parent!);
+    // The meta stands for the root element's `color-scheme` (HTML).
+    return element.parent == null
+        ? documentColorScheme
+        : colorSchemeFor(element.parent!);
   }
 
   Color readableColor(Color color, dom.Element? element) =>
@@ -371,11 +389,102 @@ class StyleResolver {
   Color defaultLinkColorFor(
     dom.Element? element, {
     bool autoDetected = false,
-  }) => (_backgrounds[element] ?? canvasColor).computeLuminance() < 0.18
+  }) => _linkColorOn(
+    _backgrounds[element] ?? canvasColor,
+    autoDetected: autoDetected,
+  );
+
+  static Color _linkColorOn(Color background, {bool autoDetected = false}) =>
+      background.computeLuminance() < 0.18
       ? const Color(0xff8ab4f8)
       : autoDetected
       ? const Color(0xff1155cc)
       : const Color(0xff1a0dab);
+
+  /// Whether [declarations] give [property] a value of the author origin:
+  /// one that is not rolled back to the user agent by `revert` (or by a
+  /// `revert-layer` with no lower layer left, see
+  /// [CssStylesheet.declarationsIn]).
+  static bool _declaresValue(Map<String, String> declarations, String name) {
+    final value = declarations[name];
+    if (value == null) return false;
+    final keyword = CssValues.wideKeyword(value);
+    return keyword != 'revert' && keyword != 'revert-layer';
+  }
+
+  /// The properties [declarations] roll back to the user-agent origin.
+  static Set<String> _revertedProperties(Map<String, String> declarations) {
+    Set<String>? reverted;
+    declarations.forEach((property, value) {
+      final keyword = CssValues.wideKeyword(value);
+      if (keyword == 'revert' || keyword == 'revert-layer') {
+        (reverted ??= {}).add(property);
+      }
+    });
+    return reverted ?? const {};
+  }
+
+  /// [hints] without the presentational hints of the [reverted]
+  /// properties.
+  static HtmlStyle _withoutReverted(HtmlStyle hints, Set<String> reverted) {
+    if (reverted.isEmpty || identical(hints, HtmlStyle.empty)) return hints;
+    bool has(String property) => reverted.contains(property);
+    bool any(Iterable<String> properties) => properties.any(has);
+    const sides = ['top', 'right', 'bottom', 'left'];
+    final margin = hints.margin;
+    final borders = hints.borders;
+    return HtmlStyle(
+      borderSpacingH: has('border-spacing') ? null : hints.borderSpacingH,
+      borderSpacingV: has('border-spacing') ? null : hints.borderSpacingV,
+      backgroundColor: has('background-color') ? null : hints.backgroundColor,
+      backgroundImage: has('background-image') ? null : hints.backgroundImage,
+      color: has('color') ? null : hints.color,
+      fontFamilies: has('font-family') ? null : hints.fontFamilies,
+      fontSize: has('font-size') ? null : hints.fontSize,
+      textAlign: has('text-align') ? null : hints.textAlign,
+      legacyTextAlign: has('text-align') ? null : hints.legacyTextAlign,
+      cellTextAlign: has('text-align') ? null : hints.cellTextAlign,
+      verticalAlign: has('vertical-align') ? null : hints.verticalAlign,
+      float: has('float') ? null : hints.float,
+      width: has('width') ? null : hints.width,
+      height: has('height') ? null : hints.height,
+      margin: margin == null || !any(sides.map((side) => 'margin-$side'))
+          ? margin
+          : CssEdges(
+              top: has('margin-top') ? null : margin.top,
+              right: has('margin-right') ? null : margin.right,
+              bottom: has('margin-bottom') ? null : margin.bottom,
+              left: has('margin-left') ? null : margin.left,
+            ),
+      borders:
+          borders == null ||
+              !any([
+                for (final side in sides) ...[
+                  'border-$side-width',
+                  'border-$side-style',
+                  'border-$side-color',
+                ],
+              ])
+          ? borders
+          : CssBorders(
+              top: _revertSide(borders.top, 'top', reverted),
+              right: _revertSide(borders.right, 'right', reverted),
+              bottom: _revertSide(borders.bottom, 'bottom', reverted),
+              left: _revertSide(borders.left, 'left', reverted),
+            ),
+    );
+  }
+
+  static CssBorderSide? _revertSide(
+    CssBorderSide? side,
+    String name,
+    Set<String> reverted,
+  ) =>
+      side == null ||
+          reverted.contains('border-$name-width') ||
+          reverted.contains('border-$name-style')
+      ? null
+      : side;
 
   /// The quotation marks the user agent generates around [element]'s
   /// content (`q::before` / `q::after`), or null for elements without
@@ -509,13 +618,21 @@ class StyleResolver {
       inherited: inherited,
     );
     final parentCellAlignment = _parentCellAlignment(element, tag);
-    final presentational = _presentationalStyle(
-      element,
-      tag,
-      parentFontSize,
-      useCellAlign:
-          !sheet.values.containsKey('text-align') &&
-          !inline.values.containsKey('text-align'),
+    final declarations = computedDeclarationsFor(element);
+    // `revert` (and a `revert-layer` with no layer below to roll back to)
+    // rolls a property back to the user-agent origin: presentational hints
+    // belong to the author origin, so they are reverted too.
+    final reverted = _revertedProperties(declarations);
+    final presentational = _withoutReverted(
+      _presentationalStyle(
+        element,
+        tag,
+        parentFontSize,
+        useCellAlign:
+            !sheet.values.containsKey('text-align') &&
+            !inline.values.containsKey('text-align'),
+      ),
+      reverted,
     );
 
     // Cascade: normal layers in source priority, then `!important` layers on top
@@ -529,17 +646,37 @@ class StyleResolver {
     //
     // The `dir` and `lang` attributes act at the user-agent level
     // (`[dir=rtl] { direction: rtl }`), so author CSS overrides them.
-    final base = inherited
+    var base = inherited
         .merge(parentCellAlignment)
         .merge(_languageAndDirection(element, tag))
         .merge(ua)
         .merge(presentational);
-    final declarations = computedDeclarationsFor(element);
+    // The user-agent `:link` colour: below every author colour (a
+    // `color:inherit` included) and above the inherited colour. It is part
+    // of the base the author declarations map over, so `currentColor` and
+    // the implicit border colour of a link resolve against it. Text inside
+    // the link inherits it like any colour, so a `<font color>` or an
+    // author colour inside the link wins.
+    final link =
+        UserAgentStyles.isLink(element, tag) &&
+        !_declaresValue(declarations, 'color');
+    final fixedLinkColor = link ? _bodyLinkColor(element) ?? linkColor : null;
+    if (link) {
+      base = base.merge(
+        HtmlStyle(
+          color:
+              fixedLinkColor ??
+              // Provisional: the link's own background is known only once
+              // its declarations are mapped (see below).
+              _linkColorOn(_backgrounds[element.parent] ?? canvasColor),
+        ),
+      );
+    }
     // Compute related values together: line-height and letter-spacing depend
     // on the final font-size even when they originate in different layers.
     final viewportWidth = mediaEnvironment.width;
     final remBase = _remBaseIfUsed(element, declarations);
-    var result = base.merge(
+    HtmlStyle mapOver(HtmlStyle base) => base.merge(
       CssDeclarationMapper.map(
         declarations,
         parentFontSize: parentFontSize,
@@ -557,6 +694,25 @@ class StyleResolver {
         baseBorders: base.borders,
       ),
     );
+    var result = mapOver(base);
+    if (link && fixedLinkColor == null) {
+      // A link drawn on a dark background of its own (a button) takes the
+      // light link colour; one whose background is its own colour
+      // (`background-color: currentColor`) keeps the colour it has.
+      final own = result.backgroundColor;
+      final settled = own == null || own.a == 0 || own == base.color
+          ? base.color!
+          : _linkColorOn(
+              Color.alphaBlend(
+                colorTransform?.surface(own) ?? own,
+                _backgrounds[element.parent] ?? canvasColor,
+              ),
+            );
+      if (settled != base.color) {
+        base = base.merge(HtmlStyle(color: settled));
+        result = mapOver(base);
+      }
+    }
     // Keep font sizes where text layout works: Flutter cannot lay out a
     // paragraph with a placeholder below ~0.4px (nested <sup>, compounding
     // percentages) and huge sizes only waste layout. Zero stays zero: it
@@ -632,21 +788,6 @@ class StyleResolver {
       _backgrounds[element.parent] ?? canvasColor,
     );
     _backgrounds[element] = background;
-    // The user-agent `:link` colour: below every author colour (a
-    // `color:inherit` included) and the `<body link>` hint, above the
-    // inherited colour. Text inside the link inherits it like any colour,
-    // so a `<font color>` or an author colour inside the link wins.
-    if (UserAgentStyles.isLink(element, tag) &&
-        !declarations.containsKey('color')) {
-      result = result.merge(
-        HtmlStyle(
-          color:
-              _bodyLinkColor(element) ??
-              linkColor ??
-              defaultLinkColorFor(element),
-        ),
-      );
-    }
     if (colorTransform != null && !hasImage) {
       result = colorTransform!.apply(result, background);
     }
@@ -1190,18 +1331,13 @@ class StyleResolver {
 
   static final RegExp _leadingNumber = RegExp(r'^\s*(-?\d+(?:\.\d+)?)');
 
-  static CssLength? _dimensionAttr(String raw) {
-    // HTML width/height attributes are bare pixels (`width="600"`) or percent,
-    // but real emails also use `24px`/`auto`. CssLength.tryParse covers all of
-    // these (a bare number resolves to px).
-    final value = CssLength.tryParse(raw);
-    return value == null ||
-            !value.value.isFinite ||
-            value.value < 0 ||
-            value.value > 1000000
-        ? null
-        : value;
-  }
+  /// A table element's `width`/`height` attribute, parsed by the HTML
+  /// rules for dimension values as browsers do: the leading number, as a
+  /// percentage when a `%` follows it, else px. Whatever follows the number
+  /// is ignored (`"300 px"` and `"24px"` are 300 and 24px, `"3cm"` is 3px,
+  /// `"50vw"` 50px); a value without a leading number (`auto`) is no hint.
+  static CssLength? _dimensionAttr(String raw) =>
+      LegacyHtmlValues.dimension(raw);
 }
 
 /// Counters of a [StyleResolver]'s work, for benchmarks and tests.

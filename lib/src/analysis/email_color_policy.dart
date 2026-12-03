@@ -125,11 +125,11 @@ EmailColorPolicy _resolveDarkPolicy(
     media: media,
     // A policy decided on partial styles is not trusted: fall back below.
     degradeOnMatchLimit: false,
+    documentColorScheme: document.colorScheme,
   );
-  final scheme =
-      (resolver.colorSchemeFor(document.root) ?? document.colorScheme ?? '')
-          .toLowerCase()
-          .split(RegExp(r'\s+'));
+  final scheme = (resolver.colorSchemeFor(document.root) ?? '')
+      .toLowerCase()
+      .split(RegExp(r'\s+'));
   // `color-scheme: dark` (or the meta) opts the canvas in: dark canvas and
   // light default text, as a browser renders it.
   if (scheme.contains('dark')) return dark;

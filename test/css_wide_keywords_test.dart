@@ -148,10 +148,20 @@ void main() {
       expect(style.margin?.top, const CssLength(1, CssLengthUnit.em));
     });
 
-    test('revert-layer behaves like revert', () {
+    test('revert-layer in a style attribute rolls back to the stylesheet', () {
+      // The style attribute is a layer of its own above the stylesheet's
+      // unlayered rules (Chrome).
       final style = _target(
         '<h1 id="t" style="font-weight:revert-layer">x</h1>',
         css: 'h1{font-weight:300}',
+      );
+      expect(style.fontWeight, FontWeight.w300);
+    });
+
+    test('revert-layer without a lower layer behaves like revert', () {
+      final style = _target(
+        '<h1 id="t" style="font-weight:revert-layer">x</h1>',
+        css: 'p{font-weight:300}',
       );
       expect(style.fontWeight, FontWeight.bold);
     });

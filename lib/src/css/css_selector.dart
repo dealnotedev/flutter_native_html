@@ -675,6 +675,12 @@ enum _FormKind {
   readOnly,
   readWrite,
   placeholderShown,
+  isDefault,
+  indeterminate,
+  valid,
+  invalid,
+  inRange,
+  outOfRange,
 }
 
 const _formControls = {
@@ -737,8 +743,281 @@ final class _FormState extends _Simple {
         if (!attributes.containsKey('placeholder')) return false;
         if (tag == 'input') return (attributes['value'] ?? '').isEmpty;
         return tag == 'textarea' && e.element.text.isEmpty;
+      case _FormKind.isDefault:
+        return _isDefault(e.element, tag, type);
+      case _FormKind.indeterminate:
+        return _isIndeterminate(e.element, tag, type);
+      case _FormKind.valid:
+        return _validity(e.element, tag, type) == true;
+      case _FormKind.invalid:
+        return _validity(e.element, tag, type) == false;
+      case _FormKind.inRange:
+        return _inRange(e.element, tag, type) == true;
+      case _FormKind.outOfRange:
+        return _inRange(e.element, tag, type) == false;
     }
   }
+
+  /// `:default` on a static form: a checked checkbox or radio button, a
+  /// selected option, and the form's first submit button.
+  static bool _isDefault(dom.Element element, String tag, String type) {
+    final attributes = element.attributes;
+    if (tag == 'input' && (type == 'checkbox' || type == 'radio')) {
+      return attributes.containsKey('checked');
+    }
+    if (tag == 'option') return attributes.containsKey('selected');
+    if (!_isSubmitButton(element, tag, type)) return false;
+    final form = _formOf(element);
+    if (form == null) return false;
+    for (final candidate in _descendants(form)) {
+      final candidateTag = candidate.localName ?? '';
+      final candidateType = cssAsciiLowerCase(
+        candidate.attributes['type'] ?? '',
+      );
+      if (_isSubmitButton(candidate, candidateTag, candidateType)) {
+        return identical(candidate, element);
+      }
+    }
+    return false;
+  }
+
+  static bool _isSubmitButton(dom.Element element, String tag, String type) =>
+      (tag == 'button' && (type.isEmpty || type == 'submit')) ||
+      (tag == 'input' && (type == 'submit' || type == 'image'));
+
+  /// `:indeterminate` on a static form: a radio button whose group has no
+  /// checked button, and a `<progress>` without a value.
+  static bool _isIndeterminate(dom.Element element, String tag, String type) {
+    if (tag == 'progress') return !element.attributes.containsKey('value');
+    if (tag != 'input' || type != 'radio') return false;
+    if (element.attributes.containsKey('checked')) return false;
+    final name = element.attributes['name'] ?? '';
+    if (name.isEmpty) return true;
+    final scope = _formOf(element) ?? _rootOf(element);
+    for (final other in _descendants(scope)) {
+      if (other.localName == 'input' &&
+          cssAsciiLowerCase(other.attributes['type'] ?? '') == 'radio' &&
+          other.attributes['name'] == name &&
+          other.attributes.containsKey('checked') &&
+          identical(_formOf(other), _formOf(element))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// Whether [element] satisfies its constraints (`:valid`), fails them
+  /// (`:invalid`), or is not validated (null), from its attributes alone: a
+  /// static message has no user input. A `<form>` or `<fieldset>` is
+  /// invalid when a control in it is.
+  static bool? _validity(dom.Element element, String tag, String type) {
+    if (tag == 'form' || tag == 'fieldset') {
+      for (final control in _descendants(element)) {
+        final controlTag = control.localName ?? '';
+        final controlType = cssAsciiLowerCase(control.attributes['type'] ?? '');
+        if (_controlValidity(control, controlTag, controlType) == false) {
+          return false;
+        }
+      }
+      return true;
+    }
+    return _controlValidity(element, tag, type);
+  }
+
+  static bool? _controlValidity(dom.Element element, String tag, String type) {
+    final attributes = element.attributes;
+    switch (tag) {
+      case 'input':
+        if (const {'hidden', 'reset', 'button'}.contains(type)) return null;
+        if (attributes.containsKey('readonly')) return null;
+      case 'button':
+        if (type == 'reset' || type == 'button') return null;
+        return _barred(element) ? null : true;
+      case 'select' || 'textarea':
+        break;
+      default:
+        return null;
+    }
+    if (_barred(element)) return null;
+    if (tag == 'textarea') {
+      return !(attributes.containsKey('required') && element.text.isEmpty);
+    }
+    if (tag == 'select') {
+      return !(attributes.containsKey('required') && _selectIsEmpty(element));
+    }
+    if (type == 'submit' || type == 'image') return true;
+    final value = attributes['value'] ?? '';
+    if (type == 'checkbox' || type == 'radio') {
+      if (!attributes.containsKey('required')) return true;
+      if (type == 'checkbox') return attributes.containsKey('checked');
+      return !_isIndeterminate(element, tag, type);
+    }
+    if (value.isEmpty) return !attributes.containsKey('required');
+    switch (type) {
+      case 'email':
+        final addresses = attributes.containsKey('multiple')
+            ? value.split(',').map((part) => part.trim())
+            : [value];
+        if (!addresses.every(_email.hasMatch)) return false;
+      case 'url':
+        final uri = Uri.tryParse(value);
+        if (uri == null || !uri.hasScheme) return false;
+      case 'number' || 'range':
+        final number = double.tryParse(value);
+        if (number == null || !number.isFinite) return type == 'range';
+    }
+    if (_inRange(element, tag, type) == false) return false;
+    final pattern = attributes['pattern'];
+    if (pattern != null && _textPatternTypes.contains(type)) {
+      try {
+        final regex = RegExp('^(?:$pattern)\$', unicode: true);
+        if (!regex.hasMatch(value)) return false;
+      } on FormatException {
+        // An invalid pattern is ignored.
+      }
+    }
+    return true;
+  }
+
+  static const _textPatternTypes = {
+    '',
+    'text',
+    'search',
+    'url',
+    'tel',
+    'email',
+    'password',
+  };
+
+  static final RegExp _email = RegExp(
+    r"^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}"
+    r'[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$',
+  );
+
+  /// Whether constraint validation skips [element]: disabled (itself or by
+  /// a disabled fieldset outside its first legend) or inside a `<datalist>`.
+  static bool _barred(dom.Element element) {
+    if (element.attributes.containsKey('disabled')) return true;
+    dom.Element? child = element;
+    for (var node = element.parent; node != null; node = node.parent) {
+      if (node.localName == 'datalist') return true;
+      if (node.localName == 'fieldset' &&
+          node.attributes.containsKey('disabled')) {
+        dom.Element? legend;
+        for (final candidate in node.children) {
+          if (candidate.localName == 'legend') {
+            legend = candidate;
+            break;
+          }
+        }
+        if (!identical(legend, child)) return true;
+      }
+      child = node;
+    }
+    return false;
+  }
+
+  static bool _selectIsEmpty(dom.Element select) {
+    final options = [
+      for (final node in _descendants(select))
+        if (node.localName == 'option') node,
+    ];
+    if (options.isEmpty) return true;
+    final selected = options.where(
+      (option) => option.attributes.containsKey('selected'),
+    );
+    final multiple = select.attributes.containsKey('multiple');
+    if (multiple) return selected.isEmpty;
+    final size = int.tryParse(select.attributes['size'] ?? '') ?? 1;
+    // The selected option, else the first one for a drop-down list.
+    final dom.Element? chosen = selected.isNotEmpty
+        ? selected.last
+        : size <= 1
+        ? options.first
+        : null;
+    if (chosen == null) return true;
+    // A placeholder label option: the first option, empty value, in the
+    // select itself.
+    return identical(chosen, options.first) &&
+        identical(chosen.parent, select) &&
+        size <= 1 &&
+        _optionValue(chosen).isEmpty;
+  }
+
+  static String _optionValue(dom.Element option) =>
+      option.attributes['value'] ?? option.text.trim();
+
+  /// Whether an input with a range limitation (`min`/`max`, or a range
+  /// input) has its value within it (null: no limitation or no value).
+  static bool? _inRange(dom.Element element, String tag, String type) {
+    if (tag != 'input' || _barred(element)) return null;
+    final attributes = element.attributes;
+    if (attributes.containsKey('readonly')) return null;
+    final value = attributes['value'] ?? '';
+    switch (type) {
+      case 'number' || 'range':
+        final min =
+            double.tryParse(attributes['min'] ?? '') ??
+            (type == 'range' ? 0 : null);
+        final max =
+            double.tryParse(attributes['max'] ?? '') ??
+            (type == 'range' ? 100 : null);
+        if (min == null && max == null) return null;
+        // A range input's value is clamped into its range.
+        if (type == 'range') return true;
+        final number = double.tryParse(value);
+        if (number == null) return true;
+        return (min == null || number >= min) && (max == null || number <= max);
+      case 'date' || 'month' || 'week' || 'time' || 'datetime-local':
+        final min = attributes['min'];
+        final max = attributes['max'];
+        if (min == null && max == null) return null;
+        if (value.isEmpty) return true;
+        // These formats compare in order as strings of the same shape.
+        return (min == null ||
+                min.length != value.length ||
+                value.compareTo(min) >= 0) &&
+            (max == null ||
+                max.length != value.length ||
+                value.compareTo(max) <= 0);
+    }
+    return null;
+  }
+
+  static dom.Element? _formOf(dom.Element element) {
+    for (var node = element.parent; node != null; node = node.parent) {
+      if (node.localName == 'form') return node;
+    }
+    return null;
+  }
+
+  static dom.Element _rootOf(dom.Element element) {
+    var node = element;
+    while (node.parent != null) {
+      node = node.parent!;
+    }
+    return node;
+  }
+
+  static Iterable<dom.Element> _descendants(dom.Element root) sync* {
+    final pending = [...root.children.reversed];
+    while (pending.isNotEmpty) {
+      final element = pending.removeLast();
+      yield element;
+      pending.addAll(element.children.reversed);
+    }
+  }
+
+  /// The validity of a form or fieldset, the default button and the
+  /// radio-group pseudo-classes depend on other elements.
+  @override
+  bool get dependsOnPositionOrContent => switch (kind) {
+    _FormKind.isDefault ||
+    _FormKind.indeterminate ||
+    _FormKind.valid ||
+    _FormKind.invalid => true,
+    _ => false,
+  };
 
   static bool _isField(String tag) =>
       tag == 'input' || tag == 'select' || tag == 'textarea';
@@ -769,12 +1048,11 @@ final class _FormState extends _Simple {
 /// Pseudo-classes that are valid but never match a static message.
 const _neverPseudoClasses = {
   'hover', 'active', 'focus', 'focus-within', 'focus-visible', 'visited', //
-  'target', 'target-within', 'current', 'past', 'future', 'playing',
+  'target', 'past', 'future', 'playing',
   'paused', 'seeking', 'buffering', 'stalled', 'muted', 'volume-locked',
   'fullscreen', 'modal', 'picture-in-picture', 'popover-open', 'open',
   'closed', 'autofill', '-webkit-autofill', 'user-invalid', 'user-valid',
-  'default', 'indeterminate', 'valid', 'invalid', 'in-range',
-  'out-of-range', 'blank', 'local-link', 'host', 'state', 'xr-overlay',
+  'host', 'state', 'xr-overlay',
   'active-view-transition', '-webkit-full-screen',
   '-webkit-full-screen-ancestor', '-webkit-full-page-media',
 };
@@ -1153,13 +1431,20 @@ final class _SelectorParser {
     'read-only' => const _FormState(_FormKind.readOnly),
     'read-write' => const _FormState(_FormKind.readWrite),
     'placeholder-shown' => const _FormState(_FormKind.placeholderShown),
+    'default' => const _FormState(_FormKind.isDefault),
+    'indeterminate' => const _FormState(_FormKind.indeterminate),
+    'valid' => const _FormState(_FormKind.valid),
+    'invalid' => const _FormState(_FormKind.invalid),
+    'in-range' => const _FormState(_FormKind.inRange),
+    'out-of-range' => const _FormState(_FormKind.outOfRange),
     _ when _neverPseudoClasses.contains(name) => const _Never((0, 1, 0)),
     _ => null,
   };
 
   _Simple? _functionalPseudoClass(String name, int start, int end) {
     switch (name) {
-      case 'not' || 'is' || 'where' || '-webkit-any' || 'matches':
+      // Chrome never shipped the unprefixed `:matches()` alias of `:is()`.
+      case 'not' || 'is' || 'where' || '-webkit-any':
         if (_depth >= CssSelector.maxNotDepth) {
           _overLimit = true;
           return null;

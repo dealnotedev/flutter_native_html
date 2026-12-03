@@ -38,6 +38,16 @@ class CssDeclarationMapper {
   /// scale. [resolveParentStyle] gives the parent's computed style for
   /// `inherit`. [colorScheme] chooses light or dark system colours; it is
   /// called only when a system colour is used.
+  /// A `flex-grow`/`flex-shrink` factor, clamped like a math function: any
+  /// non-negative number is valid, and a huge factor still means "all of
+  /// it" without overflowing the sums of scaled factors flex layout forms.
+  static double? _flexFactor(String value) {
+    final factor = CssValues.numberOf(value, min: 0);
+    return factor == null
+        ? null
+        : math.min(factor, CssMathExpression.maxMagnitude);
+  }
+
   static HtmlStyle map(
     Map<String, String> decls, {
     required double parentFontSize,
@@ -452,7 +462,9 @@ class CssDeclarationMapper {
           resets.remove('line-height');
           final multiplier = CssValues.number(component, min: 0);
           if (multiplier != null) {
-            lineHeight = multiplier; // CSS: multiplier, inherited as such
+            // CSS: a multiplier, inherited as such. Clamped like a math
+            // function, so the line height it gives stays finite.
+            lineHeight = math.min(multiplier, CssMathExpression.maxMagnitude);
           } else {
             // A length or percentage computes against THIS element's own
             // font size (an `<h1>` with `font-size:40px;line-height:1.1em`
@@ -490,9 +502,9 @@ class CssDeclarationMapper {
             _ => flexWrap,
           };
         case 'flex-grow':
-          flexGrow = CssValues.numberOf(value, min: 0) ?? flexGrow;
+          flexGrow = _flexFactor(value) ?? flexGrow;
         case 'flex-shrink':
-          flexShrink = CssValues.numberOf(value, min: 0) ?? flexShrink;
+          flexShrink = _flexFactor(value) ?? flexShrink;
         case 'flex-basis':
           flexBasis = CssValues.keyword(value) == 'content'
               ? CssLength.auto

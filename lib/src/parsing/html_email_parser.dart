@@ -44,6 +44,32 @@ class ParsedEmail {
   /// than rejecting it (for example nesting flattened at
   /// [HtmlEmailParser.maxDomDepth]).
   final ParsedEmailLimits limits;
+
+  /// Whether the message's CSS (a stylesheet rule or a `style` attribute)
+  /// may use a unit relative to the viewport height (`vh`, `vmin`, `vmax`,
+  /// `vb` and their `s`/`l`/`d` variants). The view then lays the message
+  /// out against the height it is shown in and again when that changes. A
+  /// cheap superset: any value containing such a unit name counts.
+  late final bool usesViewportHeightUnits = () {
+    for (final rule in stylesheet.rules) {
+      for (final value in rule.declarations.values.values) {
+        if (_viewportHeightUnit.hasMatch(value)) return true;
+      }
+    }
+    final pending = <dom.Element>[root];
+    while (pending.isNotEmpty) {
+      final element = pending.removeLast();
+      final style = element.attributes['style'];
+      if (style != null && _viewportHeightUnit.hasMatch(style)) return true;
+      pending.addAll(element.children);
+    }
+    return false;
+  }();
+
+  static final RegExp _viewportHeightUnit = RegExp(
+    r'v(?:h|min|max|b)',
+    caseSensitive: false,
+  );
 }
 
 /// Turns a raw HTML email string into a [ParsedEmail].

@@ -9,7 +9,10 @@
   rules and unknown at-rules are skipped one by one. `!important` is
   recognised with spaces or comments between `!` and `important`. Each
   `<style>` element is parsed on its own, so a block left open in one does
-  not affect the next.
+  not affect the next. Parsing stays linear in the size of the CSS, also
+  for long runs of junk without semicolons (`a{} a{} ...`) in a block or a
+  `style` attribute. An empty custom property (`--on: ;`, the "space
+  toggle") is valid and substitutes nothing.
 - **Changed:** as in browsers, one invalid selector drops its whole rule:
   `.a, .1b { … }` and `> .a { … }` no longer apply to `.a`. The lists inside
   `:is()` and `:where()` stay forgiving.
@@ -18,7 +21,9 @@
   `::first-line`, `::marker`, `::-webkit-…`) are now valid selectors that
   never match. A rule such as `a:hover, a.button { … }` therefore still
   styles `a.button`. An unknown pseudo-class or pseudo-element makes its
-  whole rule invalid.
+  whole rule invalid, and so do the pseudo-classes Chrome does not
+  implement (`:blank`, `:local-link`, `:target-within`, `:current`) and the
+  unprefixed `:matches()`, which Chrome never shipped (use `:is()`).
 - **New selectors:**
   - Attribute selectors support all operators (`=`, `~=`, `|=`, `^=`, `$=`,
     `*=`) and the `i` and `s` flags, and compare the values of attributes
@@ -33,6 +38,14 @@
     `:nth-last-of-type()`, `:empty` and `:root`.
   - `:link` and `:any-link` (`a[href]`, `area[href]`), `:lang()` (inherited
     from ancestors) and `:dir()`.
+  - The form pseudo-classes on a static message: `:checked`, `:disabled`,
+    `:enabled`, `:required`, `:optional`, `:read-only`, `:read-write`,
+    `:placeholder-shown`, `:default` (checked boxes, selected options, a
+    form's first submit button), `:indeterminate` (a radio group without a
+    checked button, a `<progress>` without a value), `:valid` and `:invalid`
+    (from the attributes: `required` without a value, a malformed `email` or
+    `url`, a `pattern` mismatch, a number out of range; a form or fieldset
+    is invalid when a control in it is) and `:in-range`/`:out-of-range`.
   - Escaped identifiers (`.sm\:hidden`, `#\31 23`), and classes separated by
     tabs or newlines.
 - **Changed:** specificity follows Selectors Level 4. `:is()`, `:not()` and
@@ -50,7 +63,8 @@
   - An unknown feature or a syntax error makes only its own query of a
     comma-separated list false.
 - **New:** `@media` queries see the host environment. `height` comes from
-  the `MediaQuery` size, `resolution` from `devicePixelRatio`,
+  the `MediaQuery` size (read whenever a query or a viewport-height unit
+  such as `vh` needs it), `resolution` from `devicePixelRatio`,
   `prefers-reduced-motion` from `disableAnimations` and `prefers-contrast`
   from `highContrast`. `pointer` and `hover` follow the platform: coarse
   without hover on Android and iOS, fine with hover on desktop.
@@ -63,18 +77,29 @@
 - **Improved:** the view rebuilds the message when a media query result
   changes, and only then. A resize keeps the built message when no query
   changes its result, including range-syntax, `aspect-ratio` and
-  `orientation` queries. A change to `mediaFeatures` or to a `MediaQuery`
+  `orientation` queries, unless the message uses viewport-height units
+  and the height changed. A change to `mediaFeatures` or to a `MediaQuery`
   value that no query reads causes no rebuild.
 - **New:** at-rules:
   - `@supports` with declaration tests, `not`/`and`/`or` and `selector()`.
   - `@layer` cascade layers: named, anonymous, nested, dotted and
     statement forms. Unlayered rules beat layered ones, and the order is
-    reversed for `!important` declarations.
+    reversed for `!important` declarations. Layers are ordered by their
+    first declaration whose `@media` condition applies, so a layer first
+    named inside a `@media` block (or a `<style media>` sheet) that does
+    not apply takes its place where it is next declared, and a
+    width-dependent `@media` can reorder the layers at another width.
+    `revert-layer` rolls a property back to the layers below its own; in a
+    `style` attribute it rolls back to the stylesheet's value.
   - `@media` nested inside `@supports`, `@layer` or another `@media`.
   - `@container` rules never apply.
   - `@import`, `@namespace`, `@charset`, `@page`, `@keyframes`,
     `@font-face`, `@property` and other at-rules no longer disturb the rules
     around them. `@font-face` rules are collected for a future font loader.
+- **New:** `CssStylesheet.layerOrder` (a `CssLayerOrder`) holds the
+  media-dependent layer order, and `CssRule.layerId` a rule's layer in it.
+  `ParsedEmail.usesViewportHeightUnits` reports whether the message's CSS
+  may use `vh`-like units.
 - **Improved:** style matching is faster on large messages:
   - Rules are indexed by the id, class or tag of their rightmost selector.
   - An ancestor filter rejects most descendant and child selectors without

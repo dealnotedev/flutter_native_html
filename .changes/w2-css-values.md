@@ -28,17 +28,22 @@
   `padding:calc(5% + 10px)` works too.
 - **Fixed:** `rem` is relative to the `html` element's font size (for
   example `html{font-size:10px}`), not to `HtmlRenderConfig.baseFontSize`.
-  Viewport units resolve against the view's width; `vh` uses the viewport
-  height when it is known (`HtmlMediaFeatures.viewportHeight` or a height
-  media query) and the width otherwise.
+  Viewport units resolve against the view: `vw` against its width, `vh`
+  against `HtmlMediaFeatures.viewportHeight` or the `MediaQuery` height
+  (the view lays the message out again when that height changes), and
+  against the width only when neither is available.
 - **New:** `var()` works in every shorthand (`padding:var(--p)`,
   `margin:0 var(--g)`, `border:var(--b)`). A value that does not parse after
   substitution, or an undefined `var()` without fallback, makes the property
   behave as `unset`, as in browsers, instead of keeping the default style.
 - **New:** `inherit`, `initial`, `unset`, `revert` and `revert-layer` work
   for every property (`h1{font-size:inherit}`, `p{margin:initial}`), as does
-  the `all` shorthand. `revert` and `revert-layer` return to the default
-  (user-agent and HTML attribute) style.
+  the `all` shorthand. `revert` returns to the user-agent style: HTML
+  presentational attributes belong to the author and are reverted too
+  (`<td width="100" style="width:revert">` is auto), and a reverted link
+  colour is the link colour. `revert-layer` returns to the value of the
+  cascade layers below its own (see the CSS syntax notes), and acts as
+  `revert` when there is none.
 - **Fixed:** the `font` shorthand accepts its full grammar: style,
   `small-caps`, weights including `bolder`, `lighter` and 1 to 1000, stretch
   keywords, `size/line-height` and a family list, and the system font
@@ -63,7 +68,9 @@
   `currentColor` in every colour property (also inside `color-mix()`), and
   the CSS system colours (`Canvas`, `CanvasText`, `LinkText`, `GrayText`,
   `Highlight`, `Mark`, Outlook's `windowtext`, ...), which follow the
-  element's `color-scheme` in a dark view.
+  element's `color-scheme` in a dark view (the `<meta name="color-scheme">`
+  stands for the root element's). On a link, `currentColor` and the
+  implicit border colour are the link colour.
 - **Fixed:** the `groove`, `ridge`, `inset`, `outset` and `hidden` border
   styles are kept as their own values (new `CssBorderStyle` values); the 3D
   styles paint as solid lines of their width instead of disappearing. A
@@ -74,13 +81,18 @@
   (`50% 0`), `rem`/`calc()` radii and elliptical radii (`10px / 20px`),
   resolved against the box and scaled down together when they overlap.
 - **Fixed:** huge or non-finite values (`font-size:1e6px`,
-  `calc(1px * infinity)`, `NaN`) are clamped and never reach layout.
+  `calc(1px * infinity)`, `NaN`, a unitless `line-height:1e40`,
+  `flex:0 1e308 300px`) are clamped and never reach layout.
 - **New:** `CssLength` gains the `vw`, `vh`, `vmin`, `vmax` and `calc` units,
   `CssLength.calc()`, `expression`, `isCalc`, `hasPercentage`, `computed()`,
   value equality, and `viewportWidth`/`viewportHeight` arguments to
   `resolve()`. `CssLength.tryParse()` takes `allowUnitless` (true by
-  default, the HTML attribute behaviour). `CssMathExpression` and
-  `CssMathType` are exported for handlers that read math lengths.
+  default) and accepts the full CSS length grammar (every unit, exponents,
+  no space before the unit). `CssMathExpression` and `CssMathType` are
+  exported for handlers that read math lengths.
+- **Fixed:** table `width`/`height` attributes use HTML's dimension
+  parser, as Chrome: the leading number, then `%` or px (`"300 px"` is
+  300px, `"3cm"` 3px, `"50vw"` 50px); `auto` is no hint.
 
 #### Breaking changes
 

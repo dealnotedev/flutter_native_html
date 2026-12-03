@@ -368,9 +368,15 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     bool reads(int bits) => breakpoints.dependsOn(bits);
     return CssMediaEnvironment.resolve(
       width: 0,
+      // The height drives height media features and the viewport-height
+      // units (`vh`); it is read (and the view rebuilt when it changes) only
+      // when the message uses one of them.
       height:
           overrides?.viewportHeight == null &&
-              reads(CssMediaDependency.height | CssMediaDependency.deviceHeight)
+              (reads(
+                    CssMediaDependency.height | CssMediaDependency.deviceHeight,
+                  ) ||
+                  inputs.document.usesViewportHeightUnits)
           ? MediaQuery.maybeSizeOf(context)?.height
           : null,
       devicePixelRatio:
@@ -406,10 +412,12 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     if (!_sameInputs(inputs, _inputs)) _invalidate();
     _inputs = inputs;
     final media = _readMedia(inputs);
-    if (media != _media) {
+    final previous = _media;
+    if (media != previous) {
       _media = media;
       _estimator = null;
-      // Rebuild only when a media query result changes at the built width.
+      // Rebuild only when a media query result changes at the built width,
+      // or the height `vh` units resolve against does.
       final cached = _document;
       if (cached != null &&
           cached.generation == _generation &&
@@ -417,7 +425,9 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
               HtmlMediaBreakpoints.of(
                     document.stylesheet,
                   ).signature(media.copyWith(width: cached.width)) !=
-                  cached.media)) {
+                  cached.media ||
+              (document.usesViewportHeightUnits &&
+                  media.height != previous?.height))) {
         _invalidate();
       }
     }
@@ -811,6 +821,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
           ? EmailColorTransform(darkBackgroundColor: colors.canvas)
           : null,
       linkColor: config.linkColor,
+      documentColorScheme: parsed.colorScheme,
     );
 
     final builder = HtmlTreeBuilder(

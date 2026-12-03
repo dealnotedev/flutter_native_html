@@ -63,7 +63,9 @@ abstract final class UserAgentStyles {
     );
     var style = rule == null ? HtmlStyle.empty : rule(ua);
     final attributes = element.attributes;
-    if (attributes.containsKey('hidden')) return _none;
+    // `[hidden] { display: none }` only adds `display`: an author `display`
+    // that shows the element again keeps its tag's other defaults.
+    if (attributes.containsKey('hidden')) style = style.merge(_none);
     if (tag != 'bdo' && attributes.containsKey('dir')) {
       final dir = attributes['dir']!.trim().toLowerCase();
       if (dir == 'ltr' || dir == 'rtl' || dir == 'auto') {

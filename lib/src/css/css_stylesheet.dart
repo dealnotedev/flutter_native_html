@@ -72,6 +72,7 @@ class CssRule {
     required this.order,
     this.media,
     this.layer = unlayered,
+    this.layerId = -1,
   });
 
   /// The [layer] of rules outside every `@layer`; it is above every layer.
@@ -91,7 +92,85 @@ class CssRule {
 
   /// The rank of the rule's cascade layer: normal declarations of a higher
   /// rank win, `!important` ones of a lower rank win (CSS Cascade 5).
+  ///
+  /// When the layer order depends on the media environment (see
+  /// [CssLayerOrder]) this is the order with every condition applying; the
+  /// stylesheet ranks the rule for the environment it matches in.
   final int layer;
+
+  /// The rule's cascade layer in its stylesheet's [CssLayerOrder]; -1 for
+  /// an unlayered rule.
+  final int layerId;
+
+  CssRule _withLayer(int rank) => rank == layer
+      ? this
+      : CssRule(
+          selector: selector,
+          declarations: declarations,
+          order: order,
+          media: media,
+          layer: rank,
+          layerId: layerId,
+        );
+}
+
+/// The order of a stylesheet's cascade layers when some layer is declared
+/// inside a `@media` condition (CSS Cascade 5): layers are ordered by their
+/// first declaration whose condition applies, so the order depends on the
+/// media environment. A layer declared only in a `@media` block that does
+/// not apply takes no place in the order.
+final class CssLayerOrder {
+  /// Creates an order from each layer's sublayer declarations: [events]
+  /// lists, per layer id (0 is the root, the unlayered rules), the
+  /// sublayers in declaration order, each with the `@media` condition it
+  /// was declared under (null when unconditional).
+  CssLayerOrder(this.events)
+    : queries = [
+        for (final layer in events)
+          for (final (_, media) in layer) ?media,
+      ];
+
+  /// Per layer id, its sublayer declarations in source order.
+  final List<List<(int, CssMediaQuery?)>> events;
+
+  /// The `@media` conditions the order depends on.
+  final List<CssMediaQuery> queries;
+
+  /// The rank of every layer (by id) in [environment]: sublayers before
+  /// their parent's own rules, in the order of their first applicable
+  /// declaration. Layers without one rank above the others (no rule of
+  /// theirs applies there); the root ranks [CssRule.unlayered].
+  List<int> ranksIn(CssMediaEnvironment environment) {
+    final results = HashMap<CssMediaQuery, bool>.identity();
+    bool applies(CssMediaQuery? media) =>
+        media == null || (results[media] ??= media.matches(environment));
+    final ranks = List<int>.filled(events.length, -1);
+    final placed = List<bool>.filled(events.length, false);
+    var rank = 0;
+    final pending = <(int, bool)>[(0, false)];
+    while (pending.isNotEmpty) {
+      final (layer, visited) = pending.removeLast();
+      if (visited) {
+        ranks[layer] = rank++;
+        continue;
+      }
+      pending.add((layer, true));
+      final children = <int>[];
+      for (final (child, media) in events[layer]) {
+        if (placed[child] || !applies(media)) continue;
+        placed[child] = true;
+        children.add(child);
+      }
+      for (final child in children.reversed) {
+        pending.add((child, false));
+      }
+    }
+    for (var i = 0; i < ranks.length; i++) {
+      if (ranks[i] < 0) ranks[i] = rank++;
+    }
+    ranks[0] = CssRule.unlayered;
+    return ranks;
+  }
 }
 
 /// The rules active in one media environment, indexed by the rightmost
@@ -156,10 +235,15 @@ final class _RuleIndex {
 /// winning declarations for an element by cascade (layer, specificity, then
 /// order), honouring media conditions and `!important` declarations.
 class CssStylesheet {
-  CssStylesheet(this.rules, {this.fontFaces = const []})
+  CssStylesheet(this.rules, {this.fontFaces = const [], this.layerOrder})
     : hasLayers = rules.any((rule) => rule.layer != CssRule.unlayered);
 
   final List<CssRule> rules;
+
+  /// The order of the cascade layers when it depends on the media
+  /// environment; null when every layer is declared unconditionally (each
+  /// rule's [CssRule.layer] is then its rank everywhere).
+  final CssLayerOrder? layerOrder;
 
   /// The `@font-face` rules, in source order.
   final List<CssFontFaceRule> fontFaces;
@@ -179,12 +263,14 @@ class CssStylesheet {
 
   bool get isEmpty => rules.isEmpty;
 
-  /// The distinct media conditions of [rules].
+  /// The distinct media conditions of [rules] and of [layerOrder].
   late final List<CssMediaQuery> mediaQueries = () {
     final seen = HashSet<CssMediaQuery>.identity();
     return [
       for (final rule in rules)
         if (rule.media case final media? when seen.add(media)) media,
+      for (final media in layerOrder?.queries ?? const <CssMediaQuery>[])
+        if (seen.add(media)) media,
     ];
   }();
 
@@ -239,12 +325,40 @@ class CssStylesheet {
     final normalPending = <String, String>{};
     final importantPending = <String, String>{};
     var anyImportant = false;
+    // For `revert-layer`: each property's value (and pending shorthand)
+    // before the layer that set it last started setting it.
+    Map<String, (int, String?, String?)>? beforeLayer;
     for (final rule in matched) {
       final declarations = rule.declarations;
       final flagged = declarations.important;
       if (flagged.isNotEmpty) anyImportant = true;
       declarations.values.forEach((property, value) {
         if (flagged.contains(property)) return;
+        if (hasLayers) {
+          final before = (beforeLayer ??= {})[property];
+          if (before == null || before.$1 != rule.layer) {
+            beforeLayer![property] = (
+              rule.layer,
+              normal[property],
+              normalPending[property],
+            );
+          }
+          if (_isRevertLayer(value)) {
+            // Roll back to the cascaded value of the layers below this
+            // one; with none, `revert-layer` stays and acts as `revert`.
+            final (_, previous, previousPending) = beforeLayer![property]!;
+            if (previous != null) {
+              normal.remove(property);
+              normal[property] = previous;
+              if (previousPending == null) {
+                normalPending.remove(property);
+              } else {
+                normalPending[property] = previousPending;
+              }
+              return;
+            }
+          }
+        }
         normal.remove(property);
         normal[property] = value;
         _replacePending(normalPending, property, declarations);
@@ -277,6 +391,9 @@ class CssStylesheet {
       {...normalPending, ...importantPending},
     );
   }
+
+  static bool _isRevertLayer(String value) =>
+      value.length >= 12 && value.trim().toLowerCase() == 'revert-layer';
 
   static void _replacePending(
     Map<String, String> pending,
@@ -346,10 +463,15 @@ class CssStylesheet {
     return _lastIndex = _cached(_indexes, key, () {
       final results = HashMap<CssMediaQuery, bool>.identity();
       final index = _RuleIndex();
+      final ranks = layerOrder?.ranksIn(key);
       for (final rule in rules) {
         final media = rule.media;
         if (media == null || (results[media] ??= media.matches(key))) {
-          index.add(rule);
+          index.add(
+            ranks == null || rule.layerId < 0
+                ? rule
+                : rule._withLayer(ranks[rule.layerId]),
+          );
         }
       }
       return index;
