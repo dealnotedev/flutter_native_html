@@ -166,7 +166,9 @@ void main() {
       ),
     );
     expect(tester.takeException(), isNull);
-    expect(find.byType(CssTable), findsOneWidget);
+    // The table and the display:table box are laid out as tables; the
+    // fourth container (the inner table) is past the budget.
+    expect(find.byType(CssTable), findsNWidgets(2));
     expect(_rect(tester, 'F2').top, closeTo(_rect(tester, 'C1').top, 1));
     expect(
       _rect(tester, 'Leaf').top,

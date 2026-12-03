@@ -2779,14 +2779,10 @@ void main() {
 
     final plus = find.byWidget(_richContaining(tester, '+1')!);
     final plusRect = tester.getRect(plus);
-    final innerTables = tester
-        .widgetList<CssTable>(find.byType(CssTable))
-        .map((table) => find.byWidget(table))
-        .where((table) {
-          final size = tester.getSize(table);
-          return size.height >= 30 && size.height <= 40;
-        })
-        .toList();
+    // The table around "+1" (the outer table is a row of inline-blocks).
+    final innerTables = [
+      find.ancestor(of: plus, matching: find.byType(CssTable)).first,
+    ];
 
     expect(plusRect.width, lessThan(80));
     expect(
@@ -3169,9 +3165,14 @@ void main() {
     );
     final image = find.byType(Image).first;
     final text = find.byWidget(_richContaining(tester, 'Suggestion text')!);
+    // Chrome gives auto columns the table's spare width in proportion to
+    // their max-content widths, the image column too (a 22px image cell
+    // and a 212px text cell share 500px as 47 | 453), which is why email
+    // templates put width="1" on such cells. The image keeps its 20px.
+    expect(tester.getRect(image).width, 20);
     expect(
       tester.getTopLeft(text).dx - tester.getRect(image).right,
-      lessThan(12),
+      closeTo(27, 1),
     );
   });
 
@@ -4395,13 +4396,15 @@ void main() {
     expect(rect.center.dx, closeTo(host.center.dx, 2));
   });
 
-  testWidgets('rowspan media + colspan overlay icon renders as a Stack', (
+  testWidgets('a colspan cell overlapping a rowspan cell overlays it', (
     tester,
   ) async {
     const png =
         'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
     // Twitch "Top Clip" shape: thumbnail spans both rows; the play icon row
-    // (colspan) must overlay it, not drop below.
+    // (colspan) starts in the first column and spans into the thumbnail's
+    // slot. Like Chrome (an HTML table model error), both cells are drawn:
+    // the icon over the thumbnail, not dropped below it.
     await tester.pumpWidget(
       _host(
         '<table><tbody>'
@@ -4417,9 +4420,8 @@ void main() {
     expect(imgs.length, 2);
     final a = tester.getRect(find.byWidget(imgs[0]));
     final b = tester.getRect(find.byWidget(imgs[1]));
-    // The two images share a center (overlay), rather than stacking vertically.
-    expect((a.center.dx - b.center.dx).abs(), lessThan(2));
-    expect((a.center.dy - b.center.dy).abs(), lessThan(2));
+    expect(a.overlaps(b), isTrue);
+    expect(b.bottom, lessThanOrEqualTo(a.bottom + 2));
   });
 
   testWidgets('empty decorated table resolves percent height from ancestor', (

@@ -10,6 +10,7 @@ import '../html_build_result.dart';
 import '../html_render_context.dart';
 import '../layout/css_table/column_widths.dart';
 import '../layout/layout_nesting.dart';
+import '../layout/vertical_align_box.dart';
 
 /// Renders tables.
 ///
@@ -235,7 +236,17 @@ class TableHandler extends HtmlElementHandler {
       return [
         ...fostered,
         ColumnResult(
-          context.builder.decorate(grid.widget, box),
+          // The float row gives the table a column; a narrower table sits
+          // at the column's side of its float.
+          FillWidth(
+            child: Align(
+              alignment: floatSide == 'right'
+                  ? Alignment.topRight
+                  : Alignment.topLeft,
+              heightFactor: 1,
+              child: context.builder.decorate(grid.widget, box),
+            ),
+          ),
           legacyPercentColumn ? w.value : _floatColumnPercent(element, context),
           float: floatSide,
           floatWidth: legacyPercentColumn
@@ -268,10 +279,12 @@ class TableHandler extends HtmlElementHandler {
     ];
   }
 
-  /// Places a table that is narrower than its container: by its
-  /// `align=center` / auto margins, the `align` of its cell (a centred
-  /// cell centres block children in browsers), or `<center>` text
-  /// alignment; else at the start of the line.
+  /// Places a table that is narrower than its container, as browsers do:
+  /// by its `align="center"` or auto margins, else by the HTML `align` of its
+  /// parent cell or block (`<td align="center">`, `<div align="right">`:
+  /// `text-align:-webkit-center` in browsers, which also moves block
+  /// children), else at the start of the line in the table's direction. CSS
+  /// `text-align` aligns the table's inline content, not the table.
   Widget _position(
     Widget table,
     dom.Element element,
@@ -279,16 +292,15 @@ class TableHandler extends HtmlElementHandler {
   ) {
     final style = context.style;
     final parent = element.parent;
-    final parentTag = (parent?.localName ?? '').toLowerCase();
-    final parentCellAlign = parentTag == 'td' || parentTag == 'th'
-        ? (parent?.attributes['align'] ?? '').toLowerCase()
-        : '';
+    final parentAlign = (parent?.attributes['align'] ?? '')
+        .trim()
+        .toLowerCase();
     final tableAlign = (element.attributes['align'] ?? '').toLowerCase();
     final autoMargins =
         (style.margin?.left?.isAuto ?? false) &&
         (style.margin?.right?.isAuto ?? false);
-    final rtl = style.textDirection == TextDirection.rtl;
     bool isCenter(String align) => align == 'center' || align == 'middle';
+    final blockAlign = style.blockAlign;
     final AlignmentGeometry alignment;
     if (tableAlign == 'right') {
       alignment = Alignment.topRight;
@@ -296,15 +308,15 @@ class TableHandler extends HtmlElementHandler {
       alignment = Alignment.topLeft;
     } else if (isCenter(tableAlign) ||
         autoMargins ||
-        isCenter(parentCellAlign) ||
-        style.textAlign == TextAlign.center) {
+        isCenter(parentAlign) ||
+        blockAlign == TextAlign.center) {
       alignment = Alignment.topCenter;
-    } else if (parentCellAlign == 'right' ||
-        style.textAlign == TextAlign.right ||
-        (style.textAlign == TextAlign.end && !rtl)) {
+    } else if (parentAlign == 'right' || blockAlign == TextAlign.right) {
       alignment = Alignment.topRight;
-    } else if (style.textAlign == TextAlign.left) {
+    } else if (parentAlign == 'left' || blockAlign == TextAlign.left) {
       alignment = Alignment.topLeft;
+    } else if (_insideCenter(element)) {
+      alignment = Alignment.topCenter;
     } else {
       alignment = AlignmentDirectional.topStart;
     }
@@ -317,6 +329,21 @@ class TableHandler extends HtmlElementHandler {
       heightFactor: 1,
       child: table,
     );
+  }
+
+  /// Whether the nearest block-level ancestor that aligns its content is a
+  /// `<center>` (`text-align:-webkit-center`), looking no further than the
+  /// enclosing table cell.
+  static bool _insideCenter(dom.Element element) {
+    for (var node = element.parent; node != null; node = node.parent) {
+      final tag = node.localName;
+      if (tag == 'center') return true;
+      if (tag == 'td' || tag == 'th' || tag == 'table' || tag == 'body') {
+        return false;
+      }
+      if (node.attributes.containsKey('align')) return false;
+    }
+    return false;
   }
 
   /// The px width a floated table asks for: its own width, else its first

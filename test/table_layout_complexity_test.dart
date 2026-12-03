@@ -3,7 +3,7 @@
 // Every table level used to lay its cells out twice with different
 // constraints (measure, then stretch to the row height), and the second
 // layout reached the nested content again. Nested tables therefore cost
-// 2^depth layouts: 16 nested tables took about 65,000 RenderTable layouts
+// 2^depth layouts: 16 nested tables took about 65,000 table layouts
 // and 40 never finished. These tests count real layouts (via
 // debugProfileLayoutsEnabled) and require them to grow linearly with depth.
 
@@ -134,7 +134,7 @@ Future<Map<String, int>> _countLayouts(WidgetTester tester, String html) async {
     await tester.pumpWidget(_host(html));
     final timings = FlutterTimeline.debugCollect();
     return {
-      for (final name in ['RenderTable', 'RenderParagraph'])
+      for (final name in ['RenderCssTable', 'RenderParagraph'])
         name: timings.getAggregated(name).count,
     };
   } finally {
@@ -152,7 +152,7 @@ void main() {
         counts[depth] = await _countLayouts(tester, shape(depth));
         expect(tester.takeException(), isNull);
       }
-      for (final type in const ['RenderTable', 'RenderParagraph']) {
+      for (final type in const ['RenderCssTable', 'RenderParagraph']) {
         final c4 = counts[4]![type]!;
         final c8 = counts[8]![type]!;
         final c12 = counts[12]![type]!;

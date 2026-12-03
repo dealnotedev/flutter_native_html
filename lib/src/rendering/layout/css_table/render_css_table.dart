@@ -340,8 +340,9 @@ class CssTable extends MultiChildRenderObjectWidget {
   /// Whether a one-column table measures its cells' intrinsic widths to
   /// size itself. Without, the column fills the width the table is offered
   /// (an anonymous table around a run of inline content, which may hold
-  /// widgets that cannot report intrinsic sizes). The table still reports
-  /// its cells' intrinsic widths to a parent that asks.
+  /// widgets that cannot report intrinsic sizes), and the table reports
+  /// that it wants all the width it can get as its max-content width. It
+  /// still measures its cells for its min-content width.
   final bool measureCells;
 
   /// Whether columns narrow below their min-content widths (breaking words)
@@ -918,6 +919,10 @@ class RenderCssTable extends RenderBox
   double computeMaxIntrinsicWidth(double height) {
     if (_isEmpty) return 0;
     final insets = _borderInsets.horizontal;
+    if (!_measureCells && _columnCount == 1 && _width.fixed == null) {
+      // The table fills whatever width it is offered (see [measureCells]).
+      return cssTableMaxContentCap;
+    }
     final columns = _measureColumns();
     final min = cssTableMinContent(columns, spacing: _horizontalSpacing);
     var width = _width.fixed != null
@@ -1564,11 +1569,17 @@ class RenderCssTable extends RenderBox
 /// borders by its `vertical-align`.
 ///
 /// The cell itself (and its background) stretches over the whole row; this
-/// box positions the content inside it. Like [VerticalAlignBox] it lays the
-/// content out independently of the row height, so a table that measures a
-/// cell and then stretches it does not lay the content out twice (which
-/// would make nested tables cost 2^depth layouts). A baseline-aligned cell
-/// takes the shift its table computes for it.
+/// box positions the content inside it, and a baseline-aligned cell takes
+/// the shift its table computes for it.
+///
+/// A table measures each cell with an unbounded height and then stretches
+/// it to the row. If both layouts reached the content, a nested table inside
+/// would repeat the doubling at each level (2^depth layouts). This box
+/// therefore remembers the size its content measured with an unbounded
+/// height: measured again with the same constraints while nothing inside
+/// changed, it reports that size without laying the content out, and the
+/// stretch that follows gives the content the same bounded constraints as
+/// before, so the content is not laid out at all.
 class CssTableCellContent extends SingleChildRenderObjectWidget {
   /// Creates the content box of a cell aligned by [verticalAlign].
   const CssTableCellContent({

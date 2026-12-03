@@ -134,6 +134,8 @@ void main() {
       expect(tester.takeException(), isNull);
       final fixed = tester.getRect(_text('Fixed'));
       final auto = tester.getRect(_text('Auto'));
+      // `display:table-cell` boxes align on their first baselines (the
+      // initial vertical-align), so both cells start on the same line.
       expect(auto.top, closeTo(fixed.top, 0.5));
       expect(auto.left, greaterThanOrEqualTo(fixed.left + 10));
       expect(auto.right, lessThanOrEqualTo(320.5));

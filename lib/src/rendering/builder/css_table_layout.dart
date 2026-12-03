@@ -819,15 +819,30 @@ class CssTableLayout {
     );
   }
 
+  /// A row's height: its own `height`, and a percentage height of one of
+  /// its cells, which makes the row a percentage row in browsers (an empty
+  /// `<td height="100%">` spacer row takes the table's spare height).
   CssTableRowHeight _rowHeight(_TableRow row) {
-    if (row.element == null) return CssTableRowHeight.auto;
-    final height = row.ctx.style.height;
-    if (height == null || height.isAuto) return CssTableRowHeight.auto;
-    if (height.unit == CssLengthUnit.percent) {
-      return CssTableRowHeight(percent: height.value);
+    double? fixed;
+    double? percent;
+    final height = row.element == null ? null : row.ctx.style.height;
+    if (height != null && !height.isAuto) {
+      if (height.unit == CssLengthUnit.percent) {
+        percent = height.value;
+      } else {
+        fixed = _px(height, row.ctx.style);
+      }
     }
-    final px = _px(height, row.ctx.style);
-    return px == null ? CssTableRowHeight.auto : CssTableRowHeight(fixed: px);
+    for (final cell in row.cells) {
+      if (cell.element == null || cell.rowSpan != 1) continue;
+      final cellHeight = cell.ctx.style.height;
+      if (cellHeight?.unit == CssLengthUnit.percent &&
+          cellHeight!.value > (percent ?? 0)) {
+        percent = cellHeight.value;
+      }
+    }
+    if (fixed == null && percent == null) return CssTableRowHeight.auto;
+    return CssTableRowHeight(fixed: fixed, percent: percent);
   }
 
   // --- Cells ---
@@ -913,12 +928,22 @@ class CssTableLayout {
         style.merge(const HtmlStyle(whiteSpace: CssWhiteSpace.nowrap)),
       );
     }
+    // `td, th { vertical-align: inherit }` and `tr, tbody, thead, tfoot {
+    // vertical-align: middle }` (HTML's UA styles): a cell takes `valign`
+    // from its row, then its row group. Other table-cell boxes start from
+    // the initial `baseline`.
+    final htmlCell = element.localName == 'td' || element.localName == 'th';
     final verticalAlign = CssTableVerticalAlign.parse(
-      style.verticalAlign ??
-          (row.element == null ? null : row.ctx.style.verticalAlign) ??
-          (row.group is HtmlRenderContext
-              ? (row.group! as HtmlRenderContext).style.verticalAlign
-              : null),
+      htmlCell
+          ? style.verticalAlign ??
+                (row.element == null ? null : row.ctx.style.verticalAlign) ??
+                (row.group is HtmlRenderContext
+                    ? (row.group! as HtmlRenderContext).style.verticalAlign
+                    : null)
+          : style.verticalAlign,
+      fallback: htmlCell
+          ? CssTableVerticalAlign.middle
+          : CssTableVerticalAlign.baseline,
     );
     Widget content = CssTableCellContent(
       verticalAlign: verticalAlign,
