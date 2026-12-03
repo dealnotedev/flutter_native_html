@@ -1,8 +1,11 @@
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
 
 import 'css_color.dart';
 import 'css_declaration_expander.dart';
 import 'css_length.dart';
+import 'css_math.dart';
 import 'css_property_registry.dart';
 import 'css_tokenizer.dart';
 import 'css_values.dart';
@@ -547,7 +550,7 @@ class CssDeclarationMapper {
               viewportHeight: viewportHeight,
             );
             return resolved != null && resolved.isFinite && resolved >= 0
-                ? resolved
+                ? math.min(resolved, CssMathExpression.maxMagnitude)
                 : null;
           }
           final h = px(words.first);
@@ -682,7 +685,13 @@ class CssDeclarationMapper {
         viewportWidth: viewportWidth,
         viewportHeight: viewportHeight,
       );
-      return px != null && px.isFinite ? px : null;
+      // Layout never needs more than the math-function range.
+      return px != null && px.isFinite
+          ? px.clamp(
+              -CssMathExpression.maxMagnitude,
+              CssMathExpression.maxMagnitude,
+            )
+          : null;
     }
 
     if (lineHeightLength != null) {

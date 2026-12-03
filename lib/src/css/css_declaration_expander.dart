@@ -288,7 +288,7 @@ class CssDeclarationExpander {
       final name = CssValues.ident(word);
       if (name == 'normal') {
         normals++;
-      } else if (style == null && _isFontStyle(source, words, i)) {
+      } else if (style == null && (name == 'italic' || name == 'oblique')) {
         style = name;
         // `oblique 10deg`
         if (name == 'oblique' &&
@@ -368,15 +368,6 @@ class CssDeclarationExpander {
     'line-height': lineHeight ?? 'normal',
     'font-family': family,
   };
-
-  static bool _isFontStyle(
-    _Source source,
-    List<CssComponentValue> words,
-    int i,
-  ) {
-    final name = CssValues.ident(words[i]);
-    return name == 'italic' || name == 'oblique';
-  }
 
   static bool _isFontWeight(CssComponentValue word) {
     final name = CssValues.ident(word);
