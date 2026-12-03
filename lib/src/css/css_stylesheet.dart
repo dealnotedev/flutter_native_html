@@ -391,9 +391,6 @@ class CssStylesheet {
       final order = hasLayers
           ? (List.of(matched)..sort(_compareImportant))
           : matched;
-      // For an important `revert-layer`: each property's important value
-      // (and pending shorthand) before the layer that set it last.
-      Map<String, (int, String?, String?)>? importantBefore;
       for (final rule in order) {
         final declarations = rule.declarations;
         final flagged = declarations.important;
@@ -401,34 +398,12 @@ class CssStylesheet {
         declarations.values.forEach((property, value) {
           if (!flagged.contains(property)) return;
           if (hasLayers) {
-            final before = (importantBefore ??= {})[property];
-            if (before == null || before.$1 != rule.layer) {
-              importantBefore![property] = (
-                rule.layer,
-                important[property],
-                importantPending[property],
-              );
-            }
             if (_isRevertLayer(value)) {
-              // Important layers come in reverse order: below this layer
-              // are the important declarations of the layers placed after
-              // it and, under all of them, the normal declarations.
-              final (_, previous, previousPending) =
-                  importantBefore![property]!;
-              if (previous != null) {
-                important.remove(property);
-                important[property] = previous;
-                if (previousPending == null) {
-                  importantPending.remove(property);
-                } else {
-                  importantPending[property] = previousPending;
-                }
-                return;
-              }
-              // No important value below: the normal declarations of the
-              // layers before this one (CSS Cascade 5; Chrome). Those of
-              // this layer and of the layers after it, unlayered rules
-              // included, are rolled back with it.
+              // The normal declarations of the layers before this one
+              // (Chrome 159). The important declarations of the layers
+              // after it and of unlayered rules, and all declarations of
+              // this layer and the layers after it, are rolled back with
+              // it; with nothing before it, it acts as `revert`.
               final history = normalByLayer?[property];
               if (history != null) {
                 for (var k = history.length - 1; k >= 0; k--) {

@@ -186,15 +186,16 @@ void main() {
             'color: revert-layer !important } }',
       );
       expect(toNormal.color, const Color(0xff00ff00));
-      // An important value of a lower-priority layer (b is below a for
-      // important declarations) is what a's revert-layer rolls back to.
+      // An important value of a later layer (below a for important
+      // declarations) is rolled back too (Chrome 159): with no layer
+      // before a, the inherited colour.
       final toImportant = _style(
-        '<p id="t">x</p>',
+        '<div style="color:#010203"><p id="t">x</p></div>',
         css:
             '@layer a { p { color: revert-layer !important } } '
             '@layer b { p { color: #0000ff !important } }',
       );
-      expect(toImportant.color, const Color(0xff0000ff));
+      expect(toImportant.color, const Color(0xff010203));
       // Nothing below: revert-layer acts as revert (the inherited colour).
       final none = _style(
         '<div style="color:#00ff00"><p id="t">x</p></div>',

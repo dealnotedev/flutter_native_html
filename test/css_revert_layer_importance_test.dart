@@ -1,6 +1,7 @@
-// An `!important` revert-layer rolls back past the declarations of its own
-// layer, important and normal, and past the layers after it (unlayered
-// rules included), as CSS Cascade 5 orders origins, importance and layers.
+// An `!important` revert-layer rolls back to the normal declarations of the
+// layers before its own; the declarations of its own layer, important and
+// normal, and of the layers after it (unlayered rules included), important
+// or not, are rolled back with it.
 // Expected values are Chrome's.
 
 import 'package:flutter/painting.dart';
@@ -62,14 +63,44 @@ void main() {
     );
   });
 
-  test('an important value of a later layer still wins the rollback', () {
-    // Important declarations run in reverse layer order: b's important
-    // blue is below a's important revert-layer.
+  test('important values of later layers are rolled back too', () {
+    // Chrome 159: the inherited black, not b's important blue (which the
+    // important cascade puts below a): a's revert-layer rolls back to the
+    // normal declarations of the layers before a, and there are none.
     expect(
       _color(
         '<p id="t">x</p>',
         '@layer a { p { color: #0f0; color: revert-layer !important } } '
             '@layer b { p { color: #00f !important } }',
+      ),
+      _black,
+    );
+    // Chrome: green, then blue; the important red after the reverting
+    // layer (layered or not) is rolled back with it.
+    expect(
+      _color(
+        '<p id="t">x</p>',
+        '@layer a { p { color: #0f0 } } '
+            '@layer b { p { color: revert-layer !important } } '
+            '@layer c { p { color: red !important } }',
+      ),
+      _green,
+    );
+    expect(
+      _color(
+        '<p id="t">x</p>',
+        '@layer a { p { color: #0f0 } } '
+            '@layer b { p { color: revert-layer !important } } '
+            'p { color: red !important }',
+      ),
+      _green,
+    );
+    expect(
+      _color(
+        '<p id="t">x</p>',
+        '@layer a { p { color: #0f0 } } @layer b { p { color: #00f } } '
+            '@layer c { p { color: revert-layer !important } } '
+            '@layer d { p { color: red !important } }',
       ),
       _blue,
     );
