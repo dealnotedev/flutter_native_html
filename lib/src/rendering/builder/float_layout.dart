@@ -108,7 +108,7 @@ class FloatLayout {
       // Shrink-to-fit: the float takes its content's width, up to the
       // line.
       return [
-        FloatResult(
+        FloatColumnResult(
           session.boxes.decorate(
             session.blocks.flow(
               session.nestBox(
@@ -119,7 +119,8 @@ class FloatLayout {
             style,
             inline: true,
           ),
-          side,
+          float: side,
+          clear: clear,
         ),
       ];
     }

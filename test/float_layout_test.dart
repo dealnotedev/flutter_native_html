@@ -251,6 +251,21 @@ void main() {
       expect(_height(tester), 120);
     });
 
+    testWidgets('a float that clears starts below the floats before it', (
+      tester,
+    ) async {
+      // Chrome: Alpha@0,20 (the clearing shrink-to-fit float under the
+      // first one), Bravo@100,0 beside the first.
+      await _pump(
+        tester,
+        '<div style="float:left;width:100px;height:20px"></div>'
+        '<div style="float:left;clear:left">Alpha</div>'
+        '<p style="margin:0">Bravo</p>',
+      );
+      expect(_word(tester, 'Alpha'), const Offset(0, 20));
+      expect(_word(tester, 'Bravo'), const Offset(100, 0));
+    });
+
     testWidgets('<br clear=right> below a right float', (tester) async {
       // Chrome: Alpha@0,0 Bravo@0,100, height 120.
       await _pump(
