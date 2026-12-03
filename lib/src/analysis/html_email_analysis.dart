@@ -13,6 +13,7 @@ import '../css/html_style.dart';
 import '../parsing/html_email_parser.dart';
 import '../parsing/html_sanitizer.dart';
 import '../parsing/url_normalizer.dart';
+import '../rendering/fragment_targets.dart';
 import '../rendering/handlers/handler_utils.dart' show attributesOf;
 import '../rendering/html_link_info.dart';
 import '../rendering/link_detector.dart';
@@ -41,9 +42,10 @@ class HtmlEmailLink {
   /// attributes, without a `globalRect`.
   final HtmlLinkInfo info;
 
-  /// [HtmlLinkInfo.uri] when it is absolute; for a relative link (not a
-  /// fragment) the URL resolved against the message's `<base href>`
-  /// (`HtmlDocumentFacts.baseUri`); otherwise null. Never fetched.
+  /// [HtmlLinkInfo.uri] when it is absolute (an authored link is already
+  /// resolved against the document base URL, as the view resolves it: the
+  /// message's `<base href>` resolved against [HtmlRenderConfig.baseUri],
+  /// or that URL alone); otherwise null. Never fetched.
   final Uri? resolvedUri;
 
   /// Whether the link is in content the reader does not see (not rendered,
@@ -106,8 +108,9 @@ enum HtmlAnalysisWarningKind {
   /// `@font-face` with a `url()`, which is never loaded.
   remoteFontIgnored,
 
-  /// Relative image sources or links while the message has no absolute
-  /// `<base href>`.
+  /// Relative image sources or links while the message has no document
+  /// base URL (an absolute `<base href>`, or [HtmlRenderConfig.baseUri]).
+  /// Fragment links (`#name`) do not count.
   relativeUrlsWithoutBase,
 
   /// A list was capped: [HtmlAnalysisWarning.detail] is `resources`,
@@ -404,8 +407,9 @@ class HtmlEmailAnalysis {
 /// [HtmlRenderConfig.maxDomDepth], [HtmlRenderConfig.maxCssCharacters],
 /// [HtmlRenderConfig.maxCssRules], [HtmlRenderConfig.maxCssMatchVisits],
 /// [HtmlRenderConfig.baseFontSize], [HtmlRenderConfig.autoLinkify],
-/// [HtmlRenderConfig.linkDetector], [HtmlRenderConfig.mediaFeatures] and
-/// [HtmlRenderConfig.documentDirection]. Callbacks, builders, the image
+/// [HtmlRenderConfig.linkDetector], [HtmlRenderConfig.mediaFeatures],
+/// [HtmlRenderConfig.documentDirection] and [HtmlRenderConfig.baseUri].
+/// Callbacks, builders, the image
 /// resolver and element handlers are ignored (an element with a custom
 /// handler is analysed as plain HTML), so the result never depends on the
 /// image consent: the same analysis serves before and after the user
@@ -513,7 +517,8 @@ final class _SendableConfig {
       autoLinkify = config.autoLinkify,
       linkDetector = config.linkDetector,
       mediaFeatures = config.mediaFeatures,
-      documentDirection = config.documentDirection;
+      documentDirection = config.documentDirection,
+      baseUri = config.baseUri;
 
   final HtmlSanitizer sanitizer;
   final int maxHtmlCharacters;
@@ -528,6 +533,7 @@ final class _SendableConfig {
   final HtmlLinkDetector? linkDetector;
   final HtmlMediaFeatures? mediaFeatures;
   final TextDirection? documentDirection;
+  final Uri? baseUri;
 
   HtmlRenderConfig toConfig() => HtmlRenderConfig(
     sanitizer: sanitizer,
@@ -543,6 +549,7 @@ final class _SendableConfig {
     linkDetector: linkDetector,
     mediaFeatures: mediaFeatures,
     documentDirection: documentDirection,
+    baseUri: baseUri,
   );
 }
 
@@ -1137,7 +1144,14 @@ final class _DocumentWalk {
     _lastContent = position;
   }
 
-  Uri? get _baseUri => context.email.facts.baseUri;
+  /// What links resolve against, as in the view: the one document base
+  /// URL, the message's own URL and its fragment targets.
+  late final HtmlLinkScope _scope = HtmlLinkScope.of(
+    context.config,
+    context.email,
+  );
+
+  Uri? get _baseUri => _scope.baseUri;
 
   void run() {
     _fonts();
@@ -1438,7 +1452,7 @@ final class _DocumentWalk {
     ).text;
     // A hidden link has no rendered text; report what it would show.
     if (hidden && text.isEmpty) text = anchor.text;
-    final info = HtmlLinkInfo.fromHref(
+    final info = _scope.describe(
       href,
       text: text,
       attributes: attributesOf(anchor),
@@ -1538,15 +1552,7 @@ final class _DocumentWalk {
   void _detect(String text, int index, bool inCode) {
     final config = context.config;
     var detector = config.linkDetector ?? const DefaultHtmlLinkDetector();
-    if (detector is DefaultHtmlLinkDetector && detector.bareDomains && inCode) {
-      detector = DefaultHtmlLinkDetector(
-        bareDomains: false,
-        emails: detector.emails,
-        phones: detector.phones,
-        idn: detector.idn,
-        maxTokenLength: detector.maxTokenLength,
-      );
-    }
+    if (inCode) detector = htmlLinkDetectorWithoutBareDomains(detector);
     List<HtmlDetectedLink> found;
     try {
       found = detector.detect(text).toList();
@@ -1556,7 +1562,7 @@ final class _DocumentWalk {
       }
       return;
     }
-    final allowed = config.sanitizer.allowedLinkSchemes;
+    final sanitizer = config.sanitizer;
     var last = 0;
     final position = HtmlDomOrder.pack(index, 0);
     for (final link in found) {
@@ -1565,12 +1571,10 @@ final class _DocumentWalk {
       }
       final url = HtmlNormalizedUrl.parse(link.url);
       final scheme = url.uri?.scheme.toLowerCase();
+      // The sanitizer's `<a href>` policy, as the renderer applies it.
       if (scheme == null ||
           scheme.isEmpty ||
-          !allowed.contains(scheme) ||
-          scheme == 'javascript' ||
-          scheme == 'vbscript' ||
-          scheme == 'data') {
+          !sanitizer.allowsLinkUrl(url.value)) {
         continue;
       }
       last = link.end;

@@ -38,7 +38,7 @@ class AutoLinks {
     var detector = config.linkDetector ?? const DefaultHtmlLinkDetector();
     if (session.facts.insideCode(parent)) {
       // `config.py`, `example.com` in code samples are names, not links.
-      detector = _withoutBareDomains(detector);
+      detector = htmlLinkDetectorWithoutBareDomains(detector);
     }
     final List<HtmlDetectedLink> found;
     try {
@@ -87,27 +87,6 @@ class AutoLinks {
       last = link.end;
     }
     return links;
-  }
-
-  /// [detector] without bare-domain detection: its
-  /// [DefaultHtmlLinkDetector]s (also inside a composite) skip bare domains.
-  static HtmlLinkDetector _withoutBareDomains(HtmlLinkDetector detector) {
-    if (detector is DefaultHtmlLinkDetector) {
-      if (!detector.bareDomains) return detector;
-      return DefaultHtmlLinkDetector(
-        bareDomains: false,
-        emails: detector.emails,
-        phones: detector.phones,
-        idn: detector.idn,
-        maxTokenLength: detector.maxTokenLength,
-      );
-    }
-    if (detector is HtmlCompositeLinkDetector) {
-      return HtmlCompositeLinkDetector([
-        for (final inner in detector.detectors) _withoutBareDomains(inner),
-      ]);
-    }
-    return detector;
   }
 
   /// Joins text separated only by `<wbr>` into one text node (with U+200B

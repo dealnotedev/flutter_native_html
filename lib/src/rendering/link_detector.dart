@@ -913,3 +913,29 @@ const Set<String> _idnTlds = {
   'рф', 'рус', 'укр', 'бел', 'срб', 'мкд', 'қаз', 'мон', 'бг', 'ελ', 'ею', //
   'онлайн', 'сайт', 'орг', 'ком', 'москва', 'дети', 'испытание', //
 };
+
+/// [detector] without bare-domain detection: its [DefaultHtmlLinkDetector]s
+/// (also inside an [HtmlCompositeLinkDetector]) skip bare domains. The
+/// renderer and the message analysis use it inside `<code>`, `<pre>`,
+/// `<kbd>` and `<samp>`, where `config.py` and `example.com` are names.
+/// Internal to the package.
+@internal
+HtmlLinkDetector htmlLinkDetectorWithoutBareDomains(HtmlLinkDetector detector) {
+  if (detector is DefaultHtmlLinkDetector) {
+    if (!detector.bareDomains) return detector;
+    return DefaultHtmlLinkDetector(
+      bareDomains: false,
+      emails: detector.emails,
+      phones: detector.phones,
+      idn: detector.idn,
+      maxTokenLength: detector.maxTokenLength,
+    );
+  }
+  if (detector is HtmlCompositeLinkDetector) {
+    return HtmlCompositeLinkDetector([
+      for (final inner in detector.detectors)
+        htmlLinkDetectorWithoutBareDomains(inner),
+    ]);
+  }
+  return detector;
+}

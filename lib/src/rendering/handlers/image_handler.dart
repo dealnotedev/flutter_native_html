@@ -15,7 +15,6 @@ import '../../css/css_media_query.dart';
 import '../../css/html_style.dart';
 import '../../images/image_map.dart';
 import '../../images/srcset.dart';
-import '../../parsing/url_normalizer.dart';
 import '../../widget/fit_to_width.dart';
 import '../../widget/html_image.dart';
 import '../../widget/html_image_placeholder.dart';
@@ -23,7 +22,6 @@ import '../builder/margin_collapse.dart' show marginOf;
 import '../css_border_radius.dart';
 import '../element_handler.dart';
 import '../html_build_result.dart';
-import '../html_link_info.dart';
 import '../html_render_context.dart';
 import '../layout/float_flow.dart';
 import '../layout/inline_vertical_align.dart';
@@ -135,9 +133,15 @@ class ImageHandler extends HtmlElementHandler {
       if (resolution.provider case final provider?) scope?.prefetch(provider);
     }
     final anchor = _linkAnchor(element);
-    final linkHref = anchor == null
+    // Described as the renderer describes the anchor itself: resolved
+    // against the document base, with its fragment target.
+    final link = anchor == null
         ? null
-        : HtmlNormalizedUrl.parse(anchor.attributes['href']!).value;
+        : context.linkInfo(
+            anchor.attributes['href']!,
+            text: anchor.text,
+            attributes: attributesOf(anchor),
+          );
     final resolver = session.resolver;
     final info = HtmlImageInfo(
       src: request.src,
@@ -145,19 +149,13 @@ class ImageHandler extends HtmlElementHandler {
       attributes: attrs,
       width: width,
       height: height,
-      linkHref: linkHref,
+      linkHref: link?.url,
       backdropColor: resolver.backdropOf(element),
       textColor: style.color,
       provider: resolution.provider,
       isBlocked: resolution.blockedRemote,
       blockReason: resolution.blockReason,
-      link: anchor == null
-          ? null
-          : HtmlLinkInfo.fromHref(
-              anchor.attributes['href']!,
-              text: anchor.text,
-              attributes: attributesOf(anchor),
-            ),
+      link: link,
     );
     final runtime = HtmlImageRuntime();
 
@@ -402,9 +400,7 @@ class ImageHandler extends HtmlElementHandler {
     // ignore: deprecated_member_use_from_same_package
     final onTap = config.onImageTap;
     final tap =
-        (onInfoTap != null || onTap != null) &&
-            src.isNotEmpty &&
-            linkHref == null
+        (onInfoTap != null || onTap != null) && src.isNotEmpty && link == null
         ? onInfoTap ?? (_) => onTap!(src, attrs)
         : null;
     // A long press or a secondary click on an image (linked or not, blocked
@@ -756,7 +752,7 @@ class ImageHandler extends HtmlElementHandler {
         HtmlImageMapArea(shape, switch (area.attributes['href']) {
           null => const HtmlInertArea(),
           final href => context.linkBox(
-            HtmlLinkInfo.fromHref(
+            context.linkInfo(
               href,
               text: area.attributes['alt'] ?? '',
               attributes: attributesOf(area),

@@ -35,7 +35,6 @@ import '../css/style_resolver.dart';
 import '../images/image_view_scope.dart';
 import '../images/image_visibility.dart';
 import '../parsing/html_email_parser.dart';
-import '../parsing/url_normalizer.dart';
 import '../rendering/fragment_targets.dart';
 import '../rendering/html_link_info.dart';
 import '../rendering/builder/render_diagnostics.dart';
@@ -1266,7 +1265,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       lineHeightQuirk: parsed.lineHeightQuirk,
       allowDataUriImages: parsed.allowDataUriImages,
       imageScope: _images,
-      baseUri: _documentBaseUri(config, inputs.document),
+      baseUri: HtmlLinkScope.documentBaseUri(config, inputs.document),
       documentUri: config.baseUri,
     );
     final Widget root;
@@ -1359,41 +1358,6 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     _reportedUserSheet = text;
     _report(limit, StackTrace.current, flutterError: false);
   }
-}
-
-// --- The document base URL ---
-
-/// The trimmed `href` of the message's first `<base>` with one, or null.
-///
-/// The one place the view reads the message's base: the parser records it
-/// in [ParsedEmail.facts] before the sanitizer removes `<base>`, so a
-/// `<base>` in the body counts too.
-String? _documentBaseHref(ParsedEmail email) => email.facts.baseHref?.trim();
-
-/// The document's base URL: the message's `<base href>` resolved against
-/// [HtmlRenderConfig.baseUri] (or alone when it is absolute), otherwise
-/// that URL itself. Only absolute `http` and `https` URLs the sanitizer
-/// allows on links count.
-Uri? _documentBaseUri(HtmlRenderConfig config, ParsedEmail email) {
-  Uri? usable(Uri? uri) {
-    if (uri == null || !uri.hasScheme) return null;
-    final scheme = uri.scheme.toLowerCase();
-    if (scheme != 'http' && scheme != 'https') return null;
-    if (uri.host.isEmpty) return null;
-    return config.sanitizer.allowsLinkUrl(uri.toString()) ? uri : null;
-  }
-
-  final own = config.baseUri;
-  final href = _documentBaseHref(email);
-  if (href != null && href.isNotEmpty) {
-    var url = HtmlNormalizedUrl.parse(href);
-    if (url.isRelative && own != null && own.hasScheme) {
-      url = url.resolveAgainst(own);
-    }
-    final resolved = url.isRelative ? null : usable(url.uri);
-    if (resolved != null) return resolved;
-  }
-  return usable(own);
 }
 
 // --- Plain text extraction for the error fallback ---

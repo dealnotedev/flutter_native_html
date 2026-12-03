@@ -1,6 +1,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../config/html_render_config.dart';
+import '../parsing/html_email_parser.dart';
+import '../parsing/url_normalizer.dart';
 import 'html_link_info.dart';
 
 /// The elements of a message that a fragment link (`#name`) can point at:
@@ -92,8 +95,49 @@ class HtmlLinkScope {
   /// Creates a scope.
   const HtmlLinkScope({this.baseUri, this.documentUri, this.fragments});
 
+  /// The scope of [email] rendered with [config]: its document base URL
+  /// ([documentBaseUri]), the message's own URL (`HtmlRenderConfig.baseUri`)
+  /// and the fragment targets under [ParsedEmail.root]. The view and the
+  /// message analysis both describe links in this scope.
+  factory HtmlLinkScope.of(HtmlRenderConfig config, ParsedEmail email) =>
+      HtmlLinkScope(
+        baseUri: documentBaseUri(config, email),
+        documentUri: config.baseUri,
+        fragments: HtmlFragmentIndex.of(email.root),
+      );
+
   /// A scope without a base URL or fragment targets.
   static const HtmlLinkScope none = HtmlLinkScope();
+
+  /// The one document base URL of [email] rendered with [config]: the
+  /// message's `<base href>` (`HtmlDocumentFacts.baseHref`, read before the
+  /// sanitizer removes `<base>`) resolved against `HtmlRenderConfig.baseUri`
+  /// (or alone when it is absolute), otherwise that URL itself. Only
+  /// absolute `http` and `https` URLs the sanitizer allows on links count.
+  ///
+  /// Links resolve against it, and image requests carry it
+  /// (`HtmlImageRequest.documentBaseUri`).
+  static Uri? documentBaseUri(HtmlRenderConfig config, ParsedEmail email) {
+    Uri? usable(Uri? uri) {
+      if (uri == null || !uri.hasScheme) return null;
+      final scheme = uri.scheme.toLowerCase();
+      if (scheme != 'http' && scheme != 'https') return null;
+      if (uri.host.isEmpty) return null;
+      return config.sanitizer.allowsLinkUrl(uri.toString()) ? uri : null;
+    }
+
+    final own = config.baseUri;
+    final href = email.facts.baseHref?.trim();
+    if (href != null && href.isNotEmpty) {
+      var url = HtmlNormalizedUrl.parse(href);
+      if (url.isRelative && own != null && own.hasScheme) {
+        url = url.resolveAgainst(own);
+      }
+      final resolved = url.isRelative ? null : usable(url.uri);
+      if (resolved != null) return resolved;
+    }
+    return usable(own);
+  }
 
   /// The document's base URL (absolute `http` or `https`).
   final Uri? baseUri;
