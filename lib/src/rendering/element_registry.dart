@@ -108,6 +108,30 @@ class ElementRegistry {
     return null;
   }
 
+  /// [customHandlerFor] for the analyses (dark mode, insets, page
+  /// layout), which must not fail: an exception from
+  /// [HtmlElementHandler.matches] is left to the build, which reports it,
+  /// and counts as no handler here.
+  HtmlElementHandler? tryCustomHandlerFor(dom.Element element) {
+    try {
+      return customHandlerFor(element);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Whether a custom handler renders [element], for the analyses: an
+  /// exception from [HtmlElementHandler.matches] counts as handled (content
+  /// the analysis cannot know).
+  bool handlesForAnalysis(dom.Element element) {
+    if (!hasCustomHandlers) return false;
+    try {
+      return customHandlerFor(element) != null;
+    } catch (_) {
+      return true;
+    }
+  }
+
   /// The built-in handler of [tag], if any.
   HtmlElementHandler? builtInFor(String tag) =>
       _builtInByTag[tag.toLowerCase()];

@@ -172,6 +172,61 @@ void main() {
       expect(cleared, const HtmlRenderConfig());
     });
 
+    test('link, base URL and host style fields copy, clear and compare', () {
+      Map<String, String>? styles(dom.Element element) => null;
+      final config = HtmlRenderConfig(
+        linkHitArea: HtmlLinkHitArea.buttonCells,
+        baseUri: Uri.parse('https://mail.example.com/m/1'),
+        userStyleSheet: 'p { margin: 0 }',
+        customStylesBuilder: styles,
+        fontFamilyFallback: const ['AppEmoji'],
+      );
+      final kept = config.copyWith();
+      expect(kept, config);
+      expect(kept.hashCode, config.hashCode);
+      expect(kept.linkHitArea, HtmlLinkHitArea.buttonCells);
+      expect(kept.baseUri, Uri.parse('https://mail.example.com/m/1'));
+      expect(kept.customStylesBuilder, styles);
+
+      // Value equality for the URL, the sheet text and the family list.
+      expect(
+        config,
+        HtmlRenderConfig(
+          linkHitArea: HtmlLinkHitArea.buttonCells,
+          baseUri: Uri.parse('https://mail.example.com/m/1'),
+          userStyleSheet: ['p { margin:', ' 0 }'].join(),
+          customStylesBuilder: styles,
+          fontFamilyFallback: ['App', 'Emoji'].join().split(','),
+        ),
+      );
+      expect(
+        config,
+        isNot(config.copyWith(linkHitArea: HtmlLinkHitArea.borderBox)),
+      );
+      expect(
+        config,
+        isNot(config.copyWith(baseUri: Uri.parse('https://other.example.com'))),
+      );
+      expect(config, isNot(config.copyWith(userStyleSheet: 'p {}')));
+      expect(config, isNot(config.copyWith(fontFamilyFallback: const [])));
+      expect(
+        config,
+        isNot(config.copyWith(customStylesBuilder: (element) => null)),
+      );
+
+      final cleared = config.copyWith(
+        linkHitArea: HtmlLinkHitArea.borderBox,
+        clearBaseUri: true,
+        clearUserStyleSheet: true,
+        clearCustomStylesBuilder: true,
+        fontFamilyFallback: const [],
+      );
+      expect(cleared.baseUri, isNull);
+      expect(cleared.userStyleSheet, isNull);
+      expect(cleared.customStylesBuilder, isNull);
+      expect(cleared, const HtmlRenderConfig());
+    });
+
     test('imageMaxHeight is a deprecated alias of maxImageHeight', () {
       // ignore: deprecated_member_use_from_same_package
       const legacy = HtmlRenderConfig(imageMaxHeight: 120);

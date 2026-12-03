@@ -53,6 +53,7 @@ export 'src/rendering/html_render_context.dart';
 export 'src/rendering/html_tree_builder.dart';
 
 // Style model (for custom handlers)
+export 'src/css/html_selector.dart' show HtmlSelector;
 export 'src/css/html_style.dart';
 export 'src/css/css_background_values.dart';
 export 'src/css/css_flex_values.dart'

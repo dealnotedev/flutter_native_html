@@ -12,6 +12,7 @@ import 'css_parser.dart';
 import 'css_property_registry.dart';
 import 'css_selector.dart';
 import 'css_stylesheet.dart';
+import 'css_user_styles.dart';
 import 'css_values.dart';
 import 'css_variables.dart';
 import '../analysis/media_breakpoints.dart';
@@ -28,10 +29,13 @@ enum _BitmapBackdrop { visible, behindOpacityGroup }
 /// Runs the CSS cascade for a single element.
 ///
 /// Order (lowest priority first): inherited parent text properties → user-agent
-/// defaults for the tag (`user_agent_styles.dart`) → presentational HTML
-/// attributes (`align`, `bgcolor`, `<font>` …, each only on the elements the
-/// HTML Rendering section maps it for) → author stylesheet rules (by
-/// specificity) → inline `style=""`.
+/// defaults for the tag (`user_agent_styles.dart`) → normal declarations of
+/// the user style sheet ([userStyles]) → presentational HTML attributes
+/// (`align`, `bgcolor`, `<font>` …, each only on the elements the HTML
+/// Rendering section maps it for) → author stylesheet rules (by
+/// specificity) → inline `style=""` → the host's custom styles (appended to
+/// the style attribute) → `!important` declarations in the same order →
+/// `!important` declarations of the user style sheet.
 class StyleResolver {
   StyleResolver({
     required this.stylesheet,
@@ -46,15 +50,22 @@ class StyleResolver {
     this.linkColor,
     this.degradeOnMatchLimit = true,
     this.documentColorScheme,
+    CssUserStyles? userStyles,
     CssMatchContext? matchContext,
     CssMediaEnvironment? media,
   }) : rootFontSize = rootStyle.resolvedFontSize,
+       userStyles = userStyles ?? CssUserStyles.none,
        _matches = matchContext ?? CssMatchContext(),
        mediaEnvironment =
            (media ?? CssMediaEnvironment.fallback(availableWidth)).copyWith(
              width: availableWidth,
              colorScheme: brightness,
            );
+
+  /// The host's styles: the user style sheet (the cascade's user origin)
+  /// and the custom styles builder (declarations appended to an element's
+  /// `style` attribute).
+  final CssUserStyles userStyles;
 
   /// The document's `<meta name="color-scheme">` content, if any: the
   /// colour schemes of the root element when its own `color-scheme` is not
@@ -245,6 +256,10 @@ class StyleResolver {
     final attributes = element.attributes;
     if (parent != null &&
         !stylesheet.dependsOnPositionOrContent &&
+        !userStyles.sheet.dependsOnPositionOrContent &&
+        // Custom styles are the host's per element: an element with any
+        // is styled on its own.
+        _customFor(element).isEmpty &&
         !attributes.containsKey('id') &&
         !BidiDirection.dependsOnContent(element, tag)) {
       final buffer = StringBuffer();
@@ -274,17 +289,21 @@ class StyleResolver {
 
   /// The original presentation of this message: the same cascade without
   /// colour adaptation, on a white canvas, with black default text.
-  StyleResolver get _sourceResolver => _source ??= StyleResolver(
-    stylesheet: stylesheet,
-    rootStyle: rootStyle.merge(HtmlStyle(color: _defaultInk)),
-    availableWidth: availableWidth,
-    brightness: brightness,
-    linkColor: linkColor,
-    degradeOnMatchLimit: degradeOnMatchLimit,
-    documentColorScheme: documentColorScheme,
-    matchContext: _matches,
-    media: mediaEnvironment,
-  ).._gradientBackdrops = true;
+  StyleResolver get _sourceResolver => _source ??=
+      StyleResolver(
+          stylesheet: stylesheet,
+          rootStyle: rootStyle.merge(HtmlStyle(color: _defaultInk)),
+          availableWidth: availableWidth,
+          brightness: brightness,
+          linkColor: linkColor,
+          degradeOnMatchLimit: degradeOnMatchLimit,
+          documentColorScheme: documentColorScheme,
+          userStyles: userStyles,
+          matchContext: _matches,
+          media: mediaEnvironment,
+        )
+        .._gradientBackdrops = true
+        .._customCache = _customCache;
   StyleResolver? _source;
 
   /// The default text colour of the original presentation: black, told
@@ -310,35 +329,125 @@ class StyleResolver {
     () => CssParser.parseInlineDeclarations(element.attributes['style'] ?? ''),
   );
 
+  /// The declarations the host's custom styles builder adds to [element]
+  /// (memoized; shared with the source and light resolvers).
+  CssDecls _customFor(dom.Element element) {
+    if (userStyles.customStyles == null) return CssDecls.empty;
+    return _customCache[element] ??= userStyles.customDeclarationsFor(element);
+  }
+
+  var _customCache = HashMap<dom.Element, CssDecls>.identity();
+
+  /// The user style sheet's cascaded declarations for [element].
+  CssDecls _userFor(dom.Element element) {
+    final sheet = userStyles.sheet;
+    if (sheet.isEmpty) return CssDecls.empty;
+    return _userCache[element] ??= () {
+      if (_matchLimit != null) return CssDecls.empty;
+      try {
+        return sheet.declarationsIn(
+          element,
+          mediaEnvironment,
+          matchContext: _matches,
+        );
+      } on CssMatchLimitException catch (error) {
+        _matchLimit = error;
+        if (!degradeOnMatchLimit) rethrow;
+        return CssDecls.empty;
+      }
+    }();
+  }
+
+  final _userCache = HashMap<dom.Element, CssDecls>.identity();
+
+  /// The properties of each element whose cascaded value is a normal user
+  /// declaration: the element's presentational hints win over them.
+  final _userOnly = HashMap<dom.Element, Set<String>>.identity();
+
   CssDecls _cascade(dom.Element element) =>
       _declarationCache.putIfAbsent(element, () {
-        final sheet = sheetDeclarationsFor(element);
-        final inline = _inlineFor(element);
-        final values = <String, String>{};
-        final pending = <String, String>{};
-        for (final important in [false, true]) {
-          for (final source in [sheet, inline]) {
-            for (final entry in source.values.entries) {
-              if (source.important.contains(entry.key) != important) continue;
-              // The style attribute is the last layer: `revert-layer` in it
-              // rolls back to the stylesheet's value.
-              if (identical(source, inline) &&
-                  values.containsKey(entry.key) &&
-                  CssValues.wideKeyword(entry.value) == 'revert-layer') {
-                continue;
-              }
-              values.remove(entry.key);
-              values[entry.key] = entry.value;
-              if (source.pendingShorthands[entry.key] case final shorthand?) {
-                pending[entry.key] = shorthand;
-              } else {
-                pending.remove(entry.key);
-              }
-            }
-          }
+        final cascaded = _cascadeOrigins(
+          sheetDeclarationsFor(element),
+          _inlineFor(element),
+          _customFor(element),
+          _userFor(element),
+        );
+        if (cascaded.userOnly.isNotEmpty) {
+          _userOnly[element] = cascaded.userOnly;
         }
-        return CssDecls(values, const {}, pending);
+        return cascaded.declarations;
       });
+
+  /// The cascade of the author's [sheet], [inline] style and [custom]
+  /// styles (appended to the inline style) with the [user] origin: normal
+  /// user declarations below every author one, important ones above all;
+  /// an author `revert` rolls back to the user value. Also returns the
+  /// properties whose value is a normal user declaration.
+  static ({CssDecls declarations, Set<String> userOnly}) _cascadeOrigins(
+    CssDecls sheet,
+    CssDecls inline,
+    CssDecls custom,
+    CssDecls user,
+  ) {
+    final values = <String, String>{};
+    final pending = <String, String>{};
+    final userOnly = <String>{};
+    void put(String property, String value, CssDecls source) {
+      values.remove(property);
+      values[property] = value;
+      if (source.pendingShorthands[property] case final shorthand?) {
+        pending[property] = shorthand;
+      } else {
+        pending.remove(property);
+      }
+    }
+
+    user.values.forEach((property, value) {
+      if (user.important.contains(property)) return;
+      put(property, value, user);
+      userOnly.add(property);
+    });
+    for (final important in [false, true]) {
+      for (final source in [sheet, inline, custom]) {
+        for (final entry in source.values.entries) {
+          if (source.important.contains(entry.key) != important) continue;
+          // The style attribute is the last layer: `revert-layer` in it
+          // rolls back to the stylesheet's value (or, with none, acts as
+          // `revert`: to the user's).
+          if (!identical(source, sheet) &&
+              values.containsKey(entry.key) &&
+              CssValues.wideKeyword(entry.value) == 'revert-layer') {
+            continue;
+          }
+          put(entry.key, entry.value, source);
+          userOnly.remove(entry.key);
+        }
+      }
+    }
+    if (!user.isEmpty) {
+      // An author `revert` rolls back to the user origin.
+      for (final property in values.keys.toList()) {
+        if (userOnly.contains(property)) continue;
+        final keyword = CssValues.wideKeyword(values[property]!);
+        if (keyword != 'revert' && keyword != 'revert-layer') continue;
+        final value = user.values[property];
+        if (value == null || user.important.contains(property)) continue;
+        put(property, value, user);
+        userOnly.add(property);
+      }
+      // Important user declarations win over every author declaration.
+      for (final property in user.important) {
+        final value = user.values[property];
+        if (value == null) continue;
+        put(property, value, user);
+        userOnly.remove(property);
+      }
+    }
+    return (
+      declarations: CssDecls(values, const {}, pending),
+      userOnly: userOnly,
+    );
+  }
 
   CssVariables _variablesFor(dom.Element element) => _variables.putIfAbsent(
     element,
@@ -363,14 +472,27 @@ class StyleResolver {
   final _computedCache = <dom.Element, Map<String, String>>{};
 
   /// The author-stylesheet declarations of [element] after `var()`
-  /// substitution, without its inline style. Used for the synthetic `<a>`
-  /// of an auto-detected link, which is kept out of the shared cascade
-  /// because it is not part of the document.
+  /// substitution, without its inline style, cascaded with the user style
+  /// sheet's. Used for the synthetic `<a>` of an auto-detected link, which
+  /// is kept out of the shared cascade because it is not part of the
+  /// document.
   Map<String, String> resolvedSheetDeclarationsFor(dom.Element element) {
     if (!_sheetCache.containsKey(element)) {
       _sheetCache[element] = _matchSheet(element, shared: false);
     }
-    return _substitute(sheetDeclarationsFor(element), _variablesFor(element));
+    final sheet = sheetDeclarationsFor(element);
+    final user = _userFor(element);
+    return _substitute(
+      user.isEmpty
+          ? sheet
+          : _cascadeOrigins(
+              sheet,
+              CssDecls.empty,
+              CssDecls.empty,
+              user,
+            ).declarations,
+      _variablesFor(element),
+    );
   }
 
   Map<String, String> _substitute(
@@ -461,19 +583,21 @@ class StyleResolver {
   late final StyleResolver? _lightResolver =
       colorTransform != null &&
           (stylesheet.hasDarkOnlyRules(mediaEnvironment) ||
+              userStyles.sheet.hasDarkOnlyRules(mediaEnvironment) ||
               (_matches.emulatedRootAttributes.isNotEmpty &&
                   _testsEmulatedAttributes(
                     stylesheet,
                     _matches.emulatedRootAttributes,
                   )))
-      ? StyleResolver(
+      ? (StyleResolver(
           stylesheet: stylesheet,
           rootStyle: rootStyle,
           availableWidth: availableWidth,
           linkColor: linkColor,
           documentColorScheme: documentColorScheme,
+          userStyles: userStyles,
           media: mediaEnvironment,
-        )
+        ).._customCache = _customCache)
       : null;
 
   static final _attributeTests = Expando<bool>('client dark selectors');
@@ -583,6 +707,75 @@ class StyleResolver {
     if (value == null) return false;
     final keyword = CssValues.wideKeyword(value);
     return keyword != 'revert' && keyword != 'revert-layer';
+  }
+
+  /// [declarations] without the normal user declarations ([userOnly]) of
+  /// properties [element]'s presentational [hints] set (a `<body link>`
+  /// colour included): the hints belong to the author origin.
+  Map<String, String> _withoutHinted(
+    dom.Element element,
+    String tag,
+    Map<String, String> declarations,
+    Set<String> userOnly,
+    HtmlStyle hints,
+  ) {
+    final hinted = _hintedProperties(hints);
+    if (userOnly.contains('color') &&
+        UserAgentStyles.isLink(element, tag) &&
+        _bodyLinkColor(element) != null) {
+      hinted.add('color');
+    }
+    if (!userOnly.any(hinted.contains)) return declarations;
+    return {
+      for (final MapEntry(:key, :value) in declarations.entries)
+        if (!userOnly.contains(key) || !hinted.contains(key)) key: value,
+    };
+  }
+
+  /// The properties presentational [hints] set (see [_withoutReverted]).
+  static Set<String> _hintedProperties(HtmlStyle hints) {
+    final hinted = <String>{};
+    if (identical(hints, HtmlStyle.empty)) return hinted;
+    if (hints.borderSpacingH != null || hints.borderSpacingV != null) {
+      hinted.add('border-spacing');
+    }
+    if (hints.backgroundColor != null) hinted.add('background-color');
+    if (hints.backgroundImage != null) hinted.add('background-image');
+    if (hints.color != null) hinted.add('color');
+    if (hints.fontFamilies != null) hinted.add('font-family');
+    if (hints.fontSize != null) hinted.add('font-size');
+    if (hints.textAlign != null || hints.cellTextAlign != null) {
+      hinted.add('text-align');
+    }
+    if (hints.verticalAlign != null) hinted.add('vertical-align');
+    if (hints.float != null) hinted.add('float');
+    if (hints.listStyleType != null) hinted.add('list-style-type');
+    if (hints.width != null) hinted.add('width');
+    if (hints.height != null) hinted.add('height');
+    final margin = hints.margin;
+    if (margin != null) {
+      if (margin.top != null) hinted.add('margin-top');
+      if (margin.right != null) hinted.add('margin-right');
+      if (margin.bottom != null) hinted.add('margin-bottom');
+      if (margin.left != null) hinted.add('margin-left');
+    }
+    final borders = hints.borders;
+    if (borders != null) {
+      for (final (side, edge) in [
+        ('top', borders.top),
+        ('right', borders.right),
+        ('bottom', borders.bottom),
+        ('left', borders.left),
+      ]) {
+        if (edge == null) continue;
+        hinted.addAll([
+          'border-$side-width',
+          'border-$side-style',
+          'border-$side-color',
+        ]);
+      }
+    }
+    return hinted;
   }
 
   /// The properties [declarations] roll back to the user-agent origin.
@@ -793,22 +986,32 @@ class StyleResolver {
       direction: _ownDirection(element, tag, inherited),
     );
     final parentCellAlignment = _parentCellAlignment(element, tag);
-    final declarations = computedDeclarationsFor(element);
+    var declarations = computedDeclarationsFor(element);
+    final hints = _presentationalStyle(
+      element,
+      tag,
+      parentFontSize,
+      useCellAlign:
+          !sheet.values.containsKey('text-align') &&
+          !inline.values.containsKey('text-align') &&
+          !_customFor(element).values.containsKey('text-align'),
+    );
+    final userOnly = _userOnly[element];
+    if (userOnly != null) {
+      // Presentational hints sit above the user's normal declarations.
+      declarations = _withoutHinted(
+        element,
+        tag,
+        declarations,
+        userOnly,
+        hints,
+      );
+    }
     // `revert` (and a `revert-layer` with no layer below to roll back to)
     // rolls a property back to the user-agent origin: presentational hints
     // belong to the author origin, so they are reverted too.
     final reverted = _revertedProperties(declarations);
-    final presentational = _withoutReverted(
-      _presentationalStyle(
-        element,
-        tag,
-        parentFontSize,
-        useCellAlign:
-            !sheet.values.containsKey('text-align') &&
-            !inline.values.containsKey('text-align'),
-      ),
-      reverted,
-    );
+    final presentational = _withoutReverted(hints, reverted);
 
     // Cascade: normal layers in source priority, then `!important` layers on top
     // (author-important then inline-important) so a responsive `!important`
@@ -1545,6 +1748,7 @@ class StyleResolver {
     // Author CSS on the cell already participates in normal inheritance.
     // Reapplying its lower-priority HTML hint to the child would override it.
     if (sheetDeclarationsFor(parent!).values.containsKey('text-align') ||
+        _customFor(parent).values.containsKey('text-align') ||
         (_inlineCache[parent] ??
                 CssParser.parseInlineDeclarations(
                   parent.attributes['style'] ?? '',

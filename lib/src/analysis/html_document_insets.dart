@@ -8,8 +8,10 @@ import '../css/css_selector.dart';
 import '../css/css_stylesheet.dart';
 import '../css/css_length.dart';
 import '../css/html_style.dart';
+import '../css/css_user_styles.dart';
 import '../css/style_resolver.dart';
 import '../parsing/html_email_parser.dart';
+import '../rendering/element_registry.dart';
 import '../parsing/html_table_attributes.dart';
 import 'email_color_policy.dart';
 import 'media_breakpoints.dart';
@@ -130,10 +132,63 @@ class HtmlInsetsEstimator {
   HtmlMediaSignature? _resolverMedia;
   double? _lastWidth;
   HtmlDocumentInsetsEstimate? _lastEstimate;
+  HtmlMediaSignature? _withholdsMedia;
+  bool _withholds = false;
 
-  /// Estimates the insets at [width] (finite and positive).
-  HtmlDocumentInsetsEstimate estimate(double width) {
-    if (width == _lastWidth) return _lastEstimate!;
+  /// The estimate the view's fallback gutters use at [width]: [estimate],
+  /// or one without content (no gutters) when
+  /// [withholdsFallbackPadding].
+  HtmlDocumentInsetsEstimate gutterEstimate(double width) =>
+      withholdsFallbackPadding(width)
+      ? const HtmlDocumentInsetsEstimate(
+          left: 0,
+          top: 0,
+          right: 0,
+          bottom: 0,
+          hasContent: false,
+        )
+      : estimate(width);
+
+  /// Whether a visible element at [width] is rendered by a custom handler
+  /// whose [HtmlElementHandler.allowsFallbackPadding] is false (its tags
+  /// and [HtmlElementHandler.matches]): such content must not get fallback
+  /// gutters. Registered handlers that render nothing visible change
+  /// nothing.
+  bool withholdsFallbackPadding(double width) {
+    if (config.handlers.every((handler) => handler.allowsFallbackPadding)) {
+      return false;
+    }
+    final (resolver, media) = _resolverAt(width);
+    if (media == _withholdsMedia) return _withholds;
+    var withholds = false;
+    try {
+      final registry = ElementRegistry.forHandlers(config.handlers);
+      final parent = resolver.documentParentStyle(document.root);
+      final pending = <(dom.Element, HtmlStyle)>[
+        if (parent.display != CssDisplay.none) (document.root, parent),
+      ];
+      while (pending.isNotEmpty && !withholds) {
+        final (element, inherited) = pending.removeLast();
+        final style = resolver.resolve(element, inherited.inheritedOnly());
+        if (style.display == CssDisplay.none || style.opacity == 0) continue;
+        if (style.visibilityHidden != true &&
+            registry.tryCustomHandlerFor(element)?.allowsFallbackPadding ==
+                false) {
+          withholds = true;
+        }
+        for (final child in element.children) {
+          pending.add((child, style));
+        }
+      }
+    } on CssMatchLimitException {
+      withholds = false;
+    }
+    _withholdsMedia = media;
+    return _withholds = withholds;
+  }
+
+  /// The resolver of the `@media` interval of [width], and its signature.
+  (StyleResolver, HtmlMediaSignature) _resolverAt(double width) {
     final environment =
         (this.media ??
                 CssMediaEnvironment.resolve(
@@ -164,9 +219,17 @@ class HtmlInsetsEstimator {
         ).brightness,
         matchContext: CssMatchContext(maxVisits: config.maxCssMatchVisits),
         media: environment,
+        userStyles: CssUserStyles.of(config),
       );
       _resolverMedia = media;
     }
+    return (resolver, media);
+  }
+
+  /// Estimates the insets at [width] (finite and positive).
+  HtmlDocumentInsetsEstimate estimate(double width) {
+    if (width == _lastWidth) return _lastEstimate!;
+    final (resolver, _) = _resolverAt(width);
     HtmlDocumentInsetsEstimate result;
     try {
       final parent = resolver.documentParentStyle(document.root);
@@ -232,6 +295,9 @@ class _Estimator {
   _Estimator(this.config, this.resolver);
   final HtmlRenderConfig config;
   final StyleResolver resolver;
+  late final ElementRegistry _registry = ElementRegistry.forHandlers(
+    config.handlers,
+  );
 
   double? length(CssLength? value, HtmlStyle style, double? width) =>
       value == null
@@ -250,11 +316,9 @@ class _Estimator {
   }) {
     var style = resolver.resolve(node, inherited.inheritedOnly());
     if (style.display == CssDisplay.none) return const _Content.empty();
-    if (config.handlers.any(
-      (handler) => handler.tags.contains(node.localName),
-    )) {
-      return const _Content.unknown();
-    }
+    // Content a host handler renders (its tags and `matches`) has an
+    // unknown size.
+    if (_registry.handlesForAnalysis(node)) return const _Content.unknown();
     if (style.visibilityHidden == true || style.opacity == 0) {
       final height = style.height ?? style.maxHeight;
       // An invisible preheader may still reserve an unknown line height.

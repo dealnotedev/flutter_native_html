@@ -25,6 +25,7 @@ import '../css/css_selector.dart';
 import '../css/css_stylesheet.dart';
 import '../css/email_color_transform.dart';
 import '../css/html_style.dart';
+import '../css/css_user_styles.dart';
 import '../css/style_resolver.dart';
 import '../parsing/html_email_parser.dart';
 import '../parsing/url_normalizer.dart';
@@ -468,8 +469,9 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
         builder: _layoutDocument,
       ),
     );
-    if (config.fallbackHorizontalPadding > 0 &&
-        config.handlers.every((handler) => handler.allowsFallbackPadding)) {
+    // Gutters are withheld only when a visible element is rendered by a
+    // handler that opts out (the estimator walks the message for it).
+    if (config.fallbackHorizontalPadding > 0) {
       final estimator = _estimator ??= HtmlInsetsEstimator(
         document,
         config: config,
@@ -479,7 +481,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       );
       body = HtmlFallbackHorizontalPadding(
         padding: config.fallbackHorizontalPadding,
-        estimateInsets: estimator.estimate,
+        estimateInsets: estimator.gutterEstimate,
         decisionKey: estimator,
         canvasColor: _canvasColor,
         child: body,
@@ -935,9 +937,16 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       color: config.defaultColor ?? colors.text,
       fontFamilies: rootFontFamily != null ? [rootFontFamily] : null,
       fallbackFontFamily: config.fallbackFontFamily,
+      appFontFamilyFallback: config.fontFamilyFallback.isEmpty
+          ? null
+          : config.fontFamilyFallback,
       // CSS `normal` (font metrics) unless the host asks for another.
       lineHeight: config.defaultLineHeight,
     );
+    // The host's user style sheet and custom styles, also seen by the
+    // colour policy and the layout analyses.
+    final userStyles = CssUserStyles.of(config);
+    _reportUserSheetLimit(userStyles);
     HtmlTreeBuilder? builder;
     final resolver = StyleResolver(
       stylesheet: parsed.stylesheet,
@@ -969,6 +978,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       },
       linkColor: config.linkColor,
       documentColorScheme: parsed.colorScheme,
+      userStyles: userStyles,
     );
 
     final tree = builder = HtmlTreeBuilder(
@@ -1033,7 +1043,28 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     rendered = RepaintBoundary(
       child: ColoredBox(color: canvas, child: rendered),
     );
-    return (widget: rendered, widthDependent: tree.readsAvailableWidth);
+    return (
+      widget: rendered,
+      // The breakpoints of the user style sheet are not tracked: a sheet
+      // with `@media` rules rebuilds at every width.
+      widthDependent:
+          tree.readsAvailableWidth || userStyles.sheet.mediaQueries.isNotEmpty,
+    );
+  }
+
+  /// The user style sheet text last reported as over a limit.
+  String? _reportedUserSheet;
+
+  /// Reports, once per text, a user style sheet ignored for being over the
+  /// `maxCssCharacters` or `maxCssRules` limit.
+  void _reportUserSheetLimit(CssUserStyles userStyles) {
+    final limit = userStyles.sheetLimit;
+    final text = widget.config.userStyleSheet;
+    if (limit == null || text == null || identical(text, _reportedUserSheet)) {
+      return;
+    }
+    _reportedUserSheet = text;
+    _report(limit, StackTrace.current, flutterError: false);
   }
 }
 

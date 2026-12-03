@@ -497,6 +497,7 @@ class HtmlStyle {
     this.fontStyle,
     this.fontFamilies,
     this.fallbackFontFamily,
+    this.appFontFamilyFallback,
     this.fontVariantCaps,
     this.fontVariantNumeric,
     this.fontStretch,
@@ -579,6 +580,11 @@ class HtmlStyle {
   final FontStyle? fontStyle;
   final List<String>? fontFamilies;
   final String? fallbackFontFamily;
+
+  /// The app's own fallback families (`HtmlRenderConfig
+  /// .fontFamilyFallback`), tried after the CSS families and
+  /// [fallbackFontFamily]. Inherited.
+  final List<String>? appFontFamilyFallback;
 
   /// The computed `font-variant-caps` (also set by `font-variant` and the
   /// `font` shorthand), inherited. See [fontFeatures].
@@ -839,6 +845,7 @@ class HtmlStyle {
     fontStyle: fontStyle,
     fontFamilies: fontFamilies,
     fallbackFontFamily: fallbackFontFamily,
+    appFontFamilyFallback: appFontFamilyFallback,
     fontVariantCaps: fontVariantCaps,
     fontVariantNumeric: fontVariantNumeric,
     fontStretch: fontStretch,
@@ -963,6 +970,8 @@ class HtmlStyle {
       fontStyle: other.fontStyle ?? fontStyle,
       fontFamilies: other.fontFamilies ?? fontFamilies,
       fallbackFontFamily: other.fallbackFontFamily ?? fallbackFontFamily,
+      appFontFamilyFallback:
+          other.appFontFamilyFallback ?? appFontFamilyFallback,
       fontVariantCaps: other.fontVariantCaps ?? fontVariantCaps,
       fontVariantNumeric: other.fontVariantNumeric ?? fontVariantNumeric,
       fontStretch: other.fontStretch ?? fontStretch,
@@ -1099,6 +1108,8 @@ class HtmlStyle {
       fontFamily: families?.isNotEmpty == true ? families!.first : null,
       fontFamilyFallback: (families != null && families.length > 1)
           ? families.sublist(1)
+          : families == null && appFontFamilyFallback?.isNotEmpty == true
+          ? appFontFamilyFallback
           : null,
       decoration: decorations == null
           ? TextDecoration.none
@@ -1227,6 +1238,7 @@ class HtmlStyle {
       if (!families.any((family) => generics.contains(family.toLowerCase())))
         fallbackFontFamily ?? 'serif',
     ];
+    final appFallback = appFontFamilyFallback ?? const <String>[];
     return <String>{
       for (final family in familiesWithFallback) ...[
         generics.contains(family.toLowerCase())
@@ -1241,6 +1253,9 @@ class HtmlStyle {
         if (!apple && family.toLowerCase() == 'helvetica')
           generic('sans-serif'),
       ],
+      // The app's bundled fonts (emoji, CJK, brand) before the platform's
+      // colour emoji names.
+      ...appFallback,
       // Keep color glyph fallback available after an explicit CSS family list.
       // Test embedders and desktop font collections need these concrete names.
       'Apple Color Emoji',
@@ -1262,6 +1277,7 @@ final class _InheritedKey {
         s.fontWeight,
         s.fontStyle,
         s.fallbackFontFamily,
+        s.appFontFamilyFallback?.join(','),
         s.fontVariantCaps,
         s.fontVariantNumeric,
         s.fontStretch,
