@@ -1,13 +1,17 @@
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 
+import '../config/html_render_config.dart';
 import '../css/css_parser.dart';
 import '../css/css_stylesheet.dart';
 import 'html_content_limit.dart';
+import 'html_document_facts.dart';
 import 'html_nesting_limiter.dart';
 import 'html_sanitizer.dart';
 
 export 'html_content_limit.dart';
+export 'html_document_facts.dart'
+    show HtmlDocumentFacts, HtmlUnsupportedFeature, HtmlUnsupportedFeatureKind;
 
 /// The outcome of parsing an email body: the sanitized DOM root to render plus
 /// the author stylesheet collected from all `<style>` blocks.
@@ -19,7 +23,14 @@ class ParsedEmail {
     this.lineHeightQuirk = false,
     this.allowDataUriImages = true,
     this.limits = ParsedEmailLimits.none,
+    this.facts = HtmlDocumentFacts.none,
   });
+
+  /// Facts [HtmlEmailParser] collected before sanitization: title, base
+  /// URL, language, Outlook and Word markers, what the sanitizer removed and
+  /// the CSS features the renderer ignores. [HtmlDocumentFacts.none] for a
+  /// document built without them.
+  final HtmlDocumentFacts facts;
 
   /// The author's doctype puts the document in quirks or limited-quirks mode
   /// (e.g. XHTML 1.0 Transitional, the classic email doctype), as a browser
@@ -98,6 +109,31 @@ class HtmlEmailParser {
        assert(maxCssRules > 0),
        assert(maxDataUriCharacters >= 0),
        sanitizer = sanitizer ?? const HtmlSanitizer();
+
+  /// A parser with the sanitizer and the parse limits of [config], exactly
+  /// as `HtmlEmailView` parses a message: [HtmlRenderConfig.sanitizer],
+  /// [HtmlRenderConfig.maxHtmlCharacters],
+  /// [HtmlRenderConfig.maxDataUriCharacters], [HtmlRenderConfig.maxDomNodes],
+  /// [HtmlRenderConfig.maxDomDepth], [HtmlRenderConfig.maxCssCharacters] and
+  /// [HtmlRenderConfig.maxCssRules].
+  ///
+  /// Parse once and share the result between the analysis and the view:
+  ///
+  /// ```dart
+  /// final doc = HtmlEmailParser.fromConfig(config).parse(html);
+  /// final analysis = analyzeParsedEmail(doc, config: config);
+  /// HtmlEmailView.document(document: doc, config: config);
+  /// ```
+  factory HtmlEmailParser.fromConfig(HtmlRenderConfig config) =>
+      HtmlEmailParser(
+        sanitizer: config.sanitizer,
+        maxHtmlCharacters: config.maxHtmlCharacters,
+        maxDomNodes: config.maxDomNodes,
+        maxDomDepth: config.maxDomDepth,
+        maxCssCharacters: config.maxCssCharacters,
+        maxCssRules: config.maxCssRules,
+        maxDataUriCharacters: config.maxDataUriCharacters,
+      );
 
   /// The default for [maxDataUriCharacters]: 8 MiB of inline image data.
   static const int defaultMaxDataUriCharacters = 8 * 1024 * 1024;
@@ -185,33 +221,37 @@ class HtmlEmailParser {
     }
 
     checkNodes();
+    // Facts the sanitizer would remove (title, base, meta, comments) are
+    // collected in this walk, which visits nodes in document order.
+    final facts = HtmlDocumentFactsCollector();
     final pending = <(dom.Node, int)>[(document, 0)];
     while (pending.isNotEmpty) {
       final (node, depth) = pending.removeLast();
       nodes++;
       checkNodes();
+      facts.visit(node);
       if (depth >= maxDomDepth && node.nodes.isNotEmpty) {
         // The hoisted nodes become childless siblings already behind the
         // walk, so count them here.
-        final hoisted = _hoistDescendants(node);
+        final hoisted = _hoistDescendants(node, facts.visit);
         nodes += hoisted.nodes;
         flattened += hoisted.elements;
         checkNodes();
       }
-      for (final child in node.nodes) {
-        pending.add((child, depth + 1));
+      for (var i = node.nodes.length - 1; i >= 0; i--) {
+        pending.add((node.nodes[i], depth + 1));
       }
     }
 
-    final stylesheet = _collectStylesheet(document);
+    final diagnostics = CssParseDiagnostics();
+    final stylesheet = _collectStylesheet(document, diagnostics);
 
     final body =
         document.body ??
         document.documentElement ??
         document.createElement('body');
-    sanitizer.sanitize(body);
     final html = body.parent;
-    if (html != null) sanitizer.sanitizeRootAttributes(html);
+    final log = sanitizer.sanitizeWithLog(body, html: html);
 
     String? colorScheme;
     for (final meta
@@ -231,6 +271,23 @@ class HtmlEmailParser {
       limits: flattened == 0
           ? ParsedEmailLimits.none
           : ParsedEmailLimits(flattenedTags: flattened),
+      facts: facts.build(
+        document,
+        nodeCount: nodes,
+        removedElements: log.elements,
+        removedEventHandlers: log.eventHandlers,
+        removedUrls: log.urls,
+        features: {
+          for (final MapEntry(:key, :value)
+              in diagnostics.unknownProperties.entries)
+            (HtmlUnsupportedFeatureKind.cssProperty, key): value,
+          for (final MapEntry(:key, :value)
+              in diagnostics.rejectedValues.entries)
+            (HtmlUnsupportedFeatureKind.cssValue, key): value,
+          for (final MapEntry(:key, :value) in diagnostics.atRules.entries)
+            (HtmlUnsupportedFeatureKind.atRule, key): value,
+        },
+      ),
     );
   }
 
@@ -306,7 +363,10 @@ class HtmlEmailParser {
   /// Moves every descendant of [node] (in document order, each emptied of its
   /// own children) to follow [node] as siblings, as Blink inserts elements
   /// opened past its depth limit. Iterative, so depth costs no stack.
-  static ({int nodes, int elements}) _hoistDescendants(dom.Node node) {
+  static ({int nodes, int elements}) _hoistDescendants(
+    dom.Node node, [
+    void Function(dom.Node node)? visit,
+  ]) {
     final parent = node.parent;
     if (parent == null) return (nodes: 0, elements: 0);
     final flat = <dom.Node>[];
@@ -322,6 +382,7 @@ class HtmlEmailParser {
         child.remove();
       }
       if (current is dom.Element) elements++;
+      visit?.call(current);
       flat.add(current);
       stack.addAll(children.reversed);
     }
@@ -332,7 +393,10 @@ class HtmlEmailParser {
     return (nodes: flat.length, elements: elements);
   }
 
-  CssStylesheet _collectStylesheet(dom.Document document) {
+  CssStylesheet _collectStylesheet(
+    dom.Document document, [
+    CssParseDiagnostics? diagnostics,
+  ]) {
     final styleNodes = document.querySelectorAll('style');
     if (styleNodes.isEmpty) return CssStylesheet.empty;
     final blocks = <(String, String?)>[];
@@ -353,6 +417,7 @@ class HtmlEmailParser {
     final stylesheet = CssParser.parseStyleBlocks(
       blocks,
       maxRules: maxCssRules,
+      diagnostics: diagnostics,
     );
     if (stylesheet.rules.length > maxCssRules) {
       throw HtmlContentLimitException(

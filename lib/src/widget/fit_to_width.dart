@@ -26,6 +26,7 @@ class FitToWidth extends SingleChildRenderObjectWidget {
     this.minScale = 0.5,
     this.scaleDown = true,
     this.viewportWidth,
+    this.onLayout,
     required Widget super.child,
   });
 
@@ -44,9 +45,14 @@ class FitToWidth extends SingleChildRenderObjectWidget {
   /// horizontal scroll view). Null uses the incoming maximum width.
   final double? viewportWidth;
 
+  /// Called after each layout (never for intrinsic or dry layouts) with
+  /// the paint scale and the width the content needs.
+  final FitToWidthLayoutCallback? onLayout;
+
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      RenderFitToWidth(declaredWidthHint, minScale, scaleDown, viewportWidth);
+      RenderFitToWidth(declaredWidthHint, minScale, scaleDown, viewportWidth)
+        ..onLayout = onLayout;
 
   @override
   void updateRenderObject(BuildContext context, RenderFitToWidth renderObject) {
@@ -54,9 +60,15 @@ class FitToWidth extends SingleChildRenderObjectWidget {
       ..declaredWidthHint = declaredWidthHint
       ..minScale = minScale
       ..scaleDown = scaleDown
-      ..viewportWidth = viewportWidth;
+      ..viewportWidth = viewportWidth
+      ..onLayout = onLayout;
   }
 }
+
+/// Receives the paint [scale] of a [FitToWidth] layout and the
+/// [naturalWidth] its content needs.
+typedef FitToWidthLayoutCallback =
+    void Function(double scale, double naturalWidth);
 
 class RenderFitToWidth extends RenderProxyBox {
   RenderFitToWidth(
@@ -98,6 +110,15 @@ class RenderFitToWidth extends RenderProxyBox {
 
   /// The current paint scale (1 when the content fits).
   double get scale => _scale;
+
+  /// The width the content needs, as of the last layout: its minimum
+  /// intrinsic width (or the declared-width hint) or its painted extent,
+  /// whichever is wider.
+  double get naturalWidth => _naturalWidth;
+  double _naturalWidth = 0;
+
+  /// Called after each layout with [scale] and [naturalWidth].
+  FitToWidthLayoutCallback? onLayout;
 
   /// How often the child's minimum intrinsic width was computed. Intrinsics
   /// are cached until the child's subtree lays out again.
@@ -193,6 +214,8 @@ class RenderFitToWidth extends RenderProxyBox {
     if (child == null) {
       size = constraints.smallest;
       _scale = 1.0;
+      _naturalWidth = 0;
+      onLayout?.call(_scale, _naturalWidth);
       return;
     }
     final available = _available(constraints);
@@ -207,6 +230,10 @@ class RenderFitToWidth extends RenderProxyBox {
         parentUsesSize: true,
       );
       size = constraints.constrain(child.size);
+      _naturalWidth = available.isFinite
+          ? math.max(_requiredWidth(child), child.size.width)
+          : child.size.width;
+      onLayout?.call(_scale, _naturalWidth);
       return;
     }
     if (_scale == 1 && fit.width == constraints.maxWidth) {
@@ -214,6 +241,7 @@ class RenderFitToWidth extends RenderProxyBox {
     } else {
       child.layout(BoxConstraints(maxWidth: fit.width), parentUsesSize: true);
     }
+    var natural = available.isFinite ? _requiredWidth(child) : child.size.width;
     if (available.isFinite) {
       // The minimum intrinsic width can undercount what is painted (a
       // fixed-width box inside a shrunk cell, a nowrap run). Scale once more
@@ -223,13 +251,16 @@ class RenderFitToWidth extends RenderProxyBox {
       if (extent * _scale > available + 0.5) {
         _scale = math.max(_minScale, math.min(_scale, available / extent));
       }
+      if (_scale < 1 && extent > natural) natural = extent;
     }
+    _naturalWidth = natural;
     size = constraints.constrain(
       Size(
         _scale == 1 ? child.size.width : constraints.maxWidth,
         child.size.height * _scale,
       ),
     );
+    onLayout?.call(_scale, _naturalWidth);
   }
 
   /// The right edge of everything [root] paints, in its own coordinates.

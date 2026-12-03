@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show internal;
+
 import 'css_declaration_expander.dart';
 import 'css_property_registry.dart';
 import 'css_selector.dart';
@@ -35,11 +37,15 @@ class CssParser {
 
   /// Parses `<style>` blocks, each with its `media` attribute, into one
   /// stylesheet. Parsing stops once more than [maxRules] rules exist.
+  ///
+  /// [diagnostics], when given, collects what the renderer ignores
+  /// (unknown properties, rejected values, at-rules without effect).
   static CssStylesheet parseStyleBlocks(
     Iterable<(String, String?)> blocks, {
     int? maxRules,
+    CssParseDiagnostics? diagnostics,
   }) {
-    final builder = _StylesheetBuilder(maxRules);
+    final builder = _StylesheetBuilder(maxRules, diagnostics);
     for (final (css, media) in blocks) {
       final query = media == null || media.trim().isEmpty
           ? null
@@ -53,10 +59,16 @@ class CssParser {
   /// Parses a declaration block (`color:red; font-weight:bold !important`,
   /// a `style` attribute) into values and the set of `!important`
   /// properties.
-  static CssDecls parseInlineDeclarations(String text) {
+  ///
+  /// [diagnostics], when given, collects unknown properties and rejected
+  /// values.
+  static CssDecls parseInlineDeclarations(
+    String text, {
+    CssParseDiagnostics? diagnostics,
+  }) {
     if (text.isEmpty) return CssDecls.empty;
     final tokens = CssTokenList(text);
-    return declarationBlock(tokens, 0, tokens.length);
+    return declarationBlock(tokens, 0, tokens.length, diagnostics: diagnostics);
   }
 
   /// Parses [text] into component values (see [parseComponentValues] in
@@ -65,15 +77,23 @@ class CssParser {
       parseComponentValues(text);
 
   /// Parses the declarations in tokens `[start, end)`.
-  static CssDecls declarationBlock(CssTokenList tokens, int start, int end) {
+  static CssDecls declarationBlock(
+    CssTokenList tokens,
+    int start,
+    int end, {
+    CssParseDiagnostics? diagnostics,
+  }) {
     final entries = <_Declaration>[];
     _declarationList(tokens, start, end, entries.add);
-    return _expand(entries);
+    return _expand(entries, diagnostics);
   }
 
   /// Expands shorthands, validates values and applies `!important` within
   /// one block.
-  static CssDecls _expand(List<_Declaration> entries) {
+  static CssDecls _expand(
+    List<_Declaration> entries, [
+    CssParseDiagnostics? diagnostics,
+  ]) {
     if (entries.isEmpty) return CssDecls.empty;
     final values = <String, String>{};
     final important = <String>{};
@@ -97,6 +117,7 @@ class CssParser {
             : {prop: value};
       } else {
         declarations = CssDeclarationExpander.expand(prop, value);
+        diagnostics?._declaration(prop, accepted: declarations != null);
       }
       if (declarations == null) continue;
       // Within one block, `!important` beats a later normal declaration of the
@@ -302,9 +323,10 @@ typedef _PendingRule = ({
 });
 
 final class _StylesheetBuilder {
-  _StylesheetBuilder(this.maxRules);
+  _StylesheetBuilder(this.maxRules, this.diagnostics);
 
   final int? maxRules;
+  final CssParseDiagnostics? diagnostics;
   final _rules = <_PendingRule>[];
   final _fontFaces = <CssFontFaceRule>[];
   final _layers = <_Layer>[];
@@ -406,7 +428,12 @@ final class _StylesheetBuilder {
     final next = math.min(blockEnd + 1, end);
     final selectors = CssSelector.parseList(_t, start, j);
     if (selectors == null || selectors.isEmpty) return next;
-    final declarations = CssParser.declarationBlock(_t, j + 1, blockEnd);
+    final declarations = CssParser.declarationBlock(
+      _t,
+      j + 1,
+      blockEnd,
+      diagnostics: diagnostics,
+    );
     if (declarations.isEmpty) return next;
     for (final selector in selectors) {
       // Valid but never matching (`a:hover`, `p::before`): nothing to apply.
@@ -439,6 +466,7 @@ final class _StylesheetBuilder {
     }
     final preludeEnd = math.min(j, end);
     final hasBlock = j < end && _t[j].type == CssTokenType.leftBrace;
+    diagnostics?._atRule(name);
     if (!hasBlock) {
       // Statement at-rules: `@layer a, b;` declares layer order; `@import`,
       // `@namespace` and `@charset` have no effect here.
@@ -623,5 +651,71 @@ final class _StylesheetBuilder {
     }
     // Anything else is general-enclosed: not supported.
     return false;
+  }
+}
+
+/// Collects what a stylesheet or declaration block uses that the renderer
+/// ignores: unknown properties, values a supported property rejected, and
+/// at-rules without effect. Vendor-prefixed, `mso-` and custom names are
+/// never recorded. Internal to the package.
+@internal
+final class CssParseDiagnostics {
+  /// Unknown property names (lower case) with their counts.
+  final Map<String, int> unknownProperties = {};
+
+  /// Supported properties whose value was rejected, with their counts.
+  final Map<String, int> rejectedValues = {};
+
+  /// At-rules without effect (names without `@`, lower case), with their
+  /// counts.
+  final Map<String, int> atRules = {};
+
+  /// Properties the renderer reads without validating them through the
+  /// property registry, so they are not unknown.
+  static const Set<String> _readUnregistered = {
+    'text-indent',
+    'word-spacing',
+    'position',
+    'top',
+    'right',
+    'bottom',
+    'left',
+    'inset',
+    'z-index',
+    'unicode-bidi',
+    'columns',
+    'contain',
+    'quotes',
+    'content',
+    'grid-auto-flow',
+    'grid-template',
+    'grid-template-areas',
+    'grid-template-columns',
+  };
+
+  /// At-rules that take effect.
+  static const Set<String> _effective = {
+    'media',
+    'supports',
+    'layer',
+    'charset',
+  };
+
+  static bool _exempt(String name) =>
+      name.startsWith('-') || name.startsWith('mso-');
+
+  void _declaration(String property, {required bool accepted}) {
+    if (_exempt(property) || property == 'all') return;
+    if (!CssPropertyRegistry.isSupported(property)) {
+      if (_readUnregistered.contains(property)) return;
+      unknownProperties[property] = (unknownProperties[property] ?? 0) + 1;
+    } else if (!accepted) {
+      rejectedValues[property] = (rejectedValues[property] ?? 0) + 1;
+    }
+  }
+
+  void _atRule(String name) {
+    if (_effective.contains(name) || _exempt(name)) return;
+    atRules[name] = (atRules[name] ?? 0) + 1;
   }
 }

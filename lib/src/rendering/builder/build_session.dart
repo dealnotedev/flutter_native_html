@@ -146,8 +146,16 @@ class BuildSession {
   int get boxDepth => _boxDepth;
 
   /// Whether a box may still be created at the current nesting, within
-  /// [HtmlRenderConfig.maxBoxNesting].
-  bool get canNestBox => _boxDepth < config.maxBoxNesting;
+  /// [HtmlRenderConfig.maxBoxNesting]. A refusal sets [boxNestingExceeded].
+  bool get canNestBox {
+    final allowed = _boxDepth < config.maxBoxNesting;
+    if (!allowed) boxNestingExceeded = true;
+    return allowed;
+  }
+
+  /// Whether [canNestBox] refused a box in this build: some boxes were
+  /// rendered flat (`HtmlContentLimit.boxNesting`).
+  bool boxNestingExceeded = false;
 
   /// Runs [build] one box level deeper and restores the level afterwards.
   T nestBox<T>(T Function() build) {
