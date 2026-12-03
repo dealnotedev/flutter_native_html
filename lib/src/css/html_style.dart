@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import 'css_background_values.dart';
+import 'css_flex_values.dart';
 import 'css_length.dart';
 
 /// CSS `display` values relevant to the rendering pipeline.
@@ -19,6 +20,10 @@ enum CssDisplay {
   tableRow,
   tableCell,
   none,
+
+  /// `display: contents`: the element generates no box; its children are
+  /// laid out as if they were children of its parent, inheriting from it.
+  contents,
 }
 
 /// CSS `tab-size`: a number of space advances ([spaces]) or a [length].
@@ -527,6 +532,7 @@ class HtmlStyle {
     this.flexBasis,
     this.flexGrow,
     this.flexShrink,
+    this.flexbox,
     this.margin,
     this.padding,
     this.borders,
@@ -713,6 +719,14 @@ class HtmlStyle {
   final CssLength? flexBasis;
   final double? flexGrow;
   final double? flexShrink;
+
+  /// The other computed flexbox properties: the full `flex-direction`,
+  /// `flex-wrap`, `justify-content` and `align-items` values (the fields
+  /// above keep a lossy view of them), `align-self`, `align-content`,
+  /// `order`, the gaps, the legacy `-webkit-box` properties and whether the
+  /// element's `display` makes it a flex container ([isFlexContainer]).
+  /// Null when none is set.
+  final CssFlexbox? flexbox;
   final CssEdges? margin;
   final CssEdges? padding;
   final CssBorders? borders;
@@ -751,6 +765,17 @@ class HtmlStyle {
       whiteSpace == CssWhiteSpace.nowrap || whiteSpace == CssWhiteSpace.pre;
 
   TextAlign? get effectiveTextAlign => cellTextAlign ?? textAlign;
+
+  /// Whether the element lays its children out as flex items:
+  /// `display: flex` or `inline-flex` (an [CssDisplay.inlineBlock] whose
+  /// [flexbox] container is [CssFlexContainer.flex]), or the legacy
+  /// `-webkit-box` and `-webkit-inline-box`.
+  bool get isFlexContainer => switch (display) {
+    CssDisplay.flex => true,
+    CssDisplay.inlineBlock =>
+      (flexbox?.container ?? CssFlexContainer.none) != CssFlexContainer.none,
+    _ => false,
+  };
 
   static const HtmlStyle empty = HtmlStyle();
 
@@ -968,6 +993,7 @@ class HtmlStyle {
       flexBasis: other.flexBasis ?? flexBasis,
       flexGrow: other.flexGrow ?? flexGrow,
       flexShrink: other.flexShrink ?? flexShrink,
+      flexbox: flexbox?.merge(other.flexbox) ?? other.flexbox,
       margin: margin?.merge(other.margin) ?? other.margin,
       padding: other.resets.contains('padding')
           ? null

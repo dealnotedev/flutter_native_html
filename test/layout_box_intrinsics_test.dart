@@ -8,7 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/rendering/layout/block_column.dart';
-import 'package:flutter_native_html/src/rendering/layout/css_flex_row.dart';
+import 'package:flutter_native_html/src/rendering/layout/css_flex_box.dart';
 import 'package:flutter_native_html/src/rendering/layout/css_table/collapsed_borders.dart';
 import 'package:flutter_native_html/src/rendering/layout/css_table/column_widths.dart';
 import 'package:flutter_native_html/src/rendering/layout/css_table/render_css_table.dart';
@@ -127,28 +127,71 @@ final _boxes = <String, Widget Function()>{
       _cell(1, 1, 'B'),
     ],
   ),
-  'CssFlexRow': () => CssFlexRow(
-    itemStyles: const [
-      HtmlStyle(flexGrow: 1),
-      HtmlStyle(width: CssLength(90, CssLengthUnit.px)),
+  'CssFlexBox': () => CssFlexBox(
+    spec: const CssFlexSpec(rootFontSize: 14),
+    items: const [
+      CssFlexItemSpec(grow: 1),
+      CssFlexItemSpec(style: HtmlStyle(width: CssLength(90, CssLengthUnit.px))),
     ],
-    rootFontSize: 14,
-    wraps: false,
-    mainAxisAlignment: MainAxisAlignment.start,
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    textDirection: TextDirection.ltr,
     children: [_text(_words), _text('Fixed')],
   ),
-  'CssFlexRow (baseline, wrapping)': () => CssFlexRow(
-    itemStyles: const [
-      HtmlStyle(width: CssLength(60, CssLengthUnit.percent)),
-      HtmlStyle(width: CssLength(60, CssLengthUnit.percent)),
+  'CssFlexBox (baseline, wrapping)': () => CssFlexBox(
+    spec: const CssFlexSpec(
+      wrap: CssFlexWrap.wrap,
+      justifyContent: CssBoxAlign(CssBoxAlignKeyword.center),
+      alignItems: CssBoxAlign(CssBoxAlignKeyword.baseline),
+      rootFontSize: 14,
+    ),
+    items: const [
+      CssFlexItemSpec(
+        style: HtmlStyle(width: CssLength(60, CssLengthUnit.percent)),
+      ),
+      CssFlexItemSpec(
+        style: HtmlStyle(width: CssLength(60, CssLengthUnit.percent)),
+      ),
     ],
-    rootFontSize: 14,
-    wraps: true,
-    mainAxisAlignment: MainAxisAlignment.center,
-    crossAxisAlignment: CrossAxisAlignment.baseline,
-    textDirection: TextDirection.ltr,
+    children: [_text(_words), _text('Second')],
+  ),
+  'CssFlexBox (column, gaps, margins)': () => CssFlexBox(
+    spec: const CssFlexSpec(
+      direction: CssFlexDirection.column,
+      rowGap: CssLength(6, CssLengthUnit.px),
+      alignItems: CssBoxAlign(CssBoxAlignKeyword.center),
+    ),
+    items: const [
+      CssFlexItemSpec(
+        style: HtmlStyle(
+          margin: CssEdges(top: CssLength(5, CssLengthUnit.percent)),
+        ),
+      ),
+      CssFlexItemSpec(grow: 1, shrink: 0),
+    ],
+    children: [_text(_words), _text('Second')],
+  ),
+  'CssFlexBox (column, wrap-reverse, rtl)': () => CssFlexBox(
+    spec: const CssFlexSpec(
+      direction: CssFlexDirection.columnReverse,
+      wrap: CssFlexWrap.wrapReverse,
+      textDirection: TextDirection.rtl,
+      alignContent: CssBoxAlign(CssBoxAlignKeyword.spaceBetween),
+    ),
+    items: const [CssFlexItemSpec(), CssFlexItemSpec()],
+    children: [_text(_words), _text('Second')],
+  ),
+  'CssFlexBox (row-reverse, auto margins, shrink-wrap)': () => CssFlexBox(
+    spec: const CssFlexSpec(
+      direction: CssFlexDirection.rowReverse,
+      shrinkWrap: true,
+      columnGap: CssLength(4, CssLengthUnit.px),
+    ),
+    items: const [
+      CssFlexItemSpec(
+        style: HtmlStyle(
+          margin: CssEdges(left: CssLength.auto, top: CssLength.auto),
+        ),
+      ),
+      CssFlexItemSpec(basis: CssLength(30, CssLengthUnit.px)),
+    ],
     children: [_text(_words), _text('Second')],
   ),
   'PercentMaxWidthBox': () =>

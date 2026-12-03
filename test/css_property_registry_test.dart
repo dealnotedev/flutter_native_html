@@ -58,6 +58,20 @@ void main() {
         'gap': '4px 8px',
         'outline': '1px solid red',
         '-webkit-box-shadow': '0 0 2px red',
+        'flex-flow': 'column wrap',
+        'place-content': 'center start',
+        '-webkit-flex': '1 1 0%',
+        '-webkit-flex-flow': 'row wrap',
+        '-webkit-flex-direction': 'column',
+        '-webkit-flex-wrap': 'wrap',
+        '-webkit-flex-grow': '1',
+        '-webkit-flex-shrink': '0',
+        '-webkit-flex-basis': '10px',
+        '-webkit-justify-content': 'center',
+        '-webkit-align-items': 'center',
+        '-webkit-align-self': 'end',
+        '-webkit-align-content': 'start',
+        '-webkit-order': '2',
       };
       for (final info in CssPropertyRegistry.all) {
         if (!info.isShorthand) continue;

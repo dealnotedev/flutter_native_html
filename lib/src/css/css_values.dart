@@ -208,6 +208,9 @@ abstract final class CssValues {
       return switch (single) {
         'flow' => 'block',
         'run-in' => null,
+        // Old WebKit names Chrome still accepts.
+        '-webkit-flex' => 'flex',
+        '-webkit-inline-flex' => 'inline-flex',
         _ => single,
       };
     }
@@ -265,17 +268,27 @@ abstract final class CssValues {
   }
 
   /// `display`, or null for a value the renderer does not support (it is
-  /// then dropped, so an earlier fallback applies). A grid container is
-  /// laid out as a block (an inline one, and an inline flex container, as
-  /// an inline-block): its items stack, but it keeps the box behaviour of
-  /// its display type (a new formatting context, an atomic inline). See
-  /// [renderedAsDisplayed] for `@supports`.
+  /// then dropped, so an earlier fallback applies).
+  ///
+  /// An inline flex container (`inline-flex`, the legacy
+  /// `-webkit-inline-box`) is an [CssDisplay.inlineBlock] whose content is
+  /// laid out as flex items ([HtmlStyle.flexbox] says so); `-webkit-box`
+  /// is a [CssDisplay.flex]. A grid container without explicit column
+  /// tracks is laid out as a block (an inline one as an inline-block): its
+  /// items stack, but it keeps the box behaviour of its display type (a
+  /// new formatting context, an atomic inline). `table-caption` outside a
+  /// table is a block, and `table-column`/`table-column-group` render
+  /// nothing, as in Chrome. See [renderedAsDisplayed] for `@supports`.
   static CssDisplay? display(String value) => switch (displayKeyword(value)) {
-    'none' => CssDisplay.none,
+    'none' || 'table-column' || 'table-column-group' => CssDisplay.none,
     'inline' => CssDisplay.inline,
-    'inline-block' || 'inline-flex' || 'inline-grid' => CssDisplay.inlineBlock,
-    'block' || 'flow-root' || 'grid' => CssDisplay.block,
-    'flex' => CssDisplay.flex,
+    'inline-block' ||
+    'inline-flex' ||
+    'inline-grid' ||
+    '-webkit-inline-box' => CssDisplay.inlineBlock,
+    'block' || 'flow-root' || 'grid' || 'table-caption' => CssDisplay.block,
+    'flex' || '-webkit-box' => CssDisplay.flex,
+    'contents' => CssDisplay.contents,
     'list-item' || 'flow-root list-item' => CssDisplay.listItem,
     'table' => CssDisplay.table,
     // An inline-level table flows in line with siblings (treated like
@@ -290,12 +303,11 @@ abstract final class CssValues {
   };
 
   /// Whether a valid `display` [value] is also laid out the way it asks
-  /// for: false for grid containers and inline flex containers, which are
-  /// accepted but laid out as blocks and inline-blocks (so
-  /// `@supports (display: grid)` is false).
+  /// for: false for grid containers, which are accepted but laid out as
+  /// blocks and inline-blocks (so `@supports (display: grid)` is false).
   static bool renderedAsDisplayed(String value) =>
       switch (displayKeyword(value)) {
-        'grid' || 'inline-grid' || 'inline-flex' => false,
+        'grid' || 'inline-grid' => false,
         _ => true,
       };
 

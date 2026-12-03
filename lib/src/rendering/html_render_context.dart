@@ -79,7 +79,13 @@ class HtmlRenderContext {
   double get availableWidth => builder.availableWidth;
 
   /// Builds the element's children into a flat result list (inline + block).
+  ///
+  /// The children of a flex container (`display: flex` on a link, say)
+  /// come back as one block that lays them out as flex items.
   List<HtmlBuildResult> buildChildren(dom.Element element) =>
+      (identical(element, this.element)
+          ? builder.session.flex.buildFlexChildren(element, this)
+          : null) ??
       builder.buildChildNodes(element, childInherited);
 
   /// Flows the element's children into a single block widget, applying this

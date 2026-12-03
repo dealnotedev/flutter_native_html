@@ -1,5 +1,6 @@
 import 'css_background_parser.dart';
 import 'css_color.dart';
+import 'css_flex_values.dart';
 import 'css_length.dart';
 import 'css_property_registry.dart';
 import 'css_tokenizer.dart';
@@ -75,6 +76,25 @@ class CssDeclarationExpander {
         return _borderRadius(source);
       case 'flex':
         return _flex(source);
+      case 'flex-flow':
+        return CssFlexValues.flexFlow(value);
+      case 'place-content':
+        // `<align-content> <justify-content>?`; one value sets both.
+        if (words.length > 2) return null;
+        final align = source.text(words.first);
+        final justify = words.length == 2 ? source.text(words.last) : align;
+        if (CssFlexValues.alignContent(align) == null ||
+            CssFlexValues.justifyContent(justify) == null) {
+          // `place-content: safe center` is one value of two words.
+          if (CssFlexValues.alignContent(value) == null ||
+              CssFlexValues.justifyContent(value) == null) {
+            return null;
+          }
+          return {'align-content': value, 'justify-content': value};
+        }
+        return {'align-content': align, 'justify-content': justify};
+      case final alias when CssFlexValues.aliases.containsKey(alias):
+        return expand(CssFlexValues.aliases[alias]!, value);
       case 'font':
         return _font(source);
       case 'background':

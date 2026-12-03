@@ -6,6 +6,7 @@ import 'css_background_parser.dart';
 import 'css_background_values.dart';
 import 'css_color.dart';
 import 'css_declaration_expander.dart';
+import 'css_flex_values.dart';
 import 'css_length.dart';
 import 'css_math.dart';
 import 'css_property_registry.dart';
@@ -146,6 +147,7 @@ class CssDeclarationMapper {
     CssLength? flexBasis;
     double? flexGrow;
     double? flexShrink;
+    var flexbox = const CssFlexbox();
     CssEdges? margin;
     CssEdges? padding;
     final corners = <String, (CssLength, CssLength)>{};
@@ -228,6 +230,10 @@ class CssDeclarationMapper {
         return edge(side, computedLength(length) ?? CssLength.zero);
       }
 
+      if (CssFlexValues.inherit(flexbox, property, parent?.flexbox)
+          case final inherited?) {
+        flexbox = inherited;
+      }
       CssBorderSide? parentSide(String side) => switch (side) {
         'top' => parent?.borders?.top,
         'right' => parent?.borders?.right,
@@ -479,6 +485,11 @@ class CssDeclarationMapper {
         if (radius != null) corners[corner.group(1)!] = radius;
         return;
       }
+      // The flexbox values (and the flex container kind of `display`); the
+      // legacy fields of the older properties are set below as well.
+      if (CssFlexValues.apply(flexbox, prop, value) case final flex?) {
+        flexbox = flex;
+      }
       switch (prop) {
         case 'color':
           color = parseColor(value, inheritedColor) ?? color;
@@ -620,13 +631,13 @@ class CssDeclarationMapper {
           display = CssValues.display(value) ?? display;
         case 'flex-direction':
           flexDirection = switch (CssValues.keyword(value)) {
-            'row' => Axis.horizontal,
-            'column' => Axis.vertical,
+            'row' || 'row-reverse' => Axis.horizontal,
+            'column' || 'column-reverse' => Axis.vertical,
             _ => flexDirection,
           };
         case 'flex-wrap':
           flexWrap = switch (CssValues.keyword(value)) {
-            'wrap' => true,
+            'wrap' || 'wrap-reverse' => true,
             'nowrap' => false,
             _ => flexWrap,
           };
@@ -1117,6 +1128,7 @@ class CssDeclarationMapper {
       flexBasis: nonNegative(flexBasis),
       flexGrow: flexGrow,
       flexShrink: flexShrink,
+      flexbox: flexbox.isEmpty ? null : flexbox,
       margin: computedEdges(margin, negative: true),
       padding: computedEdges(padding, negative: false),
       borders: borders,
