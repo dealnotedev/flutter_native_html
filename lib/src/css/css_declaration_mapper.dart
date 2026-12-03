@@ -627,7 +627,8 @@ class CssDeclarationMapper {
             letterSpacing = null;
           } else {
             resets.remove('letter-spacing');
-            letterSpacingLength = CssValues.lengthOf(value, percentages: false);
+            // A percentage is of the font size (CSS Text 4, Chrome).
+            letterSpacingLength = CssValues.lengthOf(value);
           }
         case 'word-spacing':
           // Resolved after the loop against this element's font size.
@@ -886,14 +887,15 @@ class CssDeclarationMapper {
       if (px != null) lineHeightPx = px < 0 ? 0 : px;
     }
     if (letterSpacingLength != null) {
-      letterSpacing = resolveOwn(letterSpacingLength) ?? letterSpacing;
+      letterSpacing =
+          resolveOwn(letterSpacingLength, percentBase: ownFontSize) ??
+          letterSpacing;
     }
     if (wordSpacingLength != null) {
-      // A percentage is of the space's own advance in CSS Text 4; Flutter
-      // has no such unit, so it counts against a quarter of the font size
-      // (about a space).
+      // A percentage is of the font size (CSS Text 4, as Chrome resolves
+      // it).
       wordSpacing =
-          resolveOwn(wordSpacingLength, percentBase: ownFontSize / 4) ??
+          resolveOwn(wordSpacingLength, percentBase: ownFontSize) ??
           wordSpacing;
     }
     if (textIndentRaw case final raw?) {

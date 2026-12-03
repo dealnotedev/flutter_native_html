@@ -459,8 +459,7 @@ abstract final class CssPropertyRegistry {
     'font-variant-numeric': (v) => CssValues.fontVariantNumeric(v) != null,
     'font-stretch': (v) => CssValues.fontStretch(v) != null,
     'letter-spacing': (v) =>
-        CssValues.keyword(v) == 'normal' ||
-        CssValues.lengthOf(v, percentages: false) != null,
+        CssValues.keyword(v) == 'normal' || CssValues.lengthOf(v) != null,
     'text-align': (v) => CssValues.textAlign(v) != null,
     'text-transform': (v) => CssValues.textTransform(v) != null,
     'text-decoration-line': _textDecorationLine,

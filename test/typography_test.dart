@@ -87,6 +87,13 @@ void main() {
       expect(_style(tester).wordSpacing, 7);
     });
 
+    testWidgets('a percentage is of the font size', (tester) async {
+      // Chrome (Ahem 14px): `word-spacing:50%` makes "a b" 49px wide.
+      await _pump(tester, '<p style="word-spacing:50%">a b</p>');
+      expect(_style(tester).wordSpacing, 7);
+      expect(_box(tester, 'b').left, 35);
+    });
+
     testWidgets('normal and inherit', (tester) async {
       await _pump(
         tester,
@@ -111,6 +118,8 @@ void main() {
       // The root font size is the view's 14px default here.
       ('0.25rem', 3.5),
       ('-1px', -1.0),
+      // A percentage is of the font size: Chrome's "abc" is 46.2px wide.
+      ('10%', 1.4),
     ]) {
       testWidgets('$value is $px px', (tester) async {
         await _pump(tester, '<p style="letter-spacing:$value">abc</p>');
