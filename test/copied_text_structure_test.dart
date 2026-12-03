@@ -64,6 +64,31 @@ void main() {
       );
     });
 
+    testWidgets('a cell holding blocks is copied whole, then the next', (
+      tester,
+    ) async {
+      // Chrome copies in document order, each cell's lines together, the
+      // blocks' line breaks winning over the tab.
+      expect(
+        await _copyAll(
+          tester,
+          '<table width="600"><tr><td valign="top"><div>Product name</div>'
+          '<div>Price 10</div><div>Buy now</div></td><td valign="top">'
+          '<div>Other item</div><div>Price 20</div><div>Buy now</div></td>'
+          '</tr></table>',
+        ),
+        'Product name\nPrice 10\nBuy now\nOther item\nPrice 20\nBuy now',
+      );
+      expect(
+        await _copyAll(
+          tester,
+          '<table><tr><td><p>One</p><p>Two</p></td><td>Three</td></tr>'
+          '</table>',
+        ),
+        'One\n\nTwo\n\nThree',
+      );
+    });
+
     testWidgets('a Gmail blank line is an empty line', (tester) async {
       expect(
         await _copyAll(tester, '<div>Hi</div><div><br></div><div>Bye</div>'),

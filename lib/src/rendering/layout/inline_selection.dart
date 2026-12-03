@@ -74,6 +74,7 @@ class HtmlSelectionDelegate extends StaticSelectionContainerDelegate {
   SelectedContent? getSelectedContent() {
     final buffer = StringBuffer();
     Selectable? previous;
+    var previousText = '';
     var any = false;
     for (final selectable in selectables) {
       final content = selectable.getSelectedContent();
@@ -83,6 +84,15 @@ class HtmlSelectionDelegate extends StaticSelectionContainerDelegate {
       if (text.isEmpty) continue;
       if (previous != null) {
         var separator = separatorBetween(previous, selectable);
+        // Side-by-side pieces that hold several lines (table cells with
+        // blocks, columns): the line breaks of their blocks win over the
+        // tab, as in a browser's copy.
+        if (separator == '\t' &&
+            (previousText.contains('\n') || text.contains('\n'))) {
+          separator = previousText.contains('\n\n') || text.contains('\n\n')
+              ? '\n\n'
+              : '\n';
+        }
         final written = buffer.toString();
         // A paragraph that already ends with its line break.
         if (separator.startsWith('\n') && written.endsWith('\n')) {
@@ -92,6 +102,7 @@ class HtmlSelectionDelegate extends StaticSelectionContainerDelegate {
       }
       buffer.write(text);
       previous = selectable;
+      previousText = text;
     }
     if (!any) return null;
     return SelectedContent(plainText: buffer.toString());

@@ -16,6 +16,7 @@ import '../html_render_context.dart';
 import '../layout/css_table/collapsed_borders.dart';
 import '../layout/css_table/column_widths.dart';
 import '../layout/css_table/render_css_table.dart';
+import '../layout/inline_selection.dart' show HtmlSelectionStructure;
 import '../layout/css_table/row_heights.dart';
 import '../layout/css_table/table_captions.dart';
 import '../layout/float_flow.dart';
@@ -1013,7 +1014,7 @@ class CssTableLayout {
         rowSpan: placed.rowSpan,
         columnSpan: placed.columnSpan,
         verticalAlign: CssTableVerticalAlign.baseline,
-        child: box,
+        child: HtmlSelectionStructure(child: box),
       );
     }
 
@@ -1183,7 +1184,10 @@ class CssTableLayout {
           math.max(0.0, padding.bottom) +
           side(borders?.bottom) +
           collapsedInsets.bottom,
-      child: decorated,
+      // A copy of the table keeps each cell's text together, as a browser
+      // copies it in document order, instead of interleaving the lines of
+      // the cells side by side.
+      child: HtmlSelectionStructure(child: decorated),
     );
   }
 
