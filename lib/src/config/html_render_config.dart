@@ -99,14 +99,32 @@ enum HtmlEmailColorMode {
 /// [HtmlRenderConfig.overflow]).
 ///
 /// Whatever the strategy, the message never paints outside the view's bounds,
-/// the way a WebView keeps a page inside its frame.
+/// the way a WebView keeps a page inside its frame, with one exception for
+/// [clip] and [fitToWidth] (see [clip]).
 enum HtmlOverflowStrategy {
   /// Lay the message out at the view's width and clip anything that overflows
   /// it (for example a fixed 600px table on a phone, or a negative margin).
+  ///
+  /// The clip is extended vertically, never horizontally, by the padding,
+  /// border and background of inline boxes (a padded link or span on the
+  /// first or last line) that reach past the view's top or bottom, so they
+  /// are drawn as Chrome draws them; the view's layout size does not
+  /// change. A tap in that strip reaches the link drawn there only when
+  /// the view's parent offers the position to the view: Flutter routes a
+  /// pointer only through render boxes whose bounds contain it, so a parent
+  /// larger than the view there (a `Padding`, a `Column`, a scroll view
+  /// with spare viewport) works, and a host that sizes the view tightly (a
+  /// `SizedBox`, a list item's `RepaintBoundary`) never offers those
+  /// positions. Such hosts should give the view some bottom space, for
+  /// example `Padding(padding: EdgeInsets.only(bottom: 8))`, the
+  /// counterpart of Chrome's 8px body margin. Ink inside an
+  /// `overflow: hidden` box of the message stays clipped by that box. With
+  /// [HtmlRenderConfig.zoom] or [horizontalScroll] nothing is extended.
   clip,
 
   /// Scale an oversized message down to fit the view's width, like a mobile
-  /// mail client. Equivalent to [HtmlRenderConfig.fitToWidth].
+  /// mail client. Equivalent to [HtmlRenderConfig.fitToWidth]. Its clip is
+  /// extended by the ink of inline boxes like [clip]'s.
   fitToWidth,
 
   /// Lay the message out at the view's width and let the user pan

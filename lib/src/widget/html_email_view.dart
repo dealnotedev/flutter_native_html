@@ -36,6 +36,7 @@ import '../rendering/layout/inline_selection.dart';
 import 'fallback_horizontal_padding.dart';
 import 'fit_to_width.dart';
 import 'html_email_zoom.dart';
+import 'html_ink_overflow.dart';
 
 /// A native (no-WebView) widget that renders an HTML email body.
 ///
@@ -498,10 +499,18 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     }
     // Like a browser, the message's base direction is its own (LTR unless
     // configured), not the host app's.
-    return Directionality(
+    body = Directionality(
       textDirection: config.effectiveDocumentDirection,
       child: body,
     );
+    // The padding and background of inline boxes (a padded link on the
+    // first or last line) are drawn past the view's top and bottom edges,
+    // and tappable there where the host offers the space.
+    if (zoom == null &&
+        config.overflow != HtmlOverflowStrategy.horizontalScroll) {
+      body = HtmlInkOverflowScope(child: body);
+    }
+    return body;
   }
 
   void _invalidate() {
@@ -1009,7 +1018,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       // whole by scaling it to fit, like a mobile mail client. Responsive
       // emails resolve their widths to percentages and normally stay at
       // scale 1; genuinely oversized minimum layouts are shrunk.
-      HtmlOverflowStrategy.fitToWidth => ClipRect(
+      HtmlOverflowStrategy.fitToWidth => HtmlInkOverflowClip(
         child: FitToWidth(
           declaredWidthHint: tree.maxDeclaredFixedWidth,
           minScale: config.fitToWidthMinScale,
@@ -1028,7 +1037,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       ),
       // Like a WebView frame, the message never paints over the host UI
       // around the view (a negative margin, a fixed 600px table).
-      HtmlOverflowStrategy.clip => ClipRect(child: root),
+      HtmlOverflowStrategy.clip => HtmlInkOverflowClip(child: root),
     };
     var canvas = colors.canvas;
     final html = parsed.root.parent;
