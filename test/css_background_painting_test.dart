@@ -191,6 +191,52 @@ void main() {
     });
   });
 
+  group('legacy WebKit gradient lines', () {
+    testWidgets('a -webkit- corner start runs to the opposite corner', (
+      tester,
+    ) async {
+      // Chrome, 200x100: (198,1) rgb(52,0,203), (1,98) rgb(203,0,52); a
+      // standard `to bottom right` gives about (127,0,129) at both.
+      final pixel = await _render(
+        tester,
+        _box(
+          'background:-webkit-linear-gradient(left top,#f00,#00f)',
+          width: 200,
+          height: 100,
+        ),
+      );
+      expect(pixel(198, 1), _rgb(52, 0, 203, tolerance: 12));
+      expect(pixel(1, 98), _rgb(203, 0, 52, tolerance: 12));
+    });
+
+    testWidgets('-webkit-gradient(linear) takes px points', (tester) async {
+      // Chrome, 100x100: `0 0, 0 100%` gives (50,50) rgb(126,0,128) and
+      // (50,97) rgb(6,0,249), in the shorthand and the longhand; `0 0,
+      // 0 50` (px) gives (50,25) rgb(125,0,130).
+      for (final property in const ['background', 'background-image']) {
+        final pixel = await _render(
+          tester,
+          _box(
+            '$property:-webkit-gradient(linear,0 0,0 100%,from(#f00),'
+            'to(#00f))',
+            height: 100,
+          ),
+        );
+        expect(pixel(50, 50), _rgb(126, 0, 128), reason: property);
+        expect(pixel(50, 97), _rgb(6, 0, 249), reason: property);
+      }
+      final pixel = await _render(
+        tester,
+        _box(
+          'background-image:-webkit-gradient(linear,0 0,0 50,from(#f00),'
+          'to(#00f))',
+          height: 100,
+        ),
+      );
+      expect(pixel(50, 25), _rgb(125, 0, 130));
+    });
+  });
+
   group('layers', () {
     testWidgets('the first layer is painted on top', (tester) async {
       final pixel = await _render(

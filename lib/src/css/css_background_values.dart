@@ -121,17 +121,58 @@ sealed class CssGradient extends CssImage {
   CssGradient mapColors(Color Function(Color color) transform);
 }
 
+/// A point of a box: a share of its width and height plus px offsets
+/// (`-webkit-gradient` points such as `left 10`, `50% 0`).
+@immutable
+final class CssBoxPoint {
+  /// The point [x] of the width plus [dx] px, [y] of the height plus [dy].
+  const CssBoxPoint(this.x, this.y, {this.dx = 0, this.dy = 0});
+
+  /// Shares of the box's width and height.
+  final double x, y;
+
+  /// Px offsets.
+  final double dx, dy;
+
+  /// The point in [rect].
+  Offset resolve(Rect rect) =>
+      Offset(rect.left + x * rect.width + dx, rect.top + y * rect.height + dy);
+
+  @override
+  bool operator ==(Object other) =>
+      other is CssBoxPoint &&
+      other.x == x &&
+      other.y == y &&
+      other.dx == dx &&
+      other.dy == dy;
+
+  @override
+  int get hashCode => Object.hash(x, y, dx, dy);
+
+  @override
+  String toString() => 'CssBoxPoint($x+${dx}px, $y+${dy}px)';
+}
+
 /// A `linear-gradient()` (also its `repeating-` and legacy `-webkit-`
 /// forms).
 @immutable
 final class CssLinearGradient extends CssGradient {
-  /// A gradient along [angle] degrees, or towards [corner].
+  /// A gradient along [angle] degrees, or towards [corner], or along
+  /// [line].
   const CssLinearGradient({
     required super.stops,
     super.repeating,
     this.angle = 180,
     this.corner,
+    this.line,
   });
+
+  /// The gradient line from its start to its end point, when the gradient
+  /// names them: a legacy `-webkit-linear-gradient(left top, ...)` runs
+  /// from that corner to the opposite one, and `-webkit-gradient(linear,
+  /// ...)` between its two points. The stops are placed along it; [angle]
+  /// and [corner] are then not used for painting.
+  final (CssBoxPoint, CssBoxPoint)? line;
 
   /// The direction in degrees, CSS convention: 0 points up (`to top`) and
   /// angles turn clockwise, so 90 is `to right` and 180 (the default) `to
@@ -168,6 +209,7 @@ final class CssLinearGradient extends CssGradient {
         repeating: repeating,
         angle: angle,
         corner: corner,
+        line: line,
       );
 
   @override
@@ -176,11 +218,12 @@ final class CssLinearGradient extends CssGradient {
       other.repeating == repeating &&
       other.angle == angle &&
       other.corner == corner &&
+      other.line == line &&
       listEquals(other.stops, stops);
 
   @override
   int get hashCode =>
-      Object.hash(repeating, angle, corner, Object.hashAll(stops));
+      Object.hash(repeating, angle, corner, line, Object.hashAll(stops));
 
   @override
   String toString() =>

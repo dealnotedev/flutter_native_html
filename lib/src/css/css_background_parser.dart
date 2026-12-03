@@ -196,6 +196,14 @@ abstract final class CssBackgroundParser {
       repeating: repeating,
       angle: angle,
       corner: corner,
+      // A legacy corner start: the gradient runs from that corner to the
+      // opposite one (Chrome), not perpendicular to the other diagonal.
+      line: legacy && corner != null
+          ? (
+              CssBoxPoint((1 - corner.x) / 2, (1 - corner.y) / 2),
+              CssBoxPoint((1 + corner.x) / 2, (1 + corner.y) / 2),
+            )
+          : null,
     );
   }
 
@@ -516,9 +524,9 @@ abstract final class CssBackgroundParser {
         CssValues.ident(groups[0].single) != 'linear') {
       return null;
     }
-    final start = _webkitPoint(groups[1]);
+    final startPoint = _webkitPoint(groups[1]);
     final end = _webkitPoint(groups[2]);
-    if (start == null || end == null) return null;
+    if (startPoint == null || end == null) return null;
     final stops = <(double, Color)>[];
     for (final group in groups.sublist(3)) {
       if (group.length != 1 || group.single is! CssFunction) return null;
@@ -548,9 +556,18 @@ abstract final class CssBackgroundParser {
       for (final (at, _, color) in ordered)
         CssGradientStop(color, CssLength(at * 100, CssLengthUnit.percent)),
     ];
-    final dx = end.$1 - start.$1;
-    final dy = end.$2 - start.$2;
+    if (startPoint.dx != 0 ||
+        startPoint.dy != 0 ||
+        end.dx != 0 ||
+        end.dy != 0) {
+      // Px points: the stops along the line between them.
+      if (startPoint == end) return null;
+      return CssLinearGradient(stops: list, line: (startPoint, end));
+    }
+    final dx = end.x - startPoint.x;
+    final dy = end.y - startPoint.y;
     if (dx == 0 && dy == 0) return null;
+    final start = (startPoint.x, startPoint.y);
     if (dx == 0 || dy == 0) {
       final angle = dx == 0 ? (dy > 0 ? 180.0 : 0.0) : (dx > 0 ? 90.0 : 270.0);
       // Points inside the box shorten the gradient line.
@@ -572,34 +589,44 @@ abstract final class CssBackgroundParser {
         angle: angle,
       );
     }
-    return CssLinearGradient(stops: list, corner: Alignment(dx.sign, dy.sign));
+    return CssLinearGradient(
+      stops: list,
+      corner: Alignment(dx.sign, dy.sign),
+      line: (startPoint, end),
+    );
   }
 
-  /// A `-webkit-gradient` point as fractions of the box, or null.
-  static (double, double)? _webkitPoint(List<CssComponentValue> words) {
+  /// A `-webkit-gradient` point: keywords, percentages or numbers (px)
+  /// for each axis, or null.
+  static CssBoxPoint? _webkitPoint(List<CssComponentValue> words) {
     if (words.length != 2) return null;
-    double? axis(CssComponentValue word, bool horizontal) {
+    // A share of the box and a px offset.
+    (double, double)? axis(CssComponentValue word, bool horizontal) {
       switch (CssValues.ident(word)) {
         case 'left' when horizontal:
-          return 0;
+          return (0, 0);
         case 'right' when horizontal:
-          return 1;
+          return (1, 0);
         case 'top' when !horizontal:
-          return 0;
+          return (0, 0);
         case 'bottom' when !horizontal:
-          return 1;
+          return (1, 0);
         case 'center':
-          return 0.5;
+          return (0.5, 0);
       }
       if (word is CssPercentageToken && word.value.isFinite) {
-        return word.value / 100;
+        return (word.value / 100, 0);
+      }
+      if (word is CssNumberToken && word.value.isFinite) {
+        return (0, word.value.toDouble());
       }
       return null;
     }
 
     final x = axis(words[0], true);
     final y = axis(words[1], false);
-    return x == null || y == null ? null : (x, y);
+    if (x == null || y == null) return null;
+    return CssBoxPoint(x.$1, y.$1, dx: x.$2, dy: y.$2);
   }
 
   /// [words] without a leading or trailing `in <colorspace> [<hue> hue]?`

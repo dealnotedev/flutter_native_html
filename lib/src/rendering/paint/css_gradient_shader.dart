@@ -338,16 +338,30 @@ CssGradientGeometry? cssGradientGeometry(CssGradient gradient, Rect rect) {
   if (rect.isEmpty || !rect.isFinite) return null;
   switch (gradient) {
     case CssLinearGradient():
-      final degrees = gradient.angleFor(rect.size);
-      final radians = degrees * math.pi / 180;
-      final direction = Offset(math.sin(radians), -math.cos(radians));
-      final length =
-          (rect.width * math.sin(radians)).abs() +
-          (rect.height * math.cos(radians)).abs();
-      if (length <= 0) return null;
+      final line = gradient.line;
+      final Offset direction;
+      final double length;
+      final Offset origin;
+      if (line != null) {
+        // From the gradient's start point to its end point.
+        final from = line.$1.resolve(rect);
+        final span = line.$2.resolve(rect) - from;
+        length = span.distance;
+        if (length <= 0 || !length.isFinite) return null;
+        direction = span / length;
+        origin = from;
+      } else {
+        final degrees = gradient.angleFor(rect.size);
+        final radians = degrees * math.pi / 180;
+        direction = Offset(math.sin(radians), -math.cos(radians));
+        length =
+            (rect.width * math.sin(radians)).abs() +
+            (rect.height * math.cos(radians)).abs();
+        if (length <= 0) return null;
+        origin = rect.center - direction * (length / 2);
+      }
       var stops = resolveCssColorStops(gradient.stops, length);
       if (stops.isEmpty) return null;
-      final origin = rect.center - direction * (length / 2);
       if (gradient.repeating) {
         final first = stops.first.offset;
         final last = stops.last.offset;
