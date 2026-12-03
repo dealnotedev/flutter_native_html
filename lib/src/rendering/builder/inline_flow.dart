@@ -891,11 +891,20 @@ class InlineFlow {
   /// font's ascent and descent with half its leading, whatever it holds)
   /// is aligned with the parent's text: its top with the top of that text
   /// (`text-top`), its bottom with its bottom (`text-bottom`), its middle
-  /// with its middle (`middle`, where Chrome uses half the x-height above
-  /// the baseline; the text engine has no x-height, and images and
-  /// inline-blocks are centred on the same point). Such an element is an
-  /// atomic inline box on the shifted baseline; one the value would not
-  /// move stays text (and keeps wrapping).
+  /// with its middle (`middle`). Such an element flows with its line on
+  /// the shifted baseline ([_shiftedWords]), or is one inline box when it
+  /// cannot; one the value would not move stays text.
+  ///
+  /// `middle` deviates from Chrome, which centres the box on the parent's
+  /// baseline raised by half the parent font's x-height (5.6px for 14px
+  /// Ahem). The text engine exposes no x-height (nor glyph ink bounds to
+  /// measure one), so the middle of the parent font's ascent and descent,
+  /// (ascent - descent) / 2, stands for it, as for middle-aligned images
+  /// and inline-blocks: 3.5px for the 14px test font, about 4.9px for 14px
+  /// Arial against Chrome's 3.6px. A 28px middle-aligned "M" in 14px text
+  /// therefore sits 3.5px below its baseline-aligned position where Chrome
+  /// puts it 2.4px below (Ahem), and a 12px middle-aligned span is raised
+  /// 0.5px where Chrome raises it 1.6px.
   double? _parentTextShift(HtmlStyle style, dom.Element element) {
     final value = style.verticalAlign;
     if (value != 'text-top' && value != 'middle' && value != 'text-bottom') {
