@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_native_html/src/rendering/layout/css_table/render_css_table.dart';
 
 Future<void> _pump(
   WidgetTester tester,
@@ -87,7 +88,7 @@ void main() {
       ),
     );
     final view = tester.getRect(find.byType(HtmlEmailView));
-    final table = tester.getRect(find.byType(Table).first);
+    final table = tester.getRect(find.byType(CssTable).first);
     expect(table.width, lessThanOrEqualTo(view.width + 0.5));
   });
 

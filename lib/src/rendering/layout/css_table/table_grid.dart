@@ -40,7 +40,8 @@ const int cssTableMaxColumns = 1000;
 const int cssTableMaxSlots = 1000000;
 
 /// Places the cells of [rows] in a grid: each cell takes the first column
-/// not covered by a cell spanning down from an earlier row, and covers
+/// whose slot is not covered by a cell spanning down from an earlier row,
+/// and covers
 /// `colspan` columns and `rowspan` rows (`rowspan="0"` and spans past the
 /// row group end at the group end).
 ///
@@ -60,17 +61,13 @@ CssTableGrid? placeCssTableCells(List<CssTableRowSpans> rows) {
           ? remaining
           : math.min(span.rows, remaining);
       final width = math.max(1, span.columns);
-      // A cell starts at the first column that is free across its width.
-      var c = column;
-      while (true) {
-        var blocked = -1;
-        for (var k = c; k < c + width && k < occupiedUntil.length; k++) {
-          if (occupiedUntil[k] > row) blocked = k;
-        }
-        if (blocked < 0) break;
-        c = blocked + 1;
+      // As in the HTML table model, a cell starts at the first column whose
+      // slot in this row is free. A wider cell may then overlap a cell
+      // spanning down from an earlier row (a table model error browsers
+      // render by drawing both, the later one on top).
+      while (column < occupiedUntil.length && occupiedUntil[column] > row) {
+        column++;
       }
-      column = c;
       slots += height * width;
       if (column + width > cssTableMaxColumns || slots > cssTableMaxSlots) {
         return null;
@@ -79,7 +76,7 @@ CssTableGrid? placeCssTableCells(List<CssTableRowSpans> rows) {
         occupiedUntil.add(0);
       }
       for (var k = column; k < column + width; k++) {
-        occupiedUntil[k] = row + height;
+        occupiedUntil[k] = math.max(occupiedUntil[k], row + height);
       }
       cells.add((row: row, column: column, rows: height, columns: width));
       column += width;

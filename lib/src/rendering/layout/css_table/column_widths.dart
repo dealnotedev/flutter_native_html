@@ -443,6 +443,7 @@ class CssTableColumnLayout {
     required this.width,
     required this.columns,
     required this.minContent,
+    required this.spacing,
   });
 
   /// The grid width, spacing included.
@@ -451,9 +452,12 @@ class CssTableColumnLayout {
   /// Each column's width.
   final List<double> columns;
 
-  /// The grid's min-content width; [width] is narrower only when the table
-  /// had to be squeezed into a narrower box.
+  /// The grid's min-content width (with the spacing asked for).
   final double minContent;
+
+  /// The horizontal border spacing used: the spacing asked for, or less
+  /// when the table had to give it up to fit its container.
+  final double spacing;
 }
 
 /// Lays out the columns of a table grid offered [available] px (its
@@ -473,10 +477,11 @@ class CssTableColumnLayout {
 /// columns come from [hints] and the [firstRow] cells only, and content
 /// does not change them.
 ///
-/// When even the min-content width does not fit [available] and [squeeze]
-/// is set, the columns shrink in proportion to their minimum widths so the
-/// grid fits (browsers overflow instead; a mail view cannot scroll
-/// sideways inside a message).
+/// When even the min-content width does not fit [available], the border
+/// spacing shrinks (down to nothing) before the grid overflows its
+/// container: the columns never get narrower than their min-content widths,
+/// so a long word is not broken (as in browsers), but spacing alone does not
+/// push content out of a narrow mail view.
 CssTableColumnLayout layoutCssTableColumns({
   required List<CssTableColumnMeasure> columns,
   required double available,
@@ -486,11 +491,15 @@ CssTableColumnLayout layoutCssTableColumns({
   double? minWidth,
   double? maxWidth,
   double spacing = 0,
-  bool squeeze = true,
 }) {
   final count = columns.length;
   if (count == 0) {
-    return const CssTableColumnLayout(width: 0, columns: [], minContent: 0);
+    return CssTableColumnLayout(
+      width: 0,
+      columns: const [],
+      minContent: 0,
+      spacing: spacing,
+    );
   }
   final bounded = available.isFinite;
   final minContent = cssTableMinContent(columns, spacing: spacing);
@@ -520,18 +529,16 @@ CssTableColumnLayout layoutCssTableColumns({
   }
   if (used < minContent) used = minContent;
   final outerSpacing = spacing * (count + 1);
-  if (squeeze && bounded && used > available && minContent > available) {
-    // Too narrow even for the min-content widths: shrink every column in
-    // proportion to its minimum.
-    final target = math.max(0.0, available - outerSpacing);
+  if (bounded && used > available && minContent > available) {
+    // Too narrow even for the min-content widths: give up spacing first,
+    // then overflow with every column at its minimum.
     final minSum = minContent - outerSpacing;
+    final fitted = math.max(0.0, (available - minSum) / (count + 1));
     return CssTableColumnLayout(
-      width: math.max(available, outerSpacing),
-      columns: [
-        for (final column in columns)
-          minSum > 0 ? column.min * target / minSum : target / count,
-      ],
+      width: math.max(available, minSum),
+      columns: [for (final column in columns) column.min],
       minContent: minContent,
+      spacing: math.min(spacing, fitted),
     );
   }
   final target = math.max(0.0, used - outerSpacing);
@@ -539,6 +546,7 @@ CssTableColumnLayout layoutCssTableColumns({
     width: used,
     columns: distributeCssTableWidth(columns, target),
     minContent: minContent,
+    spacing: spacing,
   );
 }
 

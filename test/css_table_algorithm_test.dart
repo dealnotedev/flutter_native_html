@@ -110,16 +110,29 @@ void main() {
       expect(layout.columns, _widths([30, 100, 50]));
     });
 
-    test('a container narrower than min-content squeezes the columns', () {
-      // Chrome overflows instead; a mail view shrinks the columns by their
-      // minimums so nothing is cut off at the edge.
+    test('a container narrower than min-content overflows at min-content', () {
+      // Chrome: the table overflows a 90px body at its 180px min-content
+      // width rather than breaking words.
       final layout = layoutCssTableColumns(
         columns: _columns(invoice),
         available: 90,
       );
-      expect(layout.width, 90);
-      expect(layout.columns, _widths([15, 50, 25]));
+      expect(layout.width, 180);
+      expect(layout.columns, _widths([30, 100, 50]));
       expect(layout.minContent, 180);
+    });
+
+    test('border spacing gives way before the columns overflow', () {
+      // 180px of columns and 4 x 10px of spacing in 200px: the spacing
+      // shrinks to 5px so the content still fits.
+      final layout = layoutCssTableColumns(
+        columns: _columns(invoice),
+        available: 200,
+        spacing: 10,
+      );
+      expect(layout.width, 200);
+      expect(layout.spacing, 5);
+      expect(layout.columns, _widths([30, 100, 50]));
     });
 
     test('cell spacing is added around and between the columns', () {

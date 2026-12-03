@@ -201,6 +201,7 @@ class CssTable extends MultiChildRenderObjectWidget {
     this.minWidth,
     this.maxWidth,
     this.height,
+    this.heightPercent,
     this.horizontalSpacing = 0,
     this.verticalSpacing = 0,
     this.fixedLayout = false,
@@ -208,6 +209,7 @@ class CssTable extends MultiChildRenderObjectWidget {
     this.collapsedBorders,
     this.semantics = CssTableSemantics.layout,
     this.fixedWidthsAreMinimums = false,
+    this.measureCells = true,
     super.children,
   });
 
@@ -245,6 +247,11 @@ class CssTable extends MultiChildRenderObjectWidget {
   /// shorter.
   final double? height;
 
+  /// The grid's height as a percentage of the height it is offered, when
+  /// that is bounded (a table filling a table cell it is stretched to);
+  /// ignored otherwise.
+  final double? heightPercent;
+
   /// The horizontal border spacing, also between the outer cells and the
   /// grid edge.
   final double horizontalSpacing;
@@ -269,6 +276,13 @@ class CssTable extends MultiChildRenderObjectWidget {
   /// view that scales the whole message to fit instead of narrowing it).
   final bool fixedWidthsAreMinimums;
 
+  /// Whether a one-column table measures its cells' intrinsic widths to
+  /// size itself. Without, the column fills the width the table is offered
+  /// (an anonymous table around a run of inline content, which may hold
+  /// widgets that cannot report intrinsic sizes). The table still reports
+  /// its cells' intrinsic widths to a parent that asks.
+  final bool measureCells;
+
   @override
   RenderCssTable createRenderObject(BuildContext context) => RenderCssTable(
     rowCount: rowCount,
@@ -281,6 +295,7 @@ class CssTable extends MultiChildRenderObjectWidget {
     minWidth: minWidth,
     maxWidth: maxWidth,
     height: height,
+    heightPercent: heightPercent,
     horizontalSpacing: horizontalSpacing,
     verticalSpacing: verticalSpacing,
     fixedLayout: fixedLayout,
@@ -288,6 +303,7 @@ class CssTable extends MultiChildRenderObjectWidget {
     collapsedBorders: collapsedBorders,
     semantics: semantics,
     fixedWidthsAreMinimums: fixedWidthsAreMinimums,
+    measureCells: measureCells,
   );
 
   @override
@@ -303,13 +319,15 @@ class CssTable extends MultiChildRenderObjectWidget {
       ..minWidth = minWidth
       ..maxWidth = maxWidth
       ..height = height
+      ..heightPercent = heightPercent
       ..horizontalSpacing = horizontalSpacing
       ..verticalSpacing = verticalSpacing
       ..fixedLayout = fixedLayout
       ..textDirection = textDirection
       ..collapsedBorders = collapsedBorders
       ..semantics = semantics
-      ..fixedWidthsAreMinimums = fixedWidthsAreMinimums;
+      ..fixedWidthsAreMinimums = fixedWidthsAreMinimums
+      ..measureCells = measureCells;
   }
 
   @override
@@ -345,6 +363,7 @@ class RenderCssTable extends RenderBox
     this._minWidth,
     this._maxWidth,
     this._height,
+    this._heightPercent,
     this._horizontalSpacing = 0,
     this._verticalSpacing = 0,
     this._fixedLayout = false,
@@ -352,6 +371,7 @@ class RenderCssTable extends RenderBox
     this._collapsedBorders,
     this._semantics = CssTableSemantics.layout,
     this._fixedWidthsAreMinimums = false,
+    this._measureCells = true,
   });
 
   int _rowCount;
@@ -454,6 +474,27 @@ class RenderCssTable extends RenderBox
     markNeedsLayout();
   }
 
+  double? _heightPercent;
+
+  /// See [CssTable.heightPercent].
+  double? get heightPercent => _heightPercent;
+  set heightPercent(double? value) {
+    if (value == _heightPercent) return;
+    _heightPercent = value;
+    markNeedsLayout();
+  }
+
+  /// The height the rows must fill under [constraints].
+  double? _tableHeight(BoxConstraints constraints) {
+    final percent = _heightPercent;
+    if (percent == null || !constraints.hasBoundedHeight) return _height;
+    final resolved = math.max(
+      0.0,
+      constraints.maxHeight * percent / 100 - _borderInsets.vertical,
+    );
+    return math.max(_height ?? 0, resolved);
+  }
+
   double _horizontalSpacing;
 
   /// See [CssTable.horizontalSpacing].
@@ -522,6 +563,16 @@ class RenderCssTable extends RenderBox
   set fixedWidthsAreMinimums(bool value) {
     if (value == _fixedWidthsAreMinimums) return;
     _fixedWidthsAreMinimums = value;
+    markNeedsLayout();
+  }
+
+  bool _measureCells;
+
+  /// See [CssTable.measureCells].
+  bool get measureCells => _measureCells;
+  set measureCells(bool value) {
+    if (value == _measureCells) return;
+    _measureCells = value;
     markNeedsLayout();
   }
 
@@ -637,7 +688,7 @@ class RenderCssTable extends RenderBox
     ];
   }
 
-  ({double width, List<double> columns}) _layoutColumns(
+  ({double width, List<double> columns, double spacing}) _layoutColumns(
     double offeredWidth,
     double forcedMinWidth,
   ) {
@@ -673,11 +724,30 @@ class RenderCssTable extends RenderBox
       return (
         width: used,
         columns: distributeFixedCssTableWidth(hints, math.max(0, used - outer)),
+        spacing: _horizontalSpacing,
       );
     }
     if (width.fixed != null && available.isFinite && width.fixed! > available) {
       // A table is not made wider than its container by its own width.
       width = CssTableWidth.fixed(available);
+    }
+    if (!_measureCells && _columnCount == 1 && available.isFinite) {
+      final outer = _horizontalSpacing * 2;
+      var used =
+          width.fixed ??
+          (width.percent != null
+              ? (available + _percentBasisExtra) * width.percent! / 100 -
+                    _percentInset
+              : available);
+      used = math.max(
+        math.max(used, outer),
+        math.max(forcedMin, _minWidth ?? 0),
+      );
+      return (
+        width: used,
+        columns: [used - outer],
+        spacing: _horizontalSpacing,
+      );
     }
     final layout = layoutCssTableColumns(
       columns: _measureColumns(),
@@ -689,12 +759,20 @@ class RenderCssTable extends RenderBox
       maxWidth: _maxWidth,
       spacing: _horizontalSpacing,
     );
-    return (width: layout.width, columns: layout.columns);
+    return (
+      width: layout.width,
+      columns: layout.columns,
+      spacing: layout.spacing,
+    );
   }
 
-  double _spanWidth(CssTableCellParentData data, List<double> columns) {
+  double _spanWidth(
+    CssTableCellParentData data,
+    List<double> columns,
+    double spacing,
+  ) {
     final span = _columnSpan(data);
-    var width = _horizontalSpacing * (span - 1);
+    var width = spacing * (span - 1);
     for (var c = data.column; c < data.column + span; c++) {
       width += columns[c];
     }
@@ -743,7 +821,7 @@ class RenderCssTable extends RenderBox
     ) {
       final data = _data(child);
       if (!_inGrid(data)) continue;
-      final spanWidth = _spanWidth(data, grid.columns);
+      final spanWidth = _spanWidth(data, grid.columns, grid.spacing);
       cells.add(
         CssTableCellHeight(
           row: data.row,
@@ -777,10 +855,12 @@ class RenderCssTable extends RenderBox
   ({
     double width,
     List<double> columns,
+    double spacing,
     CssTableRowLayout rows,
     Map<RenderBox, double> baselines,
   })
   _dryGrid(BoxConstraints constraints) {
+    final tableHeight = _tableHeight(constraints);
     final grid = _layoutColumns(constraints.maxWidth, constraints.minWidth);
     final cells = <CssTableCellHeight>[];
     final baselines = <RenderBox, double>{};
@@ -792,7 +872,7 @@ class RenderCssTable extends RenderBox
       final data = _data(child);
       if (!_inGrid(data)) continue;
       final cellConstraints = BoxConstraints.tightFor(
-        width: _spanWidth(data, grid.columns),
+        width: _spanWidth(data, grid.columns, grid.spacing),
       );
       final size = child.getDryLayout(cellConstraints);
       double? baseline;
@@ -816,11 +896,12 @@ class RenderCssTable extends RenderBox
       rows: _rowHeights,
       cells: cells,
       spacing: _verticalSpacing,
-      tableHeight: _height,
+      tableHeight: tableHeight,
     );
     return (
       width: grid.width,
       columns: grid.columns,
+      spacing: grid.spacing,
       rows: rows,
       baselines: baselines,
     );
@@ -860,7 +941,7 @@ class RenderCssTable extends RenderBox
       if (!_inGrid(data)) continue;
       final result = child.getDryBaseline(
         stretchedCellConstraints(
-          _spanWidth(data, grid.columns),
+          _spanWidth(data, grid.columns, grid.spacing),
           _spanHeight(data, grid.rows.heights),
         ),
         baseline,
@@ -936,13 +1017,16 @@ class RenderCssTable extends RenderBox
         continue;
       }
       child.layout(
-        BoxConstraints.tightFor(width: _spanWidth(data, columns)),
+        BoxConstraints.tightFor(width: _spanWidth(data, columns, grid.spacing)),
         parentUsesSize: true,
       );
       double? baseline;
       if (data.verticalAlign == CssTableVerticalAlign.baseline) {
         baseline =
-            child.getDistanceToActualBaseline(TextBaseline.alphabetic) ??
+            child.getDistanceToBaseline(
+              TextBaseline.alphabetic,
+              onlyReal: true,
+            ) ??
             _contentBottom(child, data);
         cellBaselines[child] = baseline;
       }
@@ -960,7 +1044,7 @@ class RenderCssTable extends RenderBox
       rows: _rowHeights,
       cells: cells,
       spacing: _verticalSpacing,
-      tableHeight: _height,
+      tableHeight: _tableHeight(constraints),
     );
     final heights = rows.heights;
     // Baseline-aligned content moves down to its row's baseline.
@@ -985,10 +1069,10 @@ class RenderCssTable extends RenderBox
       }
     });
     final lefts = List<double>.filled(_columnCount, 0);
-    var x = _horizontalSpacing;
+    var x = grid.spacing;
     for (var c = 0; c < _columnCount; c++) {
       lefts[c] = x;
-      x += columns[c] + _horizontalSpacing;
+      x += columns[c] + grid.spacing;
     }
     final tops = [for (var r = 0; r < _rowCount; r++) _rowTop(r, heights)];
     final gridWidth = grid.width;
@@ -999,7 +1083,7 @@ class RenderCssTable extends RenderBox
     ) {
       final data = _data(child);
       if (!_inGrid(data)) continue;
-      final spanWidth = _spanWidth(data, columns);
+      final spanWidth = _spanWidth(data, columns, grid.spacing);
       // The cell stretches over its rows. The constraints are not tight, so
       // a cell whose content changes size later (an image decoding after
       // the first frame) still makes this table lay out again.
@@ -1058,7 +1142,10 @@ class RenderCssTable extends RenderBox
     ) {
       final data = _data(child);
       if (!_inGrid(data)) continue;
-      final result = child.getDistanceToActualBaseline(TextBaseline.alphabetic);
+      final result = child.getDistanceToBaseline(
+        TextBaseline.alphabetic,
+        onlyReal: true,
+      );
       if (result != null) return result + data.offset.dy;
     }
     return null;

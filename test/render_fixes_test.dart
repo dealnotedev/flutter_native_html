@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/rendering/css_border_decoration.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_native_html/src/rendering/layout/css_table/render_css_table.dart';
 
 Widget _host(String html, {double? width, HtmlRenderConfig? config}) =>
     MaterialApp(
@@ -426,7 +427,7 @@ void main() {
     );
     expect(_richContaining(tester, 'Merchant')!.textAlign, TextAlign.left);
     expect(_richContaining(tester, 'Xsolla')!.textAlign, TextAlign.right);
-    final table = tester.widget<Table>(find.byType(Table).first);
+    final table = tester.widget<CssTable>(find.byType(CssTable).first);
     final text = _richContaining(tester, 'Merchant')!;
     expect(
       tester.getTopLeft(find.byWidget(text)).dx -
@@ -493,7 +494,7 @@ void main() {
     expect(_richContaining(tester, 'keep')!.text.toPlainText(), ' keep');
   });
 
-  testWidgets('row background is applied to the TableRow', (tester) async {
+  testWidgets('row background paints behind its cells', (tester) async {
     await tester.pumpWidget(
       _host(
         '<table><tbody>'
@@ -501,9 +502,17 @@ void main() {
         '</tbody></table>',
       ),
     );
-    final table = tester.widget<Table>(find.byType(Table));
-    final decoration = table.children.first.decoration as BoxDecoration?;
-    expect(decoration?.color, const Color(0xFFEEEEEE));
+    // Browsers paint a row's background behind each of its cells.
+    final cell = tester
+        .renderObjectList<RenderDecoratedBox>(find.byType(DecoratedBox))
+        .where(
+          (box) =>
+              box.decoration is BoxDecoration &&
+              (box.decoration as BoxDecoration).color ==
+                  const Color(0xFFEEEEEE),
+        )
+        .single;
+    expect(cell.size, tester.getSize(find.byType(CssTable)));
   });
 
   testWidgets('narrow width= cell is not clamped (no char-wrap squish)', (
@@ -650,7 +659,7 @@ void main() {
             width: 330,
           ),
         );
-        final table = tester.getRect(find.byType(Table));
+        final table = tester.getRect(find.byType(CssTable));
         final label = tester.getTopLeft(
           find.byWidget(_richContaining(tester, 'Docs')!),
         );
@@ -989,7 +998,7 @@ void main() {
         width: 400,
       ),
     );
-    expect(tester.getSize(find.byType(Table)).width, greaterThan(40));
+    expect(tester.getSize(find.byType(CssTable)).width, greaterThan(40));
   });
 
   testWidgets('fixed-width table keeps its width and is not stretched', (
@@ -1003,7 +1012,7 @@ void main() {
       ),
     );
     // The table must stay 600px wide instead of filling the 1000px host.
-    expect(tester.getSize(find.byType(Table)).width, 600);
+    expect(tester.getSize(find.byType(CssTable)).width, 600);
   });
 
   testWidgets('text-decoration:none removes the link underline', (
@@ -2125,7 +2134,7 @@ void main() {
       ),
     );
     // Sized to its ~144px content, not stretched across the 600px line.
-    expect(tester.getSize(find.byType(Table)).width, lessThan(200));
+    expect(tester.getSize(find.byType(CssTable)).width, lessThan(200));
   });
 
   testWidgets('table-layout:fixed fits its container (no content overflow)', (
@@ -2143,7 +2152,7 @@ void main() {
       ),
     );
     expect(tester.takeException(), isNull);
-    expect(tester.getSize(find.byType(Table)).width, lessThanOrEqualTo(300));
+    expect(tester.getSize(find.byType(CssTable)).width, lessThanOrEqualTo(300));
   });
 
   testWidgets('empty gutter columns collapse so centred content stays centred', (
@@ -2169,7 +2178,7 @@ void main() {
     final contentCenter =
         tester.getTopLeft(find.byWidget(rt)).dx +
         tester.getSize(find.byWidget(rt)).width / 2;
-    final table = find.byType(Table);
+    final table = find.byType(CssTable);
     final tableCenter =
         tester.getTopLeft(table).dx + tester.getSize(table).width / 2;
     // The content cell fills the row (gutters collapsed), so its text centres on
@@ -2195,7 +2204,7 @@ void main() {
       );
       expect(tester.takeException(), isNull);
       expect(
-        tester.getSize(find.byType(Table)).width,
+        tester.getSize(find.byType(CssTable)).width,
         lessThanOrEqualTo(520.5),
       );
       // The cell fills the remaining 520-60-60=400 (minus cell padding), instead
@@ -2307,9 +2316,9 @@ void main() {
         width: 1000,
       ),
     );
-    final size = tester.getSize(find.byType(Table));
+    final size = tester.getSize(find.byType(CssTable));
     expect(size.width, lessThan(900)); // shrunk to content, not full width
-    expect(tester.getCenter(find.byType(Table)).dx, closeTo(500, 1));
+    expect(tester.getCenter(find.byType(CssTable)).dx, closeTo(500, 1));
   });
 
   testWidgets('inline-block flows inline and does not break the line', (
@@ -2347,7 +2356,7 @@ void main() {
       ),
     );
     final inner = tester
-        .widgetList<Table>(find.byType(Table))
+        .widgetList<CssTable>(find.byType(CssTable))
         .firstWhere((t) => tester.getSize(find.byWidget(t)).width == 200);
     expect(tester.getCenter(find.byWidget(inner)).dx, closeTo(500, 1));
   });
@@ -2425,7 +2434,7 @@ void main() {
     );
     final three = find.byWidget(_richContaining(tester, 'Three')!);
     final four = find.byWidget(_richContaining(tester, 'Four')!);
-    final tables = find.byType(Table);
+    final tables = find.byType(CssTable);
     expect(tables, findsNWidgets(4));
     final thirdTable = tables.at(2);
     final fourthTable = tables.at(3);
@@ -2767,7 +2776,7 @@ void main() {
     final plus = find.byWidget(_richContaining(tester, '+1')!);
     final plusRect = tester.getRect(plus);
     final innerTables = tester
-        .widgetList<Table>(find.byType(Table))
+        .widgetList<CssTable>(find.byType(CssTable))
         .map((table) => find.byWidget(table))
         .where((table) {
           final size = tester.getSize(table);
@@ -2799,7 +2808,7 @@ void main() {
     );
 
     final widestTable = tester
-        .widgetList<Table>(find.byType(Table))
+        .widgetList<CssTable>(find.byType(CssTable))
         .map((table) => tester.getSize(find.byWidget(table)).width)
         .fold<double>(0, (max, width) => width > max ? width : max);
     expect(widestTable, greaterThan(450));
@@ -3180,11 +3189,19 @@ void main() {
         width: 320,
       ),
     );
-    final table = find.byType(Table);
-    final widths = tester.widget<Table>(table).columnWidths!;
-    final renderTable = tester.renderObject<RenderTable>(table);
-    expect(widths[0]!.flex(renderTable.column(0)), isNull);
-    expect(widths[1]!.flex(renderTable.column(1)), 1);
+    // The image cell is an inline-block (in an anonymous cell) at this
+    // width; it keeps about its image's width and the text column takes
+    // the rest of the row instead of the image column taking it all.
+    final widths = tester
+        .renderObject<RenderCssTable>(find.byType(CssTable))
+        .debugColumnWidths;
+    expect(widths, hasLength(2));
+    expect(widths[0], lessThan(widths[1]));
+    final image = tester.getRect(find.byType(Image));
+    final text = tester.getRect(
+      find.byWidget(_richContaining(tester, 'Question text')!),
+    );
+    expect(text.top, lessThan(image.bottom));
   });
 
   testWidgets('three legacy aligned percent tables share one row', (
@@ -3216,12 +3233,11 @@ void main() {
         '<tr><td>Copy</td><td>Button</td></tr></table>',
       ),
     );
-    final table = tester.widget<Table>(find.byType(Table));
-    expect(table.border, isNull);
+    // Only the table's own box is outlined; the cells draw no dividers.
     final outerBorders = tester
         .widgetList<DecoratedBox>(
           find.ancestor(
-            of: find.byType(Table),
+            of: find.byType(CssTable),
             matching: find.byType(DecoratedBox),
           ),
         )
@@ -3327,7 +3343,7 @@ void main() {
         'Get this report for all projects that matter to you',
       )!,
     );
-    final tableRect = tester.getRect(find.byType(Table));
+    final tableRect = tester.getRect(find.byType(CssTable));
     expect(tester.getRect(copy).right, greaterThan(tableRect.center.dx + 50));
   });
 
@@ -3342,11 +3358,15 @@ void main() {
         width: 600,
       ),
     );
-    final table = find.byType(Table);
-    final widths = tester.widget<Table>(table).columnWidths!;
-    final renderTable = tester.renderObject<RenderTable>(table);
-    expect(widths[0]!.flex(renderTable.column(0)), 1);
-    expect(widths[1]!.flex(renderTable.column(1)), 1);
+    // Chrome: both auto columns share the 600px table in proportion to
+    // their max-content widths (Ahem-like 14px test glyphs):
+    // "Top Suggestions" 210 + 2 and "View All Suggestions" 280 + 20px
+    // image + 2, i.e. 212:302 of 600 = 247.5 | 352.5.
+    final widths = tester
+        .renderObject<RenderCssTable>(find.byType(CssTable))
+        .debugColumnWidths;
+    expect(widths[0], closeTo(247.5, 1));
+    expect(widths[1], closeTo(352.5, 1));
   });
 
   testWidgets('@media (max-width) is ignored above the breakpoint', (
@@ -3363,7 +3383,7 @@ void main() {
       ),
     );
     // Rendered wide (>480px): the mobile rule does not apply; table stays 600.
-    expect(tester.getSize(find.byType(Table)).width, 600);
+    expect(tester.getSize(find.byType(CssTable)).width, 600);
   });
 
   testWidgets('@media (max-width) !important applies below the breakpoint', (
@@ -3381,7 +3401,7 @@ void main() {
     );
     // Rendered narrow (<=480px): width:100%!important beats the width="600"
     // attribute, so the table fills the available 400px instead of overflowing.
-    expect(tester.getSize(find.byType(Table)).width, 400);
+    expect(tester.getSize(find.byType(CssTable)).width, 400);
   });
 
   testWidgets('dir="rtl" reverses table column order', (tester) async {
@@ -3789,7 +3809,7 @@ void main() {
       ),
     );
     expect(_decoratedBorder(tester).top.width, 2);
-    expect(tester.getSize(find.byType(Table)).width, greaterThan(400));
+    expect(tester.getSize(find.byType(CssTable)).width, greaterThan(400));
   });
 
   testWidgets('scaled background honors background-position (center top)', (
@@ -4048,18 +4068,16 @@ void main() {
       ),
     );
     expect(tester.takeException(), isNull);
-    for (final t in tester.widgetList<Table>(find.byType(Table))) {
-      final b = t.border;
-      if (b == null) continue;
-      for (final s in [
-        b.top,
-        b.bottom,
-        b.left,
-        b.right,
-        b.horizontalInside,
-        b.verticalInside,
-      ]) {
-        expect(s, BorderSide.none, reason: 'border:0 must not draw a hairline');
+    for (final d in tester.widgetList<DecoratedBox>(
+      find.byType(DecoratedBox),
+    )) {
+      final dec = d.decoration;
+      if (dec is BoxDecoration && dec.border != null) {
+        expect(
+          dec.border!.top,
+          BorderSide.none,
+          reason: 'border:0 must not draw a hairline',
+        );
       }
     }
     // A non-table box with border:0 likewise draws nothing.
@@ -4085,7 +4103,7 @@ void main() {
         '</tbody></table>',
       ),
     );
-    expect(find.byType(Table), findsNothing);
+    expect(find.byType(CssTable), findsNothing);
     expect(find.textContaining('wide header'), findsWidgets);
     expect(tester.takeException(), isNull);
   });

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_native_html/src/rendering/layout/css_table/render_css_table.dart';
 
 Future<void> _pump(
   WidgetTester tester,
@@ -36,11 +37,11 @@ Future<void> _pump(
 
 // On-screen (painted) width — composes the fit transform.
 double _painted(WidgetTester tester) =>
-    tester.getRect(find.byType(Table).first).width;
+    tester.getRect(find.byType(CssTable).first).width;
 
 // Local layout width — the size before the fit transform.
 double _local(WidgetTester tester) =>
-    tester.renderObject<RenderBox>(find.byType(Table).first).size.width;
+    tester.renderObject<RenderBox>(find.byType(CssTable).first).size.width;
 
 String _fixed(int w) =>
     '<table width="$w" cellpadding="0"><tbody><tr><td>content</td></tr></tbody></table>';

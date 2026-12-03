@@ -144,7 +144,10 @@ CssTableRowLayout computeCssTableRowHeights({
         heights.fold<double>(0, (sum, height) => sum + height) +
         spacing * (rowCount + 1);
     var extra = target - grid;
-    if (extra > 0) {
+    // Less than a thousandth of a pixel is rounding (a stretched table cell
+    // offers its height plus a hair, see stretchedCellConstraints). Growing
+    // the rows by it would re-stretch every nested table below.
+    if (extra > 1e-3) {
       final rowsArea = target - spacing * (rowCount + 1);
       final percentRows = <int>[];
       final wanted = <double>[];
