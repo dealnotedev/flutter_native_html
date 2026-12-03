@@ -12,6 +12,8 @@ import '../rendering/link_detector.dart';
 import 'html_color_transform.dart';
 import 'html_image_info.dart';
 import 'html_image_loading.dart';
+import 'html_memory_budget.dart';
+import 'html_preparation_config.dart';
 import 'html_image_report.dart';
 import 'html_image_resolver.dart';
 import 'html_svg.dart';
@@ -296,6 +298,8 @@ class HtmlRenderConfig {
     this.onImageReport,
     this.svgBuilder,
     this.imageLoading = const HtmlImageLoading(),
+    this.preparation,
+    this.memoryBudget,
     this.baseFontSize = 14.0,
     this.defaultColor,
     this.defaultFontFamily,
@@ -571,6 +575,22 @@ class HtmlRenderConfig {
   /// When the message's images decode and release (see [HtmlImageLoading]).
   /// Downloads are never deferred.
   final HtmlImageLoading imageLoading;
+
+  // --- Preparation and memory ---
+
+  /// Background preparation of `HtmlEmailView(html:)` and
+  /// `SliverHtmlEmail(html:)` messages (see [HtmlPreparationConfig]). Null,
+  /// the default, parses every message in the frame that first shows it.
+  /// Compared by value (its placeholder builder by presence); a change
+  /// never parses the message again.
+  final HtmlPreparationConfig? preparation;
+
+  /// How much of a long message a `SliverHtmlEmail` keeps built (see
+  /// [HtmlMemoryBudget]). Null, the default, uses `HtmlMemoryBudget()` in a
+  /// sliver; `HtmlEmailView` builds a message in one piece and only reports
+  /// its usage through [HtmlMemoryBudget.onUsage]. Compared by value (its
+  /// callback by presence); a change never parses the message again.
+  final HtmlMemoryBudget? memoryBudget;
 
   // --- Styling ---
 
@@ -991,6 +1011,10 @@ class HtmlRenderConfig {
     HtmlSvgBuilder? svgBuilder,
     bool clearSvgBuilder = false,
     HtmlImageLoading? imageLoading,
+    HtmlPreparationConfig? preparation,
+    bool clearPreparation = false,
+    HtmlMemoryBudget? memoryBudget,
+    bool clearMemoryBudget = false,
     double? baseFontSize,
     Color? defaultColor,
     bool clearDefaultColor = false,
@@ -1128,6 +1152,8 @@ class HtmlRenderConfig {
       ),
       svgBuilder: pick(svgBuilder, this.svgBuilder, clearSvgBuilder),
       imageLoading: imageLoading ?? this.imageLoading,
+      preparation: pick(preparation, this.preparation, clearPreparation),
+      memoryBudget: pick(memoryBudget, this.memoryBudget, clearMemoryBudget),
       baseFontSize: baseFontSize ?? this.baseFontSize,
       defaultColor: pick(defaultColor, this.defaultColor, clearDefaultColor),
       defaultFontFamily: pick(
@@ -1272,6 +1298,8 @@ class HtmlRenderConfig {
         (other.onImageReport == null) == (onImageReport == null) &&
         (other.svgBuilder == null) == (svgBuilder == null) &&
         other.imageLoading == imageLoading &&
+        other.preparation == preparation &&
+        other.memoryBudget == memoryBudget &&
         other.baseFontSize == baseFontSize &&
         other.defaultColor == defaultColor &&
         other.defaultFontFamily == defaultFontFamily &&
@@ -1344,6 +1372,8 @@ class HtmlRenderConfig {
     onImageReport == null,
     svgBuilder == null,
     imageLoading,
+    preparation,
+    memoryBudget,
     baseFontSize,
 
     defaultColor,
