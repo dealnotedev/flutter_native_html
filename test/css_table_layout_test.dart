@@ -370,6 +370,25 @@ void main() {
       expect(tester.getRect(find.byType(CssTable)).right, 600);
     });
 
+    testWidgets('taps reach the cell under them in a right-to-left table', (
+      tester,
+    ) async {
+      final taps = <String>[];
+      await _pump(
+        tester,
+        '<table dir="rtl"><tr>'
+        '<td><a href="https://example.com/one">One</a></td>'
+        '<td><a href="https://example.com/two">Two</a></td></tr></table>',
+        config: HtmlRenderConfig(
+          enableTextSelection: false,
+          links: HtmlLinkCallbacks(onTap: (link) => taps.add(link.url)),
+        ),
+      );
+      await tester.tap(find.text('Two', findRichText: true));
+      await tester.tap(find.text('One', findRichText: true));
+      expect(taps, ['https://example.com/two', 'https://example.com/one']);
+    });
+
     testWidgets('the header group renders first and the footer last', (
       tester,
     ) async {
@@ -400,6 +419,47 @@ void main() {
         _rect(tester, 'Top').bottom,
         lessThanOrEqualTo(_rect(tester, 'Grid').top),
       );
+    });
+  });
+
+  group('display:table', () {
+    testWidgets('table-row boxes share one column grid', (tester) async {
+      // Chrome: the first column is as wide as "Longest first" (182px) in
+      // both rows.
+      await _pump(
+        tester,
+        '<div style="display:table">'
+        '<div style="display:table-row">'
+        '<div style="display:table-cell">A</div>'
+        '<div style="display:table-cell">Longer text</div></div>'
+        '<div style="display:table-row">'
+        '<div style="display:table-cell">Longest first</div>'
+        '<div style="display:table-cell">B</div></div></div>',
+      );
+      expect(_rect(tester, 'Longer text').left, 13 * 14);
+      expect(_rect(tester, 'B').left, 13 * 14);
+    });
+
+    testWidgets('a table-header-group box renders first', (tester) async {
+      await _pump(
+        tester,
+        '<div style="display:table">'
+        '<div style="display:table-row"><div style="display:table-cell">'
+        'Body</div></div>'
+        '<div style="display:table-header-group"><div style="display:table-row">'
+        '<div style="display:table-cell">Head</div></div></div></div>',
+      );
+      expect(_rect(tester, 'Head').top, lessThan(_rect(tester, 'Body').top));
+    });
+
+    testWidgets('percentage table-cell widths share the table', (tester) async {
+      await _pump(
+        tester,
+        '<div style="display:table;width:100%">'
+        '<div style="display:table-cell;width:25%">A</div>'
+        '<div style="display:table-cell;width:75%">B</div></div>',
+      );
+      expect(_columns(tester), _widths([150, 450]));
     });
   });
 
