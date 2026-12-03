@@ -63,6 +63,10 @@ class FlexLayout {
     if (!canNestLayout(session.owner, session.config.maxLayoutNesting)) {
       return [session.blocks.buildBlockResult(element, ctx)];
     }
+    final (:clears, :clearSide) = session.blocks.clearanceOf(
+      element,
+      ctx.style,
+    );
     return [
       BlockResult.collapsible(
         // A flex container does not overlap floats.
@@ -79,6 +83,8 @@ class FlexLayout {
           session.rootStyle.resolvedFontSize,
         ),
         margins: ownMarginsOf(ctx.style, session.rootStyle.resolvedFontSize),
+        clears: clears,
+        clearSide: clearSide,
       ),
     ];
   }

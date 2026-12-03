@@ -277,6 +277,17 @@ void main() {
       expect(_rect(tester, 'B'), const Rect.fromLTWH(50, 0, 16, 20));
     });
 
+    testWidgets('the items of a flex list keep their markers', (tester) async {
+      // A flex item of display:list-item stays a list item.
+      await _pump(
+        tester,
+        '<ul style="display:flex;margin:0"><li style="width:80px">A</li>'
+        '<li style="width:80px">B</li></ul>',
+      );
+      expect(find.byType(CssListMarkerSymbol), findsNWidgets(2));
+      expect(_at(tester, 'B').dx, 120);
+    });
+
     testWidgets('a flex list item lays its children out as flex items', (
       tester,
     ) async {
@@ -318,6 +329,19 @@ void main() {
       );
       expect(_rect(tester, 'A'), const Rect.fromLTWH(368, 0, 16, 20));
       expect(_rect(tester, 'B'), const Rect.fromLTWH(384, 0, 16, 20));
+    });
+
+    testWidgets('a clearing flex container starts below the floats', (
+      tester,
+    ) async {
+      // clear:both moves the flex box below the 40px float; without it the
+      // box would sit beside the float at x 100.
+      await _pump(
+        tester,
+        '<div style="float:left;width:100px;height:40px"></div>'
+        '<div style="display:flex;clear:both"><span>A</span></div>',
+      );
+      expect(_rect(tester, 'A'), const Rect.fromLTWH(0, 40, 16, 20));
     });
 
     testWidgets('a flex link keeps its vertical margins', (tester) async {
