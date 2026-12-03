@@ -2,9 +2,11 @@ import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
 import 'css_color.dart';
+import 'css_declaration_expander.dart';
 import 'css_declaration_mapper.dart';
 import 'css_length.dart';
 import 'css_parser.dart';
+import 'css_property_registry.dart';
 import 'css_selector.dart';
 import 'css_stylesheet.dart';
 import 'css_variables.dart';
@@ -165,7 +167,11 @@ class StyleResolver {
         in declarations.values.entries) {
       if (property.startsWith('--')) continue;
       final value = variables.resolve(raw);
-      if (value == null) continue;
+      // Invalid at computed-value time: the property behaves as `unset`.
+      if (value == null) {
+        values[property] = 'unset';
+        continue;
+      }
       final shorthand = declarations.pendingShorthands[property];
       if (shorthand == null && identical(value, raw)) {
         // Nothing was substituted (resolve returns a value without `var(`
@@ -183,15 +189,19 @@ class StyleResolver {
               ? value
               : _expandedShorthands.putIfAbsent(
                   (shorthand, value),
-                  () => CssDeclarationMapper.expandShorthand(shorthand, value),
+                  () => CssDeclarationExpander.expand(shorthand, value),
                 )?[property];
-          return longhand != null &&
-                  CssDeclarationMapper.accepts(property, longhand)
+          if (longhand == null) return null;
+          // Properties the renderer does not model pass through unchecked.
+          return CssPropertyRegistry.lookup(property) == null ||
+                  CssPropertyRegistry.isValidValue(property, longhand)
               ? longhand
               : null;
         },
       );
-      if (computed != null) values[property] = computed;
+      // A substituted value that does not parse is invalid at computed-value
+      // time: `unset`, not the user-agent or presentational value.
+      values[property] = computed ?? 'unset';
     }
     return values;
   }
@@ -299,11 +309,16 @@ class StyleResolver {
     }
     // Compute related values together: line-height and letter-spacing depend
     // on the final font-size even when they originate in different layers.
+    final viewportWidth = mediaEnvironment.width;
     var result = base.merge(
       CssDeclarationMapper.map(
         declarations,
         parentFontSize: parentFontSize,
-        rootFontSize: rootFontSize,
+        rootFontSize: _remBaseFor(element),
+        mediumFontSize: rootFontSize,
+        viewportWidth: viewportWidth.isFinite ? viewportWidth : null,
+        viewportHeight: mediaEnvironment.height,
+        colorScheme: () => _systemColorScheme(element),
         resolveParentStyle: () => _resolveParentStyle(element),
         elementFontSize: base.resolvedFontSize,
         inheritedFontFamilies: inherited.fontFamilies,
@@ -389,6 +404,56 @@ class StyleResolver {
     }
     _cache[element] = (inherited: inherited, result: result);
     return result;
+  }
+
+  /// What `rem` is relative to on [element]: the computed font size of the
+  /// root (`html`) element. On the root element itself `rem` refers to the
+  /// initial font size, [rootFontSize].
+  double _remBaseFor(dom.Element element) {
+    final root = _rootOf(element);
+    if (identical(root, element)) return rootFontSize;
+    return _rootElementFontSizes[root] ??= resolve(
+      root,
+      rootStyle.inheritedOnly(),
+    ).resolvedFontSize;
+  }
+
+  final _rootElementFontSizes = <dom.Element, double>{};
+
+  /// The topmost ancestor of [element] (itself when it has no parent),
+  /// memoized along the path so a deep tree is walked once.
+  dom.Element _rootOf(dom.Element element) {
+    final path = <dom.Element>[];
+    dom.Element current = element;
+    dom.Element root;
+    while (true) {
+      final known = _roots[current];
+      if (known != null) {
+        root = known;
+        break;
+      }
+      path.add(current);
+      final parent = current.parent;
+      if (parent == null) {
+        root = current;
+        break;
+      }
+      current = parent;
+    }
+    for (final visited in path) {
+      _roots[visited] = root;
+    }
+    return root;
+  }
+
+  final _roots = <dom.Element, dom.Element>{};
+
+  /// The scheme the system colours of [element] use: dark only when the
+  /// view is dark and the element's `color-scheme` allows dark.
+  Brightness _systemColorScheme(dom.Element element) {
+    if (brightness != Brightness.dark) return Brightness.light;
+    final scheme = colorSchemeFor(element)?.toLowerCase() ?? '';
+    return scheme.contains('dark') ? Brightness.dark : Brightness.light;
   }
 
   /// A td/th `align` presentation hint applies to an immediate block child's

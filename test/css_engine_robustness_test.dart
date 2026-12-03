@@ -91,9 +91,14 @@ void main() {
               CssParser.parseInlineDeclarations('$property:#fff $value'),
           ];
         });
-        // Unclosed, so never an image.
+        // CSS Syntax 3 closes a `url(` left open at the end of the input:
+        // it is still a URL token, and Chrome loads `x`. The shorthand and
+        // `background-image` keep it; the other properties reject it.
         for (final decls in parsed) {
-          expect(decls.values['background-image'], anyOf(isNull, 'none'));
+          expect(
+            decls.values['background-image'],
+            anyOf(isNull, 'none', startsWith('url(')),
+          );
         }
         final styles = _withinBudget(
           'resolve',
@@ -102,7 +107,7 @@ void main() {
             css: 'div{background-image:$value}',
           ),
         );
-        expect(styles.last.$2.backgroundImage, isNull);
+        expect(styles.last.$2.backgroundImage, anyOf(isNull, 'x'));
       });
     }
 

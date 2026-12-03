@@ -215,9 +215,11 @@ void main() {
       rootStyle: const HtmlStyle(),
       matchContext: context,
     );
+    // A refused substitution is invalid at computed-value time, so the
+    // property is `unset` (inherited for color), not the UA value.
     expect(
-      dropped.computedDeclarationsFor(document.querySelector('.a')!),
-      isNot(contains('color')),
+      dropped.computedDeclarationsFor(document.querySelector('.a')!)['color'],
+      'unset',
     );
   });
 }

@@ -24,8 +24,8 @@ class CssBorderDecoration extends Decoration {
       side != null &&
       side.width > 0 &&
       side.color.a > 0 &&
-      side.style != CssBorderStyle.none &&
-      side.style != CssBorderStyle.solid;
+      !side.style.isNone &&
+      !side.style.paintsSolid;
 
   @override
   BoxPainter createBoxPainter([VoidCallback? onChanged]) =>

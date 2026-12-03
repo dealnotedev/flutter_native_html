@@ -76,6 +76,7 @@ class BoxDecorator {
       style.padding?.resolve(fontSize: fontSize, rootFontSize: rootFontSize),
     );
     final percentInsets = percentPadding(style.padding);
+    final percentOffsets = percentPaddingOffsets(style.padding);
     final hidden = style.visibilityHidden == true;
     final border = style.borders?.toBorder();
     final background = hidden ? null : style.backgroundColor;
@@ -87,11 +88,16 @@ class BoxDecorator {
     // outer box — otherwise the padding would shift the image too (e.g. a star
     // bullet would slide right onto the text instead of staying at the left).
     var containerPadding = fixedPadding;
-    var applyPercentInside = percentInsets != EdgeInsets.zero;
+    var applyPercentInside =
+        percentInsets != EdgeInsets.zero || percentOffsets != EdgeInsets.zero;
     if (style.backgroundImage != null &&
         (fixedPadding != null || applyPercentInside)) {
       if (applyPercentInside) {
-        content = PercentPadding(fractions: percentInsets, child: content);
+        content = PercentPadding(
+          fractions: percentInsets,
+          offsets: percentOffsets,
+          child: content,
+        );
       }
       if (fixedPadding != null) {
         content = Padding(padding: fixedPadding, child: content);
@@ -124,8 +130,8 @@ class BoxDecorator {
         side == null ||
             side.width <= 0 ||
             !side.width.isFinite ||
-            side.style == CssBorderStyle.none ||
-            side.style == CssBorderStyle.solid
+            side.style.isNone ||
+            side.style.paintsSolid
         ? 0
         : side.width;
     final patternedInsets = style.borders == null
@@ -164,30 +170,35 @@ class BoxDecorator {
     // So a `display:table-cell` div must not size itself — its anonymous-table
     // parent (CssTableLayout) reads the width and lays the columns.
     final isTableCell = style.display == CssDisplay.tableCell;
+    // A math function with a percentage (`calc(100% - 40px)`) in any of the
+    // widths: CssWidthBox resolves all three against the containing block.
+    final calcSizing =
+        !isTableCell &&
+        (style.width?.isCalc == true ||
+            style.minWidth?.isCalc == true ||
+            style.maxWidth?.isCalc == true);
     final percentWidth =
-        !isTableCell && style.width?.unit == CssLengthUnit.percent
+        !isTableCell &&
+            !calcSizing &&
+            style.width?.unit == CssLengthUnit.percent
         ? style.width!.value / 100.0
         : null;
-    final declaredWidth = isTableCell
+    final declaredWidth = isTableCell || calcSizing
         ? null
         : resolveAbsoluteLength(style.width, fontSize, rootFontSize);
     final width = declaredWidth == null
         ? null
         : declaredWidth + horizontalBoxExtra;
     session.noteFixedWidth(width);
-    final declaredMaxWidth = resolveAbsoluteLength(
-      style.maxWidth,
-      fontSize,
-      rootFontSize,
-    );
+    final declaredMaxWidth = calcSizing
+        ? null
+        : resolveAbsoluteLength(style.maxWidth, fontSize, rootFontSize);
     final maxWidth = declaredMaxWidth == null
         ? null
         : declaredMaxWidth + horizontalBoxExtra;
-    final declaredMinWidth = resolveAbsoluteLength(
-      style.minWidth,
-      fontSize,
-      rootFontSize,
-    );
+    final declaredMinWidth = calcSizing
+        ? null
+        : resolveAbsoluteLength(style.minWidth, fontSize, rootFontSize);
     final minWidth = declaredMinWidth == null
         ? null
         : declaredMinWidth + horizontalBoxExtra;
@@ -225,6 +236,7 @@ class BoxDecorator {
         !hasDecoration &&
         width == null &&
         percentWidth == null &&
+        !calcSizing &&
         minWidth == null &&
         maxWidth == null &&
         height == null &&
@@ -255,7 +267,11 @@ class BoxDecorator {
           ? Clip.antiAlias
           : Clip.none,
       child: applyPercentInside
-          ? PercentPadding(fractions: percentInsets, child: content)
+          ? PercentPadding(
+              fractions: percentInsets,
+              offsets: percentOffsets,
+              child: content,
+            )
           : content,
     );
     if (clipNonuniformBorder) {
@@ -283,6 +299,22 @@ class BoxDecorator {
                   (maxWidth ?? double.infinity) + (margin?.horizontal ?? 0),
               child: result,
             );
+    }
+
+    if (calcSizing) {
+      result = CssWidthBox(
+        width: style.width,
+        minWidth: style.minWidth,
+        maxWidth: style.maxWidth,
+        fontSize: fontSize,
+        rootFontSize: rootFontSize,
+        extra: horizontalBoxExtra + (margin?.horizontal ?? 0),
+        shrinkWrap: inline,
+        alignment: inline
+            ? Alignment.topLeft
+            : blockAlignment(style, useTextAlign: false),
+        child: result,
+      );
     }
 
     if (maxWidth != null && percentWidth == null) {

@@ -1,12 +1,20 @@
-/// The CSS properties the renderer understands, with their inheritance and
-/// initial values.
+/// The CSS properties the renderer understands, with their inheritance,
+/// initial values and value grammars.
 ///
-/// Internal to the package. `@supports` declaration tests consult it today;
-/// the value parsers of the cascade use it to expand shorthands and to reset
-/// properties to their initial values.
+/// Internal to the package. The declaration parser drops a declaration
+/// whose value does not match its property's grammar
+/// ([CssPropertyRegistry.isValidValue]), so an earlier valid declaration of
+/// the same property still applies; `@supports` declaration tests use the
+/// same check. The cascade uses the inheritance flags and initial values
+/// for the CSS-wide keywords.
 library;
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+
+import 'css_declaration_expander.dart';
+import 'css_length.dart';
+import 'css_tokenizer.dart';
+import 'css_values.dart';
 
 /// What the renderer knows about one CSS property.
 @immutable
@@ -63,14 +71,40 @@ abstract final class CssPropertyRegistry {
     return info?.inherited ?? false;
   }
 
-  /// Whether `name: value` is a declaration the renderer accepts.
+  /// Whether `name: value` is a declaration the renderer accepts: a
+  /// supported property ([isSupported]) whose value matches the property's
+  /// grammar, a CSS-wide keyword, or a value with `var()` (checked again
+  /// after substitution). A custom property accepts any value that is not
+  /// blank, and `all` only the CSS-wide keywords.
   ///
-  /// For now this means a supported property ([isSupported]) with a value
-  /// that is not blank. The value grammars of each property will replace
-  /// this check; until then `@supports (display: grid)` is true because
-  /// `display` is supported.
-  static bool isValidValue(String property, String value) =>
-      isSupported(property) && value.trim().isNotEmpty;
+  /// Values that are valid CSS but that the renderer cannot render are
+  /// rejected too (`display: grid`, `width: -webkit-fill-available`), so
+  /// that the fallback declared before them applies.
+  static bool isValidValue(String property, String value) {
+    if (value.trim().isEmpty) return false;
+    final name = cssAsciiLowerCase(property);
+    if (_isCustomProperty(name)) return true;
+    final target = _aliases[name] ?? name;
+    if (lookup(target) == null && target != 'all') return false;
+    if (CssValues.wideKeyword(value) != null) return true;
+    if (target == 'all') return false;
+    if (CssValues.hasVar(value)) return true;
+    return CssDeclarationExpander.expand(target, value) != null;
+  }
+
+  /// Whether [value] (not a CSS-wide keyword) matches the grammar of the
+  /// longhand [name] (lower case). False for shorthands and unknown names.
+  static bool isValidLonghand(String name, String value) {
+    final grammar = _grammars[name];
+    return grammar != null && grammar(value);
+  }
+
+  /// Every supported longhand that the `all` shorthand sets: all of them
+  /// except `direction`.
+  static final List<String> allLonghands = List.unmodifiable([
+    for (final info in _all)
+      if (!info.isShorthand && info.name != 'direction') info.name,
+  ]);
 
   /// Every listed property, longhands and shorthands, in a stable order.
   static List<CssPropertyInfo> get all => _all;
@@ -116,12 +150,23 @@ abstract final class CssPropertyRegistry {
     CssPropertyInfo('font-size', inherited: true, initial: 'medium'),
     CssPropertyInfo('line-height', inherited: true, initial: 'normal'),
     CssPropertyInfo('font-family', inherited: true),
+    CssPropertyInfo('font-variant-caps', inherited: true, initial: 'normal'),
+    CssPropertyInfo('font-variant-numeric', inherited: true, initial: 'normal'),
+    CssPropertyInfo(
+      'font-variant',
+      inherited: true,
+      longhands: ['font-variant-caps', 'font-variant-numeric'],
+    ),
+    CssPropertyInfo('font-stretch', inherited: true, initial: 'normal'),
     CssPropertyInfo(
       'font',
       inherited: true,
       longhands: [
         'font-style',
+        'font-variant-caps',
+        'font-variant-numeric',
         'font-weight',
+        'font-stretch',
         'font-size',
         'line-height',
         'font-family',
@@ -276,5 +321,246 @@ abstract final class CssPropertyRegistry {
     ),
     CssPropertyInfo('align-items', inherited: false, initial: 'normal'),
     CssPropertyInfo('justify-content', inherited: false, initial: 'normal'),
+    CssPropertyInfo('row-gap', inherited: false, initial: 'normal'),
+    CssPropertyInfo('column-gap', inherited: false, initial: 'normal'),
+    CssPropertyInfo(
+      'gap',
+      inherited: false,
+      longhands: ['row-gap', 'column-gap'],
+    ),
   ]);
+
+  // --- Value grammars ---
+
+  /// The grammar of each supported longhand; values are never CSS-wide
+  /// keywords or `var()` references here.
+  static final Map<String, bool Function(String)> _grammars = {
+    for (final name in const [
+      'color',
+      'background-color',
+      'text-decoration-color',
+      'border-top-color',
+      'border-right-color',
+      'border-bottom-color',
+      'border-left-color',
+    ])
+      name: CssValues.isColor,
+    'color-scheme': _colorScheme,
+    'opacity': (v) => _single(v, (c) => CssValues.numberOrPercent(c) != null),
+    'background-image': _backgroundImage,
+    'background-position': (v) =>
+        CssValues.backgroundPosition(
+          v,
+          fontSize: 16,
+          rootFontSize: 16,
+          viewportWidth: 100,
+          viewportHeight: 100,
+        ) !=
+        null,
+    'background-size': _backgroundSize,
+    'background-repeat': (v) => CssValues.backgroundRepeat(v) != null,
+    'font-style': (v) => CssValues.fontStyle(v) != null,
+    'font-weight': (v) =>
+        CssValues.fontWeight(v, parent: FontWeight.normal) != null,
+    // Any viewport resolves the units: only the syntax is checked.
+    'font-size': (v) =>
+        CssValues.fontSize(
+          v,
+          parent: 16,
+          root: 16,
+          medium: 16,
+          viewportWidth: 100,
+          viewportHeight: 100,
+        ) !=
+        null,
+    'line-height': _lineHeight,
+    'font-family': (v) => CssValues.fontFamilies(v) != null,
+    'font-variant-caps': (v) => CssValues.fontVariantCaps(v) != null,
+    'font-variant-numeric': (v) => CssValues.fontVariantNumeric(v) != null,
+    'font-stretch': (v) => CssValues.fontStretch(v) != null,
+    'letter-spacing': (v) =>
+        CssValues.keyword(v) == 'normal' ||
+        CssValues.lengthOf(v, percentages: false) != null,
+    'text-align': (v) => CssValues.textAlign(v) != null,
+    'text-transform': (v) => CssValues.textTransform(v) != null,
+    'text-decoration-line': _textDecorationLine,
+    'text-overflow': (v) => _keywordIn(v, const {'clip', 'ellipsis'}),
+    'white-space': (v) => CssValues.whiteSpace(v) != null,
+    'word-break': (v) => CssValues.wordBreak(v) != null,
+    'overflow-wrap': (v) => CssValues.overflowWrap(v) != null,
+    'direction': (v) => _keywordIn(v, const {'ltr', 'rtl'}),
+    'vertical-align': (v) => CssValues.verticalAlign(v) != null,
+    'visibility': (v) => _keywordIn(v, const {'visible', 'hidden', 'collapse'}),
+    'pointer-events': (v) => _keywordIn(v, const {
+      'auto',
+      'none',
+      'visiblepainted',
+      'visiblefill',
+      'visiblestroke',
+      'visible',
+      'painted',
+      'fill',
+      'stroke',
+      'all',
+      'bounding-box',
+    }),
+    'list-style-type': (v) => CssValues.listStyleType(v) != null,
+    'display': (v) => CssValues.display(v) != null,
+    'box-sizing': (v) => CssValues.boxSizing(v) != null,
+    for (final name in const ['width', 'height', 'min-width', 'min-height'])
+      name: (v) =>
+          CssValues.keyword(v) == 'auto' ||
+          CssValues.lengthOf(v, negative: false) != null,
+    for (final name in const ['max-width', 'max-height'])
+      name: (v) =>
+          CssValues.keyword(v) == 'none' ||
+          CssValues.lengthOf(v, negative: false) != null,
+    'aspect-ratio': _aspectRatio,
+    for (final side in const ['top', 'right', 'bottom', 'left']) ...{
+      'margin-$side': (v) =>
+          _single(v, (c) => CssLength.fromComponent(c) != null),
+      'padding-$side': (v) => CssValues.lengthOf(v, negative: false) != null,
+      'border-$side-width': (v) => CssValues.borderWidthOf(v) != null,
+      'border-$side-style': (v) => CssValues.borderStyle(v) != null,
+    },
+    for (final corner in const [
+      'top-left',
+      'top-right',
+      'bottom-right',
+      'bottom-left',
+    ])
+      'border-$corner-radius': (v) => CssValues.cornerRadius(v) != null,
+    'border-collapse': (v) => _keywordIn(v, const {'collapse', 'separate'}),
+    'border-spacing': _borderSpacing,
+    'table-layout': (v) => _keywordIn(v, const {'auto', 'fixed'}),
+    'float': (v) => _keywordIn(v, const {
+      'none',
+      'left',
+      'right',
+      'inline-start',
+      'inline-end',
+    }),
+    'clear': (v) => _keywordIn(v, const {
+      'none',
+      'left',
+      'right',
+      'both',
+      'inline-start',
+      'inline-end',
+    }),
+    for (final name in const ['overflow-x', 'overflow-y'])
+      name: (v) =>
+          _keywordIn(v, const {'visible', 'hidden', 'clip', 'scroll', 'auto'}),
+    'object-fit': (v) => CssValues.objectFit(v) != null,
+    'flex-direction': (v) => _keywordIn(v, const {'row', 'column'}),
+    'flex-wrap': (v) => _keywordIn(v, const {'nowrap', 'wrap'}),
+    for (final name in const ['flex-grow', 'flex-shrink'])
+      name: (v) => CssValues.numberOf(v, min: 0) != null,
+    'flex-basis': (v) =>
+        _keywordIn(v, const {'auto', 'content'}) ||
+        CssValues.lengthOf(v, negative: false) != null,
+    'align-items': (v) => CssValues.alignItems(v) != null,
+    'justify-content': (v) => CssValues.justifyContent(v) != null,
+    for (final name in const ['row-gap', 'column-gap'])
+      name: (v) =>
+          CssValues.keyword(v) == 'normal' ||
+          CssValues.lengthOf(v, negative: false) != null,
+  };
+
+  static bool _keywordIn(String value, Set<String> keywords) =>
+      keywords.contains(CssValues.keyword(value));
+
+  static bool _single(String value, bool Function(CssComponentValue) test) {
+    final component = CssValues.single(value);
+    return component != null && test(component);
+  }
+
+  static bool _colorScheme(String value) {
+    final words = CssValues.words(value);
+    if (words.isEmpty) return false;
+    final names = [for (final word in words) CssValues.ident(word)];
+    if (names.contains(null)) return false;
+    if (names.length == 1 && names.single == 'normal') return true;
+    if (names.contains('normal')) return false;
+    final schemes = names.where((name) => name != 'only').length;
+    final only = names.length - schemes;
+    return schemes > 0 && only <= 1;
+  }
+
+  /// `background-image`: layers the renderer draws (`none`, `url()`,
+  /// `linear-gradient()`); other images are dropped so a fallback applies.
+  static bool _backgroundImage(String value) {
+    for (final layer in CssValues.commaGroups(value)) {
+      if (layer.length != 1) return false;
+      final word = layer.single;
+      if (CssValues.ident(word) != 'none' && !CssValues.isRenderedImage(word)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  static bool _backgroundSize(String value) {
+    final words = CssValues.words(value);
+    if (words.length == 1) {
+      final name = CssValues.ident(words.single);
+      if (name == 'cover' || name == 'contain') return true;
+    }
+    if (words.isEmpty || words.length > 2) return false;
+    return words.every(
+      (word) =>
+          CssValues.ident(word) == 'auto' ||
+          CssValues.length(word, negative: false) != null,
+    );
+  }
+
+  static bool _lineHeight(String value) {
+    final component = CssValues.single(value);
+    if (component == null) return false;
+    if (CssValues.ident(component) == 'normal') return true;
+    return CssValues.number(component, min: 0) != null ||
+        CssValues.length(component, negative: false) != null;
+  }
+
+  static bool _textDecorationLine(String value) {
+    final words = CssValues.words(value);
+    if (words.isEmpty) return false;
+    final names = [for (final word in words) CssValues.ident(word)];
+    if (names.length == 1 && names.single == 'none') return true;
+    const lines = {'underline', 'overline', 'line-through', 'blink'};
+    return names.every(lines.contains) && names.toSet().length == names.length;
+  }
+
+  static bool _aspectRatio(String value) {
+    final words = CssValues.words(value);
+    var auto = false;
+    final ratio = <CssComponentValue>[];
+    for (final word in words) {
+      if (CssValues.ident(word) == 'auto' && !auto) {
+        auto = true;
+      } else {
+        ratio.add(word);
+      }
+    }
+    if (ratio.isEmpty) return auto && words.length == 1;
+    // `<number [0,inf]> [ / <number [0,inf]> ]?`
+    if (ratio.length != 1 && ratio.length != 3) return false;
+    if (CssValues.number(ratio[0], min: 0) == null) return false;
+    if (ratio.length == 3) {
+      final slash = ratio[1];
+      return slash is CssDelimToken &&
+          slash.value == '/' &&
+          CssValues.number(ratio[2], min: 0) != null;
+    }
+    return true;
+  }
+
+  static bool _borderSpacing(String value) {
+    final words = CssValues.words(value);
+    if (words.isEmpty || words.length > 2) return false;
+    return words.every(
+      (word) =>
+          CssValues.length(word, percentages: false, negative: false) != null,
+    );
+  }
 }

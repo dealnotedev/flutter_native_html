@@ -33,7 +33,130 @@ enum CssBoxSizing { contentBox, borderBox }
 
 enum CssBackgroundRepeat { repeat, repeatX, repeatY, noRepeat }
 
-enum CssBorderStyle { none, solid, dashed, dotted, doubleLine }
+/// CSS `border-style` values. Every CSS style is a distinct value; `hidden`
+/// draws nothing like `none`.
+enum CssBorderStyle {
+  none,
+  solid,
+  dashed,
+  dotted,
+  doubleLine,
+
+  /// `hidden`: no border, like [none] (it differs only in how collapsed
+  /// table borders resolve conflicts).
+  hidden,
+
+  /// `groove`, painted as a solid line until 3D shading is implemented.
+  groove,
+
+  /// `ridge`, painted as a solid line until 3D shading is implemented.
+  ridge,
+
+  /// `inset`, painted as a solid line until 3D shading is implemented.
+  inset,
+
+  /// `outset`, painted as a solid line until 3D shading is implemented.
+  outset;
+
+  /// Whether a side of this style is painted as one solid line: [solid]
+  /// and, for now, the 3D styles.
+  bool get paintsSolid =>
+      this == solid ||
+      this == groove ||
+      this == ridge ||
+      this == inset ||
+      this == outset;
+
+  /// Whether a side of this style draws nothing ([none] or [hidden]).
+  bool get isNone => this == none || this == hidden;
+}
+
+/// CSS `font-variant-caps` values. Parsed into [HtmlStyle.fontVariantCaps];
+/// not yet rendered.
+enum CssFontVariantCaps {
+  normal,
+  smallCaps,
+  allSmallCaps,
+  petiteCaps,
+  allPetiteCaps,
+  unicase,
+  titlingCaps,
+}
+
+/// The figure style of `font-variant-numeric`.
+enum CssNumericFigure { lining, oldstyle }
+
+/// The figure spacing of `font-variant-numeric`.
+enum CssNumericSpacing { proportional, tabular }
+
+/// The fraction style of `font-variant-numeric`.
+enum CssNumericFraction { diagonal, stacked }
+
+/// A computed `font-variant-numeric` value. Parsed into
+/// [HtmlStyle.fontVariantNumeric]; not yet rendered.
+@immutable
+class CssFontVariantNumeric {
+  /// Creates a value; every part defaults to `normal`.
+  const CssFontVariantNumeric({
+    this.figure,
+    this.spacing,
+    this.fraction,
+    this.ordinal = false,
+    this.slashedZero = false,
+  });
+
+  /// `font-variant-numeric: normal`.
+  static const CssFontVariantNumeric normal = CssFontVariantNumeric();
+
+  /// `lining-nums` or `oldstyle-nums`; null for normal.
+  final CssNumericFigure? figure;
+
+  /// `proportional-nums` or `tabular-nums`; null for normal.
+  final CssNumericSpacing? spacing;
+
+  /// `diagonal-fractions` or `stacked-fractions`; null for normal.
+  final CssNumericFraction? fraction;
+
+  /// `ordinal`.
+  final bool ordinal;
+
+  /// `slashed-zero`.
+  final bool slashedZero;
+
+  /// Whether this is `normal`.
+  bool get isNormal =>
+      figure == null &&
+      spacing == null &&
+      fraction == null &&
+      !ordinal &&
+      !slashedZero;
+
+  @override
+  bool operator ==(Object other) =>
+      other is CssFontVariantNumeric &&
+      other.figure == figure &&
+      other.spacing == spacing &&
+      other.fraction == fraction &&
+      other.ordinal == ordinal &&
+      other.slashedZero == slashedZero;
+
+  @override
+  int get hashCode =>
+      Object.hash(figure, spacing, fraction, ordinal, slashedZero);
+
+  @override
+  String toString() {
+    if (isNormal) return 'CssFontVariantNumeric.normal';
+    final parts = [
+      if (figure != null) figure!.name,
+      if (spacing != null) spacing!.name,
+      if (fraction != null) fraction!.name,
+      if (ordinal) 'ordinal',
+      if (slashedZero) 'slashedZero',
+    ];
+    return 'CssFontVariantNumeric(${parts.join(', ')})';
+  }
+}
 
 /// A simplified, side-aware box edge (margin/padding) expressed in CSS lengths
 /// so it can be resolved against the current font size and container width.
@@ -127,8 +250,9 @@ class CssBorders {
     BorderSide side(CssBorderSide? s) {
       if (s == null) return BorderSide.none;
       // Flutter's BorderSide only supports solid strokes. Patterned sides are
-      // painted by CssBorderDecoration in the rendering layer.
-      if (s.style != CssBorderStyle.solid) return BorderSide.none;
+      // painted by CssBorderDecoration in the rendering layer; the 3D styles
+      // are painted solid until they get their own shading.
+      if (!s.style.paintsSolid) return BorderSide.none;
       if (s.hairline) return BorderSide(width: 0, color: s.color);
       if (s.width <= 0) return BorderSide.none;
       return BorderSide(width: s.width, color: s.color);
@@ -167,6 +291,9 @@ class HtmlStyle {
     this.fontStyle,
     this.fontFamilies,
     this.fallbackFontFamily,
+    this.fontVariantCaps,
+    this.fontVariantNumeric,
+    this.fontStretch,
     this.textDecoration,
     this.textDecorationColor,
     this.lineHeight,
@@ -227,6 +354,18 @@ class HtmlStyle {
   final FontStyle? fontStyle;
   final List<String>? fontFamilies;
   final String? fallbackFontFamily;
+
+  /// The computed `font-variant-caps` (also set by `font-variant` and the
+  /// `font` shorthand). Parsed and inherited; not yet rendered.
+  final CssFontVariantCaps? fontVariantCaps;
+
+  /// The computed `font-variant-numeric` (also set by `font-variant`).
+  /// Parsed and inherited; not yet rendered.
+  final CssFontVariantNumeric? fontVariantNumeric;
+
+  /// The computed `font-stretch` as a percentage (100 is `normal`). Parsed
+  /// and inherited; not yet rendered.
+  final double? fontStretch;
   final TextDecoration? textDecoration;
   final Color? textDecorationColor;
   final double? lineHeight; // multiplier (CSS unitless / percent line-height)
@@ -339,6 +478,9 @@ class HtmlStyle {
     fontStyle: fontStyle,
     fontFamilies: fontFamilies,
     fallbackFontFamily: fallbackFontFamily,
+    fontVariantCaps: fontVariantCaps,
+    fontVariantNumeric: fontVariantNumeric,
+    fontStretch: fontStretch,
     textDecoration: textDecoration,
     textDecorationColor: textDecorationColor,
     lineHeight: lineHeight,
@@ -396,6 +538,9 @@ class HtmlStyle {
       fontStyle: other.fontStyle ?? fontStyle,
       fontFamilies: other.fontFamilies ?? fontFamilies,
       fallbackFontFamily: other.fallbackFontFamily ?? fallbackFontFamily,
+      fontVariantCaps: other.fontVariantCaps ?? fontVariantCaps,
+      fontVariantNumeric: other.fontVariantNumeric ?? fontVariantNumeric,
+      fontStretch: other.fontStretch ?? fontStretch,
       textDecoration: other.textDecoration ?? textDecoration,
       textDecorationColor: other.textDecorationColor ?? textDecorationColor,
       lineHeight:
