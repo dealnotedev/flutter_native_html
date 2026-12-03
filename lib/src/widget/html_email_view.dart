@@ -842,7 +842,13 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       rootStyle: rootStyle,
       availableWidth: width,
       brightness: colors.brightness,
-      matchContext: CssMatchContext(maxVisits: config.maxCssMatchVisits),
+      matchContext: CssMatchContext(
+        maxVisits: config.maxCssMatchVisits,
+        // Rules written for Outlook.com's dark mode apply when adapted.
+        emulatedRootAttributes: colors.adapt
+            ? EmailColorTransform.clientDarkMarkers
+            : const {},
+      ),
       media: media,
       canvasColor: colors.canvas,
       colorTransform: colors.adapt

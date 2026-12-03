@@ -88,6 +88,14 @@ final class CssSelector {
       ) ||
       _compounds.any((c) => c.rest.any((s) => s.dependsOnPositionOrContent));
 
+  /// Whether a compound of this selector (outside `:is()`, `:not()` and
+  /// the like) tests an attribute named in [names].
+  bool testsAttribute(Set<String> names) => _compounds.any(
+    (compound) => compound.rest.any(
+      (simple) => simple is _Attr && names.contains(simple.name),
+    ),
+  );
+
   /// The specificity packed into one comparable integer.
   late final int specificityKey =
       (specificity.$1.clamp(0, 1023) << 20) |
@@ -399,6 +407,13 @@ final class _Never extends _Simple {
 
 enum _AttrOp { exists, equals, includes, dash, prefix, suffix, substring }
 
+/// Whether [element] is the root (`html`) or its `body`.
+bool _isRoot(dom.Element element) {
+  final parent = element.parent;
+  return parent == null ||
+      (element.localName == 'body' && parent.localName == 'html');
+}
+
 /// Attribute values HTML compares ASCII case-insensitively in selectors
 /// (HTML, "Case-sensitivity of selectors").
 const _caseInsensitiveAttributes = {
@@ -425,7 +440,11 @@ final class _Attr extends _Simple {
 
   @override
   bool matches(CssElementData e, CssMatchContext c) {
-    final actual = e.element.attributes[name];
+    final actual =
+        e.element.attributes[name] ??
+        (c.emulatedRootAttributes.contains(name) && _isRoot(e.element)
+            ? ''
+            : null);
     if (actual == null) return false;
     if (op == _AttrOp.exists) return true;
     final insensitive =
@@ -1797,11 +1816,18 @@ class CssMatchContext {
   CssMatchContext({
     int maxVisits = 2000000,
     int maxSubstitutedCharacters = CssSubstitutionBudget.defaultMaxCharacters,
+    this.emulatedRootAttributes = const {},
   }) : _remaining = maxVisits,
        _maxVisits = maxVisits,
        substitutionBudget = CssSubstitutionBudget(
          maxCharacters: maxSubstitutedCharacters,
        );
+
+  /// Attributes that attribute selectors see, with an empty value, on the
+  /// root (`html`) and `body` elements although the message does not have
+  /// them: the markers a mail client adds in its dark mode (Outlook's
+  /// `data-ogsc`), so that rules written for it match.
+  final Set<String> emulatedRootAttributes;
 
   /// Shared by every style resolver using this context, so `var()`
   /// substitution across a whole render pass is bounded.

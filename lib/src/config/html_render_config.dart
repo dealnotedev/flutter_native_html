@@ -256,6 +256,7 @@ class HtmlRenderConfig {
     this.darkBackgroundColor = const Color(0xff181818),
     this.colorTransform = const HtmlOklabColorTransform(),
     this.lightOnlyPolicy = HtmlLightOnlyPolicy.honorInAuto,
+    this.darkImageTreatment = HtmlDarkImageTreatment.none,
     this.onColorDecision,
     this.mediaFeatures,
     this.autoLinkify = true,
@@ -490,6 +491,13 @@ class HtmlRenderConfig {
   /// light, and a forced dark mode adapts it anyway while keeping the
   /// original colours of elements that opt out themselves.
   final HtmlLightOnlyPolicy lightOnlyPolicy;
+
+  /// How images are presented when the message is adapted to the dark
+  /// canvas: an optional light backplate behind images on darkened
+  /// surfaces (transparent logos with dark ink) and optional dimming of
+  /// photos. Defaults to [HtmlDarkImageTreatment.none]; see
+  /// [HtmlDarkImageTreatment.recommended].
+  final HtmlDarkImageTreatment darkImageTreatment;
 
   /// Called with the colour presentation the view chose for the message
   /// (see [HtmlEmailColorDecision]): when it is first built and whenever the
@@ -737,6 +745,7 @@ class HtmlRenderConfig {
     Color? darkBackgroundColor,
     HtmlColorTransform? colorTransform,
     HtmlLightOnlyPolicy? lightOnlyPolicy,
+    HtmlDarkImageTreatment? darkImageTreatment,
     HtmlEmailColorDecisionCallback? onColorDecision,
     bool clearOnColorDecision = false,
     HtmlMediaFeatures? mediaFeatures,
@@ -844,6 +853,7 @@ class HtmlRenderConfig {
       darkBackgroundColor: darkBackgroundColor ?? this.darkBackgroundColor,
       colorTransform: colorTransform ?? this.colorTransform,
       lightOnlyPolicy: lightOnlyPolicy ?? this.lightOnlyPolicy,
+      darkImageTreatment: darkImageTreatment ?? this.darkImageTreatment,
       onColorDecision: pick(
         onColorDecision,
         this.onColorDecision,
@@ -952,6 +962,7 @@ class HtmlRenderConfig {
         other.darkBackgroundColor == darkBackgroundColor &&
         other.colorTransform == colorTransform &&
         other.lightOnlyPolicy == lightOnlyPolicy &&
+        other.darkImageTreatment == darkImageTreatment &&
         (other.onColorDecision == null) == (onColorDecision == null) &&
         other.mediaFeatures == mediaFeatures &&
         other.autoLinkify == autoLinkify &&
@@ -1010,6 +1021,7 @@ class HtmlRenderConfig {
     darkBackgroundColor,
     colorTransform,
     lightOnlyPolicy,
+    darkImageTreatment,
     onColorDecision == null,
     mediaFeatures,
     autoLinkify,

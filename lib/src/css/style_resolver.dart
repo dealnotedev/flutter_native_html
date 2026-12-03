@@ -230,6 +230,7 @@ class StyleResolver {
     stylesheet,
     mediaEnvironment,
     brightness,
+    emulated: _matches.emulatedRootAttributes.isNotEmpty,
   );
 
   /// The key under which [element] shares its declarations and style with
@@ -453,6 +454,83 @@ class StyleResolver {
   }
 
   final _optOuts = <dom.Element, bool>{};
+
+  /// The same cascade in the light scheme without emulated client
+  /// attributes, when the author has dark styles to tell apart: rules for
+  /// `prefers-color-scheme: dark` or for a client's dark-mode markers.
+  late final StyleResolver? _lightResolver =
+      colorTransform != null &&
+          (stylesheet.hasDarkOnlyRules(mediaEnvironment) ||
+              (_matches.emulatedRootAttributes.isNotEmpty &&
+                  _testsEmulatedAttributes(
+                    stylesheet,
+                    _matches.emulatedRootAttributes,
+                  )))
+      ? StyleResolver(
+          stylesheet: stylesheet,
+          rootStyle: rootStyle,
+          availableWidth: availableWidth,
+          linkColor: linkColor,
+          documentColorScheme: documentColorScheme,
+          media: mediaEnvironment,
+        )
+      : null;
+
+  static final _attributeTests = Expando<bool>('client dark selectors');
+
+  static bool _testsEmulatedAttributes(
+    CssStylesheet stylesheet,
+    Set<String> names,
+  ) => _attributeTests[stylesheet] ??= stylesheet.rules.any(
+    (rule) => rule.selector.testsAttribute(names),
+  );
+
+  /// Which colours of [element] are the author's dark styles: values its
+  /// dark cascade gives that its light cascade does not. They are kept in
+  /// an adapted message instead of being transformed again (text only while
+  /// it stays readable). A colour inherited from an element whose colour is
+  /// the author's dark colour is the author's too.
+  ({bool color, bool background, bool borders}) _authorDark(
+    dom.Element element,
+  ) {
+    const none = (color: false, background: false, borders: false);
+    final light = _lightResolver;
+    if (light == null) return none;
+    return _authorDarkStyles[element] ??= () {
+      final dark = computedDeclarationsFor(element);
+      final original = light.computedDeclarationsFor(element);
+      bool differs(bool Function(String property) test) {
+        for (final property in {...dark.keys, ...original.keys}) {
+          if (test(property) && dark[property] != original[property]) {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      final declaresColor =
+          dark.containsKey('color') || original.containsKey('color');
+      final parent = element.parent;
+      return (
+        color: declaresColor
+            ? dark['color'] != original['color'] ||
+                  dark['text-decoration-color'] !=
+                      original['text-decoration-color']
+            : parent != null && _authorDark(parent).color,
+        background: differs(
+          (p) => p == 'background-color' || p == 'background-image',
+        ),
+        borders: differs(
+          (p) =>
+              (p.startsWith('border-') && p.endsWith('-color')) ||
+              p == 'outline-color',
+        ),
+      );
+    }();
+  }
+
+  final _authorDarkStyles =
+      <dom.Element, ({bool color, bool background, bool borders})>{};
 
   /// [color] (a colour chosen for the original light presentation, such as
   /// a host link colour) made readable on [element]'s adapted background.
@@ -916,7 +994,10 @@ class StyleResolver {
         ),
       );
     }
-    if (transform != null && !hasImage) {
+    final authorDark = transform == null || hasImage
+        ? (color: false, background: false, borders: false)
+        : _authorDark(element);
+    if (transform != null && !hasImage && !authorDark.background) {
       if (images.gradients.isNotEmpty) {
         // Gradient stops are known colours: adapted stop by stop.
         final layers = _sourceStyleFor(element).backgroundLayers;
@@ -969,10 +1050,48 @@ class StyleResolver {
     _backgrounds[element] = background;
     if (tag == 'hr') result = _ruleBorderColors(element, result, declarations);
     if (transform != null && !hasImage) {
-      result = _adaptForeground(element, result, background, transform);
+      result = _adaptForeground(
+        element,
+        result,
+        background,
+        transform,
+        authorColor: authorDark.color,
+        authorBorders: authorDark.borders,
+      );
     }
     return result;
   }
+
+  /// The dark-mode presentation of the image [element] (already resolved)
+  /// in an adapted build under [treatment]: the plate painted behind it
+  /// when it sat on a light surface that was darkened, and the share its
+  /// pixels are dimmed by when it is a [photo]. Null when the image is shown
+  /// as it is: not an adapted build, an opted-out image, or one whose
+  /// surroundings kept their original colours.
+  ({Color? backplate, double dimming})? darkImageFor(
+    dom.Element element,
+    HtmlDarkImageTreatment treatment, {
+    required bool photo,
+  }) {
+    if (colorTransform == null || treatment.isNone) return null;
+    final optOut = element.attributes[HtmlDarkImageTreatment.optOutAttribute]
+        ?.trim()
+        .toLowerCase();
+    if (optOut == 'original' || optOut == 'none') return null;
+    if (_imageBackgrounds.containsKey(element)) return null;
+    final backdrop = _backgrounds[element] ?? canvasColor;
+    final source = _sourceBackdropOf(element);
+    final darkened =
+        source.computeLuminance() > 0.4 && backdrop.computeLuminance() < 0.18;
+    final backplate = darkened ? treatment.backplateColor : null;
+    final dimming = photo ? treatment.photoDimming : 0.0;
+    if (backplate == null && dimming == 0) return null;
+    return (backplate: backplate, dimming: dimming);
+  }
+
+  /// The opaque colour behind [element]'s content as painted ([canvasColor]
+  /// when it is unknown).
+  Color backdropOf(dom.Element element) => _backgrounds[element] ?? canvasColor;
 
   /// The background images [style] paints: whether a bitmap (a URL image
   /// the policy lets paint) is among them, and its gradients.
@@ -1031,22 +1150,38 @@ class StyleResolver {
     dom.Element element,
     HtmlStyle result,
     Color background,
-    EmailColorTransform transform,
-  ) {
+    EmailColorTransform transform, {
+    bool authorColor = false,
+    bool authorBorders = false,
+  }) {
     final source = _sourceStyleFor(element);
-    final sourceBackground = _sourceBackdropOf(element);
+    final sourceBackdrop = _sourceBackdropOf(element);
+    final borderBackground = authorBorders ? background : sourceBackdrop;
     final fontSize = result.fontSize ?? rootFontSize;
     final bold = (result.fontWeight?.value ?? 400) >= 700;
     // WCAG large-scale text: 18pt, or 14pt bold.
     final large = fontSize >= 24 || (bold && fontSize >= 18.66);
-    Color? text(Color? color) => color == null
-        ? null
-        : transform.foreground(
-            color,
-            background,
-            sourceBackground: sourceBackground,
-            largeText: large,
-          );
+    Color? text(Color? color) {
+      if (color == null) return null;
+      if (authorColor &&
+          transform.foreground(
+                color,
+                background,
+                sourceBackground: background,
+                largeText: large,
+              ) ==
+              color) {
+        // The author's dark colour, readable on the adapted surface.
+        return color;
+      }
+      return transform.foreground(
+        color,
+        background,
+        sourceBackground: sourceBackdrop,
+        largeText: large,
+      );
+    }
+
     CssBorderSide? edge(CssBorderSide? side, CssBorderSide? original) =>
         side == null
         ? null
@@ -1055,7 +1190,7 @@ class StyleResolver {
             color: transform.border(
               original?.color ?? side.color,
               background,
-              sourceBackground: sourceBackground,
+              sourceBackground: borderBackground,
             ),
             style: side.style,
             hairline: side.hairline,
@@ -1070,7 +1205,7 @@ class StyleResolver {
         defaultColor != null &&
         HtmlOklabColorTransform.contrast(
               const Color(0xff000000),
-              sourceBackground,
+              sourceBackdrop,
             ) >=
             1.2) {
       // Default text: the host's default colour, kept where it is readable.
@@ -1813,6 +1948,12 @@ final class _Resolved {
 /// the same colour scheme. A rebuild at another width inside a breakpoint
 /// interval reuses the whole cascade instead of matching selectors again.
 final class _CascadeSnapshot {
+  _CascadeSnapshot({this.emulated = false});
+
+  /// Whether the cascade sees emulated client attributes
+  /// ([CssMatchContext.emulatedRootAttributes]).
+  final bool emulated;
+
   final declarations = HashMap<dom.Element, CssDecls>.identity();
 
   /// The budget error of the build that ran out of selector matches, if one
@@ -1832,17 +1973,22 @@ final class _CascadeSnapshot {
   static _CascadeSnapshot? of(
     CssStylesheet stylesheet,
     CssMediaEnvironment environment,
-    Brightness brightness,
-  ) {
+    Brightness brightness, {
+    bool emulated = false,
+  }) {
     if (stylesheet.isEmpty || !environment.width.isFinite) return null;
     final signature = HtmlMediaBreakpoints.of(
       stylesheet,
     ).signature(environment);
     final store = _stores[stylesheet] ??= [];
     for (final (known, scheme, snapshot) in store) {
-      if (scheme == brightness && known == signature) return snapshot;
+      if (scheme == brightness &&
+          known == signature &&
+          snapshot.emulated == emulated) {
+        return snapshot;
+      }
     }
-    final snapshot = _CascadeSnapshot();
+    final snapshot = _CascadeSnapshot(emulated: emulated);
     if (store.length >= _intervalsPerStylesheet) store.removeAt(0);
     store.add((signature, brightness, snapshot));
     return snapshot;

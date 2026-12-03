@@ -12,6 +12,11 @@ import 'package:flutter/widgets.dart';
 /// new request reloads it. The widget built by [errorBuilder] is wrapped in an
 /// [HtmlImageFailure] marker so enclosing layout can tell a failed image from
 /// a pending one.
+///
+/// In a message adapted to a dark canvas, [backplateColor] paints a plate
+/// (rounded by [backplateRadius]) behind the image, which transparent pixels
+/// show, and [dimming] darkens the pixels by that share (0 to 1) without
+/// changing their alpha.
 Widget buildHtmlImage({
   required bool pauseOffscreenAnimations,
   required ImageProvider image,
@@ -23,8 +28,19 @@ Widget buildHtmlImage({
   bool excludeFromSemantics = false,
   bool animate = true,
   ImageErrorWidgetBuilder? errorBuilder,
+  Color? backplateColor,
+  double backplateRadius = 0,
+  double dimming = 0,
 }) {
-  return _RetryingImage(
+  final shade = dimming <= 0
+      ? null
+      : Color.from(
+          alpha: 1,
+          red: 1 - dimming.clamp(0.0, 1.0),
+          green: 1 - dimming.clamp(0.0, 1.0),
+          blue: 1 - dimming.clamp(0.0, 1.0),
+        );
+  final built = _RetryingImage(
     image: image,
     build: (onError) {
       final standardImage = Image(
@@ -35,6 +51,9 @@ Widget buildHtmlImage({
         alignment: alignment,
         semanticLabel: semanticLabel,
         excludeFromSemantics: excludeFromSemantics,
+        // Multiplying by a grey darkens the pixels and keeps their alpha.
+        color: shade,
+        colorBlendMode: shade == null ? null : BlendMode.modulate,
         gaplessPlayback: true,
         errorBuilder: (context, error, stackTrace) {
           onError();
@@ -49,6 +68,42 @@ Widget buildHtmlImage({
       if (!animate) return TickerMode(enabled: false, child: standardImage);
       return _HtmlImage(image: standardImage);
     },
+  );
+  if (backplateColor == null) return built;
+  return HtmlImageBackplate(
+    color: backplateColor,
+    radius: backplateRadius,
+    child: built,
+  );
+}
+
+/// The light plate behind an image in a message adapted to a dark canvas
+/// (see `HtmlDarkImageTreatment`). It paints exactly the image's box.
+class HtmlImageBackplate extends StatelessWidget {
+  /// Paints [color] behind [child], with corners rounded by [radius].
+  const HtmlImageBackplate({
+    super.key,
+    required this.color,
+    this.radius = 0,
+    required this.child,
+  });
+
+  /// The plate's colour.
+  final Color color;
+
+  /// The plate's corner radius in logical px.
+  final double radius;
+
+  /// The image.
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: color,
+      borderRadius: radius > 0 ? BorderRadius.circular(radius) : null,
+    ),
+    child: child,
   );
 }
 
@@ -306,6 +361,8 @@ class _HtmlImageState extends State<_HtmlImage> with WidgetsBindingObserver {
       fit: spec.fit,
       alignment: spec.alignment,
       filterQuality: spec.filterQuality,
+      color: spec.color,
+      colorBlendMode: spec.colorBlendMode,
       invertColors:
           (MediaQuery.maybeInvertColorsOf(context) ?? false) ||
           SemanticsBinding.instance.accessibilityFeatures.invertColors,

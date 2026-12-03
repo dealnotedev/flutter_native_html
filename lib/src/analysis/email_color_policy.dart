@@ -8,6 +8,7 @@ import '../config/html_render_config.dart';
 import '../css/css_length.dart';
 import '../css/css_selector.dart';
 import '../css/css_stylesheet.dart';
+import '../css/email_color_transform.dart';
 import '../css/html_style.dart';
 import '../css/style_resolver.dart';
 import '../parsing/html_email_parser.dart';
@@ -199,7 +200,13 @@ EmailColorPolicy _resolveDarkPolicy(
   );
   final onlyLight = isLightOnlyColorScheme(rootScheme);
   final authorDark = scheme.contains('dark');
-  final supportsDark = authorDark || darkRules;
+  final supportsDark =
+      authorDark ||
+      darkRules ||
+      document.stylesheet.rules.any(
+        (rule) =>
+            rule.selector.testsAttribute(EmailColorTransform.clientDarkMarkers),
+      );
   EmailColorPolicy because(EmailColorPolicy policy, HtmlEmailColorReason why) =>
       policy._because(
         why,

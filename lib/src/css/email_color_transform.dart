@@ -29,6 +29,18 @@ class EmailColorTransform {
   /// in the original presentation.
   static const Color sourceCanvas = Color(0xffffffff);
 
+  /// The attributes Outlook.com's dark mode adds to the message (original
+  /// style colour and background, original attribute colour and
+  /// background). An adapted build emulates them on the root and `body`, so
+  /// the author's `[data-ogsc] .x { … }` corrections apply, and keeps the
+  /// colours they set.
+  static const Set<String> clientDarkMarkers = {
+    'data-ogsc',
+    'data-ogsb',
+    'data-ogac',
+    'data-ogab',
+  };
+
   HtmlColorContext _context(Color sourceBackdrop, Color? backdrop) =>
       HtmlColorContext(
         canvas: darkBackgroundColor,

@@ -587,6 +587,74 @@ class _Oklab {
       x < 0 ? -math.pow(-x, 1 / 3).toDouble() : math.pow(x, 1 / 3).toDouble();
 }
 
+/// How `<img>` pixels are presented in a message adapted to the dark canvas
+/// (see `HtmlRenderConfig.darkImageTreatment`). The pixels themselves are
+/// never inverted.
+///
+/// - [backplateColor] paints a light plate behind images that sat on a light
+///   surface the transform darkened, so a transparent logo with dark ink
+///   (on a light page originally) stays visible. Opaque images cover the
+///   plate completely.
+/// - [photoDimming] darkens photos (JPEG images) by that share, so bright
+///   photos do not glare on the dark canvas.
+///
+/// An image opts out with the [optOutAttribute] (`data-html-dark-image=
+/// "original"`), or with `color-scheme: only light` on it or an ancestor
+/// (see `HtmlLightOnlyPolicy`). Images in messages shown with their
+/// author's own dark styles are never treated.
+@immutable
+class HtmlDarkImageTreatment {
+  /// Creates a treatment.
+  const HtmlDarkImageTreatment({
+    this.backplateColor,
+    this.backplateRadius = 2,
+    this.photoDimming = 0,
+  }) : assert(photoDimming >= 0 && photoDimming < 1),
+       assert(backplateRadius >= 0);
+
+  /// No treatment: images are shown as they are. The default.
+  static const HtmlDarkImageTreatment none = HtmlDarkImageTreatment();
+
+  /// A light backplate (`#f2f2f2`) behind images on darkened surfaces, and
+  /// photos dimmed by 15%.
+  static const HtmlDarkImageTreatment recommended = HtmlDarkImageTreatment(
+    backplateColor: Color(0xfff2f2f2),
+    photoDimming: 0.15,
+  );
+
+  /// The attribute that keeps an image's original presentation: an `<img>`
+  /// with `data-html-dark-image="original"` (or `"none"`) is not treated.
+  static const String optOutAttribute = 'data-html-dark-image';
+
+  /// The colour of the plate behind images on darkened surfaces; null for
+  /// none.
+  final Color? backplateColor;
+
+  /// The corner radius of the plate, in logical px.
+  final double backplateRadius;
+
+  /// The share (0 to 1) by which photos are darkened.
+  final double photoDimming;
+
+  /// Whether this treatment changes nothing.
+  bool get isNone => backplateColor == null && photoDimming == 0;
+
+  @override
+  bool operator ==(Object other) =>
+      other is HtmlDarkImageTreatment &&
+      other.backplateColor == backplateColor &&
+      other.backplateRadius == backplateRadius &&
+      other.photoDimming == photoDimming;
+
+  @override
+  int get hashCode => Object.hash(backplateColor, backplateRadius, photoDimming);
+
+  @override
+  String toString() =>
+      'HtmlDarkImageTreatment(backplateColor: $backplateColor, '
+      'backplateRadius: $backplateRadius, photoDimming: $photoDimming)';
+}
+
 /// How a message is presented in the view (see [HtmlEmailColorDecision]).
 enum HtmlEmailColorTreatment {
   /// The author's light presentation: white canvas, dark default text.
