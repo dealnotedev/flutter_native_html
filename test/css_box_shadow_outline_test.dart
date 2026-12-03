@@ -310,6 +310,35 @@ void main() {
     });
   });
 
+  group('outline painting order', () {
+    testWidgets('an outline shows over the next block and the next cell', (
+      tester,
+    ) async {
+      // Chrome paints outlines after the content of the boxes around them:
+      // red over the blue block at (50,31) and (50,33), over the blue cell
+      // at (61,20) and (63,20).
+      var pixel = await _render(
+        tester,
+        '<div style="margin:10px"><div style="outline:4px solid red;'
+        'height:20px"></div><div style="background:#00f;height:20px"></div>'
+        '</div>',
+      );
+      expect(pixel(50, 31), _rgb(255, 0, 0));
+      expect(pixel(50, 33), _rgb(255, 0, 0));
+      expect(pixel(50, 36), _rgb(0, 0, 255));
+      pixel = await _render(
+        tester,
+        '<table cellspacing="0" cellpadding="0" style="margin:10px"><tr>'
+        '<td style="outline:4px solid red;width:50px;height:20px"></td>'
+        '<td style="background:#00f;width:50px;height:20px"></td></tr>'
+        '</table>',
+      );
+      expect(pixel(61, 20), _rgb(255, 0, 0));
+      expect(pixel(63, 20), _rgb(255, 0, 0));
+      expect(pixel(80, 20), _rgb(0, 0, 255));
+    });
+  });
+
   group('inline outlines', () {
     testWidgets('a link and a span draw their outline', (tester) async {
       // Chrome: red left of the text at (7..9, 20) and above and below it

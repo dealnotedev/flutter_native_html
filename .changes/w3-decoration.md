@@ -54,7 +54,8 @@
   not its own shadow or outline; it clips at the padding box, inside the
   border and its inner radii (a child's shadow no longer shows in the
   box's margin, and content no longer covers a rounded border's corners).
-  Images (block and inline) draw their
+  An outline is painted after the boxes around it, so it shows over the
+  next block or table cell as in Chrome. Images (block and inline) draw their
   `box-shadow` and `outline`, and inline elements (links, spans) draw their
   outline around each line fragment.
 - **Fixed:** a block with a translucent background (`rgba(...)`) no longer

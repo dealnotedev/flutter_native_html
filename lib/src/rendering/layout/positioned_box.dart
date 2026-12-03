@@ -254,10 +254,14 @@ class RenderCssRelativePosition extends RenderProxyBox {
 /// The paint layer of the relatively positioned box [box] is, or wraps in
 /// single-child proxies: null for a box that is not positioned, else its
 /// `z-index` (0 for `auto`).
-int? cssPaintLayerOf(RenderBox box) {
+int? cssPaintLayerOf(RenderBox box, {bool deep = true}) {
   RenderObject? node = box;
   for (var depth = 0; node != null && depth < 8; depth++) {
     if (node is RenderCssRelativePosition) return node.zIndex ?? 0;
+    // A box with an outline: outlines are painted after the content of
+    // the boxes around them (CSS 2.1 Appendix E), so an outline shows over
+    // the next block or cell.
+    if (node is RenderCssOutlineLayer) return 0;
     if (node is! RenderProxyBox) break;
     node = node.child;
   }
@@ -265,8 +269,22 @@ int? cssPaintLayerOf(RenderBox box) {
   // with `z-index` `auto` or above, which paints over the boxes after the
   // block: the block is painted (and hit) with the positioned boxes, which
   // its normal-flow content does not overlap.
-  return _holdsPositioned(box) ? 0 : null;
+  return deep && _holdsPositioned(box) ? 0 : null;
 }
+
+/// Marks a box that draws an outline: the flow it is in paints it after
+/// the boxes around it ([cssPaintLayerOf]).
+class CssOutlineLayer extends SingleChildRenderObjectWidget {
+  /// Marks [child].
+  const CssOutlineLayer({super.key, required super.child});
+
+  @override
+  RenderCssOutlineLayer createRenderObject(BuildContext context) =>
+      RenderCssOutlineLayer();
+}
+
+/// The render object of [CssOutlineLayer].
+class RenderCssOutlineLayer extends RenderProxyBox {}
 
 /// Hits the relatively positioned boxes inside [box] at [position] (in
 /// [box]'s coordinates) where they are drawn outside [box]: a box moved by
@@ -336,14 +354,15 @@ bool _holdsPositioned(RenderBox box) {
 /// floats last).
 List<RenderBox>? cssPaintOrder(
   Iterable<RenderBox> children,
-  bool Function(RenderBox child) isFloat,
-) {
+  bool Function(RenderBox child) isFloat, {
+  bool deep = true,
+}) {
   final layered = <(int, int, RenderBox)>[];
   final blocks = <RenderBox>[];
   final floats = <RenderBox>[];
   var index = 0;
   for (final child in children) {
-    final layer = cssPaintLayerOf(child);
+    final layer = cssPaintLayerOf(child, deep: deep);
     if (layer != null) {
       layered.add((layer, index++, child));
     } else if (isFloat(child)) {

@@ -8,6 +8,7 @@ import '../css_border_decoration.dart';
 import '../css_border_radius.dart';
 import '../layout/negative_margin.dart';
 import '../layout/percent_boxes.dart';
+import '../layout/positioned_box.dart' show CssOutlineLayer;
 import '../paint/box_geometry.dart';
 import '../paint/css_box_decoration.dart';
 import 'build_session.dart';
@@ -475,6 +476,8 @@ class BoxDecorator {
         child: result,
       );
     }
+    // Its flow paints a box with an outline after the boxes around it.
+    if (outline != null && !inline) result = CssOutlineLayer(child: result);
     return result;
   }
 

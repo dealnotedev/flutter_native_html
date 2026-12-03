@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 
 import '../html_build_result.dart';
 import 'dry_baseline.dart';
+import 'positioned_box.dart' show cssPaintOrder;
 
 /// The space of a collapsed vertical margin between two boxes of a block
 /// flow, resolved during layout: its percentages (`margin-top: 10%`,
@@ -286,7 +287,18 @@ class RenderCssBlockColumn extends RenderBox
     );
     final width = constraints.maxWidth.isFinite ? constraints.maxWidth : widest;
     size = constraints.constrain(Size(width, math.max(0, height)));
+    _paintOrder = cssPaintOrder(_children(), (_) => false, deep: false);
   }
+
+  Iterable<RenderBox> _children() sync* {
+    for (var child = firstChild; child != null; child = childAfter(child)) {
+      yield child;
+    }
+  }
+
+  // The children in painting order when some draw an outline (painted
+  // after the boxes around them), else null.
+  List<RenderBox>? _paintOrder;
 
   @override
   double? computeDistanceToActualBaseline(TextBaseline baseline) {
@@ -301,8 +313,17 @@ class RenderCssBlockColumn extends RenderBox
   }
 
   @override
-  void paint(PaintingContext context, Offset offset) =>
+  void paint(PaintingContext context, Offset offset) {
+    final order = _paintOrder;
+    if (order == null) {
       defaultPaint(context, offset);
+      return;
+    }
+    for (final child in order) {
+      final data = child.parentData! as _BlockColumnParentData;
+      context.paintChild(child, data.offset + offset);
+    }
+  }
 
   // A box moved up by a negative margin, or one reaching below the column,
   // is still hit where it is drawn.
@@ -316,8 +337,23 @@ class RenderCssBlockColumn extends RenderBox
   }
 
   @override
-  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
-      defaultHitTestChildren(result, position: position);
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    final order = _paintOrder;
+    if (order == null) {
+      return defaultHitTestChildren(result, position: position);
+    }
+    for (final child in order.reversed) {
+      final data = child.parentData! as _BlockColumnParentData;
+      final hit = result.addWithPaintOffset(
+        offset: data.offset,
+        position: position,
+        hitTest: (result, transformed) =>
+            child.hitTest(result, position: transformed),
+      );
+      if (hit) return true;
+    }
+    return false;
+  }
 }
 
 class _BlockColumnParentData extends ContainerBoxParentData<RenderBox> {}

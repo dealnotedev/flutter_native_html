@@ -8,6 +8,7 @@ import '../html_build_result.dart';
 import '../html_render_context.dart';
 import '../layout/block_column.dart';
 import '../layout/float_flow.dart';
+import '../layout/positioned_box.dart' show CssOutlineLayer;
 import 'build_session.dart';
 import 'float_layout.dart';
 import 'inline_flow.dart';
@@ -475,7 +476,10 @@ class FlowedContent {
         margin.dependsOnWidth || margin.size < 0;
     if (resolvedInLayout(before) ||
         resolvedInLayout(after) ||
-        children.any((child) => child is CssMarginGap)) {
+        children.any((child) => child is CssMarginGap) ||
+        // A box with an outline is painted after the boxes after it, which
+        // only the block column does.
+        (children.length > 1 && children.any(_drawsOutline))) {
       // Negative margins move the content over the box's edges, and
       // percentages resolve against the box's width: a column of gaps.
       final all = [
@@ -501,5 +505,21 @@ class FlowedContent {
       padding: EdgeInsets.only(top: before.size, bottom: after.size),
       child: content,
     );
+  }
+
+  /// Whether [child] is a block with an outline ([CssOutlineLayer]) under
+  /// the wrappers of a block.
+  static bool _drawsOutline(Widget child) {
+    Widget? node = child;
+    for (var depth = 0; node != null && depth < 6; depth++) {
+      if (node is CssOutlineLayer) return true;
+      node = switch (node) {
+        Semantics(:final child) => child,
+        FloatAvoider(:final child) => child,
+        SingleChildRenderObjectWidget(:final child) => child,
+        _ => null,
+      };
+    }
+    return false;
   }
 }
