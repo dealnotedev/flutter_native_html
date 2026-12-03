@@ -285,6 +285,7 @@ class _OutsideMarkerItem extends StatelessWidget {
       textDirection: style.textDirection ?? TextDirection.ltr,
       emptyLineHeight: line.height,
       emptyLineBaseline: line.baseline,
+      markerHasOwnHeight: marker.image != null,
       // A marker of font size 0 draws nothing, but keeps its line.
       marker: style.resolvedFontSize > 0
           ? marker.widget(style, inside: false)

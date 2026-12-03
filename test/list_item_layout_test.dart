@@ -426,6 +426,13 @@ void main() {
       ('<li style="display:inline"></li>', 20.0),
       ('<li style="float:left"></li>', 20.0),
       ('<li style="list-style:none"></li>', 20.0),
+      // The marker's line is as tall as the item's line-height, however
+      // tall the marker is drawn.
+      ('<li style="line-height:0"></li>', 20.0),
+      ('<li style="line-height:4px"></li>', 24.0),
+      ('<li style="line-height:0.25"></li>', 24.0),
+      ('<li style="line-height:8px"></li>', 28.0),
+      ('<li style="line-height:0"><span></span></li>', 20.0),
     ]) {
       testWidgets(item, (tester) async {
         await _pump(

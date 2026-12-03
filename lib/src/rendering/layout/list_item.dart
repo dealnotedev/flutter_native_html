@@ -41,6 +41,7 @@ class CssListItemBox
     required this.textDirection,
     required this.emptyLineHeight,
     required this.emptyLineBaseline,
+    this.markerHasOwnHeight = false,
   });
 
   /// The item's content.
@@ -61,6 +62,12 @@ class CssListItemBox
   /// The distance from the top of that line to its baseline.
   final double emptyLineBaseline;
 
+  /// Whether the marker is as tall as it is drawn in an empty item's line
+  /// (an image marker). A text or symbol marker takes the item's
+  /// line-height there, like the item's text: a `line-height:0` empty item
+  /// has no height (its marker overflows it), as in Chrome.
+  final bool markerHasOwnHeight;
+
   @override
   Iterable<CssListItemSlot> get slots => CssListItemSlot.values;
 
@@ -76,6 +83,7 @@ class CssListItemBox
         textDirection: textDirection,
         emptyLineHeight: emptyLineHeight,
         emptyLineBaseline: emptyLineBaseline,
+        markerHasOwnHeight: markerHasOwnHeight,
       );
 
   @override
@@ -86,7 +94,8 @@ class CssListItemBox
     renderObject
       ..textDirection = textDirection
       ..emptyLineHeight = emptyLineHeight
-      ..emptyLineBaseline = emptyLineBaseline;
+      ..emptyLineBaseline = emptyLineBaseline
+      ..markerHasOwnHeight = markerHasOwnHeight;
   }
 }
 
@@ -98,7 +107,18 @@ class RenderCssListItem extends RenderBox
     required this._textDirection,
     required this._emptyLineHeight,
     required this._emptyLineBaseline,
-  });
+    bool markerHasOwnHeight = false,
+  }) : _markerHasOwnHeight = markerHasOwnHeight;
+
+  bool _markerHasOwnHeight;
+
+  /// See [CssListItemBox.markerHasOwnHeight].
+  bool get markerHasOwnHeight => _markerHasOwnHeight;
+  set markerHasOwnHeight(bool value) {
+    if (value == _markerHasOwnHeight) return;
+    _markerHasOwnHeight = value;
+    markNeedsLayout();
+  }
 
   /// The semantics nodes of list items, which a [CssListSemantics] above
   /// them marks as its items.
@@ -187,7 +207,9 @@ class RenderCssListItem extends RenderBox
         0.0,
         _emptyLineBaseline - (markerBaseline ?? markerSize.height),
       );
-      bottom = math.max(bottom, top + markerSize.height);
+      if (_markerHasOwnHeight) {
+        bottom = math.max(bottom, top + markerSize.height);
+      }
     }
     final height = math.max(contentSize.height, bottom);
     return (
