@@ -44,9 +44,11 @@
   flex containers controlled by `-webkit-box-orient`,
   `-webkit-box-direction`, `-webkit-box-pack`, `-webkit-box-align`,
   `-webkit-box-flex` and `-webkit-box-ordinal-group`, with Chrome's
-  legacy defaults (items do not shrink unless `-webkit-box-flex` says so).
-  `-webkit-line-clamp` on a vertical box shows only its first lines; a
-  clamped run of text ends in an ellipsis.
+  legacy defaults (items do not shrink unless `-webkit-box-flex` says so;
+  text and inline elements stay together in one run of lines instead of
+  becoming separate items). `-webkit-line-clamp` on a vertical box (the
+  usual way to show only the first lines of a teaser) shows only its first
+  lines; a clamped run of text ends in an ellipsis.
 - **Changed:** `display: table-caption` outside a table is a shrink-to-fit
   box, and `table-column`/`table-column-group` render nothing, as in
   Chrome. `display: flow-root` keeps its children's margins and floats

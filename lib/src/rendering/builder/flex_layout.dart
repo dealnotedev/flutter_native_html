@@ -14,11 +14,11 @@ import 'build_session.dart';
 import 'margin_collapse.dart';
 import 'predicates.dart';
 
-/// One flex item before it is built: an element, or a run of text (an
-/// anonymous item).
+/// One flex item before it is built: an element, or a run of text (with,
+/// in a legacy box, inline elements) that forms an anonymous item.
 typedef _ItemSource = ({
   dom.Element? element,
-  List<dom.Text> text,
+  List<dom.Node> run,
   HtmlStyle style,
   HtmlStyle inherited,
   int order,
@@ -30,7 +30,9 @@ typedef _ItemSource = ({
 /// The container's children become flex items: each element (blockified:
 /// an inline or inline-block child becomes a block, an inline-flex one a
 /// flex container), each run of text (an anonymous item) and, through a
-/// `display: contents` child, that child's children. Items are placed in
+/// `display: contents` child, that child's children. A legacy box, like
+/// Chrome, keeps a run of text and inline elements together as one
+/// anonymous item whose lines flow as in a block. Items are placed in
 /// `order`, then document order. Each item's widget draws the item's
 /// padding, border and background; [CssFlexBox] sizes it, resolves its
 /// margins (auto ones included) and places it.
@@ -224,31 +226,44 @@ class FlexLayout {
   }) {
     final sources = <_ItemSource>[];
     void collect(Iterable<dom.Node> nodes, HtmlStyle inherited, int depth) {
-      var text = <dom.Text>[];
-      void flushText() {
-        if (text.isEmpty) return;
-        if (!text.every((node) => isCollapsibleWhitespaceOnly(node.text))) {
+      var run = <dom.Node>[];
+      void flushRun() {
+        if (run.isEmpty) return;
+        if (run.any(
+          (node) =>
+              node is dom.Element ||
+              !isCollapsibleWhitespaceOnly((node as dom.Text).text),
+        )) {
           sources.add((
             element: null,
-            text: text,
+            run: run,
             style: inherited,
             inherited: inherited,
             order: legacy ? 1 : 0,
           ));
         }
-        text = [];
+        run = [];
       }
 
       for (final node in nodes) {
         if (node is dom.Text) {
-          text.add(node);
+          run.add(node);
           continue;
         }
         // A comment does not end a run of text.
         if (node is! dom.Element) continue;
-        flushText();
         final style = session.resolver.resolve(node, inherited);
         if (style.display == CssDisplay.none) continue;
+        if (legacy &&
+            style.float == null &&
+            (style.display == null ||
+                style.display == CssDisplay.inline ||
+                style.display == CssDisplay.inlineBlock)) {
+          // In a legacy box, inline content stays in the text's line boxes.
+          run.add(node);
+          continue;
+        }
+        flushRun();
         final tag = node.localName ?? '';
         if (style.display == CssDisplay.contents &&
             session.registry.handlerFor(tag) == null &&
@@ -259,13 +274,13 @@ class FlexLayout {
         final flexbox = style.flexbox;
         sources.add((
           element: node,
-          text: const [],
+          run: const [],
           style: style,
           inherited: inherited,
           order: legacy ? flexbox?.boxOrdinalGroup ?? 1 : flexbox?.order ?? 0,
         ));
       }
-      flushText();
+      flushRun();
     }
 
     collect(element.nodes, ctx.childInherited, 0);
@@ -335,11 +350,8 @@ class FlexLayout {
       for (final source in sources) {
         final node = source.element;
         if (node == null) {
-          // An anonymous item: a run of text.
-          final results = [
-            for (final text in source.text)
-              ...session.walk.buildNode(text, source.inherited),
-          ];
+          // An anonymous item: a run of text (and inline elements).
+          final results = session.walk.buildNodes(source.run, source.inherited);
           if (results.isEmpty) continue;
           // The text of a line-clamped box ends in an ellipsis.
           final clamp = spec.lineClamp;

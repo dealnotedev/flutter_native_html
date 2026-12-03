@@ -268,7 +268,8 @@ void main() {
     });
 
     testWidgets('-webkit-inline-box and -webkit-flex', (tester) async {
-      // Chrome: the inline box's items Ab at 48 and Cd at 80 on one line;
+      // Chrome: the inline box's spans Ab at 48 and Cd at 80 on one line
+      // (inline content of a legacy box stays in one run of text);
       // display:-webkit-flex with -webkit-justify-content:center puts a
       // 50px item at 175.
       await _pump(
@@ -278,8 +279,7 @@ void main() {
         '<div style="display:-webkit-flex;-webkit-justify-content:center">'
         '<div style="width:50px">E</div></div>',
       );
-      expect(_at(tester, 'Ab'), const Offset(48, _lineTop));
-      expect(_at(tester, 'Cd'), const Offset(80, _lineTop));
+      expect(_rect(tester, 'AbCd'), const Rect.fromLTWH(48, _lineTop, 64, 20));
       expect(_at(tester, 'E'), const Offset(175, _lineHeight));
     });
 
@@ -314,6 +314,48 @@ void main() {
         '<p style="margin:0">Delta</p>',
       );
       expect(_at(tester, 'Delta'), const Offset(0, 40));
+    });
+
+    testWidgets('inline children stay in one run of lines', (tester) async {
+      // Unlike a flex container, a legacy box keeps its text and inline
+      // elements together. Chrome: clamped to two lines in 160px, "Bold
+      // text" / "more words…": the box [0,0,160,40], the next paragraph at
+      // 40; horizontally, "Bold text more words" on one 20px line, its
+      // 320px item not grown (no -webkit-box-flex).
+      await _pump(
+        tester,
+        '<div style="display:-webkit-box;-webkit-box-orient:vertical;'
+        '-webkit-line-clamp:2;overflow:hidden;width:160px"><b>Bold</b> text '
+        '<i>more</i> words here and on</div><p style="margin:0">Delta</p>'
+        '<div style="display:-webkit-box"><b>Bold</b> text <i>more</i> words'
+        '</div><p style="margin:0">Echo</p>',
+      );
+      expect(
+        find.text('Bold text more words here and on', findRichText: true),
+        findsOneWidget,
+      );
+      expect(_at(tester, 'Delta'), const Offset(0, 40));
+      expect(
+        _rect(tester, 'Bold text more words'),
+        const Rect.fromLTWH(0, 60, 320, 20),
+      );
+      expect(_at(tester, 'Echo'), const Offset(0, 80));
+    });
+
+    testWidgets('a clamped link', (tester) async {
+      // Chrome: one 20px line, the next paragraph at 20.
+      await _pump(
+        tester,
+        '<a href="https://example.com/" style="display:-webkit-box;'
+        '-webkit-box-orient:vertical;-webkit-line-clamp:1;overflow:hidden;'
+        'width:100px">Linked text that clamps</a>'
+        '<p style="margin:0">Delta</p>',
+      );
+      expect(_at(tester, 'Delta'), const Offset(0, 20));
+      final text = tester.widget<RichText>(
+        find.textContaining('Linked', findRichText: true).first,
+      );
+      expect(text.maxLines, 1);
     });
   });
 

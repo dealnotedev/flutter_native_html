@@ -266,13 +266,10 @@ class _LayoutSizer implements _Sizer {
 
 /// A flex item during one layout.
 class _Item {
-  _Item(this.child, this.spec, this.index);
+  _Item(this.child, this.spec);
 
   final RenderBox child;
   final CssFlexItemSpec spec;
-
-  /// The position in order-modified document order.
-  final int index;
 
   HtmlStyle get style => spec.style;
 
@@ -411,7 +408,7 @@ class RenderCssFlexBox extends RenderBox
       final spec = index < _items.length
           ? _items[index]
           : const CssFlexItemSpec();
-      result.add(_Item(child, spec, index));
+      result.add(_Item(child, spec));
       child = childAfter(child);
       index++;
     }
@@ -570,7 +567,6 @@ class RenderCssFlexBox extends RenderBox
       _resolveFlexibleLengths(line.items, width, columnGap);
     }
     // Hypothetical cross sizes: each item laid out at its used width.
-    final baselineAligned = <_Item>{};
     for (final line in lines) {
       var ascent = 0.0, descent = 0.0, outer = 0.0;
       for (final item in line.items) {
@@ -599,7 +595,6 @@ class RenderCssFlexBox extends RenderBox
           final baseline =
               sizer.baseline(item.child, item.measure) ?? item.cross;
           item.baseline = baseline;
-          baselineAligned.add(item);
           ascent = math.max(ascent, item.marginTop + baseline);
           descent = math.max(
             descent,
