@@ -30,13 +30,15 @@ import 'tree_walk.dart';
 /// - outputs that only accumulate ([recognizers], [maxDeclaredFixedWidth],
 ///   [readsAvailableWidth]);
 /// - memo tables whose entries never depend on build order (resolved
-///   contexts, subtree and ancestor facts, author declarations, the
-///   elements laid out as flex items);
+///   contexts, subtree and ancestor facts, author declarations);
 /// - the scoped box-nesting counter, changed only through [nestBox], which
 ///   restores it when the nested build returns or throws.
 ///
-/// Vertical margins are not state: each block reports them on its result
-/// and the block flow collapses them in one pass (`margin_collapse.dart`).
+/// What depends on an element's place in the tree travels down in its
+/// `HtmlRenderContext` (computed style, inherited style, whether it is a
+/// formatting root such as a flex item). Vertical margins are not state
+/// either: each block reports them on its result and the block flow
+/// collapses them in one pass (`margin_collapse.dart`).
 class BuildSession {
   BuildSession({
     required this.owner,

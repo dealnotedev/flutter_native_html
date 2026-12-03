@@ -17,13 +17,6 @@ class FlexLayout {
 
   final BuildSession session;
 
-  /// Elements laid out as flex items. A flex item establishes a formatting
-  /// context of its own: the margins of its content stay inside it.
-  final _items = <dom.Element>{};
-
-  /// Whether [element] is laid out as a flex item.
-  bool isFlexItem(dom.Element element) => _items.contains(element);
-
   /// A `display:flex` element without a handler, as a block whose own
   /// vertical margins collapse with the margins around it.
   List<HtmlBuildResult> buildFlexElement(
@@ -118,11 +111,13 @@ class FlexLayout {
                 ),
               )
             : style;
-        if (node is dom.Element) _items.add(node);
+        // A flex item is a formatting context of its own: the margins of
+        // its content stay inside it.
         final results = session.walk.buildNode(
           node,
           ctx.childInherited,
           resolvedStyle: usedStyle,
+          formattingRoot: true,
         );
         if (results.isEmpty) continue;
         final content = session.blocks.flow(results, usedStyle);

@@ -18,21 +18,33 @@ class ContextFactory {
       <(dom.Element, HtmlRenderContext), HtmlRenderContext>{};
 
   /// A context for [element] with an explicit [style] and [childInherited].
+  /// A [formattingRoot] keeps its content's margins inside it whatever its
+  /// display (a flex item).
   HtmlRenderContext create(
     dom.Element? element, {
     required HtmlStyle style,
     required HtmlStyle childInherited,
+    bool formattingRoot = false,
   }) => HtmlRenderContext(
     element: element,
     builder: session.owner,
     buildContext: session.buildContext,
     style: style,
     childInherited: childInherited,
+    formattingRoot: formattingRoot,
   );
 
   /// A context for [element] whose computed style is already known.
-  HtmlRenderContext withStyle(dom.Element? element, HtmlStyle style) =>
-      create(element, style: style, childInherited: style.inheritedOnly());
+  HtmlRenderContext withStyle(
+    dom.Element? element,
+    HtmlStyle style, {
+    bool formattingRoot = false,
+  }) => create(
+    element,
+    style: style,
+    childInherited: style.inheritedOnly(),
+    formattingRoot: formattingRoot,
+  );
 
   /// Resolves [element]'s style against [inherited] and returns a fresh
   /// render context for it.

@@ -38,7 +38,14 @@ class HtmlRenderContext {
     required this.style,
     required this.childInherited,
     this.element,
+    this.formattingRoot = false,
   });
+
+  /// Whether the element establishes a formatting context of its own
+  /// whatever its `display` (a flex item): the margins of its content stay
+  /// inside it ([flowBlock]).
+  @internal
+  final bool formattingRoot;
 
   /// The builder of the current build (box budget, author declarations,
   /// lower-level building blocks).
@@ -109,8 +116,8 @@ class HtmlRenderContext {
   /// When the box has no border or padding on a side, the margin of its
   /// first (or last) child block collapses with its own, the way a browser
   /// collapses parent and child margins; an empty box is a single margin.
-  BlockResult flowBlock(List<HtmlBuildResult> results) =>
-      builder.session.blocks.flowBlock(element, style, results);
+  BlockResult flowBlock(List<HtmlBuildResult> results) => builder.session.blocks
+      .flowBlock(element, style, results, formattingRoot: formattingRoot);
 
   /// Resolves a descendant, retaining inheritance through its ancestors.
   HtmlRenderContext contextFor(dom.Element descendant) =>

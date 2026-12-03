@@ -223,6 +223,7 @@ class InlineFlow {
           ctx.style,
           children,
           ownMargins: false,
+          formattingRoot: ctx.formattingRoot,
         ),
       ];
     }

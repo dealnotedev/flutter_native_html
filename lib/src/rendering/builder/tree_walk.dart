@@ -95,11 +95,13 @@ class TreeWalk {
   }
 
   /// Builds one node: text through the inline flow, an element through its
-  /// handler or its display type.
+  /// handler or its display type. An element built as a [formattingRoot]
+  /// (a flex item) keeps its content's margins inside it.
   List<HtmlBuildResult> buildNode(
     dom.Node node,
     HtmlStyle inherited, {
     HtmlStyle? resolvedStyle,
+    bool formattingRoot = false,
   }) {
     if (node is dom.Text) {
       final linkify =
@@ -115,7 +117,11 @@ class TreeWalk {
     if (node is dom.Element) {
       final style = resolvedStyle ?? session.resolver.resolve(node, inherited);
       if (style.display == CssDisplay.none) return const [];
-      final ctx = session.contexts.withStyle(node, style);
+      final ctx = session.contexts.withStyle(
+        node,
+        style,
+        formattingRoot: formattingRoot,
+      );
       return buildElement(node, ctx);
     }
     return const [];

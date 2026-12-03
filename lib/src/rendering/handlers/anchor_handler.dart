@@ -98,6 +98,7 @@ class AnchorHandler extends HtmlElementHandler {
           context.style,
           children,
           ownMargins: display == CssDisplay.block,
+          formattingRoot: context.formattingRoot,
           wrap: link == null ? null : _linkBox(link),
         ),
       ];

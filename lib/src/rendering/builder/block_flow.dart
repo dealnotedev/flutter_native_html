@@ -53,7 +53,15 @@ class BlockFlow {
         isBareBox(ctx.style)) {
       return content;
     }
-    return [flowBlock(element, ctx.style, results, clears: clears)];
+    return [
+      flowBlock(
+        element,
+        ctx.style,
+        results,
+        clears: clears,
+        formattingRoot: ctx.formattingRoot,
+      ),
+    ];
   }
 
   /// Flows an element's children into a block widget and applies its box
@@ -69,7 +77,12 @@ class BlockFlow {
       ctx,
       boxed: !isBareBox(ctx.style),
     );
-    return flowBlock(element, ctx.style, results);
+    return flowBlock(
+      element,
+      ctx.style,
+      results,
+      formattingRoot: ctx.formattingRoot,
+    );
   }
 
   /// The box of [element] (computed [style]) around its already built
@@ -78,11 +91,11 @@ class BlockFlow {
   /// When [style]'s box shares its formatting context with the content
   /// ([passesTopMargin], [passesBottomMargin]), the margins of the first and
   /// last children leave the box and collapse with its own; an empty box
-  /// ([canCollapseThrough]) is one margin. A [formattingRoot] (and a flex
-  /// item) keeps its content's margins inside whatever its style. [ownMargins]
-  /// is false for an inline element split around blocks: vertical margins do
-  /// not apply to it. [wrap] wraps the box (a link target) inside the
-  /// margins.
+  /// ([canCollapseThrough]) is one margin. A [formattingRoot] (the body, a
+  /// flex item) keeps its content's margins inside whatever its style.
+  /// [ownMargins] is false for an inline element split around blocks:
+  /// vertical margins do not apply to it. [wrap] wraps the box (a link
+  /// target) inside the margins.
   BlockResult flowBlock(
     dom.Element? element,
     HtmlStyle style,
@@ -97,10 +110,7 @@ class BlockFlow {
     final own = ownMargins
         ? ownMarginsOf(style, session.rootStyle.resolvedFontSize)
         : HtmlBlockMargins.none;
-    // A flex item is a formatting context of its own whatever its display.
-    final shares =
-        !formattingRoot &&
-        (element == null || !session.flex.isFlexItem(element));
+    final shares = !formattingRoot;
     final Widget content;
     final HtmlBlockMargins margins;
     if (shares && run.isEmpty && canCollapseThrough(style)) {
