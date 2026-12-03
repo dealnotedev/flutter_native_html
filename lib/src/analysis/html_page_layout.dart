@@ -9,6 +9,7 @@ import '../css/html_style.dart';
 import '../css/style_resolver.dart';
 import '../parsing/html_email_parser.dart';
 import '../parsing/html_table_attributes.dart';
+import '../rendering/layout/css_table/table_kind.dart';
 import 'email_color_policy.dart';
 
 /// Whether an email appears to have content formatting but no page layout.
@@ -148,8 +149,13 @@ class _PageLayoutAnalyzer {
       );
     }
 
-    final dataTable = tag == 'table' && _isDataTable(element);
-    final contentOnly = local || _localTags.contains(tag) || dataTable;
+    // A data table's rows and cells are content; its own box (a width, a
+    // background, cellpadding) can still be page design.
+    final dataTable =
+        tag == 'table' &&
+        isHtmlDataTable(element, containsTable: _containsTable);
+    final localBox = local || _localTags.contains(tag);
+    final contentOnly = localBox || dataTable;
     var weight = 0;
     var layoutWeight = 0;
     for (final child in element.nodes) {
@@ -171,15 +177,19 @@ class _PageLayoutAnalyzer {
       _ => false,
     };
     if (weight > 0 &&
-        !contentOnly &&
+        !localBox &&
         (isRoot || block) &&
-        _hasPageStyle(element, style)) {
+        _hasPageStyle(element, style, dataTable: dataTable)) {
       layoutWeight = weight;
     }
     return (weight: weight, layoutWeight: layoutWeight);
   }
 
-  bool _hasPageStyle(dom.Element element, HtmlStyle style) {
+  bool _hasPageStyle(
+    dom.Element element,
+    HtmlStyle style, {
+    bool dataTable = false,
+  }) {
     final margin = style.margin;
     final padding = style.padding;
     if (_nonzero(margin?.left) ||
@@ -209,6 +219,11 @@ class _PageLayoutAnalyzer {
     if (element.localName == 'table') {
       // Presentation tables and nested non-data tables are email scaffolding.
       // Unstyled data tables (even multi-column ones) remain ordinary content.
+      if (dataTable) {
+        return (element.attributes.containsKey('cellpadding') &&
+                parseHtmlCellPadding(element.attributes['cellpadding']) > 0) ||
+            element.attributes['align']?.toLowerCase() == 'center';
+      }
       return element.attributes['role']?.toLowerCase() == 'presentation' ||
           element.attributes['role']?.toLowerCase() == 'none' ||
           element.querySelector('table') != null ||
@@ -253,11 +268,28 @@ class _PageLayoutAnalyzer {
   static bool _positiveAttribute(dom.Element element, String name) =>
       (double.tryParse(element.attributes[name] ?? '') ?? 0) > 0;
 
-  static bool _isDataTable(dom.Element element) {
-    final role = element.attributes['role']?.toLowerCase();
-    if (role == 'presentation' || role == 'none') return false;
-    return role == 'table' ||
-        role == 'grid' ||
-        element.querySelector('th,caption,thead') != null;
+  final _hasTable = <dom.Element, bool>{};
+
+  /// Whether [element]'s subtree holds a table, memoized bottom-up so every
+  /// element is inspected once however deeply tables nest.
+  bool _containsTable(dom.Element element) {
+    final known = _hasTable[element];
+    if (known != null) return known;
+    final stack = <(dom.Element, bool)>[(element, false)];
+    while (stack.isNotEmpty) {
+      final (node, expanded) = stack.removeLast();
+      if (_hasTable.containsKey(node)) continue;
+      if (!expanded) {
+        stack.add((node, true));
+        for (final child in node.children) {
+          if (!_hasTable.containsKey(child)) stack.add((child, false));
+        }
+        continue;
+      }
+      _hasTable[node] = node.children.any(
+        (child) => child.localName == 'table' || _hasTable[child]!,
+      );
+    }
+    return _hasTable[element]!;
   }
 }
