@@ -399,7 +399,7 @@ abstract final class CssPropertyRegistry {
     'text-align': (v) => CssValues.textAlign(v) != null,
     'text-transform': (v) => CssValues.textTransform(v) != null,
     'text-decoration-line': _textDecorationLine,
-    'text-decoration-style': (v) => _keywordIn(v, _textDecorationStyles),
+    'text-decoration-style': (v) => CssValues.textDecorationStyle(v) != null,
     'text-decoration-thickness': (v) =>
         _keywordIn(v, const {'auto', 'from-font'}) ||
         CssValues.lengthOf(v, negative: false) != null,
@@ -484,15 +484,6 @@ abstract final class CssPropertyRegistry {
       name: (v) =>
           CssValues.keyword(v) == 'normal' ||
           CssValues.lengthOf(v, negative: false) != null,
-  };
-
-  /// The `text-decoration-style` keywords.
-  static const _textDecorationStyles = {
-    'solid',
-    'double',
-    'dotted',
-    'dashed',
-    'wavy',
   };
 
   static bool _keywordIn(String value, Set<String> keywords) =>

@@ -288,6 +288,21 @@ abstract final class CssValues {
         _ => null,
       };
 
+  /// `text-decoration-style`.
+  static TextDecorationStyle? textDecorationStyle(String value) =>
+      textDecorationStyleKeyword(keyword(value));
+
+  /// [textDecorationStyle] of a lower-case keyword.
+  static TextDecorationStyle? textDecorationStyleKeyword(String? keyword) =>
+      switch (keyword) {
+        'solid' => TextDecorationStyle.solid,
+        'double' => TextDecorationStyle.double,
+        'dotted' => TextDecorationStyle.dotted,
+        'dashed' => TextDecorationStyle.dashed,
+        'wavy' => TextDecorationStyle.wavy,
+        _ => null,
+      };
+
   /// `border-*-width` from one component value: `thin` (1px), `medium`
   /// (3px), `thick` (5px) or a non-negative length.
   static CssLength? borderWidth(CssComponentValue value) =>

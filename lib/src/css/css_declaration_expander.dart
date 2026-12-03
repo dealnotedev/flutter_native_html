@@ -508,13 +508,7 @@ class CssDeclarationExpander {
           lines.add(name!)) {
         // A line keyword.
       } else if (style == null &&
-          const {
-            'solid',
-            'double',
-            'dotted',
-            'dashed',
-            'wavy',
-          }.contains(name)) {
+          CssValues.textDecorationStyleKeyword(name) != null) {
         style = name;
       } else if (thickness == null &&
           (name == 'auto' ||

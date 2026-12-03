@@ -69,6 +69,45 @@ void main() {
       }
     });
 
+    test('text-decoration sets its style and thickness longhands', () {
+      expect(
+        CssDeclarationExpander.expand(
+          'text-decoration',
+          'underline wavy red 2px',
+        ),
+        {
+          'text-decoration-line': 'underline',
+          'text-decoration-style': 'wavy',
+          'text-decoration-color': 'red',
+          'text-decoration-thickness': '2px',
+        },
+      );
+      // The parts a shorthand omits reset to their initial values.
+      expect(CssDeclarationExpander.expand('text-decoration', 'underline'), {
+        'text-decoration-line': 'underline',
+        'text-decoration-style': 'solid',
+        'text-decoration-color': 'currentcolor',
+        'text-decoration-thickness': 'auto',
+      });
+      expect(
+        CssDeclarationExpander.expand('text-decoration', 'dotted dashed'),
+        isNull,
+      );
+      for (final (property, value, valid) in [
+        ('text-decoration-style', 'dotted', true),
+        ('text-decoration-style', 'groove', false),
+        ('text-decoration-thickness', 'from-font', true),
+        ('text-decoration-thickness', '10%', true),
+        ('text-decoration-thickness', '-1px', false),
+      ]) {
+        expect(
+          CssPropertyRegistry.isValidValue(property, value),
+          valid,
+          reason: '$property: $value',
+        );
+      }
+    });
+
     test('covers every property the mapper maps', () {
       const mapped = [
         'align-items',
@@ -176,6 +215,8 @@ void main() {
         ('background-position', false, '0% 0%'),
         ('text-decoration-line', false, 'none'),
         ('text-decoration-color', false, 'currentcolor'),
+        ('text-decoration-style', false, 'solid'),
+        ('text-decoration-thickness', false, 'auto'),
         ('vertical-align', false, 'baseline'),
         ('width', false, 'auto'),
         ('max-width', false, 'none'),

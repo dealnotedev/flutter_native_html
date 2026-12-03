@@ -7,6 +7,7 @@ import 'package:flutter/painting.dart';
 
 import 'css_color.dart';
 import 'css_length.dart';
+import 'css_values.dart';
 
 /// The decoration an element declares itself, read from its computed
 /// declarations. Each field is null when no declaration sets it.
@@ -206,14 +207,8 @@ class DeclaredTextDecoration {
   static bool _isInitial(String keyword) =>
       keyword == 'initial' || keyword == 'unset';
 
-  static TextDecorationStyle? _style(String keyword) => switch (keyword) {
-    'solid' => TextDecorationStyle.solid,
-    'double' => TextDecorationStyle.double,
-    'dotted' => TextDecorationStyle.dotted,
-    'dashed' => TextDecorationStyle.dashed,
-    'wavy' => TextDecorationStyle.wavy,
-    _ => null,
-  };
+  static TextDecorationStyle? _style(String keyword) =>
+      CssValues.textDecorationStyleKeyword(keyword);
 
   /// Splits on whitespace outside parentheses (`rgb(0, 0, 0)` stays whole).
   static List<String> _tokens(String value) {
