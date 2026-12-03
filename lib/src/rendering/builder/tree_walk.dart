@@ -213,7 +213,8 @@ class TreeWalk {
       case CssDisplay.inlineBlock:
         return session.inline.buildInlineBlock(element, ctx);
       case CssDisplay.block:
-        return session.blocks.buildBlockElement(element, ctx);
+        return session.grids.buildGridElement(element, ctx) ??
+            session.blocks.buildBlockElement(element, ctx);
       case CssDisplay.listItem:
         return [session.blocks.buildBlockResult(element, ctx)];
       case CssDisplay.tableRowGroup:

@@ -65,10 +65,14 @@
   kept as written. Under `white-space:pre-line` a text node that is only a
   line break between inline elements is a line break, not a space. A
   leading space after an empty inline element (`<b></b> text`) is trimmed.
-  Tabs in preserved white space advance to the next 8-character tab stop,
-  also after inline elements such as `<b>` or `<span style="color:…">`
-  (an inline element that only inherits `white-space:pre` stays text
-  instead of an atomic box). Preserved spaces inside links are no longer
+  Tabs in preserved white space advance to the next tab stop, measured
+  during layout from the start of the line after everything before the
+  tab: text in any font, inline elements such as `<b>` or `<span
+  style="color:…">` (an inline element that only inherits
+  `white-space:pre` stays text instead of an atomic box), and padded,
+  bordered or inline-block boxes and images. CSS `tab-size` (a number of
+  spaces or a length; 8 spaces by default) sets the stops. The text keeps
+  its tabs: a selection copies `\t`, not spaces. Preserved spaces inside links are no longer
   lost. A line of no-break or ideographic spaces beside a `<br>` is a line
   of text, not an empty line. Under `pre-line` a line break at the start
   of a block starts it with an empty line.

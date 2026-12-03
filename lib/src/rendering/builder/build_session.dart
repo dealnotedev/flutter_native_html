@@ -13,6 +13,7 @@ import 'box_decoration.dart';
 import 'context_factory.dart';
 import 'css_table_layout.dart';
 import 'flex_layout.dart';
+import 'grid_layout.dart';
 import 'float_layout.dart';
 import 'inline_flow.dart';
 import 'subtree_facts.dart';
@@ -163,6 +164,9 @@ class BuildSession {
 
   /// `display:flex` containers.
   late final FlexLayout flex = FlexLayout(this);
+
+  /// `display:grid` containers with explicit column tracks.
+  late final GridLayout grids = GridLayout(this);
 
   /// Anonymous `display:table` / `table-cell` rows.
   late final CssTableLayout cssTables = CssTableLayout(this);

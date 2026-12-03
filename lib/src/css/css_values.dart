@@ -249,6 +249,21 @@ abstract final class CssValues {
     };
   }
 
+  /// `tab-size`: a non-negative number of spaces or a non-negative length,
+  /// or null.
+  static CssTabSize? tabSize(String value) {
+    final component = single(value);
+    if (component == null) return null;
+    if (component is CssNumberToken) {
+      final spaces = component.value;
+      return spaces.isFinite && spaces >= 0 ? CssTabSize.spaces(spaces) : null;
+    }
+    final length = CssValues.length(component, percentages: false);
+    if (length == null || length.isAuto) return null;
+    if (!length.isCalc && length.value < 0) return null;
+    return CssTabSize.length(length);
+  }
+
   /// `display`, or null for a value the renderer does not support (it is
   /// then dropped, so an earlier fallback applies). A grid container is
   /// laid out as a block (an inline one, and an inline flex container, as

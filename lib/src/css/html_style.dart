@@ -20,6 +20,32 @@ enum CssDisplay {
   none,
 }
 
+/// CSS `tab-size`: a number of space advances ([spaces]) or a [length].
+@immutable
+class CssTabSize {
+  /// Tab stops every [spaces] advances of a space character.
+  const CssTabSize.spaces(double this.spaces) : length = null;
+
+  /// Tab stops every [length].
+  const CssTabSize.length(CssLength this.length) : spaces = null;
+
+  /// The number of space advances, or null for a [length].
+  final double? spaces;
+
+  /// The distance between tab stops, or null for a number of [spaces].
+  final CssLength? length;
+
+  @override
+  bool operator ==(Object other) =>
+      other is CssTabSize && other.spaces == spaces && other.length == length;
+
+  @override
+  int get hashCode => Object.hash(spaces, length);
+
+  @override
+  String toString() => spaces != null ? 'CssTabSize($spaces)' : '$length';
+}
+
 /// CSS `text-transform` values.
 enum CssTextTransform { none, uppercase, lowercase, capitalize }
 
@@ -403,6 +429,7 @@ class HtmlStyle {
     this.cellTextAlign,
     this.textTransform,
     this.whiteSpace,
+    this.tabSize,
     this.wordBreak,
     this.overflowWrap,
     this.visibilityHidden,
@@ -527,6 +554,10 @@ class HtmlStyle {
 
   final CssTextTransform? textTransform;
   final CssWhiteSpace? whiteSpace;
+
+  /// CSS `tab-size` (inherited): how far apart the tab stops of
+  /// preserved tabs are; null for the initial 8 spaces.
+  final CssTabSize? tabSize;
 
   final CssWordBreak? wordBreak;
   final CssOverflowWrap? overflowWrap;
@@ -665,6 +696,7 @@ class HtmlStyle {
     legacyTextAlign: legacyTextAlign,
     textTransform: textTransform,
     whiteSpace: whiteSpace,
+    tabSize: tabSize,
     wordBreak: wordBreak,
     overflowWrap: overflowWrap,
     visibilityHidden: visibilityHidden,
@@ -810,6 +842,7 @@ class HtmlStyle {
       cellTextAlign: other.cellTextAlign ?? cellTextAlign,
       textTransform: other.textTransform ?? textTransform,
       whiteSpace: other.whiteSpace ?? whiteSpace,
+      tabSize: other.tabSize ?? tabSize,
       wordBreak: other.wordBreak ?? wordBreak,
       overflowWrap: other.overflowWrap ?? overflowWrap,
       visibilityHidden: other.visibilityHidden ?? visibilityHidden,
@@ -1004,6 +1037,7 @@ final class _InheritedKey {
         s.legacyTextAlign,
         s.textTransform,
         s.whiteSpace,
+        s.tabSize,
         s.wordBreak,
         s.overflowWrap,
         s.visibilityHidden,

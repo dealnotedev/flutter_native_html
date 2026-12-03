@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -140,19 +141,39 @@ void main() {
   });
 
   group('tabs in preserved white space', () {
+    // The text keeps its tabs; each tab is as wide as the space to the next
+    // stop, 8 columns of the 14px test font apart (112px).
+    double columnOf(WidgetTester tester, String char, {int nth = 0}) {
+      final paragraph = tester
+          .renderObjectList<RenderParagraph>(find.byType(RichText))
+          .firstWhere(
+            (p) => p.text
+                .toPlainText(includeSemanticsLabels: false)
+                .contains(char),
+          );
+      final text = paragraph.text.toPlainText(includeSemanticsLabels: false);
+      var index = text.indexOf(char);
+      for (var i = 0; i < nth; i++) {
+        index = text.indexOf(char, index + 1);
+      }
+      final box = paragraph
+          .getBoxesForSelection(
+            TextSelection(baseOffset: index, extentOffset: index + 1),
+          )
+          .single;
+      return box.left / 14;
+    }
+
     testWidgets('advance to the next 8-column tab stop', (tester) async {
       // Chrome (tab-size:8): "a" then 7 columns of tab, "abcdefgh" then a
       // full 8, and a tab at the line start takes 8.
       await _pump(tester, '<pre>a\tb\n\tc\nabcdefgh\tz\nab\tc\td</pre>');
-      expect(
-        _paragraphs(tester).single,
-        [
-          'a       b',
-          '        c',
-          'abcdefgh        z',
-          'ab      c       d',
-        ].join('\n'),
-      );
+      expect(_paragraphs(tester).first, 'a\tb\n\tc\nabcdefgh\tz\nab\tc\td');
+      expect(columnOf(tester, 'b'), 8);
+      expect(columnOf(tester, 'c'), 8);
+      expect(columnOf(tester, 'z'), 16);
+      expect(columnOf(tester, 'c', nth: 2), 8);
+      expect(columnOf(tester, 'd', nth: 1), 16);
     });
 
     testWidgets('columns count across the runs of one line', (tester) async {
@@ -163,12 +184,39 @@ void main() {
         '<pre><a href="https://example.com/">abc</a>\tx\n12\t<a '
         'href="https://example.com/">y</a></pre>',
       );
-      expect(_paragraphs(tester).single, 'abc     x\n12      y');
+      expect(columnOf(tester, 'x'), 8);
+      expect(columnOf(tester, 'y'), 8);
     });
 
     testWidgets('pre-wrap text expands tabs too', (tester) async {
       await _pump(tester, '<div style="white-space:pre-wrap">1\t2</div>');
-      expect(_paragraphs(tester).single, '1       2');
+      expect(columnOf(tester, '2'), 8);
+    });
+
+    testWidgets('copied text keeps the tabs', (tester) async {
+      String? clipboard;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          clipboard = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await _pump(tester, '<pre>Item\t5\nTotal\t9</pre>');
+      await tester.pumpAndSettle();
+      tester
+          .state<SelectableRegionState>(find.byType(SelectableRegion))
+          .selectAll(SelectionChangedCause.keyboard);
+      Actions.invoke(
+        tester.element(find.byType(RichText).first),
+        CopySelectionTextIntent.copy,
+      );
+      await tester.pump();
+      expect(clipboard?.codeUnits, 'Item\t5\nTotal\t9'.codeUnits);
     });
   });
 

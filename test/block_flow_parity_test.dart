@@ -210,6 +210,51 @@ void main() {
     );
   });
 
+  group('grid containers', () {
+    testWidgets('the display:flex fallback before display:grid lays the items '
+        'out side by side', (tester) async {
+      // Chrome: two 200px columns.
+      await _pump(
+        tester,
+        '<div style="display:flex;display:grid;'
+        'grid-template-columns:1fr 1fr"><div>Alpha</div><div>Bravo</div>'
+        '</div>',
+      );
+      expect(_rect(tester, 'Alpha').topLeft, Offset.zero);
+      expect(_rect(tester, 'Bravo').topLeft, const Offset(200, 0));
+    });
+
+    testWidgets('items fill fixed, flexible and repeated tracks row by row, '
+        'with gaps', (tester) async {
+      await _pump(
+        tester,
+        '<div style="display:grid;grid-template-columns:100px 1fr;'
+        'gap:10px 20px"><div>Alpha</div><div>Bravo</div><div>Charlie</div>'
+        '<div>Delta</div></div>'
+        '<div style="display:grid;grid-template-columns:repeat(4, 1fr)">'
+        '<div>Echo</div><div>Foxtrot</div></div>',
+      );
+      expect(_rect(tester, 'Bravo').topLeft, const Offset(120, 0));
+      expect(_rect(tester, 'Charlie').topLeft, const Offset(0, 30));
+      expect(_rect(tester, 'Delta').topLeft, const Offset(120, 30));
+      expect(_rect(tester, 'Foxtrot').left, 100);
+      expect(_rect(tester, 'Foxtrot').top, _rect(tester, 'Echo').top);
+    });
+
+    testWidgets('a grid it cannot place stacks its items', (tester) async {
+      for (final html in [
+        '<div style="display:grid;grid-template-columns:1fr 1fr">'
+            '<div style="grid-column:2">Alpha</div><div>Bravo</div></div>',
+        '<div style="display:grid;'
+            'grid-template-columns:repeat(auto-fill,minmax(100px,1fr))">'
+            '<div>Alpha</div><div>Bravo</div></div>',
+      ]) {
+        await _pump(tester, html);
+        expect(_rect(tester, 'Bravo').topLeft, const Offset(0, 20));
+      }
+    });
+  });
+
   group('floats between blocks', () {
     const left = '<div style="float:left;width:50px;height:30px"></div>';
     const right = '<div style="float:right;width:50px;height:30px"></div>';
@@ -471,6 +516,45 @@ void main() {
         8,
       );
       expect(await columnOfD(tester, '<font color="red">ab</font>c\td'), 8);
+    });
+
+    testWidgets('a tab after an inline box or image reaches the next tab '
+        'stop', (tester) async {
+      // Chrome: column 8 (80px) after 50, 32, 30 and 30px of content.
+      for (final pre in [
+        '<span style="padding-left:20px">abc</span>\td',
+        '<span style="border:1px solid">abc</span>\td',
+        '<span style="display:inline-block">abc</span>\td',
+        '<img width="30" height="10">\td',
+        'a\tb\td',
+      ]) {
+        expect(
+          await columnOfD(tester, pre),
+          pre.startsWith('a\t') ? 16 : 8,
+          reason: pre,
+        );
+      }
+    });
+
+    testWidgets('tab-size sets the distance between tab stops', (tester) async {
+      // Chrome: 4 spaces (40px), and 25px.
+      for (final (tabSize, column) in [('4', 4.0), ('25px', 2.5)]) {
+        await _pump(
+          tester,
+          '<pre style="font-size:10px;tab-size:$tabSize">ab\td</pre>',
+        );
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.textContaining('d', findRichText: true).first,
+        );
+        final text = paragraph.text.toPlainText(includeSemanticsLabels: false);
+        // The tab stays a tab in the paragraph's text.
+        expect(text, 'ab\td');
+        final offset = paragraph.getOffsetForCaret(
+          TextPosition(offset: text.indexOf('d')),
+          Rect.zero,
+        );
+        expect(offset.dx / 10, column, reason: tabSize);
+      }
     });
 
     testWidgets('lines of no-break or ideographic spaces have height', (

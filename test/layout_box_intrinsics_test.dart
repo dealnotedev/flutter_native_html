@@ -16,6 +16,7 @@ import 'package:flutter_native_html/src/rendering/layout/css_table/row_heights.d
 import 'package:flutter_native_html/src/rendering/layout/float_flow.dart';
 import 'package:flutter_native_html/src/rendering/layout/negative_margin.dart';
 import 'package:flutter_native_html/src/rendering/layout/percent_boxes.dart';
+import 'package:flutter_native_html/src/rendering/layout/tab_stops.dart';
 import 'package:flutter_native_html/src/rendering/layout/vertical_align_box.dart';
 import 'package:flutter_native_html/src/widget/fit_to_width.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -225,6 +226,22 @@ final _boxes = <String, Widget Function()>{
           ),
         ),
       ],
+    ),
+  ),
+  'TabStops': () => const TabStops(
+    tabSize: null,
+    style: TextStyle(fontSize: 14),
+    child: Text.rich(
+      TextSpan(
+        text: 'ab',
+        children: [
+          TabStopSpan(),
+          TextSpan(text: 'cd'),
+          TabStopSpan(),
+          TextSpan(text: 'Several short words that wrap'),
+        ],
+      ),
+      textDirection: TextDirection.ltr,
     ),
   ),
   'NegativeHorizontalMargin': () =>

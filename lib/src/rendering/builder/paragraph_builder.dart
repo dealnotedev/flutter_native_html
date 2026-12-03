@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import '../../css/html_style.dart';
 import '../html_build_result.dart';
 import '../layout/paragraph_min_width.dart';
+import '../layout/tab_stops.dart';
 import '../text_wrapping.dart';
 import 'build_session.dart';
 import 'predicates.dart';
@@ -99,9 +100,10 @@ class ParagraphAssembler {
         preserveNewlines: containerStyle.preservesNewlines,
       );
     }
-    // Preserved tabs advance to the next tab stop; Flutter would draw each
-    // as one space.
-    if (plain.contains('\t')) expandTabs(spans);
+    // Preserved tabs advance to the next tab stop (TabStops); Flutter
+    // would draw each as one space.
+    final tabs = preserveWs && plain.contains('\t');
+    if (tabs) splitTabs(spans);
     // Flutter can reuse the preceding line's metrics for an empty last
     // line, doubling the height of a tall inline image. Lay out the blank
     // lines independently. The first break terminates the content line.
@@ -142,6 +144,13 @@ class ParagraphAssembler {
       textHeightBehavior: TextHeightBehavior(leadingDistribution: distribution),
       style: baseStyle,
     );
+    if (tabs) {
+      paragraph = TabStops(
+        tabSize: containerStyle.tabSize,
+        style: baseStyle,
+        child: paragraph,
+      );
+    }
     final zeroWhitespaceLine =
         plain.trim().isEmpty &&
         (containerStyle.lineHeightPx == 0 || containerStyle.lineHeight == 0);

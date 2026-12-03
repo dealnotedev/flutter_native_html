@@ -132,6 +132,7 @@ class CssDeclarationMapper {
     String? verticalAlign;
     TextDirection? textDirection;
     CssWhiteSpace? whiteSpace;
+    CssTabSize? tabSize;
     CssWordBreak? wordBreak;
     CssOverflowWrap? overflowWrap;
     bool? visibilityHidden;
@@ -304,6 +305,8 @@ class CssDeclarationMapper {
           textOverflow = parent?.textOverflow ?? 'clip';
         case 'white-space':
           whiteSpace = parent?.whiteSpace ?? CssWhiteSpace.normal;
+        case 'tab-size':
+          tabSize = parent?.tabSize ?? const CssTabSize.spaces(8);
         case 'word-break':
           wordBreak = parent?.wordBreak ?? CssWordBreak.normal;
         case 'overflow-wrap':
@@ -521,6 +524,8 @@ class CssDeclarationMapper {
           };
         case 'white-space':
           whiteSpace = CssValues.whiteSpace(value) ?? whiteSpace;
+        case 'tab-size' || '-moz-tab-size' || '-o-tab-size':
+          tabSize = CssValues.tabSize(value) ?? tabSize;
         case 'word-break':
           wordBreak = CssValues.wordBreak(value);
         case 'overflow-wrap':
@@ -921,6 +926,7 @@ class CssDeclarationMapper {
       verticalAlign: verticalAlign,
       textDirection: textDirection,
       whiteSpace: whiteSpace,
+      tabSize: tabSize,
       wordBreak: wordBreak,
       overflowWrap: overflowWrap,
       visibilityHidden: visibilityHidden,

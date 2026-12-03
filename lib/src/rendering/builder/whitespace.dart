@@ -12,6 +12,7 @@ library;
 import 'package:flutter/painting.dart';
 
 import '../html_build_result.dart';
+import '../layout/tab_stops.dart';
 import '../text_wrapping.dart';
 import 'predicates.dart';
 
@@ -138,42 +139,29 @@ InlineSpan trimSpanWhitespace(
   return copyTextSpan(span, children: newChildren);
 }
 
-/// Replaces each tab in [spans] with spaces up to the next tab stop, every
-/// [tabSize] columns counted from the start of the line (CSS `tab-size`,
-/// 8 by default). Columns are counted in characters, which matches browsers
-/// for monospaced text (`<pre>`, plain-text bodies) and approximates them
-/// otherwise; an inline widget counts as one column.
+/// Splits every tab in [spans] into a [TabStopSpan] of its own, which
+/// [TabStops] widens to the next tab stop during layout (Flutter draws a
+/// tab as one space).
 ///
 /// Only preserved white space still contains tabs: collapsing turns every
 /// other tab into a space before spans are built.
-void expandTabs(List<InlineSpan> spans, {int tabSize = 8}) {
-  var column = 0;
+void splitTabs(List<InlineSpan> spans) {
   InlineSpan visit(InlineSpan span) {
-    if (span is! TextSpan) {
-      column++;
-      return span;
-    }
+    if (span is! TextSpan) return span;
     final text = span.text;
-    String? expanded;
-    if (text != null) {
-      final buffer = text.contains('\t') ? StringBuffer() : null;
-      for (var i = 0; i < text.length; i++) {
-        final unit = text.codeUnitAt(i);
-        if (unit == 0x09) {
-          final spaces = tabSize - column % tabSize;
-          buffer!.write(' ' * spaces);
-          column += spaces;
-          continue;
-        }
-        buffer?.writeCharCode(unit);
-        if (unit == 0x0a) {
-          column = 0;
-        } else if (unit < 0xdc00 || unit > 0xdfff) {
-          // A low surrogate completes a character counted already.
-          column++;
+    List<InlineSpan>? pieces;
+    String? head;
+    if (text != null && text.contains('\t')) {
+      final parts = text.split('\t');
+      head = parts.first;
+      pieces = [];
+      for (var i = 1; i < parts.length; i++) {
+        pieces.add(const TabStopSpan());
+        if (parts[i].isNotEmpty) {
+          // The text after the tab keeps the span's link and cursor.
+          pieces.add(copyTextSpan(span, text: parts[i], children: const []));
         }
       }
-      expanded = buffer?.toString();
     }
     List<InlineSpan>? children;
     if (span.children case final original?) {
@@ -184,9 +172,12 @@ void expandTabs(List<InlineSpan> spans, {int tabSize = 8}) {
         }
       }
     }
-    return expanded == null && children == null
-        ? span
-        : copyTextSpan(span, text: expanded, children: children);
+    if (pieces == null && children == null) return span;
+    return copyTextSpan(
+      span,
+      text: head,
+      children: [...?pieces, ...?(children ?? span.children)],
+    );
   }
 
   for (var i = 0; i < spans.length; i++) {
