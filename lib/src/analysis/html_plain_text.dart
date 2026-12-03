@@ -251,6 +251,11 @@ final class HtmlAnalysisContext {
 
   final Map<dom.Element, HtmlElementState> _states = HashMap.identity();
 
+  /// How many element states all analysis contexts have computed (each
+  /// resolves one element's style); for tests of the one-pass guarantee.
+  @visibleForTesting
+  static int debugResolvedStates = 0;
+
   /// The state of [element], resolving its ancestors first when needed.
   HtmlElementState stateOf(dom.Element element) {
     final known = _states[element];
@@ -269,6 +274,7 @@ final class HtmlAnalysisContext {
       current = current.parent;
     }
     for (final link in chain.reversed) {
+      debugResolvedStates++;
       final inherited = parent?.style ?? rootStyle;
       final style = resolver.resolve(link, inherited.inheritedOnly());
       parent = _states[link] = HtmlElementState._of(style, parent);

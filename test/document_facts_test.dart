@@ -156,6 +156,17 @@ void main() {
       expect(() => facts.removedElements['x'] = 1, throwsUnsupportedError);
     });
 
+    test('stylesheet links are counted, not fetched', () {
+      final facts = _facts(
+        '<html><head><link rel="stylesheet" href="https://example.com/a.css">'
+        '<link rel="alternate stylesheet" href="https://example.com/b.css">'
+        '<link rel="icon" href="https://example.com/i.png"></head>'
+        '<body><p>x</p></body></html>',
+      );
+      expect(facts.remoteStylesheetLinks, 2);
+      expect(_facts('<p>x</p>').remoteStylesheetLinks, 0);
+    });
+
     test('a sanitizer subclass that overrides sanitize is still called', () {
       final facts = _facts(
         '<p>x</p><script>y</script>',
