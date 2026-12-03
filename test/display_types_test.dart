@@ -274,6 +274,27 @@ void main() {
         'Aa Bb Cc Dd Ee Ff Gg Hh</div><p style="margin:0">Delta</p>',
       );
       expect(_at(tester, 'Delta'), const Offset(0, 40));
+      // The second line ends in an ellipsis, as in Chrome.
+      final text = tester.widget<RichText>(
+        find.textContaining('Aa Bb', findRichText: true).first,
+      );
+      expect(text.maxLines, 2);
+      expect(text.overflow, TextOverflow.ellipsis);
+    });
+
+    testWidgets('-webkit-line-clamp counts the lines of several blocks', (
+      tester,
+    ) async {
+      // Two one-line paragraphs, then a third: clamped to two lines the
+      // box ends below the second. Chrome: the next paragraph at 40.
+      await _pump(
+        tester,
+        '<div style="display:-webkit-box;-webkit-box-orient:vertical;'
+        '-webkit-line-clamp:2;overflow:hidden"><p style="margin:0">Alpha</p>'
+        '<p style="margin:0">Bravo</p><p style="margin:0">Charlie</p></div>'
+        '<p style="margin:0">Delta</p>',
+      );
+      expect(_at(tester, 'Delta'), const Offset(0, 40));
     });
   });
 

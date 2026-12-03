@@ -27,7 +27,8 @@ class ParagraphAssembler {
        ellipsized =
            containerStyle.preventsWrapping &&
            containerStyle.overflowHidden == true &&
-           containerStyle.textOverflow == 'ellipsis';
+           containerStyle.textOverflow == 'ellipsis',
+       lineClamp = containerStyle.flexbox?.lineClamp;
 
   final BuildSession session;
 
@@ -45,6 +46,10 @@ class ParagraphAssembler {
 
   /// `white-space:nowrap; overflow:hidden; text-overflow:ellipsis`.
   final bool ellipsized;
+
+  /// The number of lines a `-webkit-line-clamp` box shows of the text run
+  /// it holds, the last one ending in an ellipsis; null without a clamp.
+  final int? lineClamp;
 
   /// Whether the next line box is the block's first, which `text-indent`
   /// indents.
@@ -153,8 +158,8 @@ class ParagraphAssembler {
       textAlign: containerStyle.effectiveTextAlign ?? TextAlign.start,
       textDirection: containerStyle.textDirection,
       softWrap: !containerStyle.preventsWrapping,
-      maxLines: ellipsized ? 1 : null,
-      overflow: ellipsized
+      maxLines: ellipsized ? 1 : lineClamp,
+      overflow: ellipsized || lineClamp != null
           ? TextOverflow.ellipsis
           : containerStyle.preventsWrapping
           ? TextOverflow.visible

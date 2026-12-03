@@ -341,7 +341,18 @@ class FlexLayout {
               ...session.walk.buildNode(text, source.inherited),
           ];
           if (results.isEmpty) continue;
-          children.add(session.blocks.flow(results, source.inherited));
+          // The text of a line-clamped box ends in an ellipsis.
+          final clamp = spec.lineClamp;
+          children.add(
+            session.blocks.flow(
+              results,
+              clamp == null
+                  ? source.inherited
+                  : source.inherited.merge(
+                      HtmlStyle(flexbox: CssFlexbox(lineClamp: clamp)),
+                    ),
+            ),
+          );
           specs.add(CssFlexItemSpec(style: source.inherited));
           continue;
         }
