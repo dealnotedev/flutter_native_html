@@ -104,6 +104,9 @@ abstract final class CssBackgroundParser {
     String value, [
     CssBackgroundContext context = CssBackgroundContext.syntax,
   ]) {
+    // The `background` shorthand writes the initial value for every
+    // element with a colour only: skip the tokenizer for it.
+    if (value == 'none') return const [null];
     final layers = CssValues.commaGroups(value);
     final result = <CssImage?>[];
     for (final layer in layers) {
@@ -748,7 +751,9 @@ abstract final class CssBackgroundParser {
   static List<CssBackgroundPosition>? positionList(
     String value, [
     CssBackgroundContext context = CssBackgroundContext.syntax,
-  ]) => _list(value, (group, text) => position(text, context));
+  ]) => value == '0% 0%'
+      ? const [CssBackgroundPosition.topLeft]
+      : _list(value, (group, text) => position(text, context));
 
   /// One `background-size` layer.
   static CssBackgroundSize? size(
@@ -783,7 +788,9 @@ abstract final class CssBackgroundParser {
   static List<CssBackgroundSize>? sizeList(
     String value, [
     CssBackgroundContext context = CssBackgroundContext.syntax,
-  ]) => _list(value, (group, text) => size(group, context));
+  ]) => value == 'auto'
+      ? const [CssBackgroundSize.auto]
+      : _list(value, (group, text) => size(group, context));
 
   /// One `background-repeat` layer: one or two repeat keywords.
   static CssBackgroundRepeatStyle? repeat(List<CssComponentValue> words) {
@@ -819,7 +826,9 @@ abstract final class CssBackgroundParser {
 
   /// `background-repeat`: a comma list.
   static List<CssBackgroundRepeatStyle>? repeatList(String value) =>
-      _list(value, (group, text) => repeat(group));
+      value == 'repeat'
+      ? const [CssBackgroundRepeatStyle.repeat]
+      : _list(value, (group, text) => repeat(group));
 
   /// One `background-origin` or (with [clip]) `background-clip` box.
   static CssBackgroundBox? box(
@@ -838,7 +847,11 @@ abstract final class CssBackgroundParser {
 
   /// `background-origin` or (with [clip]) `background-clip`: a comma list.
   static List<CssBackgroundBox>? boxList(String value, {required bool clip}) =>
-      _list(value, (group, text) => box(group, clip: clip));
+      switch (value) {
+        'padding-box' => const [CssBackgroundBox.paddingBox],
+        'border-box' => const [CssBackgroundBox.borderBox],
+        _ => _list(value, (group, text) => box(group, clip: clip)),
+      };
 
   static List<T>? _list<T>(
     String value,

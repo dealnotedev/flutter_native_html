@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/painting.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/css/css_background_parser.dart';
+import 'package:flutter_native_html/src/css/email_color_transform.dart';
 import 'package:flutter_native_html/src/css/css_values.dart';
 import 'package:flutter_native_html/src/rendering/paint/css_gradient_shader.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -371,6 +372,21 @@ void main() {
     expect(seen, [_red, _lime, _blue]);
     expect(mapped.colors, everyElement(const Color(0xff123456)));
     expect(mapped.stops[1].isHint, isTrue);
+  });
+
+  test('the dark-mode transform adapts every stop as a surface', () {
+    final layers = CssBackgroundLayers(
+      images: [_gradient('linear-gradient(#fff, #f5f5f5)'), null],
+    );
+    const transform = EmailColorTransform();
+    final adapted = transform.backgroundLayers(layers)!;
+    final colors = (adapted.images![0]! as CssGradient).colors;
+    expect(colors, [
+      transform.surface(const Color(0xffffffff)),
+      transform.surface(const Color(0xfff5f5f5)),
+    ]);
+    expect(colors.first.computeLuminance(), lessThan(0.18));
+    expect(adapted.images![1], isNull);
   });
 
   group('invalid gradients (rejected by Chrome)', () {
