@@ -86,6 +86,12 @@ class InlineFlow {
             _ => null,
           };
     final links = session.links;
+    // Text that takes space but is not shown (visibility:hidden) or a
+    // hidden preheader: neither read by screen readers nor copied.
+    final hidden =
+        inherited.visibilityHidden == true ||
+        inherited.resolvedFontSize <= 0 ||
+        _insideHiddenBox(parent);
     InlineResult run(String value, TextStyle style, [HtmlLinkTarget? link]) =>
         _textRun(
           value,
@@ -95,6 +101,7 @@ class InlineFlow {
           link == null ? null : links.linkRecognizer(link),
           caps: inherited.fontVariantCaps,
           keepAll: inherited.wordBreak == CssWordBreak.keepAll,
+          hidden: hidden,
         );
 
     // `capitalize` starts no word inside one that an inline element split
@@ -140,6 +147,38 @@ class InlineFlow {
       results.add(run(transformed(text.substring(last)), style));
     }
     return results;
+  }
+
+  final _hiddenBoxes = Expando<bool>();
+  static final _leadingNumber = RegExp(r'^\s*([0-9.]+)');
+
+  /// Whether [element] or an ancestor hides its content although it is laid
+  /// out: `opacity:0`, or no height (`height` or `max-height` zero) with
+  /// its overflow hidden (the hidden preheader of a marketing mail).
+  bool _insideHiddenBox(dom.Element? element) {
+    if (element == null) return false;
+    final known = _hiddenBoxes[element];
+    if (known != null) return known;
+    final declarations = session.owner.computedDeclarationsFor(element);
+    bool zero(String? value) {
+      if (value == null) return false;
+      final number = _leadingNumber.firstMatch(value);
+      return number != null && double.tryParse(number.group(1)!) == 0;
+    }
+
+    final clipped = ['overflow', 'overflow-y'].any(
+      (property) => switch (declarations[property]?.trim().toLowerCase()) {
+        'hidden' || 'clip' => true,
+        _ => false,
+      },
+    );
+    final hidden =
+        zero(declarations['opacity']) ||
+        (clipped &&
+            (zero(declarations['max-height']) ||
+                zero(declarations['height']))) ||
+        _insideHiddenBox(element.parent);
+    return _hiddenBoxes[element] = hidden;
   }
 
   static const _wordSeparatingTags = {
@@ -217,6 +256,7 @@ class InlineFlow {
     HtmlLinkRecognizer? recognizer, {
     CssFontVariantCaps? caps,
     bool keepAll = false,
+    bool hidden = false,
   }) {
     final cursor = link == null ? null : SystemMouseCursors.click;
     final hover = link != null && link.hasHover
@@ -226,6 +266,19 @@ class InlineFlow {
     final label = link == null ? null : stripInvisibleBreaks(value);
     final semanticsLabel = label == value ? null : label;
     TextSpan span(String text, {String? copyText, TextStyle? style}) {
+      if (hidden) {
+        return CopyAsTextSpan(
+          copyText: '',
+          silent: true,
+          wrapping: wrapping,
+          text: text,
+          style: style,
+          recognizer: recognizer,
+          mouseCursor: cursor,
+          onEnter: hover?.onEnter,
+          onExit: hover?.onExit,
+        );
+      }
       if (copyText != null) {
         return CopyAsTextSpan(
           copyText: copyText,

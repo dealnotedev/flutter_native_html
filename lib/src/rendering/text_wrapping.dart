@@ -82,6 +82,7 @@ TextSpan copyTextSpan(
         copyText: span.copyText.isEmpty
             ? ''
             : span.copyText.substring(at, at + value.length),
+        silent: span.silent,
         wrapping: span.wrapping,
         preserveWhitespace: span.preserveWhitespace,
         text: value,
@@ -130,6 +131,7 @@ class CopyAsTextSpan extends WrappingTextSpan {
   /// Creates a span drawn as [text] that copies as [copyText].
   const CopyAsTextSpan({
     required this.copyText,
+    this.silent = false,
     required String super.text,
     super.wrapping,
     super.preserveWhitespace,
@@ -146,6 +148,45 @@ class CopyAsTextSpan extends WrappingTextSpan {
 
   /// What a selection of the whole [text] copies.
   final String copyText;
+
+  /// Whether screen readers skip [text] (hidden text that still takes
+  /// space). Unlike an empty [semanticsLabel], the span's plain text stays
+  /// its text.
+  final bool silent;
+
+  @override
+  void computeSemanticsInformation(
+    List<InlineSpanSemanticsInformation> collector, {
+    Locale? inheritedLocale,
+    bool inheritedSpellOut = false,
+  }) {
+    if (!silent) {
+      super.computeSemanticsInformation(
+        collector,
+        inheritedLocale: inheritedLocale,
+        inheritedSpellOut: inheritedSpellOut,
+      );
+      return;
+    }
+    collector.add(
+      InlineSpanSemanticsInformation(
+        text!,
+        semanticsLabel: '',
+        recognizer: recognizer,
+      ),
+    );
+    for (final child in children ?? const <InlineSpan>[]) {
+      if (child is TextSpan) {
+        child.computeSemanticsInformation(
+          collector,
+          inheritedLocale: locale ?? inheritedLocale,
+          inheritedSpellOut: spellOut ?? inheritedSpellOut,
+        );
+      } else {
+        child.computeSemanticsInformation(collector);
+      }
+    }
+  }
 
   @override
   void computeToPlainText(
@@ -182,7 +223,9 @@ class CopyAsTextSpan extends WrappingTextSpan {
   RenderComparison compareTo(InlineSpan other) {
     final result = super.compareTo(other);
     if (result == RenderComparison.identical &&
-        (other is! CopyAsTextSpan || other.copyText != copyText)) {
+        (other is! CopyAsTextSpan ||
+            other.copyText != copyText ||
+            other.silent != silent)) {
       return RenderComparison.metadata;
     }
     return result;
@@ -190,10 +233,13 @@ class CopyAsTextSpan extends WrappingTextSpan {
 
   @override
   bool operator ==(Object other) =>
-      super == other && other is CopyAsTextSpan && other.copyText == copyText;
+      super == other &&
+      other is CopyAsTextSpan &&
+      other.copyText == copyText &&
+      other.silent == silent;
 
   @override
-  int get hashCode => Object.hash(super.hashCode, copyText);
+  int get hashCode => Object.hash(super.hashCode, copyText, silent);
 }
 
 /// [text] without the [selectionFiller]s of [CopyAsTextSpan]s.
