@@ -108,11 +108,14 @@ class FlexLayout {
   /// The children of [element], a flex container that an element handler
   /// builds (a link, a list): one block holding them laid out as flex
   /// items, inside the box the handler draws. Null when [element] is not a
-  /// flex container or the nesting budgets are spent.
+  /// flex container or the nesting budgets are spent. With [shrinkWrap]
+  /// (by default for an inline-level container) the flex box is as wide as
+  /// its content within the offered width, as in a float of auto width.
   List<HtmlBuildResult>? buildFlexChildren(
     dom.Element element,
-    HtmlRenderContext ctx,
-  ) {
+    HtmlRenderContext ctx, {
+    bool? shrinkWrap,
+  }) {
     if (!ctx.style.isFlexContainer ||
         !session.canNestBox ||
         !canNestLayout(session.owner, session.config.maxLayoutNesting)) {
@@ -125,7 +128,8 @@ class FlexLayout {
           () => _buildFlexBox(
             element,
             ctx,
-            shrinkWrap: ctx.style.display == CssDisplay.inlineBlock,
+            shrinkWrap:
+                shrinkWrap ?? ctx.style.display == CssDisplay.inlineBlock,
           ),
         ),
       ),

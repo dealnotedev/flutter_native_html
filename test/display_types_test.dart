@@ -231,7 +231,7 @@ void main() {
       tester,
     ) async {
       // The list's margins and 40px padding go with its box; the items
-      // keep their outside markers. Chrome: One [0,0], Two [0,20].
+      // keep their outside markers: One at [0,0], Two at [0,20].
       await _pump(
         tester,
         '<ul style="display:contents"><li>One</li><li>Two</li></ul>',
@@ -267,7 +267,7 @@ void main() {
 
   group('lists as flex containers', () {
     testWidgets('a flex list lays its items out as flex items', (tester) async {
-      // Chrome: A [0,0,50,20], B [50,0,16,20].
+      // The items sit side by side: A [0,0,50,20], B [50,0,16,20].
       await _pump(
         tester,
         '<ul style="display:flex;margin:0;padding:0;list-style:none">'
@@ -280,7 +280,8 @@ void main() {
     testWidgets('a flex list item lays its children out as flex items', (
       tester,
     ) async {
-      // A flex item has no marker. Chrome: A [40,0,50,20], B [90,0,16,20].
+      // Only display:list-item has a marker. A [40,0,50,20],
+      // B [90,0,16,20].
       await _pump(
         tester,
         '<ul style="margin:0"><li style="display:flex">'
@@ -289,6 +290,47 @@ void main() {
       expect(_rect(tester, 'A'), const Rect.fromLTWH(40, 0, 50, 20));
       expect(_rect(tester, 'B'), const Rect.fromLTWH(90, 0, 16, 20));
       expect(find.byType(CssListMarkerSymbol), findsNothing);
+    });
+  });
+
+  group('flex containers in other layouts', () {
+    testWidgets('a floated flex container of auto width', (tester) async {
+      // Shrink-to-fit: as wide as its items side by side (110px), with
+      // the text beside it.
+      await _pump(
+        tester,
+        '<div style="float:left;display:flex"><div style="width:50px">A'
+        '</div><div style="width:60px">B</div></div>'
+        '<p style="margin:0">Text</p>',
+      );
+      expect(_rect(tester, 'A'), const Rect.fromLTWH(0, 0, 50, 20));
+      expect(_rect(tester, 'B'), const Rect.fromLTWH(50, 0, 60, 20));
+      expect(_at(tester, 'Text').dx, 110);
+    });
+
+    testWidgets('a floated flex container of a fixed width', (tester) async {
+      // The 200px float on the right packs its items at its end:
+      // A [368,0,16,20], B [384,0,16,20].
+      await _pump(
+        tester,
+        '<div style="float:right;width:200px;display:flex;'
+        'justify-content:flex-end"><span>A</span><span>B</span></div>',
+      );
+      expect(_rect(tester, 'A'), const Rect.fromLTWH(368, 0, 16, 20));
+      expect(_rect(tester, 'B'), const Rect.fromLTWH(384, 0, 16, 20));
+    });
+
+    testWidgets('a flex link keeps its vertical margins', (tester) async {
+      // A block-level flex container: its 10px margins apply. Link at
+      // 20 + 10, Below at 30 + 20 + 10.
+      await _pump(
+        tester,
+        '<p style="margin:0">Above</p><a href="https://example.com" '
+        'style="display:flex;margin:10px 0"><span>Link</span></a>'
+        '<p style="margin:0">Below</p>',
+      );
+      expect(_at(tester, 'Link').dy, 30);
+      expect(_at(tester, 'Below'), const Offset(0, 60));
     });
   });
 

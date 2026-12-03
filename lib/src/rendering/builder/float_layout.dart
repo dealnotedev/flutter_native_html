@@ -118,6 +118,11 @@ class FloatLayout {
               session.blocks.flow(
                 session.nestBox(
                   () =>
+                      session.flex.buildFlexChildren(
+                        element,
+                        ctx,
+                        shrinkWrap: true,
+                      ) ??
                       session.walk.buildChildNodes(element, ctx.childInherited),
                 ),
                 style,
@@ -137,19 +142,13 @@ class FloatLayout {
       // A float of a fixed width: the blocks after it flow beside it while
       // there is room, and it does not separate the margins of the blocks
       // around it.
-      final block = wrapContent == null
-          ? session.blocks.buildBlockResult(element, ctx)
-          : session.blocks.flowBlock(
-              element,
-              style,
-              session.walk.buildBoxChildren(
-                element,
-                ctx,
-                boxed: !isBareBox(style),
-              ),
-              formattingRoot: ctx.formattingRoot,
-              wrapContent: wrapContent,
-            );
+      final block = session.blocks.flowBlock(
+        element,
+        style,
+        _boxChildren(element, ctx),
+        formattingRoot: ctx.formattingRoot,
+        wrapContent: wrapContent,
+      );
       final (box, top, bottom) = _verticalMargins(block);
       return [
         FloatColumnResult(
@@ -176,15 +175,10 @@ class FloatLayout {
       final full = style.merge(
         const HtmlStyle(width: CssLength(100, CssLengthUnit.percent)),
       );
-      final results = session.walk.buildBoxChildren(
-        element,
-        ctx,
-        boxed: !isBareBox(style),
-      );
       final block = session.blocks.flowBlock(
         element,
         full,
-        results,
+        _boxChildren(element, ctx),
         formattingRoot: ctx.formattingRoot,
         wrapContent: wrapContent,
       );
@@ -203,6 +197,16 @@ class FloatLayout {
     }
     return [BlockResult(session.blocks.buildBlock(element, ctx))];
   }
+
+  /// The children of the floated [element] inside its box of a definite
+  /// width: one block laying them out as flex items when it is a flex
+  /// container, its child nodes otherwise.
+  List<HtmlBuildResult> _boxChildren(
+    dom.Element element,
+    HtmlRenderContext ctx,
+  ) =>
+      session.flex.buildFlexChildren(element, ctx, shrinkWrap: false) ??
+      session.walk.buildBoxChildren(element, ctx, boxed: !isBareBox(ctx.style));
 
   static Widget _wrapped(
     Widget content,
