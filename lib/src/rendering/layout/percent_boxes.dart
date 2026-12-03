@@ -1108,3 +1108,104 @@ class RenderCssWidthBox extends RenderAligningShiftedBox {
       ..add(DoubleProperty('extra', _extra));
   }
 }
+
+/// CSS `min-width` of an inline box: the box is at least [minWidth] wide
+/// even when its line is narrower, as in a browser (where it overflows the
+/// line). The text engine cannot take a placeholder wider than the line, so
+/// the box reports the line's width and paints (and is hit) past it.
+class InlineMinWidthBox extends SingleChildRenderObjectWidget {
+  /// Keeps [child] at least [minWidth] px wide.
+  const InlineMinWidthBox({
+    super.key,
+    required this.minWidth,
+    required super.child,
+  });
+
+  /// The smallest width of the box, in px.
+  final double minWidth;
+
+  @override
+  RenderInlineMinWidthBox createRenderObject(BuildContext context) =>
+      RenderInlineMinWidthBox(minWidth);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    RenderInlineMinWidthBox renderObject,
+  ) {
+    renderObject.minWidth = minWidth;
+  }
+}
+
+/// The render object of [InlineMinWidthBox].
+class RenderInlineMinWidthBox extends RenderProxyBox {
+  /// Keeps its child at least [minWidth] px wide.
+  RenderInlineMinWidthBox(this._minWidth);
+
+  double _minWidth;
+
+  /// The smallest width of the box, in px.
+  double get minWidth => _minWidth;
+  set minWidth(double value) {
+    if (value == _minWidth) return;
+    _minWidth = value;
+    markNeedsLayout();
+  }
+
+  BoxConstraints _childConstraints(BoxConstraints constraints) {
+    final min = math.max(constraints.minWidth, _minWidth);
+    return BoxConstraints(
+      minWidth: min,
+      maxWidth: math.max(min, constraints.maxWidth),
+      minHeight: constraints.minHeight,
+      maxHeight: constraints.maxHeight,
+    );
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) =>
+      math.max(_minWidth, super.computeMinIntrinsicWidth(height));
+
+  @override
+  double computeMaxIntrinsicWidth(double height) =>
+      math.max(_minWidth, super.computeMaxIntrinsicWidth(height));
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) {
+    final child = this.child;
+    if (child == null) return constraints.constrain(Size(_minWidth, 0));
+    return constraints.constrain(
+      child.getDryLayout(_childConstraints(constraints)),
+    );
+  }
+
+  @override
+  double? computeDryBaseline(
+    BoxConstraints constraints,
+    TextBaseline baseline,
+  ) => child?.getDryBaseline(_childConstraints(constraints), baseline);
+
+  @override
+  void performLayout() {
+    final child = this.child;
+    if (child == null) {
+      size = constraints.constrain(Size(_minWidth, 0));
+      return;
+    }
+    child.layout(_childConstraints(constraints), parentUsesSize: true);
+    size = constraints.constrain(child.size);
+  }
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    final child = this.child;
+    if (child == null) return false;
+    // The overflowing part is hit like the rest of the box.
+    if (!(Offset.zero & child.size).contains(position)) return false;
+    if (hitTestChildren(result, position: position) || hitTestSelf(position)) {
+      result.add(BoxHitTestEntry(this, position));
+      return true;
+    }
+    return false;
+  }
+}

@@ -523,4 +523,21 @@ void main() {
       expect(taps, 1);
     });
   });
+
+  group('floated images and links', () {
+    testWidgets('a percentage width is of the line, and text wraps beside '
+        'it', (tester) async {
+      // Chrome: Alpha@200,0, Charlie@200,20, Delta@0,40, Hotel@0,60.
+      await _pump(
+        tester,
+        '<img style="float:left;width:50%" height="40">Alpha Bravo Charlie '
+        'Delta Echo Foxtrot Golf Hotel',
+      );
+      expect(_word(tester, 'Alpha'), const Offset(200, 0));
+      expect(_word(tester, 'Charlie'), const Offset(200, 20));
+      expect(_word(tester, 'Delta'), const Offset(0, 40));
+      expect(_word(tester, 'Hotel'), const Offset(0, 60));
+      expect(_height(tester), 80);
+    });
+  });
 }

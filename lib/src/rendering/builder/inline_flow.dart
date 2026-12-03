@@ -905,6 +905,7 @@ class InlineFlow {
           PercentInlineBlockResult(
             column,
             pct,
+            verticalAlign: ctx.style.verticalAlign,
             () => _inlineBlock(
               boxes.decorateBox(
                 content,
@@ -918,7 +919,9 @@ class InlineFlow {
           ),
         ];
       }
-      return [ColumnResult(column, pct)];
+      return [
+        ColumnResult(column, pct, verticalAlign: ctx.style.verticalAlign),
+      ];
     }
     return [
       _inlineBlock(
@@ -1170,7 +1173,12 @@ class InlineBlockResult extends InlineResult {
 /// A percent-width inline-block: a column of a column row, or — among
 /// fixed-width inline-blocks — [asInline] in the text run.
 class PercentInlineBlockResult extends ColumnResult {
-  const PercentInlineBlockResult(super.widget, super.percent, this.asInline);
+  const PercentInlineBlockResult(
+    super.widget,
+    super.percent,
+    this.asInline, {
+    super.verticalAlign,
+  });
 
   /// The same box as an inline placeholder.
   final InlineResult Function() asInline;

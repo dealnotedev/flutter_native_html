@@ -19,6 +19,7 @@ import '../element_handler.dart';
 import '../html_build_result.dart';
 import '../html_render_context.dart';
 import '../layout/float_flow.dart';
+import '../layout/inline_vertical_align.dart';
 import 'handler_utils.dart';
 
 /// Renders `<img>` as an inline widget.
@@ -231,7 +232,11 @@ class ImageHandler extends HtmlElementHandler {
       child = _MaxWidthFull(
         naturalWidth: width == null ? null : width + box.horizontal,
         naturalHeight: height == null ? null : height + box.vertical,
-        widthFactor: widthFactor,
+        // A float's slot is already the percentage of the line: the image
+        // fills it.
+        widthFactor: widthFactor != null && style.float != null
+            ? 1
+            : widthFactor,
         aspectRatio: height == null ? fixedRatio : null,
         pendingRatio: pendingRatio,
         reservePendingHeight: pending,
@@ -373,6 +378,9 @@ class ImageHandler extends HtmlElementHandler {
           width: width == null || widthFactor != null
               ? null
               : width + box.horizontal + ml + mr,
+          // `width:50%`: half of the line, beside which the text wraps.
+          widthFactor: widthFactor,
+          extraWidth: widthFactor == null ? 0 : box.horizontal + ml + mr,
         ),
       ];
     }
@@ -404,7 +412,44 @@ class ImageHandler extends HtmlElementHandler {
       ];
     }
 
-    final alignment = switch (style.verticalAlign) {
+    // A baseline shift (`super`, `sub`, a length or a percentage) or a
+    // line-relative `top`/`bottom`: the image's bottom margin edge is its
+    // baseline, raised or lowered, or its box is aligned with the line box.
+    final verticalAlign = style.verticalAlign;
+    final shift = switch (verticalAlign) {
+      null || 'baseline' || 'middle' || 'text-top' || 'text-bottom' => null,
+      'top' || 'bottom' => 0.0,
+      _ => verticalAlignShift(
+        verticalAlign,
+        style,
+        parentFontSize: context.builder.session.resolver.parentFontSizeOf(
+          element,
+        ),
+        rootFontSize: context.builder.session.rootStyle.resolvedFontSize,
+      ),
+    };
+    if (shift != null &&
+        (shift != 0 || verticalAlign == 'top' || verticalAlign == 'bottom')) {
+      final aligned = alignedInlineBox(
+        child,
+        verticalAlign: verticalAlign,
+        shift: shift,
+        clipsOverflow: true,
+        dryDescent: 0,
+      );
+      return [
+        InlineResult(
+          WidgetSpan(
+            alignment: aligned.alignment,
+            baseline: aligned.baseline,
+            style: const TextStyle(decoration: TextDecoration.none),
+            child: aligned.child,
+          ),
+        ),
+      ];
+    }
+
+    final alignment = switch (verticalAlign) {
       'middle' => PlaceholderAlignment.middle,
       'top' || 'text-top' => PlaceholderAlignment.top,
       'bottom' || 'text-bottom' => PlaceholderAlignment.bottom,

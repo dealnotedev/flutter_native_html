@@ -58,3 +58,9 @@
   wrappers** the way Chrome's `text-align:-webkit-center` does: a 300px
   table in a plain `<div>` of an `align="center"` row or cell is centred;
   a wrapper with its own `align` or `text-align` stops it.
+- **Fixed: floated links and percentage-width floated images.** A link
+  with `float:left|right` (a floated button) floats like any element,
+  its whole box tappable; an image with `float` and a percentage width
+  takes that share of the line and the text wraps beside it (it was
+  shrink-to-fit). A clearing block that is the first in its parent has
+  its top margin absorbed by the clearance, as in Chrome.

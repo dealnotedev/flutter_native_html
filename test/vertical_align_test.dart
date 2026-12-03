@@ -219,6 +219,25 @@ void main() {
       expect(paragraph, isNot(same(outer)));
     });
 
+    testWidgets('stacked columns holding a paragraph add no height', (
+      tester,
+    ) async {
+      // Chrome (and 2681559): the 280px columns stack at 400px, one 14px
+      // line each, with nothing between them.
+      await _pump(
+        tester,
+        '<div style="max-width:600px">'
+        '<div style="display:inline-block;max-width:280px;width:100%;'
+        'vertical-align:top"><p style="margin:0">Alpha</p></div>'
+        '<div style="display:inline-block;max-width:280px;width:100%;'
+        'vertical-align:top"><p style="margin:0">Bravo</p></div></div>'
+        '<p style="margin:0">Charlie</p>',
+      );
+      expect(_top(tester, 'A'), closeTo(0, 0.01));
+      expect(_top(tester, 'B'), closeTo(14, 0.01));
+      expect(_top(tester, 'C'), closeTo(28, 0.01));
+    });
+
     testWidgets('vertical-align:middle and bottom', (tester) async {
       await _pump(
         tester,
@@ -281,6 +300,91 @@ void main() {
             0.5;
         expect(sameLine, sameRow, reason: '$width');
       }
+    });
+
+    testWidgets('percentage columns follow vertical-align middle and '
+        'bottom', (tester) async {
+      // Chrome at 600px: the 40px column B beside the 100px column A is at
+      // y=30 (middle) and y=60 (bottom), also in the MJML media-query form.
+      String columns(String verticalAlign, {bool mjml = false}) {
+        final width = mjml ? 'width:100%' : 'width:50%';
+        final css = mjml
+            ? '<style>@media only screen and (min-width:480px){'
+                  '.col{width:50% !important;max-width:50%}}</style>'
+            : '';
+        return '$css<div style="font-size:0">'
+            '<div class="col" style="display:inline-block;$width;'
+            'vertical-align:$verticalAlign;font-size:14px">'
+            '<div style="height:100px">A</div></div>'
+            '<div class="col" style="display:inline-block;$width;'
+            'vertical-align:$verticalAlign;font-size:14px">'
+            '<div style="height:40px">B</div></div></div>';
+      }
+
+      for (final (verticalAlign, top) in [
+        ('top', 0.0),
+        ('middle', 30.0),
+        ('bottom', 60.0),
+      ]) {
+        for (final mjml in [false, true]) {
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Align(
+                alignment: Alignment.topLeft,
+                child: SizedBox(
+                  width: 600,
+                  child: HtmlEmailView(
+                    html: columns(verticalAlign, mjml: mjml),
+                  ),
+                ),
+              ),
+            ),
+          );
+          expect(_top(tester, 'A'), closeTo(0, 0.01));
+          expect(
+            _top(tester, 'B'),
+            closeTo(top, 0.01),
+            reason: '$verticalAlign mjml=$mjml',
+          );
+          expect(
+            tester.getTopLeft(find.text('B', findRichText: true)).dx,
+            closeTo(300, 0.01),
+          );
+        }
+      }
+      // Mixed alignments in one row.
+      await _pump(
+        tester,
+        '<div style="font-size:0">'
+        '<div style="display:inline-block;width:30%;font-size:14px">'
+        '<div style="height:100px">A</div></div>'
+        '<div style="display:inline-block;width:30%;vertical-align:middle;'
+        'font-size:14px"><div style="height:40px">B</div></div>'
+        '<div style="display:inline-block;width:30%;vertical-align:bottom;'
+        'font-size:14px"><div style="height:20px">C</div></div></div>',
+      );
+      expect(_top(tester, 'B'), closeTo(30, 0.01));
+      expect(_top(tester, 'C'), closeTo(80, 0.01));
+    });
+
+    testWidgets('a hybrid column keeps its min-width in a narrower line', (
+      tester,
+    ) async {
+      // Chrome: in a 150px container both columns are 200px wide (they
+      // overflow it), one per line.
+      await _pump(
+        tester,
+        '<div style="width:150px">'
+        '<div style="display:inline-block;width:100%;min-width:200px;'
+        'max-width:300px">Alpha</div>'
+        '<div style="display:inline-block;width:100%;min-width:200px;'
+        'max-width:300px">Bravo</div></div>',
+      );
+      final (alpha, _) = _glyph(tester, 'Alpha');
+      final (bravo, _) = _glyph(tester, 'Bravo');
+      expect(alpha.size.width, 200);
+      expect(bravo.size.width, 200);
+      expect(bravo.localToGlobal(Offset.zero), const Offset(0, 14));
     });
 
     testWidgets('width:min(100%, 300px) behaves like the hybrid column', (
@@ -370,6 +474,71 @@ void main() {
       expect(_baseline(tester, 'c', 14), closeTo(base - 4, 0.01));
       // 50% of the span's 20px line height, lowered.
       expect(_baseline(tester, 'd', 14), closeTo(base + 10, 0.01));
+    });
+
+    testWidgets('inline images: lengths, percentages, sub and super', (
+      tester,
+    ) async {
+      // Chrome: the image's bottom edge is its baseline, moved by the
+      // shift; a lowered image makes the line taller below the baseline.
+      Future<Rect> image(String verticalAlign) async {
+        await _pump(
+          tester,
+          '<p style="margin:0">x<img width="10" height="10" '
+          'style="vertical-align:$verticalAlign"></p>',
+        );
+        final box = tester
+            .renderObjectList<RenderBox>(find.byType(CssInlineBlockBaseline))
+            .single;
+        final top = box.localToGlobal(Offset.zero);
+        final (paragraph, _) = _glyph(tester, 'x');
+        final origin = paragraph.localToGlobal(Offset.zero);
+        return (top - origin) & box.size;
+      }
+
+      var box = await image('-4px');
+      var base = _baseline(tester, 'x', 14);
+      final (paragraph, _) = _glyph(tester, 'x');
+      final top = paragraph.localToGlobal(Offset.zero).dy;
+      expect(top + box.bottom, closeTo(base + 4, 0.01));
+      expect(paragraph.size.height, closeTo(base - top + 4, 0.01));
+      box = await image('sub');
+      base = _baseline(tester, 'x', 14);
+      expect(top + box.bottom, closeTo(base + 14 / 5 + 1, 0.01));
+      box = await image('super');
+      base = _baseline(tester, 'x', 14);
+      expect(top + box.bottom, closeTo(base - 14 / 3 - 1, 0.01));
+      // 50% of the 14px font's 1.2 line height.
+      box = await image('50%');
+      base = _baseline(tester, 'x', 14);
+      expect(top + box.bottom, closeTo(base - 8.4, 0.01));
+    });
+
+    testWidgets('a top-aligned inline image hangs from the line top', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        '<p style="margin:0">x<span style="display:inline-block;height:50px;'
+        'width:10px"></span><img width="10" height="10" '
+        'style="vertical-align:top"></p>',
+      );
+      final image = tester
+          .renderObjectList<RenderBox>(
+            find.byWidgetPredicate(
+              (widget) =>
+                  widget is CssInlineBlockBaseline &&
+                  widget.lineAlign == CssLineAlign.top,
+            ),
+          )
+          .single;
+      final (paragraph, _) = _glyph(tester, 'x');
+      expect(image.size, const Size(10, 10));
+      expect(
+        image.localToGlobal(Offset.zero).dy -
+            paragraph.localToGlobal(Offset.zero).dy,
+        closeTo(0, 0.6),
+      );
     });
 
     testWidgets('a superscript price keeps its digits on one line', (

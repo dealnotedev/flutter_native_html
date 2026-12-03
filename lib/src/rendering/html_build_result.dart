@@ -360,9 +360,15 @@ class ColumnResult extends HtmlBuildResult {
     this.floatWidth,
     this.exactFloat = false,
     this.clear,
+    this.verticalAlign,
   });
   final Widget widget;
   final double percent;
+
+  /// The CSS `vertical-align` of an inline-block column: `middle` and
+  /// `bottom` place it in the row of columns it shares (`top`, `baseline`
+  /// and the rest at the row's top).
+  final String? verticalAlign;
 
   /// For a legacy `align` float table: the px width it asks for, if known.
   final double? floatWidth;

@@ -640,61 +640,107 @@ class FlowFloats {
     };
   }
 
+  /// Where the inline-block [column] sits in its row: `middle` centres it
+  /// and `bottom` puts it at the bottom of the row; `top`, `baseline` (a
+  /// column's own line baselines are not aligned) and floats at the top.
+  static CrossAxisAlignment _crossAlignment(ColumnResult column) =>
+      column.float != null
+      ? CrossAxisAlignment.start
+      : switch (column.verticalAlign) {
+          'middle' => CrossAxisAlignment.center,
+          'bottom' => CrossAxisAlignment.end,
+          _ => CrossAxisAlignment.start,
+        };
+
   // One line of columns side by side; each takes its percentage as flex.
   Widget _columnRow(List<ColumnResult> line, double total) {
-    final containerStyle = this.containerStyle;
     final hasRightFloat = line.any((c) => c.float == 'right');
     final allFloated = line.every((c) => c.float != null);
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      // `direction:rtl` on the container reverses the columns (the email
-      // trick for "image on the right" with image-first source order).
-      textDirection: containerStyle.textDirection,
-      children: hasRightFloat && allFloated
-          ? [
-              // CSS floats consume their intrinsic widths from opposite
-              // sides. The flexible remainder belongs between the left
-              // and right groups (e.g. three app badges floated left and
-              // the final badge floated right).
-              for (final c in line.where((c) => c.float != 'right'))
-                Flexible(
-                  flex: (c.percent * 100).round().clamp(1, 100000),
-                  child: c.widget,
-                ),
-              if (total < 100)
-                Spacer(flex: ((100 - total) * 100).round().clamp(1, 100000)),
-              for (final c in line.where((c) => c.float == 'right'))
-                Flexible(
-                  flex: (c.percent * 100).round().clamp(1, 100000),
-                  child: c.widget,
-                ),
-            ]
-          : [
-              // Columns narrower than the line in total keep their
-              // percentages; the line's text-align places the rest.
-              if (total < 99.5 && _leadingSpace(containerStyle) > 0)
-                Spacer(
-                  flex: ((100 - total) * 100 * _leadingSpace(containerStyle))
-                      .round()
-                      .clamp(1, 100000),
-                ),
-              for (final c in line)
-                Flexible(
-                  flex: (c.percent * 100).round().clamp(1, 100000),
-                  child: c.widget,
-                ),
-              if (total < 99.5 && _leadingSpace(containerStyle) < 1)
-                Spacer(
-                  flex:
-                      ((100 - total) *
-                              100 *
-                              (1 - _leadingSpace(containerStyle)))
-                          .round()
-                          .clamp(1, 100000),
-                ),
-            ],
+    // Columns with the same `vertical-align` (MJML sets it on each column)
+    // are aligned by the row; mixed ones each in the row's full height.
+    final alignments = {for (final c in line) _crossAlignment(c)};
+    final mixed = alignments.length > 1;
+    Widget column(ColumnResult c) => mixed
+        ? Align(
+            alignment: switch (_crossAlignment(c)) {
+              CrossAxisAlignment.center => Alignment.centerLeft,
+              CrossAxisAlignment.end => Alignment.bottomLeft,
+              _ => Alignment.topLeft,
+            },
+            widthFactor: 1,
+            child: c.widget,
+          )
+        : c.widget;
+    final children = _columnRowChildren(
+      line,
+      total,
+      hasRightFloat && allFloated,
+      column,
     );
+    // `direction:rtl` on the container reverses the columns (the email
+    // trick for "image on the right" with image-first source order).
+    final direction = containerStyle.textDirection;
+    return mixed
+        ? IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              textDirection: direction,
+              children: children,
+            ),
+          )
+        : Row(
+            crossAxisAlignment: alignments.single,
+            textDirection: direction,
+            children: children,
+          );
   }
+
+  /// The flexible slots of a row of columns, and the space around them.
+  List<Widget> _columnRowChildren(
+    List<ColumnResult> line,
+    double total,
+    bool floatsOnBothSides,
+    Widget Function(ColumnResult column) column,
+  ) => floatsOnBothSides
+      ? [
+          // CSS floats consume their intrinsic widths from opposite
+          // sides. The flexible remainder belongs between the left
+          // and right groups (e.g. three app badges floated left and
+          // the final badge floated right).
+          for (final c in line.where((c) => c.float != 'right'))
+            Flexible(
+              flex: (c.percent * 100).round().clamp(1, 100000),
+              child: column(c),
+            ),
+          if (total < 100)
+            Spacer(flex: ((100 - total) * 100).round().clamp(1, 100000)),
+          for (final c in line.where((c) => c.float == 'right'))
+            Flexible(
+              flex: (c.percent * 100).round().clamp(1, 100000),
+              child: column(c),
+            ),
+        ]
+      : [
+          // Columns narrower than the line in total keep their
+          // percentages; the line's text-align places the rest.
+          if (total < 99.5 && _leadingSpace(containerStyle) > 0)
+            Spacer(
+              flex: ((100 - total) * 100 * _leadingSpace(containerStyle))
+                  .round()
+                  .clamp(1, 100000),
+            ),
+          for (final c in line)
+            Flexible(
+              flex: (c.percent * 100).round().clamp(1, 100000),
+              child: column(c),
+            ),
+          if (total < 99.5 && _leadingSpace(containerStyle) < 1)
+            Spacer(
+              flex: ((100 - total) * 100 * (1 - _leadingSpace(containerStyle)))
+                  .round()
+                  .clamp(1, 100000),
+            ),
+        ];
 
   /// Lays out the pending column run.
   void flushColumns() {

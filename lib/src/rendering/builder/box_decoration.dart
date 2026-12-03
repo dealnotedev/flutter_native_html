@@ -405,10 +405,18 @@ class BoxDecorator {
       }
     }
 
-    if (minWidth != null || minHeight != null || maxHeight != null) {
+    // An inline box keeps its min-width in a narrower line (a hybrid
+    // column with `min-width:200px` in a 150px container overflows it).
+    final overflowingMinWidth = inline && minWidth != null && minWidth > 0;
+    if (overflowingMinWidth) {
+      result = InlineMinWidthBox(minWidth: minWidth, child: result);
+    }
+    if ((minWidth != null && !overflowingMinWidth) ||
+        minHeight != null ||
+        maxHeight != null) {
       result = ConstrainedBox(
         constraints: BoxConstraints(
-          minWidth: minWidth ?? 0,
+          minWidth: overflowingMinWidth ? 0 : minWidth ?? 0,
           minHeight: minHeight ?? 0,
           maxHeight: maxHeight == null
               ? double.infinity
