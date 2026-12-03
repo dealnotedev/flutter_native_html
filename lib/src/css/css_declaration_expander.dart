@@ -1,3 +1,4 @@
+import 'css_background_parser.dart';
 import 'css_color.dart';
 import 'css_length.dart';
 import 'css_property_registry.dart';
@@ -78,6 +79,12 @@ class CssDeclarationExpander {
         return _font(source);
       case 'background':
         return _background(source);
+      case 'outline':
+        return _outline(source);
+      case '-webkit-box-shadow':
+        return CssPropertyRegistry.isValidLonghand('box-shadow', value)
+            ? {'box-shadow': value}
+            : null;
       case 'list-style':
         return _listStyle(source);
       case 'overflow':
@@ -531,39 +538,78 @@ class CssDeclarationExpander {
   }
 
   /// `background`: layers separated by commas, the colour only in the last.
-  /// The renderer draws the first layer's image; a gradient it cannot draw
-  /// contributes its first colour stop as the fallback colour.
+  /// Every layer sets its entry of each layer list; an image the renderer
+  /// cannot draw is `none`, and when the layers set no colour such an image
+  /// contributes its first colour stop as the fallback colour. So does a
+  /// single opaque gradient that covers the whole box, which then also
+  /// gives the box a surface colour for contrast decisions.
   static Map<String, String>? _background(_Source source) {
-    final layers = CssValues.splitCommas(source.components);
-    if (layers.any((layer) => layer.isEmpty)) return null;
-    _BackgroundLayer? first;
-    String? color;
-    for (var l = 0; l < layers.length; l++) {
+    final groups = CssValues.splitCommas(source.components);
+    if (groups.any((layer) => layer.isEmpty)) return null;
+    final layers = <_BackgroundLayer>[];
+    for (var l = 0; l < groups.length; l++) {
       final layer = _BackgroundLayer.parse(
         source,
-        layers[l],
-        allowColor: l == layers.length - 1,
+        groups[l],
+        allowColor: l == groups.length - 1,
       );
       if (layer == null) return null;
-      first ??= layer;
-      if (l == layers.length - 1) color = layer.color;
+      layers.add(layer);
     }
-    final image = first!.image;
-    final drawable = image != null && first.imageIsDrawn;
-    var fallbackColor = color;
-    if (fallbackColor == null && image != null) {
-      final stop = firstGradientColor(image);
-      if (stop != null) fallbackColor = stop;
+    var fallbackColor = layers.last.color;
+    if (fallbackColor == null) {
+      for (final layer in layers) {
+        final image = layer.image;
+        if (image == null) continue;
+        if (!layer.imageIsDrawn ||
+            (layers.length == 1 && layer.coversBoxOpaquely(source.value))) {
+          fallbackColor = firstGradientColor(image);
+        }
+        break;
+      }
     }
+    String list(
+      String? Function(_BackgroundLayer layer) value,
+      String initial,
+    ) => [for (final layer in layers) value(layer) ?? initial].join(', ');
     return {
-      'background-image': drawable ? image : 'none',
+      'background-image': list(
+        (layer) => layer.imageIsDrawn ? layer.image : null,
+        'none',
+      ),
       // An omitted colour is the initial `transparent`; `initial` lets the
       // mapper drop lower-priority colours (an HTML `bgcolor`) instead of
       // painting a transparent fill.
       'background-color': fallbackColor ?? 'initial',
-      'background-position': first.position ?? '0% 0%',
-      'background-repeat': first.repeat ?? 'repeat',
-      'background-size': first.size ?? 'auto',
+      'background-position': list((layer) => layer.position, '0% 0%'),
+      'background-repeat': list((layer) => layer.repeat, 'repeat'),
+      'background-size': list((layer) => layer.size, 'auto'),
+      'background-origin': list((layer) => layer.origin, 'padding-box'),
+      'background-clip': list((layer) => layer.clip, 'border-box'),
+    };
+  }
+
+  /// `outline`: a colour, a style and a width in any order, each at most
+  /// once.
+  static Map<String, String>? _outline(_Source source) {
+    String? color, style, width;
+    for (final word in source.words) {
+      final text = source.text(word);
+      if (style == null &&
+          CssPropertyRegistry.isValidLonghand('outline-style', text)) {
+        style = text;
+      } else if (width == null && _isBorderWidth(word)) {
+        width = text;
+      } else if (color == null && CssColor.isValidComponent(word)) {
+        color = text;
+      } else {
+        return null;
+      }
+    }
+    return {
+      'outline-color': color ?? 'currentcolor',
+      'outline-style': style ?? 'none',
+      'outline-width': width ?? 'medium',
     };
   }
 
@@ -625,7 +671,26 @@ final class _BackgroundLayer {
   String? position;
   String? size;
   String? repeat;
+  String? origin;
+  String? clip;
   String? color;
+
+  /// Whether the layer is a gradient of opaque colours that fills the whole
+  /// box: the default size, repeat, origin and clip.
+  bool coversBoxOpaquely(String source) {
+    final text = image;
+    if (text == null ||
+        (size != null && size != 'auto' && size != 'auto auto') ||
+        (repeat != null && repeat != 'repeat') ||
+        origin != null ||
+        clip != null) {
+      return false;
+    }
+    final component = CssValues.single(text);
+    if (component is! CssFunction) return false;
+    final gradient = CssBackgroundParser.gradient(text, component);
+    return gradient != null && gradient.colors.every((color) => color.a >= 1);
+  }
 
   static _BackgroundLayer? parse(
     _Source source,
@@ -644,7 +709,8 @@ final class _BackgroundLayer {
         hasImage = true;
         if (name != 'none') {
           layer.image = source.text(word);
-          layer.imageIsDrawn = CssValues.isRenderedImage(word);
+          layer.imageIsDrawn =
+              CssBackgroundParser.image(source.value, word) != null;
         }
         i++;
       } else if (repeats.isEmpty &&
@@ -669,6 +735,17 @@ final class _BackgroundLayer {
             'content-box',
             'text',
           }.contains(name)) {
+        // One box sets the origin and the clip; two set them in that order.
+        if (boxes == 0) {
+          if (name != 'text') layer.origin = name;
+          layer.clip = name;
+        } else {
+          if (name == 'text' && layer.origin == null) {
+            // `text` cannot be an origin: it was the clip of `x text`.
+            return null;
+          }
+          layer.clip = name;
+        }
         boxes++;
         i++;
       } else if (position == null && _isPositionPart(word)) {

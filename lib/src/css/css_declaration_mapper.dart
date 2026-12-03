@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 
+import 'css_background_parser.dart';
+import 'css_background_values.dart';
 import 'css_color.dart';
 import 'css_declaration_expander.dart';
 import 'css_length.dart';
@@ -89,6 +91,28 @@ class CssDeclarationMapper {
     String? backgroundSizeRaw;
     String? backgroundSize;
     CssBackgroundRepeat? backgroundRepeat;
+    // Background layer lists: the CSS text (computed once the final font
+    // size and colour are known), or the parent's list for `inherit`.
+    String? backgroundImagesRaw;
+    String? backgroundRepeatsRaw;
+    String? backgroundOriginsRaw;
+    String? backgroundClipsRaw;
+    List<CssImage?>? layerImages;
+    List<CssBackgroundPosition>? layerPositions;
+    List<CssBackgroundSize>? layerSizes;
+    List<CssBackgroundRepeatStyle>? layerRepeats;
+    List<CssBackgroundBox>? layerOrigins;
+    List<CssBackgroundBox>? layerClips;
+    String? boxShadowRaw;
+    List<CssBoxShadow>? boxShadows;
+    var outlineSet = false;
+    CssBorderStyle? outlineStyle;
+    CssLength? outlineWidth;
+    double? outlineWidthPx;
+    String? outlineColorRaw;
+    Color? outlineColorValue;
+    CssLength? outlineOffset;
+    double? outlineOffsetPx;
     double? fontSize;
     String? fontSizeRaw;
     FontWeight? fontWeight;
@@ -237,13 +261,44 @@ class CssDeclarationMapper {
             resets.add('background-color');
           }
         case 'background-image':
+          layerImages = parent?.backgroundLayers?.images;
+          backgroundImagesRaw = null;
           if (parent?.backgroundImage case final inherited?) {
             backgroundImage = inherited;
             resets.remove('background-image');
           } else {
             resets.add('background-image');
           }
+        case 'background-origin':
+          layerOrigins =
+              parent?.backgroundLayers?.origins ??
+              const [CssBackgroundBox.paddingBox];
+          backgroundOriginsRaw = null;
+        case 'background-clip':
+          layerClips =
+              parent?.backgroundLayers?.clips ??
+              const [CssBackgroundBox.borderBox];
+          backgroundClipsRaw = null;
+        case 'box-shadow':
+          boxShadows = parent?.boxShadows ?? const [];
+          boxShadowRaw = null;
+        case 'outline-style':
+          outlineSet = true;
+          outlineStyle = parent?.outline?.style ?? CssBorderStyle.none;
+        case 'outline-width':
+          outlineSet = true;
+          outlineWidth = null;
+          outlineWidthPx = parent?.outline?.width ?? 3;
+        case 'outline-color':
+          outlineSet = true;
+          outlineColorRaw = null;
+          outlineColorValue = parent?.outline?.color;
+        case 'outline-offset':
+          outlineSet = true;
+          outlineOffset = null;
+          outlineOffsetPx = parent?.outline?.offset ?? 0;
         case 'background-position':
+          layerPositions = parent?.backgroundLayers?.positions;
           final alignment = parent?.backgroundPosition;
           if (alignment != null) {
             inheritedBackgroundPosition = (
@@ -256,9 +311,12 @@ class CssDeclarationMapper {
           }
         case 'background-size':
           backgroundSize = parent?.backgroundSize;
+          layerSizes = parent?.backgroundLayers?.sizes;
         case 'background-repeat':
           backgroundRepeat =
               parent?.backgroundRepeat ?? CssBackgroundRepeat.repeat;
+          layerRepeats = parent?.backgroundLayers?.repeats;
+          backgroundRepeatsRaw = null;
         case 'font-size':
           fontSize = parentFontSize;
         case 'font-weight':
@@ -413,15 +471,22 @@ class CssDeclarationMapper {
           backgroundColorRaw = value;
           resets.remove('background-color');
         case 'background-image':
-          final words = CssValues.commaGroups(value);
-          final first = words.first.isEmpty ? null : words.first.first;
-          final url = first == null ? null : CssValues.url(first);
-          if (url != null) {
-            backgroundImage = url;
-            resets.remove('background-image');
-          } else if (first is CssFunction &&
-              cssEqualsIgnoreCase(first.name, 'linear-gradient')) {
-            backgroundImage = value.substring(first.start, first.end);
+          backgroundImagesRaw = value;
+          layerImages = null;
+          // The legacy single image is the first layer that has one: its
+          // URL, or the gradient's CSS text.
+          String? first;
+          for (final group in CssValues.commaGroups(value)) {
+            if (group.length != 1 || CssValues.ident(group.single) == 'none') {
+              continue;
+            }
+            final word = group.single;
+            first =
+                CssValues.url(word) ?? value.substring(word.start, word.end);
+            break;
+          }
+          if (first != null) {
+            backgroundImage = first;
             resets.remove('background-image');
           } else {
             backgroundImage = null;
@@ -430,10 +495,39 @@ class CssDeclarationMapper {
         case 'background-position':
           backgroundPositionValue = value;
           inheritedBackgroundPosition = null;
+          layerPositions = null;
         case 'background-size':
           backgroundSizeRaw = value;
+          layerSizes = null;
         case 'background-repeat':
-          backgroundRepeat = CssValues.backgroundRepeat(value);
+          backgroundRepeatsRaw = value;
+          layerRepeats = null;
+        case 'background-origin':
+          backgroundOriginsRaw = value;
+          layerOrigins = null;
+        case 'background-clip':
+          backgroundClipsRaw = value;
+          layerClips = null;
+        case 'box-shadow':
+          boxShadowRaw = value;
+          boxShadows = null;
+        case 'outline-style':
+          outlineSet = true;
+          outlineStyle =
+              CssBackgroundParser.outlineStyle(value) ?? outlineStyle;
+        case 'outline-width':
+          outlineSet = true;
+          outlineWidth = CssValues.borderWidthOf(value) ?? outlineWidth;
+          outlineWidthPx = null;
+        case 'outline-color':
+          outlineSet = true;
+          outlineColorRaw = value;
+          outlineColorValue = null;
+        case 'outline-offset':
+          outlineSet = true;
+          outlineOffset =
+              CssValues.lengthOf(value, percentages: false) ?? outlineOffset;
+          outlineOffsetPx = null;
         case 'font-size':
           fontSizeRaw = value;
         case 'font-weight':
@@ -856,22 +950,81 @@ class CssDeclarationMapper {
       }
     }
 
+    // Background layers, shadows and outline: lengths against the final
+    // font size, `currentColor` against the final colour.
+    bool mentionsSystemColor(String? value) =>
+        value != null && _mentionsSystemColor(value);
+    final paintContext = CssBackgroundContext(
+      fontSize: ownFontSize,
+      rootFontSize: rootFontSize,
+      viewportWidth: viewportWidth,
+      viewportHeight: viewportHeight,
+      currentColor: currentColor ?? const Color(0xff000000),
+      colorScheme:
+          mentionsSystemColor(backgroundImagesRaw) ||
+              mentionsSystemColor(boxShadowRaw)
+          ? scheme
+          : Brightness.light,
+    );
+    if (backgroundImagesRaw case final value?) {
+      layerImages = CssBackgroundParser.imageList(value, paintContext);
+    }
     ({Alignment alignment, Offset offset})? backgroundPosition =
         inheritedBackgroundPosition;
     if (backgroundPositionValue case final value?) {
-      backgroundPosition = CssValues.backgroundPosition(
-        value,
-        fontSize: ownFontSize,
-        rootFontSize: rootFontSize,
-        viewportWidth: viewportWidth,
-        viewportHeight: viewportHeight,
-      );
+      layerPositions = CssBackgroundParser.positionList(value, paintContext);
+      final first = layerPositions?.first;
+      backgroundPosition = first == null
+          ? null
+          : (alignment: first.alignment, offset: first.offset);
     }
     if (backgroundSizeRaw case final value?) {
-      backgroundSize = CssValues.backgroundSize(
-        value,
-        fontSize: ownFontSize,
-        rootFontSize: rootFontSize,
+      layerSizes = CssBackgroundParser.sizeList(value, paintContext);
+      final first = CssValues.commaGroups(value).first;
+      backgroundSize = first.isEmpty
+          ? null
+          : CssValues.backgroundSize(
+              value.substring(first.first.start, first.last.end),
+              fontSize: ownFontSize,
+              rootFontSize: rootFontSize,
+            );
+    }
+    if (backgroundRepeatsRaw case final value?) {
+      layerRepeats = CssBackgroundParser.repeatList(value);
+      backgroundRepeat = layerRepeats?.first.legacy;
+    }
+    if (backgroundOriginsRaw case final value?) {
+      layerOrigins = CssBackgroundParser.boxList(value, clip: false);
+    }
+    if (backgroundClipsRaw case final value?) {
+      layerClips = CssBackgroundParser.boxList(value, clip: true);
+    }
+    final backgroundLayers = CssBackgroundLayers(
+      images: layerImages,
+      positions: layerPositions,
+      sizes: layerSizes,
+      repeats: layerRepeats,
+      origins: layerOrigins,
+      clips: layerClips,
+    );
+    if (boxShadowRaw case final value?) {
+      boxShadows = CssBackgroundParser.boxShadows(value, paintContext);
+    }
+    CssOutline? outline;
+    if (outlineSet) {
+      final style = outlineStyle ?? CssBorderStyle.none;
+      final width = outlineWidthPx ?? resolveOwn(outlineWidth) ?? 3;
+      outline = CssOutline(
+        style: style,
+        width: style.isNone || width < 0 ? 0 : width,
+        color:
+            outlineColorValue ??
+            (outlineColorRaw == null
+                ? null
+                : parseColor(outlineColorRaw!, currentColor)) ??
+            currentColor ??
+            const Color(0xff000000),
+        offset: outlineOffsetPx ?? resolveOwn(outlineOffset) ?? 0,
       );
     }
 
@@ -885,6 +1038,9 @@ class CssDeclarationMapper {
       backgroundSize: backgroundSize,
       backgroundPosition: backgroundPosition?.alignment,
       backgroundRepeat: backgroundRepeat,
+      backgroundLayers: backgroundLayers.isEmpty ? null : backgroundLayers,
+      boxShadows: boxShadows,
+      outline: outline,
       fontSize: fontSize,
       fontWeight: fontWeight,
       fontStyle: fontStyle,

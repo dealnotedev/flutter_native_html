@@ -56,6 +56,8 @@ void main() {
         'overflow': 'hidden auto',
         'flex': '1 1 0%',
         'gap': '4px 8px',
+        'outline': '1px solid red',
+        '-webkit-box-shadow': '0 0 2px red',
       };
       for (final info in CssPropertyRegistry.all) {
         if (!info.isShorthand) continue;

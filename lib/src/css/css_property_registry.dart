@@ -11,6 +11,7 @@ library;
 
 import 'package:flutter/widgets.dart';
 
+import 'css_background_parser.dart';
 import 'css_declaration_expander.dart';
 import 'css_length.dart';
 import 'css_tokenizer.dart';
@@ -134,6 +135,12 @@ abstract final class CssPropertyRegistry {
     CssPropertyInfo('background-size', inherited: false, initial: 'auto'),
     CssPropertyInfo('background-repeat', inherited: false, initial: 'repeat'),
     CssPropertyInfo(
+      'background-origin',
+      inherited: false,
+      initial: 'padding-box',
+    ),
+    CssPropertyInfo('background-clip', inherited: false, initial: 'border-box'),
+    CssPropertyInfo(
       'background',
       inherited: false,
       longhands: [
@@ -141,9 +148,28 @@ abstract final class CssPropertyRegistry {
         'background-position',
         'background-size',
         'background-repeat',
+        'background-origin',
+        'background-clip',
         'background-color',
       ],
     ),
+    // Box shadow and outline.
+    CssPropertyInfo('box-shadow', inherited: false, initial: 'none'),
+    // Chrome still accepts the prefixed name as an alias.
+    CssPropertyInfo(
+      '-webkit-box-shadow',
+      inherited: false,
+      longhands: ['box-shadow'],
+    ),
+    CssPropertyInfo('outline-color', inherited: false, initial: 'currentcolor'),
+    CssPropertyInfo('outline-style', inherited: false, initial: 'none'),
+    CssPropertyInfo('outline-width', inherited: false, initial: 'medium'),
+    CssPropertyInfo(
+      'outline',
+      inherited: false,
+      longhands: ['outline-color', 'outline-style', 'outline-width'],
+    ),
+    CssPropertyInfo('outline-offset', inherited: false, initial: '0'),
     // Fonts and text.
     CssPropertyInfo('font-style', inherited: true, initial: 'normal'),
     CssPropertyInfo('font-weight', inherited: true, initial: 'normal'),
@@ -359,22 +385,23 @@ abstract final class CssPropertyRegistry {
       'border-right-color',
       'border-bottom-color',
       'border-left-color',
+      'outline-color',
     ])
       name: CssValues.isColor,
     'color-scheme': _colorScheme,
     'opacity': (v) => _single(v, (c) => CssValues.numberOrPercent(c) != null),
-    'background-image': _backgroundImage,
-    'background-position': (v) =>
-        CssValues.backgroundPosition(
-          v,
-          fontSize: 16,
-          rootFontSize: 16,
-          viewportWidth: 100,
-          viewportHeight: 100,
-        ) !=
-        null,
-    'background-size': _backgroundSize,
-    'background-repeat': (v) => CssValues.backgroundRepeat(v) != null,
+    'background-image': (v) => CssBackgroundParser.imageList(v) != null,
+    'background-position': (v) => CssBackgroundParser.positionList(v) != null,
+    'background-size': (v) => CssBackgroundParser.sizeList(v) != null,
+    'background-repeat': (v) => CssBackgroundParser.repeatList(v) != null,
+    'background-origin': (v) =>
+        CssBackgroundParser.boxList(v, clip: false) != null,
+    'background-clip': (v) =>
+        CssBackgroundParser.boxList(v, clip: true) != null,
+    'box-shadow': (v) => CssBackgroundParser.boxShadows(v) != null,
+    'outline-style': (v) => CssBackgroundParser.outlineStyle(v) != null,
+    'outline-width': (v) => CssValues.borderWidthOf(v) != null,
+    'outline-offset': (v) => CssValues.lengthOf(v, percentages: false) != null,
     'font-style': (v) => CssValues.fontStyle(v) != null,
     'font-weight': (v) =>
         CssValues.fontWeight(v, parent: FontWeight.normal) != null,
@@ -506,33 +533,6 @@ abstract final class CssPropertyRegistry {
     final schemes = names.where((name) => name != 'only').length;
     final only = names.length - schemes;
     return schemes > 0 && only <= 1;
-  }
-
-  /// `background-image`: layers the renderer draws (`none`, `url()`,
-  /// `linear-gradient()`); other images are dropped so a fallback applies.
-  static bool _backgroundImage(String value) {
-    for (final layer in CssValues.commaGroups(value)) {
-      if (layer.length != 1) return false;
-      final word = layer.single;
-      if (CssValues.ident(word) != 'none' && !CssValues.isRenderedImage(word)) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  static bool _backgroundSize(String value) {
-    final words = CssValues.words(value);
-    if (words.length == 1) {
-      final name = CssValues.ident(words.single);
-      if (name == 'cover' || name == 'contain') return true;
-    }
-    if (words.isEmpty || words.length > 2) return false;
-    return words.every(
-      (word) =>
-          CssValues.ident(word) == 'auto' ||
-          CssValues.length(word, negative: false) != null,
-    );
   }
 
   static bool _lineHeight(String value) {

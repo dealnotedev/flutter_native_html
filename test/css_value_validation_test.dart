@@ -89,7 +89,11 @@ void main() {
       ('background-color', '#12345', false),
       ('background-image', 'url(a.png)', true),
       ('background-image', 'linear-gradient(red, blue)', true),
-      ('background-image', 'radial-gradient(red, blue)', false), // drawn
+      // Chrome draws radial and conic gradients; the prefixes it dropped
+      // (-moz-, -o-) stay invalid so the fallback before them applies.
+      ('background-image', 'radial-gradient(red, blue)', true),
+      ('background-image', 'conic-gradient(red, blue)', true),
+      ('background-image', '-moz-linear-gradient(top, red, blue)', false),
       ('background', 'radial-gradient(red, blue)', true),
       ('border', '2px outset #999', true),
       ('border', '2mm solid #999', true),
