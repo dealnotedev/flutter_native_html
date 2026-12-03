@@ -522,7 +522,11 @@ class _HtmlImageNetwork {
         _writeCache(entry, response, bytes);
         _finish(
           entry,
-          result: HtmlEncodedImage(bytes, contentType: contentType, uri: current),
+          result: HtmlEncodedImage(
+            bytes,
+            contentType: contentType,
+            uri: current,
+          ),
         );
         return;
       }
@@ -675,9 +679,7 @@ class _HtmlImageNetwork {
     final match = RegExp(r'max-age\s*=\s*(\d+)').firstMatch(control);
     if (match != null) maxAge = Duration(seconds: int.parse(match.group(1)!));
     unawaited(
-      cache
-          .write(entry.uri, bytes, maxAge: maxAge)
-          .catchError((Object _) {}),
+      cache.write(entry.uri, bytes, maxAge: maxAge).catchError((Object _) {}),
     );
   }
 }

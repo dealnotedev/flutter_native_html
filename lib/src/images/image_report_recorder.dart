@@ -58,7 +58,8 @@ class HtmlImageReportRecorder {
           _blockedBackgrounds++;
         }
         final host = Uri.tryParse(request.src)?.host;
-        if (host != null && host.isNotEmpty) _hosts.add(htmlNormalizeHost(host));
+        if (host != null && host.isNotEmpty)
+          _hosts.add(htmlNormalizeHost(host));
         if (_requests.length < HtmlImageReport.maxBlockedRequests) {
           _requests.add(request);
         }
@@ -79,7 +80,11 @@ class HtmlImageReportRecorder {
   }
 
   /// Sets the live state of the image [token].
-  void setImage(Object token, HtmlImageLoadState state, {int decodedBytes = 0}) {
+  void setImage(
+    Object token,
+    HtmlImageLoadState state, {
+    int decodedBytes = 0,
+  }) {
     final value = (state, decodedBytes);
     if (_images[token] == value) return;
     _images[token] = value;
@@ -141,7 +146,9 @@ String? htmlContentIdOf(String src) {
     return null;
   }
   try {
-    return Uri.decodeComponent(src.substring(4)).replaceAll(RegExp(r'^<|>$'), '');
+    return Uri.decodeComponent(
+      src.substring(4),
+    ).replaceAll(RegExp(r'^<|>$'), '');
   } on ArgumentError {
     return null;
   }

@@ -34,12 +34,17 @@ class HtmlReadImageBytes {
 Future<HtmlReadImageBytes?> htmlReadProviderBytes(
   ImageProvider provider,
 ) async {
-  final inner = provider is HtmlBoundedImage ? provider.imageProvider : provider;
+  final inner = provider is HtmlBoundedImage
+      ? provider.imageProvider
+      : provider;
   try {
     if (inner is HtmlDataUriImage) {
       final bytes = decodeHtmlDataUri(inner.uri, inner.maxBytes);
       if (bytes == null || bytes.isEmpty) return null;
-      return HtmlReadImageBytes(bytes, mimeType: htmlDataUriMimeType(inner.uri));
+      return HtmlReadImageBytes(
+        bytes,
+        mimeType: htmlDataUriMimeType(inner.uri),
+      );
     }
     if (inner is HtmlAttachmentImage) {
       final encoded = await inner.loadEncoded();

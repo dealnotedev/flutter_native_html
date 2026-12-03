@@ -205,7 +205,8 @@ class HtmlImageRequest {
 
   @override
   String toString() {
-    final source = src.length > 5 && src.substring(0, 5).toLowerCase() == 'data:'
+    final source =
+        src.length > 5 && src.substring(0, 5).toLowerCase() == 'data:'
         ? 'data: (${src.length} chars)'
         : src;
     return 'HtmlImageRequest($source, ${kind.name}'

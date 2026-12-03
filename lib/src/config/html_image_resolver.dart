@@ -19,7 +19,7 @@ class HtmlImageResolution {
   /// size.
   const HtmlImageResolution.image(this.provider, {this.intrinsicSize})
     : blockedRemote = false,
-       blockReason = null;
+      blockReason = null;
 
   /// A remote image that is not loaded, for [reason].
   const HtmlImageResolution.blocked([

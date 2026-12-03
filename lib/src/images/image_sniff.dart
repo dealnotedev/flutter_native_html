@@ -16,7 +16,8 @@ String? htmlSniffImageType(Uint8List bytes) {
     return 'image/png';
   }
   if (startsWith(const [0xFF, 0xD8, 0xFF])) return 'image/jpeg';
-  if (startsWith(ascii.encode('GIF87a')) || startsWith(ascii.encode('GIF89a'))) {
+  if (startsWith(ascii.encode('GIF87a')) ||
+      startsWith(ascii.encode('GIF89a'))) {
     return 'image/gif';
   }
   if (startsWith(ascii.encode('RIFF')) && startsWith(ascii.encode('WEBP'), 8)) {
@@ -27,8 +28,15 @@ String? htmlSniffImageType(Uint8List bytes) {
   if (startsWith(ascii.encode('ftyp'), 4) && bytes.length >= 12) {
     final brand = ascii.decode(bytes.sublist(8, 12), allowInvalid: true);
     if (brand == 'avif' || brand == 'avis') return 'image/avif';
-    if (const {'heic', 'heix', 'hevc', 'heim', 'heis', 'mif1', 'msf1'}
-        .contains(brand)) {
+    if (const {
+      'heic',
+      'heix',
+      'hevc',
+      'heim',
+      'heis',
+      'mif1',
+      'msf1',
+    }.contains(brand)) {
       return 'image/heic';
     }
   }
@@ -87,7 +95,11 @@ bool htmlLooksLikeSvg(Uint8List bytes, {String? contentType}) {
 final _svgStart = RegExp(r'^<svg[\s>/]');
 
 bool _isSpace(int byte) =>
-    byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D || byte == 0x0C;
+    byte == 0x20 ||
+    byte == 0x09 ||
+    byte == 0x0A ||
+    byte == 0x0D ||
+    byte == 0x0C;
 
 /// The usual file extension of an image media type.
 String htmlImageExtension(String? mimeType) => switch (mimeType) {

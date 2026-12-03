@@ -105,8 +105,7 @@ class ImageHandler extends HtmlElementHandler {
     }
 
     final session = context.builder.session;
-    final hidden =
-        style.visibilityHidden == true || (style.opacity ?? 1) <= 0;
+    final hidden = style.visibilityHidden == true || (style.opacity ?? 1) <= 0;
     final request = HtmlImageRequest(
       src: htmlImageSourceForLoading(src),
       tag: 'img',
