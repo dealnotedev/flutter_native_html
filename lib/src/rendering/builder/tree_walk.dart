@@ -224,7 +224,8 @@ class TreeWalk {
     dom.Element element,
     HtmlRenderContext ctx,
   ) {
-    if (ctx.style.float != null) {
+    // A floated list item keeps its marker (the list-item case below).
+    if (ctx.style.float != null && ctx.style.display != CssDisplay.listItem) {
       return session.floats.buildFloatElement(element, ctx);
     }
     switch (ctx.style.display ?? CssDisplay.inline) {

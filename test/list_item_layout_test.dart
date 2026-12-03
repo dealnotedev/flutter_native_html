@@ -370,11 +370,14 @@ void main() {
     ) async {
       await _pump(
         tester,
-        '<div style="display:list-item;margin-left:40px">Item</div>',
+        '<div style="display:list-item;margin-left:40px">Item</div>'
+        '<p style="display:list-item;float:left;margin:0 0 0 140px">Float'
+        '</p>',
       );
-      // Chrome: a disc before the text, like an <li>.
-      expect(_bullets(tester), hasLength(1));
+      // Chrome: a disc before the text, like an <li>, also on a float.
+      expect(_bullets(tester), hasLength(2));
       expect(_bullet(tester).left, 26.5);
+      expect(_bullet(tester, 1).left, 126.5);
     });
 
     testWidgets('a floated item is a float with its marker', (tester) async {

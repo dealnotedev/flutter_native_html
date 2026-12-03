@@ -140,9 +140,6 @@ class RenderCssListItem extends RenderBox
   RenderBox? get _content => childForSlot(CssListItemSlot.content);
   RenderBox? get _marker => childForSlot(CssListItemSlot.marker);
 
-  /// The content's first baseline in the last layout, or null when it has
-  /// no line box.
-  double? _contentBaseline;
   Offset _markerOffset = Offset.zero;
 
   @override
@@ -280,7 +277,6 @@ class RenderCssListItem extends RenderBox
       markerBaseline,
     );
     size = placed.size;
-    _contentBaseline = contentBaseline;
     if (marker != null) {
       final left = _textDirection == TextDirection.rtl
           ? size.width
@@ -350,11 +346,6 @@ class RenderCssListItem extends RenderBox
     final content = _content;
     if (content != null) visitor(content);
   }
-
-  /// The content's first baseline in the last layout, or null when the
-  /// content has no line box.
-  @visibleForTesting
-  double? get debugContentBaseline => _contentBaseline;
 }
 
 /// The semantics of a list (`<ul>`, `<ol>`, `<menu>`, `<dir>`): a node with
@@ -440,7 +431,6 @@ class CssListMarkerSymbol extends LeafRenderObjectWidget {
     required this.top,
     required this.advance,
     required this.textDirection,
-    this.atEnd = false,
   });
 
   /// The shape.
@@ -461,12 +451,9 @@ class CssListMarkerSymbol extends LeafRenderObjectWidget {
   /// The width of the box, the space after the shape included.
   final double advance;
 
-  /// The direction the box is laid out in: the shape is at its start, or
-  /// at its end when [atEnd].
+  /// The direction the box is laid out in: the shape is at its start
+  /// (outside a list item, its outer edge; inside, before the space).
   final TextDirection textDirection;
-
-  /// Whether the shape is at the box's inline end instead of its start.
-  final bool atEnd;
 
   @override
   RenderCssListMarkerSymbol createRenderObject(BuildContext context) =>
@@ -480,7 +467,7 @@ class CssListMarkerSymbol extends LeafRenderObjectWidget {
         shapeAtLeft: _shapeAtLeft,
       );
 
-  bool get _shapeAtLeft => (textDirection == TextDirection.ltr) != atEnd;
+  bool get _shapeAtLeft => textDirection == TextDirection.ltr;
 
   @override
   void updateRenderObject(
