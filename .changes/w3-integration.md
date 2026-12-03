@@ -12,6 +12,11 @@
   the inline boxes it holds, and a box cut where the run ends is drawn
   without its border and rounded corners on that side
   (`box-decoration-break: slice`).
+- **Fixed:** a table row without cells is still a row of the grid, as in
+  Chrome: a spacer row such as `<tr style="height:28px"></tr>` takes its
+  height and the border spacing around it (it was dropped, so the content
+  below it moved up), and a table of such rows only is as tall as they
+  are.
 - **Fixed:** in a flow with floats, text after a block no longer takes
   the block's first-line `text-indent`.
 - **Fixed:** copying a paragraph that wraps around a float gives one

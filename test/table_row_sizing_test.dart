@@ -295,6 +295,67 @@ void main() {
       expect(box.getMinIntrinsicWidth(double.infinity), closeTo(100, 1e-9));
     });
   });
+
+  group('rows without cells', () {
+    // Chrome 156, 16px/20px lines: an empty <tr> is still a row of the
+    // grid, as tall as its height and spaced like the others (template
+    // spacer rows such as <tr style="height:28px"></tr>); a table of such
+    // rows only is as tall as they are, without spacing.
+    for (final (name, table, b, c) in [
+      (
+        'a spacer row with a height',
+        '<table style="border-spacing:0 4px;width:100%"><tr style="height:'
+            '28px"></tr><tr><td style="padding:0">B</td></tr></table>',
+        56.0,
+        80.0,
+      ),
+      (
+        'an empty row',
+        '<table style="border-spacing:0 4px;width:100%"><tr></tr><tr><td '
+            'style="padding:0">B</td></tr></table>',
+        28.0,
+        52.0,
+      ),
+      (
+        'a spacer row in a collapsed table',
+        '<table style="border-collapse:collapse;width:100%"><tr style="'
+            'height:28px"></tr><tr><td style="padding:0">B</td></tr></table>',
+        48.0,
+        68.0,
+      ),
+      (
+        'a spacer row last',
+        '<table style="border-spacing:0 4px;width:100%"><tr><td style="'
+            'padding:0">B</td></tr><tr style="height:28px"></tr></table>',
+        24.0,
+        80.0,
+      ),
+      (
+        'only a spacer row',
+        '<table style="border-spacing:0 4px;width:100%"><tr style="height:'
+            '28px"></tr></table>',
+        null,
+        48.0,
+      ),
+    ]) {
+      testWidgets(name, (tester) async {
+        await tester.pumpWidget(
+          _host(
+            '<div style="font-size:16px;line-height:20px"><p style="margin:0">'
+            'A</p>$table<p style="margin:0">C</p></div>',
+            width: 400,
+          ),
+        );
+        double top(String text) {
+          final paragraph = tester.renderObject<RenderParagraph>(_text(text));
+          return paragraph.localToGlobal(Offset.zero).dy;
+        }
+
+        if (b != null) expect(top('B'), b, reason: name);
+        expect(top('C'), c, reason: name);
+      });
+    }
+  });
 }
 
 class _FakeContext extends Fake implements BuildContext {}

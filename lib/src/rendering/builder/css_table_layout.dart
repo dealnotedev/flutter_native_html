@@ -374,6 +374,18 @@ class CssTableLayout {
         collapsed: false,
       );
     }
+    if (rows.every((row) => row.cells.isEmpty)) {
+      // Rows without any cell: no columns, so no spacing either; the
+      // table is as tall as their heights (Chrome).
+      var height = 0.0;
+      for (final row in rows) {
+        height += _rowHeight(row).fixed ?? 0;
+      }
+      return CssTableGridResult(
+        widget: withCaptions(SizedBox(height: height)),
+        collapsed: false,
+      );
+    }
     // Row groups bound row spans.
     for (var end = rows.length; end > 0;) {
       final group = rows[end - 1].group;
@@ -687,7 +699,10 @@ class CssTableLayout {
           } else {
             _collectCells(node.nodes, nodeCtx, row, html: model.html);
           }
-          if (row.cells.isNotEmpty) model.add(row);
+          // A row without cells is still a row (Chrome): it takes its
+          // height and the spacing between rows, as the empty
+          // `<tr style="height:28px">` spacer rows of templates do.
+          model.add(row);
           continue;
         }
         // Content that is not part of the table structure: in an HTML
