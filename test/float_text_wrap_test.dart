@@ -67,22 +67,28 @@ Offset _word(WidgetTester tester, String word) {
 }
 
 /// The first float of the document: its margin box, relative to the view.
-Rect _float(WidgetTester tester) {
-  final view = tester.getTopLeft(find.byType(HtmlEmailView));
+/// The first float of the first flow (a float met in a line of text
+/// follows the paragraph that holds it).
+RenderBox _firstFloat(WidgetTester tester) {
   final flow = tester.renderObject<RenderFloatFlow>(
     find.byType(FloatFlow).first,
   );
-  final box = flow.firstChild!;
+  for (var box = flow.firstChild; box != null; box = flow.childAfter(box)) {
+    if ((box.parentData! as FloatFlowParentData).float != null) return box;
+  }
+  return flow.firstChild!;
+}
+
+Rect _float(WidgetTester tester) {
+  final view = tester.getTopLeft(find.byType(HtmlEmailView));
+  final box = _firstFloat(tester);
   return (box.localToGlobal(Offset.zero) - view) & box.size;
 }
 
 /// The box inside the first float's margins, relative to the view.
 Rect _floatContent(WidgetTester tester) {
   final view = tester.getTopLeft(find.byType(HtmlEmailView));
-  final flow = tester.renderObject<RenderFloatFlow>(
-    find.byType(FloatFlow).first,
-  );
-  final box = (flow.firstChild! as RenderPadding).child!;
+  final box = (_firstFloat(tester) as RenderPadding).child!;
   return (box.localToGlobal(Offset.zero) - view) & box.size;
 }
 

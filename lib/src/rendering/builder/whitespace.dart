@@ -12,6 +12,7 @@ library;
 import 'package:flutter/painting.dart';
 
 import '../html_build_result.dart';
+import '../layout/float_flow.dart' show floatAnchorMark;
 import '../text_wrapping.dart';
 import 'predicates.dart';
 
@@ -70,6 +71,8 @@ void collapseAdjacentSpaces(List<InlineSpan> spans) {
       return span;
     }
     var text = span.text;
+    // A float's anchor is not in the line: the spaces around it collapse.
+    if (text == floatAnchorMark) return span;
     if (text != null && text.isNotEmpty) {
       if ((previousSpace || lineStart) && text.startsWith(' ')) {
         text = text.substring(1);

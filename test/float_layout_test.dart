@@ -11,6 +11,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/rendering/layout/float_flow.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -521,6 +522,94 @@ void main() {
       // The second block starts at 20, under the float's lower part.
       await tester.tapAt(const Offset(50, 30));
       expect(taps, 1);
+    });
+  });
+
+  group('a float met inside a paragraph', () {
+    testWidgets('after a line break starts on the next line', (tester) async {
+      // Chrome: Charlie@192,0, Delta@320,0, Echo@0,20, Hotel@0,40,
+      // Kilo@0,60, height 80.
+      await _pump(
+        tester,
+        'Alpha Bravo Charlie Delta<br><img align="right" width="100" '
+        'height="40">Echo Foxtrot Golf Hotel India Juliet Kilo Lima Mike '
+        'November',
+      );
+      expect(_word(tester, 'Charlie'), const Offset(192, 0));
+      expect(_word(tester, 'Delta'), const Offset(320, 0));
+      expect(_word(tester, 'Echo'), const Offset(0, 20));
+      expect(_word(tester, 'Hotel'), const Offset(0, 40));
+      expect(_word(tester, 'Kilo'), const Offset(0, 60));
+      expect(_height(tester), 80);
+    });
+
+    testWidgets('is placed on the line that holds it', (tester) async {
+      // Chrome: the float met after 14 words is at y=60, the line where
+      // it is met: Mike@0,60, Oscar@0,80, Romeo@0,100.
+      await _pump(
+        tester,
+        '<p style="margin:0">Alpha Bravo Charlie Delta Echo Foxtrot Golf '
+        'Hotel India Juliet Kilo Lima Mike November <img align="right" '
+        'width="100" height="40">Oscar Papa Quebec Romeo Sierra Tango '
+        'Uniform Victor</p>',
+      );
+      expect(_word(tester, 'Charlie'), const Offset(192, 0));
+      expect(_word(tester, 'Mike'), const Offset(0, 60));
+      expect(_word(tester, 'Oscar'), const Offset(0, 80));
+      expect(_word(tester, 'Romeo'), const Offset(0, 100));
+    });
+
+    testWidgets('a left float in the first line moves the lines after it', (
+      tester,
+    ) async {
+      // Chrome: Alpha@0,0, Echo@100,20.
+      await _pump(
+        tester,
+        'Alpha Bravo Charlie Delta Echo Foxtrot <img align="left" '
+        'width="100" height="40"> Golf Hotel India Juliet',
+      );
+      expect(_word(tester, 'Alpha'), const Offset(0, 0));
+      expect(_word(tester, 'Echo'), const Offset(100, 20));
+    });
+
+    testWidgets('leaves nothing in the copied text', (tester) async {
+      String? clipboard;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          clipboard = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 400,
+              child: HtmlEmailView(
+                html:
+                    'Alpha Bravo <img align="left" width="100" height="40">'
+                    'Charlie',
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      tester
+          .state<SelectableRegionState>(find.byType(SelectableRegion))
+          .selectAll(SelectionChangedCause.keyboard);
+      Actions.invoke(
+        tester.element(find.byType(RichText).first),
+        CopySelectionTextIntent.copy,
+      );
+      await tester.pump();
+      expect(clipboard, 'Alpha Bravo Charlie');
     });
   });
 

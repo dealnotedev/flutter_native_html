@@ -151,8 +151,16 @@ class FloatFlowItem extends ParentDataWidget<FloatFlowParentData> {
     this.marginTop = 0,
     this.marginBottom = 0,
     this.clear = FloatClear.none,
+    this.anchored = false,
     required super.child,
   });
+
+  /// Whether the float was met inside the text of the paragraph before it
+  /// in the flow: it is placed at the top of the line that holds its
+  /// anchor ([floatAnchorMark]), or below that line when it does not fit
+  /// beside the line's content before it, and the paragraph's lines from
+  /// there on wrap around it (CSS 2.1 §9.5.1, rule 6).
+  final bool anchored;
 
   /// The float's side, or null for a block of the flow.
   final String? float;
@@ -190,7 +198,8 @@ class FloatFlowItem extends ParentDataWidget<FloatFlowParentData> {
         data.halfLine == halfLine &&
         data.marginTop == marginTop &&
         data.marginBottom == marginBottom &&
-        data.clear == clear) {
+        data.clear == clear &&
+        data.anchored == anchored) {
       return;
     }
     data
@@ -201,7 +210,8 @@ class FloatFlowItem extends ParentDataWidget<FloatFlowParentData> {
       ..halfLine = halfLine
       ..marginTop = marginTop
       ..marginBottom = marginBottom
-      ..clear = clear;
+      ..clear = clear
+      ..anchored = anchored;
     renderObject.parent?.markNeedsLayout();
   }
 
@@ -423,6 +433,10 @@ class FloatFlowParentData extends ContainerBoxParentData<RenderBox> {
 
   /// The floats the child starts below.
   FloatClear clear = FloatClear.none;
+
+  /// Whether the float is anchored in the paragraph before it
+  /// ([FloatFlowItem.anchored]).
+  bool anchored = false;
 }
 
 const _epsilon = 1e-6;
@@ -472,6 +486,25 @@ Offset _offsetIn(RenderObject node, RenderObject ancestor) {
     current = current.parent;
   }
   return offset;
+}
+
+/// The character that marks where an anchored float
+/// ([FloatFlowItem.anchored]) was met in the text of the paragraph before
+/// it: U+2063 INVISIBLE SEPARATOR, which draws nothing and, like a letter,
+/// adds no line break opportunity.
+const floatAnchorMark = '⁣';
+
+/// The line holding a float's anchor, in the coordinates of the paragraph
+/// box: the line box's [top] and [bottom], and [before], how wide the
+/// line's content before the anchor is.
+typedef CssFloatAnchorLine = ({double top, double bottom, double before});
+
+/// A participant whose text holds the anchors of floats
+/// ([floatAnchorMark]).
+mixin CssFloatAnchorHost on CssFloatParticipant {
+  /// The lines holding the float anchors of the text as laid out, in text
+  /// order (null for an anchor that is not drawn).
+  List<CssFloatAnchorLine?> get floatAnchors;
 }
 
 /// A float placed by [RenderFloatFlow._run].
@@ -705,6 +738,89 @@ class RenderFloatFlow extends RenderBox
       }
     }
 
+    // Places [child], a float, no higher than [minTop]; an [anchor] float
+    // goes on its anchor's line when it fits beside the line's content
+    // before the anchor, else below that line.
+    void placeFloat(
+      RenderBox child,
+      double minTop, {
+      CssFloatAnchorLine? anchor,
+    }) {
+      final data = child.parentData! as FloatFlowParentData;
+      final side = _floatSide(child)!;
+      final (slot, sized) = _floatSlot(child, width);
+      final constraints = BoxConstraints(maxWidth: slot);
+      final Size size;
+      switch (measure) {
+        case _Measure.layout:
+          child.layout(constraints, parentUsesSize: true);
+          size = child.size;
+        case _Measure.dry:
+          size = child.getDryLayout(constraints);
+        case _Measure.intrinsic:
+          final w = math.min(child.getMaxIntrinsicWidth(double.infinity), slot);
+          size = Size(w, child.getMaxIntrinsicHeight(w));
+      }
+      // The margin box: a negative margin makes the float's area
+      // smaller than its box.
+      final areaHeight = math.max(
+        0.0,
+        data.marginTop + size.height + data.marginBottom,
+      );
+      // A float's top is not above an earlier float's, nor above the
+      // content before it; it moves down until the line has room.
+      var top = math.max(math.max(minTop, floatTop), clearance(data.clear));
+      if (anchor != null && anchor.top > top - _epsilon) {
+        top = anchor.top;
+        final line = band(anchor.top, math.max(anchor.bottom, anchor.top + 1));
+        if (anchor.before + size.width > line.right - line.left + 0.5) {
+          top = anchor.bottom;
+        }
+      }
+      var room = band(top, top + math.max(areaHeight, 1));
+      while (room.bottom != null && room.right - room.left < size.width - 0.5) {
+        final next = nextBottom(top);
+        if (next == null || next <= top) break;
+        top = next;
+        room = band(top, top + math.max(areaHeight, 1));
+      }
+      final x = side == 'right' ? room.right - size.width : room.left;
+      final rect = Rect.fromLTWH(x, top, size.width, areaHeight);
+      final boxOffset = Offset(x, top + data.marginTop);
+      floats.add(
+        _Placed(
+          rect,
+          side,
+          sized: sized,
+          carried: layout
+              ? CssCarriedFloat(CssFloatArea(rect, side), child, boxOffset)
+              : null,
+        ),
+      );
+      floatTop = math.max(floatTop, top);
+      if (layout) {
+        setOffset(child, boxOffset);
+      } else {
+        place?.call(child, boxOffset, constraints);
+      }
+    }
+
+    // The floats anchored in the text of [child], the boxes after it.
+    List<RenderBox> anchoredAfter(RenderBox child) {
+      final anchored = <RenderBox>[];
+      for (
+        var next = childAfter(child);
+        next != null;
+        next = childAfter(next)
+      ) {
+        final data = next.parentData! as FloatFlowParentData;
+        if (!data.anchored || data.float == null) break;
+        anchored.add(next);
+      }
+      return anchored;
+    }
+
+    final placedEarly = <RenderBox>{};
     var y = 0.0;
     for (var child = firstChild; child != null; child = childAfter(child)) {
       if (child is RenderCssMarginGap) {
@@ -720,78 +836,45 @@ class RenderFloatFlow extends RenderBox
         y += child.extentAt(width);
         continue;
       }
+      if (placedEarly.contains(child)) continue;
       final data = child.parentData! as FloatFlowParentData;
-      final side = _floatSide(child);
-      if (side != null) {
-        final (slot, sized) = _floatSlot(child, width);
-        final constraints = BoxConstraints(maxWidth: slot);
-        final Size size;
-        switch (measure) {
-          case _Measure.layout:
-            child.layout(constraints, parentUsesSize: true);
-            size = child.size;
-          case _Measure.dry:
-            size = child.getDryLayout(constraints);
-          case _Measure.intrinsic:
-            final w = math.min(
-              child.getMaxIntrinsicWidth(double.infinity),
-              slot,
-            );
-            size = Size(w, child.getMaxIntrinsicHeight(w));
-        }
-        // The margin box: a negative margin makes the float's area
-        // smaller than its box.
-        final areaHeight = math.max(
-          0.0,
-          data.marginTop + size.height + data.marginBottom,
-        );
-        // A float's top is not above an earlier float's, nor above the
-        // content before it; it moves down until the line has room.
-        var top = math.max(math.max(y, floatTop), clearance(data.clear));
-        var room = band(top, top + math.max(areaHeight, 1));
-        while (room.bottom != null &&
-            room.right - room.left < size.width - 0.5) {
-          final next = nextBottom(top);
-          if (next == null || next <= top) break;
-          top = next;
-          room = band(top, top + math.max(areaHeight, 1));
-        }
-        final x = side == 'right' ? room.right - size.width : room.left;
-        final rect = Rect.fromLTWH(x, top, size.width, areaHeight);
-        final boxOffset = Offset(x, top + data.marginTop);
-        floats.add(
-          _Placed(
-            rect,
-            side,
-            sized: sized,
-            carried: layout
-                ? CssCarriedFloat(CssFloatArea(rect, side), child, boxOffset)
-                : null,
-          ),
-        );
-        floatTop = math.max(floatTop, top);
-        if (layout) {
-          setOffset(child, boxOffset);
-        } else {
-          place?.call(child, boxOffset, constraints);
-        }
+      if (_floatSide(child) != null) {
+        placeFloat(child, y);
         continue;
       }
       y = math.max(y, clearance(data.clear));
+      final anchored = anchoredAfter(child);
+      placedEarly.addAll(anchored);
       // Measured before it was ever laid out here (no floats set), or for
       // its intrinsic height, a participant is estimated as a block beside
       // the floats.
       final participant = _participantIn(child);
-      if (participant != null &&
+      final usesFloats =
+          participant != null &&
           (layout ||
               (measure == _Measure.dry &&
-                  participant.$1.floatExclusions != null))) {
+                  participant.$1.floatExclusions != null));
+      final host = usesFloats && participant.$1 is CssFloatAnchorHost
+          ? participant.$1 as CssFloatAnchorHost
+          : null;
+      if (host == null) {
+        // Floats anchored in text that cannot place them: at its top.
+        for (final float in anchored) {
+          placeFloat(float, y);
+        }
+      }
+      if (usesFloats) {
         // A block of this formatting context: full width, its lines
         // wrap around the floats.
         final (target, inset) = participant;
         final constraints = BoxConstraints.tightFor(width: width);
-        final double height;
-        if (layout) {
+        final box = child;
+        double layoutTarget() {
+          if (!layout) {
+            // As laid out with the floats set at the last layout.
+            place?.call(box, Offset(0, y), constraints);
+            return box.getDryLayout(constraints).height;
+          }
           final origin = Offset(0, y) + inset;
           // Only the floats that reach below its top can be beside it.
           final areas = [
@@ -802,17 +885,36 @@ class RenderFloatFlow extends RenderBox
           invokeLayoutCallback<BoxConstraints>(
             (_) => target.floatExclusions = areas,
           );
-          child.layout(constraints, parentUsesSize: true);
-          setOffset(child, Offset(0, y));
-          // The box reaches down to its floats; the flow goes on below
-          // its last block.
-          height = child.size.height - target.floatOverhang;
-        } else {
-          // As laid out with the floats set at the last layout.
-          place?.call(child, Offset(0, y), constraints);
-          height =
-              child.getDryLayout(constraints).height - target.floatOverhang;
+          box.layout(constraints, parentUsesSize: true);
+          setOffset(box, Offset(0, y));
+          return box.size.height;
         }
+
+        var outer = layoutTarget();
+        if (host != null) {
+          // Each anchored float is placed on its line as laid out with the
+          // floats before it, and the lines from there wrap around it.
+          for (var i = 0; i < anchored.length; i++) {
+            final anchors = host.floatAnchors;
+            final line = i < anchors.length ? anchors[i] : null;
+            final at = y + (layout ? _offsetIn(host, child).dy : inset.dy);
+            placeFloat(
+              anchored[i],
+              y,
+              anchor: line == null
+                  ? null
+                  : (
+                      top: line.top + at,
+                      bottom: line.bottom + at,
+                      before: line.before,
+                    ),
+            );
+            if (layout) outer = layoutTarget();
+          }
+        }
+        // The box reaches down to its floats; the flow goes on below
+        // its last block.
+        final height = outer - target.floatOverhang;
         // The floats placed inside it are floats of this flow.
         final carried = target.carriedFloats;
         if (carried.isNotEmpty) {

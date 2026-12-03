@@ -13,7 +13,7 @@ import '../layout/float_text_wrap.dart';
 import '../layout/inline_box_fragments.dart' show InlineBoxDecorations;
 import '../layout/paragraph_min_width.dart';
 import '../layout/vertical_align_box.dart';
-import '../text_wrapping.dart' show SoftBreakSelection;
+import '../text_wrapping.dart' show CopyAsTextSpan, SoftBreakSelection;
 import 'block_flow.dart';
 import 'build_session.dart';
 import 'inline_flow.dart' show joinMixedInlineBlocks;
@@ -319,29 +319,36 @@ class FloatLayout {
   }
 
   /// The [FloatFlowItem] that places [result], a float, in a float flow.
-  Widget floatItem(HtmlBuildResult result) => switch (result) {
-    FloatColumnResult() => FloatFlowItem(
-      float: result.float,
-      width: result.floatWidth,
-      widthFactor: result.widthFactor,
-      extraWidth: result.extraWidth,
-      marginTop: result.marginTop,
-      marginBottom: result.marginBottom,
-      clear: FloatClear.parse(result.clear),
-      child: result.widget,
-    ),
-    // A floated table takes its own (shrink-to-fit) width, or its
-    // percentage of the line; its column estimate only serves rows.
-    ColumnResult() => FloatFlowItem(
-      float: result.float,
-      width: result.exactFloat ? result.floatWidth : null,
-      widthFactor: result.floatWidth == null ? result.percent / 100 : null,
-      clear: FloatClear.parse(result.clear),
-      child: result.widget,
-    ),
-    FloatResult() => FloatFlowItem(float: result.side, child: result.widget),
-    _ => throw ArgumentError.value(result, 'result', 'not a float'),
-  };
+  Widget floatItem(HtmlBuildResult result, {bool anchored = false}) =>
+      switch (result) {
+        FloatColumnResult() => FloatFlowItem(
+          anchored: anchored,
+          float: result.float,
+          width: result.floatWidth,
+          widthFactor: result.widthFactor,
+          extraWidth: result.extraWidth,
+          marginTop: result.marginTop,
+          marginBottom: result.marginBottom,
+          clear: FloatClear.parse(result.clear),
+          child: result.widget,
+        ),
+        // A floated table takes its own (shrink-to-fit) width, or its
+        // percentage of the line; its column estimate only serves rows.
+        ColumnResult() => FloatFlowItem(
+          anchored: anchored,
+          float: result.float,
+          width: result.exactFloat ? result.floatWidth : null,
+          widthFactor: result.floatWidth == null ? result.percent / 100 : null,
+          clear: FloatClear.parse(result.clear),
+          child: result.widget,
+        ),
+        FloatResult() => FloatFlowItem(
+          anchored: anchored,
+          float: result.side,
+          child: result.widget,
+        ),
+        _ => throw ArgumentError.value(result, 'result', 'not a float'),
+      };
 
   /// [paragraph], as built by a [ParagraphAssembler], with its lines
   /// wrapping around the floats beside it; unchanged when its text cannot
@@ -401,9 +408,10 @@ class FloatLayout {
     );
     final margins = MarginRun();
     final buffer = <InlineResult>[];
-    // Floats met inside the current run of inline content: placed at the
-    // top of its first line.
-    final queued = <Widget>[];
+    // Floats met inside the current run of inline content: anchored in
+    // its text (a [floatAnchorMark] where each was met), they are placed
+    // on the line that holds their anchor.
+    final queued = <HtmlBuildResult>[];
     // The margin placed before a float, which the margin of the next box
     // collapses with.
     HtmlCollapsedMargin? ahead;
@@ -495,10 +503,14 @@ class FloatLayout {
       if (paragraph != null) {
         placeContent();
         if (queued.isNotEmpty) floated = true;
-        queued.forEach(out.add);
         out.add(wrappingParagraph(paragraph));
+        for (final float in queued) {
+          out.add(floatItem(float, anchored: true));
+        }
       } else {
-        queued.forEach(placeFloat);
+        for (final float in queued) {
+          placeFloat(floatItem(float));
+        }
       }
       queued.clear();
       buffer.clear();
@@ -514,9 +526,20 @@ class FloatLayout {
           result is FloatResult ||
           (result is ColumnResult && isFloatable(result));
       if (isFloat) {
+        if (buffer.any((r) => !empty(r)) && !_endsWithForcedBreak(buffer)) {
+          buffer.add(InlineResult(_floatAnchor));
+          queued.add(result);
+          continue;
+        }
         final item = floatItem(result);
-        if (buffer.any((r) => !empty(r))) {
-          queued.add(item);
+        if (buffer.isNotEmpty) {
+          // A float right after a line break (`text<br><img align=right>`)
+          // is placed at the top of the next line: the text before it ends
+          // there anyway, so it is a paragraph of its own and the text
+          // after it wraps beside the float from its first line.
+          flushInline();
+          paragraphs.noteBlock();
+          placeFloat(item);
         } else {
           flushColumns();
           placeFloat(item);
@@ -550,6 +573,29 @@ class FloatLayout {
     flushColumns();
     return _FloatFlowedContent(out.children, margins);
   }
+}
+
+/// Where a float was met in a line of text ([FloatFlowItem.anchored]): an
+/// invisible character that is not copied or read.
+const _floatAnchor = CopyAsTextSpan(
+  text: floatAnchorMark,
+  copyText: '',
+  silent: true,
+);
+
+/// Whether the inline content [buffer] ends with a forced line break
+/// (`<br>` or a preserved newline), white space after it aside.
+bool _endsWithForcedBreak(List<InlineResult> buffer) {
+  for (var i = buffer.length - 1; i >= 0; i--) {
+    final text = buffer[i].span.toPlainText(includeSemanticsLabels: false);
+    for (var j = text.length - 1; j >= 0; j--) {
+      final unit = text.codeUnitAt(j);
+      if (unit == 0x0a) return true;
+      // Spaces and tabs after the break collapse at the line start.
+      if (unit != 0x20 && unit != 0x09) return false;
+    }
+  }
+  return false;
 }
 
 /// A run of flowed content laid out as a [FloatFlow].

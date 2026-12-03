@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show BoxHeightStyle;
 
 import 'package:flutter/foundation.dart' show IterableProperty, listEquals;
 import 'package:flutter/rendering.dart';
@@ -329,8 +330,104 @@ class RenderFloatWrapText extends RenderBox
     with
         RenderObjectWithChildMixin<RenderBox>,
         RenderObjectWithLayoutCallbackMixin,
-        CssFloatParticipant {
+        CssFloatParticipant,
+        CssFloatAnchorHost {
   _FloatWrapTextElement? _element;
+
+  @override
+  List<CssFloatAnchorLine?> get floatAnchors {
+    final element = _element;
+    final child = this.child;
+    if (element == null || child == null || !child.hasSize) return const [];
+    final anchors = <CssFloatAnchorLine?>[];
+    // The marks copy as nothing, so their plain text is a selection filler:
+    // they are found in the spans.
+    var offset = 0;
+    (element.widget as FloatWrapText)._span.visitChildren((span) {
+      if (span is TextSpan) {
+        final text = span.text;
+        if (text == floatAnchorMark) anchors.add(_anchorLine(offset));
+        offset += text?.length ?? 0;
+      } else if (span is PlaceholderSpan) {
+        offset += 1;
+      }
+      return true;
+    });
+    return anchors;
+  }
+
+  /// The line holding the text offset [index], in this box's coordinates.
+  CssFloatAnchorLine? _anchorLine(int index) {
+    final child = this.child;
+    RenderParagraph? paragraph;
+    var local = index;
+    final plan = _plan;
+    if (plan == null) {
+      paragraph = _paragraphIn(child);
+    } else if (child is _RenderFloatTextRuns) {
+      var run = 0;
+      for (
+        var box = child.firstChild;
+        box != null;
+        box = child.childAfter(box)
+      ) {
+        if (run >= plan.length) break;
+        final range = plan[run++];
+        if (index >= range.start &&
+            (index < range.end || identical(box, child.lastChild))) {
+          paragraph = _paragraphIn(box);
+          local = index - range.start;
+          break;
+        }
+      }
+    }
+    if (paragraph == null || !paragraph.hasSize) return null;
+    final boxes = paragraph.getBoxesForSelection(
+      TextSelection(baseOffset: local, extentOffset: local + 1),
+      boxHeightStyle: BoxHeightStyle.max,
+    );
+    if (boxes.isEmpty) return null;
+    final box = boxes.first;
+    // The caret at the start of the line: its left end, or its right end
+    // in right-to-left text.
+    final rtl = box.direction == TextDirection.rtl;
+    final lineStart = paragraph.getPositionForOffset(
+      Offset(rtl ? paragraph.size.width : 0, (box.top + box.bottom) / 2),
+    );
+    final startX = paragraph.getOffsetForCaret(lineStart, Rect.zero).dx;
+    final before = rtl ? startX - box.right : box.left - startX;
+    final origin = _offsetInThis(paragraph);
+    return (
+      top: origin.dy + box.top,
+      bottom: origin.dy + box.bottom,
+      before: math.max(0.0, before),
+    );
+  }
+
+  /// The offset of [node], a laid-out descendant, in this box.
+  Offset _offsetInThis(RenderObject node) {
+    var offset = Offset.zero;
+    RenderObject? current = node;
+    while (current != null && !identical(current, this)) {
+      final data = current.parentData;
+      if (data is BoxParentData) offset += data.offset;
+      current = current.parent;
+    }
+    return offset;
+  }
+
+  /// The paragraph [node] is or holds through single-child boxes.
+  static RenderParagraph? _paragraphIn(RenderObject? node) {
+    for (var depth = 0; node != null && depth < 16; depth++) {
+      if (node is RenderParagraph) return node;
+      if (node is RenderObjectWithChildMixin<RenderBox>) {
+        node = node.child;
+      } else {
+        return null;
+      }
+    }
+    return null;
+  }
 
   // The runs the child is laid out as; null for the whole paragraph.
   List<FloatTextRun>? _plan;
