@@ -1,0 +1,50 @@
+### Layout engine and builder
+
+- **Fixed: vertical margins collapse like in a browser (CSS 2.1 §8.3.1).**
+  Margins are now collapsed in one pass while the blocks are placed, instead
+  of by look-ahead walks before each block:
+  - `<hr>`, tables, lists, block images, block links, `<details>`, flex
+    containers and `display:table` boxes take part: `<p>…</p><hr><p>…</p>`
+    is one paragraph margin on each side of the rule, not 1.5 times that.
+  - Positive and negative margins combine as the largest positive plus the
+    most negative (`margin-bottom:20px` above `margin-top:-5px` is 15px).
+  - The margins of blocks inside an inline element (`<span><p>…</p></span>`,
+    a link around paragraphs, `<font>` around blocks) collapse with the
+    margins around it; vertical margins on such an inline element no longer
+    apply, as in browsers.
+  - A margin escapes any number of wrappers without padding or border and
+    joins the parent's margin; it stays inside table cells, inline-blocks,
+    floats, flex items and `overflow:hidden` boxes.
+  - The trailing margin of the last child no longer counts inside a box of
+    fixed `height`, and a box's `min-height`/`max-height` no longer include
+    its own vertical margins.
+  - `<hr>`'s default `0.5em` margins use the rule's font size.
+- **Fixed: white space follows CSS Text 3.** Only space, tab, line feed and
+  carriage return collapse; non-breaking, full-width (`U+3000`), en/em
+  (`U+2000`–`U+200A`), narrow no-break and zero-width no-break spaces are
+  kept as written. Under `white-space:pre-line` a text node that is only a
+  line break between inline elements is a line break, not a space. A
+  leading space after an empty inline element (`<b></b> text`) is trimmed.
+  Tabs in preserved white space advance to the next 8-character tab stop.
+  Preserved spaces inside links are no longer lost.
+- **Performance:** facts about each element's subtree (text, images, tables,
+  floats, links...) are computed once per document instead of by repeated
+  subtree walks, and the ancestor lookups of auto-linking are memoized.
+  Building a deeply nested message resolves each element's style once (a
+  150-level nest went from about 34,000 resolutions to about 155).
+- **Fixed: memory.** Link callbacks no longer keep the whole tree builder,
+  its style caches and image resolver alive while the message is on
+  screen, and gesture recognizers are only created for links drawn as text.
+
+#### Custom element handlers
+
+- **New: `HtmlRenderContext.decorateBlock(content, {box})`** applies a CSS
+  box like `decorate` and returns a `BlockResult` whose vertical margins
+  collapse with the blocks around it.
+- **New: `HtmlRenderContext.flowBlock(results)`** flows built children into
+  the element's box as a collapsible block, letting the first and last
+  children's margins collapse with the element's own.
+- **New: `BlockResult.collapsible(box, margins: ...)`**, with
+  `BlockResult.box`, `BlockResult.margins`, `HtmlBlockMargins` and
+  `HtmlCollapsedMargin`, for handlers that report their own margins. A
+  `BlockResult(widget)` built as before keeps drawing its margins itself.

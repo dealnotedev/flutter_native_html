@@ -23,6 +23,8 @@ class TreeWalk {
     final style = resolver.resolve(body, parentStyle.inheritedOnly());
     if (style.display == CssDisplay.none) return const SizedBox.shrink();
     final ctx = session.contexts.withStyle(body, style);
+    // The margins that leave the body (its own, and its first and last
+    // children's) are space inside the document.
     return session.blocks.buildBlock(body, ctx);
   }
 
@@ -46,14 +48,13 @@ class TreeWalk {
   /// Builds a run of existing DOM nodes without cloning or reparenting them.
   ///
   /// Consecutive `display:table-cell` elements become one anonymous table
-  /// row, and the vertical margins of adjacent normal-flow blocks collapse
-  /// ([MarginCollapser]).
+  /// row. Block results report their vertical margins; the block flow that
+  /// places them collapses them (`margin_collapse.dart`).
   List<HtmlBuildResult> buildNodes(
     Iterable<dom.Node> nodes,
     HtmlStyle inherited,
   ) {
     final results = <HtmlBuildResult>[];
-    final siblings = session.margins.siblings();
     final anonymousCells = <dom.Element>[];
     void flushAnonymousCells() {
       if (anonymousCells.isEmpty) return;
@@ -63,21 +64,18 @@ class TreeWalk {
         ),
       );
       anonymousCells.clear();
-      siblings.reset();
     }
 
     for (final node in session.links.joinWordBreaks(nodes, inherited)) {
       if (node is dom.Element) {
-        var style = session.resolver.resolve(node, inherited);
+        final style = session.resolver.resolve(node, inherited);
         if (style.display == CssDisplay.none) continue;
         if (style.display == CssDisplay.tableCell) {
           anonymousCells.add(node);
           continue;
         }
         flushAnonymousCells();
-        style = siblings.before(node, style);
         results.addAll(buildNode(node, inherited, resolvedStyle: style));
-        siblings.after();
       } else {
         if (anonymousCells.isNotEmpty &&
             node is dom.Text &&
@@ -86,12 +84,6 @@ class TreeWalk {
         }
         flushAnonymousCells();
         results.addAll(buildNode(node, inherited));
-        if (node is dom.Text &&
-            (inherited.preservesWhitespace ||
-                inherited.preservesNewlines ||
-                !isCollapsibleWhitespaceOnly(node.text))) {
-          siblings.reset();
-        }
       }
     }
     flushAnonymousCells();
@@ -156,14 +148,13 @@ class TreeWalk {
       case CssDisplay.block:
         return session.blocks.buildBlockElement(element, ctx);
       case CssDisplay.listItem:
+        return [session.blocks.buildBlockResult(element, ctx)];
       case CssDisplay.tableRowGroup:
       case CssDisplay.tableRow:
       case CssDisplay.tableCell:
         return [BlockResult(session.blocks.buildBlock(element, ctx))];
       case CssDisplay.table:
-        return [
-          BlockResult(session.cssTables.buildAnonymousCssTable(element, ctx)),
-        ];
+        return [session.cssTables.buildCssTableBlock(element, ctx)];
     }
   }
 

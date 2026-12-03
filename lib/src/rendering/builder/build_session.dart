@@ -15,7 +15,6 @@ import 'css_table_layout.dart';
 import 'flex_layout.dart';
 import 'float_layout.dart';
 import 'inline_flow.dart';
-import 'margin_collapse.dart';
 import 'subtree_facts.dart';
 import 'tree_walk.dart';
 
@@ -23,18 +22,21 @@ import 'tree_walk.dart';
 ///
 /// One session exists per [HtmlTreeBuilder], that is per build of one
 /// document at one width. The modules (tree walk, block flow, inline flow,
-/// box decoration, flex, CSS tables, floats, margins) are
-/// created lazily from it and reach each other through it, so none of them
-/// keeps a reference to another module's private state.
+/// box decoration, flex, CSS tables, floats) are created lazily from it and
+/// reach each other through it, so none of them keeps a reference to
+/// another module's private state.
 ///
 /// State that changes while the tree is built is limited to:
 /// - outputs that only accumulate ([recognizers], [maxDeclaredFixedWidth],
 ///   [readsAvailableWidth]);
 /// - memo tables whose entries never depend on build order (resolved
-///   contexts, subtree and ancestor facts, author declarations);
+///   contexts, subtree and ancestor facts, author declarations, the
+///   elements laid out as flex items);
 /// - the scoped box-nesting counter, changed only through [nestBox], which
-///   restores it when the nested build returns or throws;
-/// - the margins [MarginCollapser] moved to an ancestor.
+///   restores it when the nested build returns or throws.
+///
+/// Vertical margins are not state: each block reports them on its result
+/// and the block flow collapses them in one pass (`margin_collapse.dart`).
 class BuildSession {
   BuildSession({
     required this.owner,
@@ -142,9 +144,6 @@ class BuildSession {
 
   /// Block boxes and the vertical flow of a block's children.
   late final BlockFlow blocks = BlockFlow(this);
-
-  /// Vertical margin collapsing.
-  late final MarginCollapser margins = MarginCollapser(this);
 
   /// Text runs, inline elements and inline-blocks.
   late final InlineFlow inline = InlineFlow(this);

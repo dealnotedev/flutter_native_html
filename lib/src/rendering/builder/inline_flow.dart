@@ -214,8 +214,16 @@ class InlineFlow {
       boxed: boxed || spaced,
     );
     if (children.any((child) => child is! InlineResult)) {
+      // An inline box split around blocks (CSS 2.1 §9.2.1.1): the blocks'
+      // margins collapse with those around the inline, whose own vertical
+      // margins do not apply.
       return [
-        BlockResult(session.blocks.blockFromResults(element, ctx, children)),
+        session.blocks.flowBlock(
+          element,
+          ctx.style,
+          children,
+          ownMargins: false,
+        ),
       ];
     }
     if (boxed) {

@@ -55,6 +55,26 @@ class HtmlRenderContext {
   Widget decorate(Widget content, {bool inline = false}) =>
       builder.decorate(content, style, inline: inline);
 
+  /// Applies a CSS box to [content] like [decorate], except its vertical
+  /// margins: the returned block reports them to the block flow, which
+  /// collapses them with the margins of adjacent blocks (CSS 2.1 §8.3.1),
+  /// so `<p>` text followed by this block is one margin apart, not two.
+  ///
+  /// [box] is the style whose box is applied; this element's [style] when
+  /// omitted.
+  BlockResult decorateBlock(Widget content, {HtmlStyle? box}) =>
+      builder.session.blocks.decorateBlock(content, box ?? style);
+
+  /// Flows [results] (usually [buildChildren]) into this element's box,
+  /// like [flow] followed by [decorate], as a block whose vertical margins
+  /// collapse with adjoining margins.
+  ///
+  /// When the box has no border or padding on a side, the margin of its
+  /// first (or last) child block collapses with its own, the way a browser
+  /// collapses parent and child margins; an empty box is a single margin.
+  BlockResult flowBlock(List<HtmlBuildResult> results) =>
+      builder.session.blocks.flowBlock(element, style, results);
+
   /// Resolves a descendant, retaining inheritance through its ancestors.
   HtmlRenderContext contextFor(dom.Element descendant) =>
       builder.contextForDescendant(descendant, this);

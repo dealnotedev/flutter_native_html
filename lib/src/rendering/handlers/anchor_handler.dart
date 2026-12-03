@@ -88,28 +88,40 @@ class AnchorHandler extends HtmlElementHandler {
         !asBlock &&
         (hasInlineBoxStyling || (isInlineBlock && !plainInlineBlockText));
 
+    if (asBlock && !isInlineBlock) {
+      // A block link, or an inline link split around the blocks it wraps:
+      // its blocks' margins collapse with those around it (an inline link's
+      // own vertical margins do not apply), and only its box is tappable.
+      return [
+        context.builder.session.blocks.flowBlock(
+          element,
+          context.style,
+          children,
+          ownMargins: display == CssDisplay.block,
+          wrap: link == null ? null : _linkBox(link),
+        ),
+      ];
+    }
     if (asBlock) {
+      // A full-width inline-block: a box in the line, margins included.
       var widget = context.builder.flow(children, context.style);
       widget = context.builder.decorate(widget, context.style);
       if (link != null) widget = HtmlLinkBox(target: link, child: widget);
-      if (isInlineBlock) {
-        return [
-          InlineResult(
-            WidgetSpan(
-              alignment: context.style.resolvedFontSize <= 0
-                  ? PlaceholderAlignment.bottom
-                  : PlaceholderAlignment.aboveBaseline,
-              baseline: TextBaseline.alphabetic,
-              child: PercentMaxWidthBox(
-                widthFactor: 1,
-                maxWidth: context.builder.availableWidth,
-                child: widget,
-              ),
+      return [
+        InlineResult(
+          WidgetSpan(
+            alignment: context.style.resolvedFontSize <= 0
+                ? PlaceholderAlignment.bottom
+                : PlaceholderAlignment.aboveBaseline,
+            baseline: TextBaseline.alphabetic,
+            child: PercentMaxWidthBox(
+              widthFactor: 1,
+              maxWidth: context.builder.availableWidth,
+              child: widget,
             ),
           ),
-        ];
-      }
-      return [BlockResult(widget)];
+        ),
+      ];
     }
 
     if (asInlineBox) {
@@ -261,6 +273,11 @@ class AnchorHandler extends HtmlElementHandler {
       ),
     );
   }
+
+  /// Wraps a block link's box in its tap target. Static for the same reason
+  /// as [_linkTarget]: the closure captures only [link].
+  static Widget Function(Widget box) _linkBox(HtmlLinkTarget link) =>
+      (box) => HtmlLinkBox(target: link, child: box);
 
   /// Whether [span] has a text-bearing [TextSpan] a recognizer would go on.
   static bool _carriesText(InlineSpan span) =>

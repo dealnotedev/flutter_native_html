@@ -182,7 +182,8 @@ class ListHandler extends HtmlElementHandler {
             mainAxisSize: MainAxisSize.min,
             children: rows,
           );
-    return [BlockResult(context.builder.decorate(list, context.style))];
+    // The list's vertical margins collapse with the blocks around it.
+    return [context.decorateBlock(list)];
   }
 
   Widget _row(String marker, Widget content, HtmlRenderContext context) {

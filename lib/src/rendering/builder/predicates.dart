@@ -6,27 +6,10 @@
 library;
 
 import 'package:flutter/widgets.dart';
-import 'package:html/dom.dart' as dom;
 
 import '../../css/css_length.dart';
 import '../../css/html_style.dart';
-import '../element_registry.dart';
 import '../html_build_result.dart';
-
-/// Whether [element] with [style] is a block in normal flow whose vertical
-/// margins the builder itself collapses: a non-floated `display:block` box
-/// built by the generic path (or a list, whose handler applies the style the
-/// builder passes it).
-bool isNormalFlowBlock(
-  dom.Element element,
-  HtmlStyle style,
-  ElementRegistry registry,
-) =>
-    style.display == CssDisplay.block &&
-    style.float == null &&
-    (registry.handlerFor(element.localName ?? '') == null ||
-        element.localName == 'ul' ||
-        element.localName == 'ol');
 
 /// Whether the UTF-16 code unit [unit] is collapsible white space: space,
 /// tab, line feed or carriage return (CSS Text 3 \u00A74.1), plus form feed and

@@ -3,10 +3,12 @@ import 'package:html/dom.dart' as dom;
 
 import '../../css/css_length.dart';
 import '../../css/html_style.dart';
+import '../html_build_result.dart';
 import '../html_render_context.dart';
 import '../layout/equal_height_row.dart';
 import '../layout/layout_nesting.dart';
 import 'build_session.dart';
+import 'margin_collapse.dart';
 
 /// CSS tables built from `display:table` / `table-cell` (not `<table>`):
 /// a `display:table` element, and the anonymous row a run of
@@ -31,6 +33,30 @@ class CssTableLayout {
       decorateTable: false,
     );
   }
+
+  /// A `display:table` element as a block whose own vertical margins
+  /// collapse with the margins around it. The table's content keeps its
+  /// margins inside: a table is a new formatting context.
+  BlockResult buildCssTableBlock(dom.Element element, HtmlRenderContext ctx) {
+    final style = ctx.style;
+    final margins = ownMarginsOf(style, session.rootStyle.resolvedFontSize);
+    if (margins.isZero) {
+      return BlockResult(buildAnonymousCssTable(element, ctx));
+    }
+    final inner = session.contexts.create(
+      element,
+      style: style.merge(_noVerticalMargins),
+      childInherited: ctx.childInherited,
+    );
+    return BlockResult.collapsible(
+      buildAnonymousCssTable(element, inner),
+      margins: margins,
+    );
+  }
+
+  static const _noVerticalMargins = HtmlStyle(
+    margin: CssEdges(top: CssLength.zero, bottom: CssLength.zero),
+  );
 
   /// CSS email builders often use `display:table` on a `<div>` with
   /// `display:table-cell` children (or rely on anonymous-cell generation).

@@ -26,9 +26,22 @@ class BoxDecorator {
   /// Past the box budget (`BuildSession.canNestBox` is false) the content is
   /// returned unchanged: deeply nested boxes render flat instead of
   /// overflowing the stack.
-  Widget decorate(Widget content, HtmlStyle style, {bool inline = false}) =>
-      session.canNestBox
-      ? decorateBox(content, style, inline: inline)
+  ///
+  /// With [verticalMargins] false the top and bottom margins are left out:
+  /// the caller reports them to the block flow, which collapses them
+  /// (`BlockResult.collapsible`).
+  Widget decorate(
+    Widget content,
+    HtmlStyle style, {
+    bool inline = false,
+    bool verticalMargins = true,
+  }) => session.canNestBox
+      ? decorateBox(
+          content,
+          style,
+          inline: inline,
+          verticalMargins: verticalMargins,
+        )
       : content;
 
   /// [decorate] without the box budget check. A [percentagePlaceholder] box
@@ -39,16 +52,25 @@ class BoxDecorator {
     HtmlStyle style, {
     required bool inline,
     bool percentagePlaceholder = false,
+    bool verticalMargins = true,
   }) {
     final fontSize = style.resolvedFontSize;
     final rootFontSize = session.rootStyle.resolvedFontSize;
 
     // Container accepts only non-negative insets. Apply negative horizontal
     // margins outside it, where they can also affect the available line width.
-    final resolvedMargin = style.margin?.resolve(
+    var resolvedMargin = style.margin?.resolve(
       fontSize: fontSize,
       rootFontSize: rootFontSize,
     );
+    if (!verticalMargins && resolvedMargin != null) {
+      resolvedMargin = resolvedMargin.left == 0 && resolvedMargin.right == 0
+          ? null
+          : EdgeInsets.only(
+              left: resolvedMargin.left,
+              right: resolvedMargin.right,
+            );
+    }
     final margin = clampNonNegative(resolvedMargin);
     final fixedPadding = clampNonNegative(
       style.padding?.resolve(fontSize: fontSize, rootFontSize: rootFontSize),

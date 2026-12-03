@@ -42,9 +42,7 @@ class DetailsHandler extends HtmlElementHandler {
     ];
 
     final results = builder.canNestBox ? builder.nestBox(content) : content();
-    return [
-      BlockResult(context.decorate(builder.flow(results, context.style))),
-    ];
+    return [context.flowBlock(results)];
   }
 
   List<HtmlBuildResult> _summary(
@@ -84,9 +82,10 @@ class DetailsHandler extends HtmlElementHandler {
       else
         ...builder.buildChildNodes(summary, summaryContext.childInherited),
     ];
-    final flowed = builder.flow(children, style);
     return [
-      BlockResult(summary == null ? flowed : summaryContext.decorate(flowed)),
+      summary == null
+          ? BlockResult(builder.flow(children, style))
+          : summaryContext.flowBlock(children),
     ];
   }
 }

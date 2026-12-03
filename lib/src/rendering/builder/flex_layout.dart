@@ -8,6 +8,7 @@ import '../html_render_context.dart';
 import '../layout/css_flex_row.dart';
 import '../layout/layout_nesting.dart';
 import 'build_session.dart';
+import 'margin_collapse.dart';
 import 'predicates.dart';
 
 /// `display:flex` containers.
@@ -16,7 +17,15 @@ class FlexLayout {
 
   final BuildSession session;
 
-  /// A `display:flex` element without a handler.
+  /// Elements laid out as flex items. A flex item establishes a formatting
+  /// context of its own: the margins of its content stay inside it.
+  final _items = <dom.Element>{};
+
+  /// Whether [element] is laid out as a flex item.
+  bool isFlexItem(dom.Element element) => _items.contains(element);
+
+  /// A `display:flex` element without a handler, as a block whose own
+  /// vertical margins collapse with the margins around it.
   List<HtmlBuildResult> buildFlexElement(
     dom.Element element,
     HtmlRenderContext ctx,
@@ -32,19 +41,21 @@ class FlexLayout {
         ),
       ];
     }
-    return [BlockResult(buildFlex(element, ctx))];
-  }
-
-  /// Lays [element]'s children out as flex items.
-  Widget buildFlex(dom.Element element, HtmlRenderContext ctx) {
     // Past HtmlRenderConfig.maxLayoutNesting a flex container is plain block
     // flow, so hostile nesting stays linear (tables lane).
     if (!canNestLayout(session.owner, session.config.maxLayoutNesting)) {
-      return session.blocks.buildBlock(element, ctx);
+      return [session.blocks.buildBlockResult(element, ctx)];
     }
-    return nestLayout(session.owner, () => _buildFlexLayout(element, ctx));
+    return [
+      BlockResult.collapsible(
+        nestLayout(session.owner, () => _buildFlexLayout(element, ctx)),
+        margins: ownMarginsOf(ctx.style, session.rootStyle.resolvedFontSize),
+      ),
+    ];
   }
 
+  /// Lays [element]'s children out as flex items, in its box without its
+  /// vertical margins.
   Widget _buildFlexLayout(dom.Element element, HtmlRenderContext ctx) {
     final column = ctx.style.flexDirection == Axis.vertical;
     final wraps = !column && ctx.style.flexWrap == true;
@@ -107,6 +118,7 @@ class FlexLayout {
                 ),
               )
             : style;
+        if (node is dom.Element) _items.add(node);
         final results = session.walk.buildNode(
           node,
           ctx.childInherited,
@@ -138,7 +150,8 @@ class FlexLayout {
         );
       }
     });
-    final decorate = session.boxes.decorate;
+    Widget decorate(Widget content, HtmlStyle style) =>
+        session.boxes.decorate(content, style, verticalMargins: false);
     if (needsCssSizing) {
       return decorate(
         CssFlexRow(
