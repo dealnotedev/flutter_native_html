@@ -5,6 +5,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 import '../dry_baseline.dart';
+import '../positioned_box.dart'
+    show cssHitPositionedOutside, cssPaintLayerOf, cssPaintOrder;
 import '../vertical_align_box.dart';
 import 'collapsed_borders.dart';
 import 'column_widths.dart';
@@ -1148,6 +1150,7 @@ class RenderCssTable extends RenderBox
 
   @override
   void performLayout() {
+    _paintOrderKnown = false;
     final constraints = this.constraints;
     if (_isEmpty) {
       for (
@@ -1320,9 +1323,34 @@ class RenderCssTable extends RenderBox
 
   // --- Painting and hit testing ---
 
+  // The cells in CSS painting order when some hold a positioned box, which
+  // paints (and is hit) over the cells after it; null for document order.
+  List<RenderBox>? _paintOrder;
+  bool _paintOrderKnown = false;
+
+  List<RenderBox>? get _cellPaintOrder {
+    if (!_paintOrderKnown) {
+      _paintOrderKnown = true;
+      final cells = <RenderBox>[];
+      for (var child = firstChild; child != null; child = childAfter(child)) {
+        cells.add(child);
+      }
+      _paintOrder = cssPaintOrder(cells, (_) => false);
+    }
+    return _paintOrder;
+  }
+
   @override
   void paint(PaintingContext context, Offset offset) {
-    defaultPaint(context, offset);
+    final order = _cellPaintOrder;
+    if (order == null) {
+      defaultPaint(context, offset);
+    } else {
+      for (final child in order) {
+        final data = child.parentData! as BoxParentData;
+        context.paintChild(child, data.offset + offset);
+      }
+    }
     final grid = _collapsedBorders;
     if (grid != null &&
         grid.rows == _rowCount &&
@@ -1465,8 +1493,27 @@ class RenderCssTable extends RenderBox
   }
 
   @override
-  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
-      defaultHitTestChildren(result, position: position);
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    final order = _cellPaintOrder;
+    if (order == null) {
+      return defaultHitTestChildren(result, position: position);
+    }
+    for (final child in order.reversed) {
+      final data = child.parentData! as BoxParentData;
+      final hit = result.addWithPaintOffset(
+        offset: data.offset,
+        position: position,
+        hitTest: (result, transformed) =>
+            child.hitTest(result, position: transformed) ||
+            // A positioned box drawn outside its cell.
+            (cssPaintLayerOf(child) != null &&
+                !child.size.contains(transformed) &&
+                cssHitPositionedOutside(child, result, transformed)),
+      );
+      if (hit) return true;
+    }
+    return false;
+  }
 
   // --- Semantics ---
 

@@ -42,7 +42,10 @@
   assistive technologies moved by its `top`, `left`, `right` and
   `bottom` (or `inset`) offsets, without moving the content around it;
   positioned boxes paint over the other boxes of their flow, in
-  `z-index` order. `position:sticky` is placed the same way (a message
+  `z-index` order, and are hit there, also inside a plain wrapper block
+  or a table cell (a box moved below its cell is hit over the next row).
+  An absolutely positioned box reaching outside its positioned ancestor
+  is hit where it is drawn. `position:sticky` is placed the same way (a message
   does not scroll inside itself). Offsets of inline text are not drawn.
 - **New: `position:absolute` and `fixed` (a subset).** The box leaves the
   flow and is placed in its containing block, the padding box of the

@@ -180,15 +180,54 @@ class RenderCssRelativePosition extends RenderProxyBox {
     transform.translateByDouble(_delta.dx, _delta.dy, 0, 1);
   }
 
-  // Hit where it is drawn.
+  // Hit where it is drawn, and where an absolutely positioned box it holds
+  // reaches outside it.
   @override
   bool hitTest(BoxHitTestResult result, {required Offset position}) {
-    if (!(_delta & size).contains(position)) return false;
+    if (!(_delta & size).contains(position)) {
+      final layer = _absoluteLayer();
+      if (layer == null) return false;
+      final at = _delta + _offsetOf(layer);
+      final hit = result.addWithPaintOffset(
+        offset: at,
+        position: position,
+        hitTest: (result, transformed) =>
+            layer.hitTest(result, position: transformed),
+      );
+      if (hit) result.add(BoxHitTestEntry(this, position));
+      return hit;
+    }
     if (hitTestChildren(result, position: position)) {
       result.add(BoxHitTestEntry(this, position));
       return true;
     }
     return false;
+  }
+
+  /// The layer of absolutely positioned boxes this box is the containing
+  /// block of, through the single-child boxes of its decoration.
+  RenderCssAbsoluteLayer? _absoluteLayer() {
+    RenderObject? node = child;
+    for (var depth = 0; node != null && depth < 12; depth++) {
+      if (node is RenderCssAbsoluteLayer) return node;
+      if (node is! RenderObjectWithChildMixin<RenderBox>) return null;
+      node = node.child;
+    }
+    return null;
+  }
+
+  /// The offset of [node], a laid-out descendant, in the child's box.
+  Offset _offsetOf(RenderObject node) {
+    var offset = Offset.zero;
+    RenderObject? current = node;
+    while (current != null && !identical(current, this)) {
+      final data = current.parentData;
+      if (data is BoxParentData && !identical(current, child)) {
+        offset += data.offset;
+      }
+      current = current.parent;
+    }
+    return offset;
   }
 
   @override
@@ -219,10 +258,74 @@ int? cssPaintLayerOf(RenderBox box) {
   RenderObject? node = box;
   for (var depth = 0; node != null && depth < 8; depth++) {
     if (node is RenderCssRelativePosition) return node.zIndex ?? 0;
-    if (node is! RenderProxyBox) return null;
+    if (node is! RenderProxyBox) break;
     node = node.child;
   }
-  return null;
+  // A plain block (a wrapper `<div>`, a list) holding a positioned box
+  // with `z-index` `auto` or above, which paints over the boxes after the
+  // block: the block is painted (and hit) with the positioned boxes, which
+  // its normal-flow content does not overlap.
+  return _holdsPositioned(box) ? 0 : null;
+}
+
+/// Hits the relatively positioned boxes inside [box] at [position] (in
+/// [box]'s coordinates) where they are drawn outside [box]: a box moved by
+/// `top` below its table cell is still hit over the next row.
+bool cssHitPositionedOutside(
+  RenderBox box,
+  BoxHitTestResult result,
+  Offset position,
+) {
+  var budget = 256;
+  bool visit(RenderObject node, Offset at, int depth) {
+    if (budget-- <= 0 || depth > 24) return false;
+    if (node is RenderCssRelativePosition) {
+      return result.addWithPaintOffset(
+        offset: at,
+        position: position,
+        hitTest: (result, transformed) =>
+            node.hitTest(result, position: transformed),
+      );
+    }
+    var hit = false;
+    node.visitChildren((child) {
+      if (hit) return;
+      final data = child.parentData;
+      final offset = data is BoxParentData ? data.offset : Offset.zero;
+      hit = visit(child, at + offset, depth + 1);
+    });
+    return hit;
+  }
+
+  var hit = false;
+  box.visitChildren((child) {
+    if (hit) return;
+    final data = child.parentData;
+    hit = visit(child, data is BoxParentData ? data.offset : Offset.zero, 1);
+  });
+  return hit;
+}
+
+/// Whether a box of [box]'s subtree, a few levels down, is relatively
+/// positioned with a `z-index` of `auto` or above. The search is bounded:
+/// a large subtree is not walked on every layout.
+bool _holdsPositioned(RenderBox box) {
+  var budget = 256;
+  bool visit(RenderObject node, int depth) {
+    if (budget-- <= 0 || depth > 24) return false;
+    if (node is RenderCssRelativePosition) return (node.zIndex ?? 0) >= 0;
+    var found = false;
+    node.visitChildren((child) {
+      if (!found) found = visit(child, depth + 1);
+    });
+    return found;
+  }
+
+  var found = false;
+  box.visitChildren((child) {
+    if (!found) found = visit(child, 1);
+  });
+  return found;
 }
 
 /// The children of a flow in CSS painting order (CSS 2.1 Appendix E): the

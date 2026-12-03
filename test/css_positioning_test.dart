@@ -120,6 +120,62 @@ void main() {
       expect(taps, ['https://example.com/a', 'https://example.com/b']);
     });
 
+    testWidgets('inside a wrapper it is still hit over the boxes after the '
+        'wrapper', (tester) async {
+      // Chrome: elementFromPoint(8, 50) is link a: the relative box (drawn
+      // at 40..60) inside a plain div paints over the next div (40..60).
+      final taps = <String>[];
+      await _pump(
+        tester,
+        '<div><p style="margin:0">Zero</p><div style="position:relative;'
+        'top:20px"><a href="https://example.com/a">Alpha</a></div></div>'
+        '<div style="background:#eeeeee"><a href="https://example.com/b">'
+        'Bravo</a></div>',
+        onTap: taps.add,
+      );
+      final view = tester.getTopLeft(find.byType(HtmlEmailView));
+      await tester.tapAt(view + const Offset(8, 50));
+      await tester.pump(const Duration(seconds: 1));
+      expect(taps, ['https://example.com/a']);
+    });
+
+    testWidgets('in a table cell it is hit over the next row', (tester) async {
+      // Chrome: elementFromPoint(8, 30) is link a, drawn at 20..40 over the
+      // second row (20..40).
+      final taps = <String>[];
+      await _pump(
+        tester,
+        '<table cellpadding="0" cellspacing="0"><tr><td><div style="'
+        'position:relative;top:20px"><a href="https://example.com/a">Alpha'
+        '</a></div></td></tr><tr><td style="background:#eeeeee"><a '
+        'href="https://example.com/b">Bravo</a></td></tr></table>',
+        onTap: taps.add,
+      );
+      final view = tester.getTopLeft(find.byType(HtmlEmailView));
+      await tester.tapAt(view + const Offset(8, 30));
+      await tester.pump(const Duration(seconds: 1));
+      expect(taps, ['https://example.com/a']);
+    });
+
+    testWidgets('an absolute box outside its positioned ancestor is hit '
+        'where it is drawn', (tester) async {
+      // Chrome: elementFromPoint(8, 30) is link a.
+      final taps = <String>[];
+      await _pump(
+        tester,
+        '<div style="position:relative"><p style="margin:0">Zero</p>'
+        '<div style="position:absolute;top:20px;left:0">'
+        '<a href="https://example.com/a">Alpha</a></div></div>'
+        '<div style="background:#eeeeee"><a href="https://example.com/b">'
+        'Bravo</a></div>',
+        onTap: taps.add,
+      );
+      final view = tester.getTopLeft(find.byType(HtmlEmailView));
+      await tester.tapAt(view + const Offset(8, 30));
+      await tester.pump(const Duration(seconds: 1));
+      expect(taps, ['https://example.com/a']);
+    });
+
     testWidgets('z-index orders positioned siblings', (tester) async {
       // Chrome: the first box (z-index 2, drawn at 10..30) is over the
       // second (z-index 1, 20..40): a click at y 25 opens the first link.
