@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
+import 'package:flutter_native_html/src/css/style_resolver.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// A 1x1 transparent PNG (synthetic test content).
@@ -301,5 +302,49 @@ void main() {
     expect(htmlDataUriFits(uri, 3), isTrue);
     expect(htmlDataUriFits(uri, 2), isFalse);
     expect(decodeHtmlDataUri(uri, 3), [1, 2, 3]);
+  });
+
+  testWidgets('the document base reaches image and background requests', (
+    tester,
+  ) async {
+    final resolver = _RecordingResolver();
+    final base = Uri.parse('https://news.example/issue/7/');
+    late Widget built;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Material(
+          child: Builder(
+            builder: (context) {
+              final parsed = HtmlEmailParser().parse(
+                '<img src="logo.png" width="10" height="10">'
+                '<div style="background-image:url(bg.png)">x</div>',
+              );
+              final config = HtmlRenderConfig(imageResolver: resolver);
+              final rootStyle = HtmlStyle(fontSize: config.baseFontSize);
+              built = HtmlTreeBuilder(
+                config: config,
+                buildContext: context,
+                rootStyle: rootStyle,
+                resolver: StyleResolver(
+                  stylesheet: parsed.stylesheet,
+                  rootStyle: rootStyle,
+                  availableWidth: 400,
+                ),
+                documentBaseUri: base,
+              ).buildRoot(parsed.root);
+              return built;
+            },
+          ),
+        ),
+      ),
+    );
+    final requests = resolver.requests;
+    expect(requests.map((r) => r.src), containsAll(['logo.png', 'bg.png']));
+    expect(requests.every((r) => r.documentBaseUri == base), isTrue);
+    // The default resolver loads them from the document base.
+    final resolved = DefaultHtmlImageResolver(
+      remoteImages: HtmlRemoteImagePolicy.allowAll,
+    ).resolveRequest(requests.firstWhere((r) => r.src == 'logo.png'));
+    expect(resolved.hasImage, isTrue);
   });
 }
