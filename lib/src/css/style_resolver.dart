@@ -168,6 +168,16 @@ class StyleResolver {
     }
     // Past the budget, an element keeps its inline styles only.
     if (_matchLimit != null) return CssDecls.empty;
+    // An earlier build of this cascade ran out of budget: the elements it
+    // styled keep their rules (above) and the rest stay unstyled, so every
+    // rebuild of the same message looks the same instead of styling a few
+    // more elements each time.
+    final exhausted = snapshot?.matchLimit;
+    if (exhausted != null) {
+      _matchLimit = exhausted;
+      if (!degradeOnMatchLimit) throw exhausted;
+      return CssDecls.empty;
+    }
     final CssDecls declarations;
     try {
       stats.selectorMatches++;
@@ -179,6 +189,7 @@ class StyleResolver {
     } on CssMatchLimitException catch (error) {
       _matchLimit = error;
       if (!degradeOnMatchLimit) rethrow;
+      snapshot?.matchLimit ??= error;
       return CssDecls.empty;
     }
     if (shareKey != null) _siblingDeclarations[shareKey] = declarations;
@@ -798,10 +809,47 @@ class StyleResolver {
       _backgrounds[element.parent] ?? canvasColor,
     );
     _backgrounds[element] = background;
+    if (tag == 'hr') result = _ruleBorderColors(element, result, declarations);
     if (colorTransform != null && !hasImage) {
       result = colorTransform!.apply(result, background);
     }
     return result;
+  }
+
+  /// The user-agent borders of an `<hr>` are `currentColor` (`color: gray;
+  /// border: 1px inset`): an author `color` recolours the sides whose colour
+  /// neither the author nor the `color`/`noshade` attributes set.
+  static HtmlStyle _ruleBorderColors(
+    dom.Element element,
+    HtmlStyle style,
+    Map<String, String> declarations,
+  ) {
+    final borders = style.borders;
+    final color = style.color;
+    if (borders == null ||
+        color == null ||
+        element.attributes.containsKey('color') ||
+        element.attributes.containsKey('noshade')) {
+      return style;
+    }
+    CssBorderSide? recolor(CssBorderSide? side, String name) =>
+        side == null ||
+            side.color == color ||
+            _declaresValue(declarations, 'border-$name-color')
+        ? side
+        : CssBorderSide(
+            width: side.width,
+            color: color,
+            style: side.style,
+            hairline: side.hairline,
+          );
+    final recolored = CssBorders(
+      top: recolor(borders.top, 'top'),
+      right: recolor(borders.right, 'right'),
+      bottom: recolor(borders.bottom, 'bottom'),
+      left: recolor(borders.left, 'left'),
+    );
+    return style.merge(HtmlStyle(borders: recolored));
   }
 
   /// [_remBaseFor] when one of [declarations] may use `rem`, else
@@ -1361,19 +1409,28 @@ class StyleResolver {
     CssBorders? borders;
     CssLength? height;
     Color? background;
-    if (solid) {
-      // Chrome paints a coloured rule's content area too, so a sized rule
-      // is one solid bar; `noshade` alone is dark gray.
-      final paint = color ?? const Color(0xff808080);
-      final edge = size == null ? 1.0 : size / 2;
-      final side = CssBorderSide(width: edge, color: paint);
-      borders = CssBorders(top: side, right: side, bottom: side, left: side);
+    // Chrome (HTMLHRElement): `color` and `noshade` make the 1px borders
+    // solid and paint the content area too (`noshade` alone in dark gray),
+    // so a sized rule is one solid bar; `size` sets the height between the
+    // borders (`size - 2`), and `size=1` (or 0) drops the bottom border.
+    final paint = solid ? color ?? const Color(0xff808080) : null;
+    if (paint != null) {
+      final side = CssBorderSide(width: 1, color: paint);
+      borders = CssBorders(
+        top: side,
+        right: side,
+        bottom: size != null && size <= 1
+            ? CssBorderSide(width: 0, color: paint)
+            : side,
+        left: side,
+      );
       background = paint;
-    } else if (size == 1) {
+    } else if (size != null && size <= 1) {
       borders = const CssBorders(
         bottom: CssBorderSide(width: 0, color: Color(0xff808080)),
       );
-    } else if (size != null && size > 1) {
+    }
+    if (size != null && size > 1) {
       height = CssLength(size - 2.0, CssLengthUnit.px);
     }
     return (
@@ -1456,6 +1513,10 @@ final class _Resolved {
 /// interval reuses the whole cascade instead of matching selectors again.
 final class _CascadeSnapshot {
   final declarations = HashMap<dom.Element, CssDecls>.identity();
+
+  /// The budget error of the build that ran out of selector matches, if one
+  /// did: later resolvers match no further elements.
+  CssMatchLimitException? matchLimit;
 
   static final _stores =
       Expando<List<(HtmlMediaSignature, Brightness, _CascadeSnapshot)>>(

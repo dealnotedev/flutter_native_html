@@ -344,5 +344,59 @@ void main() {
       expect(styleOf('Row 59').color, isNot(const Color(0xffff0000)));
       expect(styleOf('Row 59').fontSize, 12);
     });
+
+    testWidgets('a degraded message looks the same on every rebuild', (
+      tester,
+    ) async {
+      final errors = <Object>[];
+      final rows = List.generate(
+        60,
+        (i) => '<p class="r$i" style="font-size:12px">Row $i</p>',
+      ).join();
+      Widget view(Color linkColor) => MaterialApp(
+        home: Material(
+          child: SingleChildScrollView(
+            child: SizedBox(
+              width: 400,
+              child: HtmlEmailView(
+                html:
+                    '<style>p{color:#ff0000} '
+                    '${List.generate(40, (i) => 'p[data-z="$i"]{color:blue}').join(' ')}'
+                    '</style>$rows',
+                config: HtmlRenderConfig(
+                  enableTextSelection: false,
+                  maxCssMatchVisits: 600,
+                  linkColor: linkColor,
+                  onError: (error, _) => errors.add(error),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      int redRows() {
+        var count = 0;
+        for (final rich in tester.widgetList<RichText>(find.byType(RichText))) {
+          rich.text.visitChildren((span) {
+            if (span is TextSpan &&
+                (span.text ?? '').startsWith('Row ') &&
+                span.style?.color == const Color(0xffff0000)) {
+              count++;
+            }
+            return true;
+          });
+        }
+        return count;
+      }
+
+      await tester.pumpWidget(view(const Color(0xff000001)));
+      final first = redRows();
+      expect(first, inInclusiveRange(1, 59));
+      for (var i = 2; i <= 4; i++) {
+        await tester.pumpWidget(view(Color(0xff000000 + i)));
+        expect(redRows(), first, reason: 'build $i');
+      }
+      expect(errors.whereType<CssMatchLimitException>(), hasLength(4));
+    });
   });
 }

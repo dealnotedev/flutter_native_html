@@ -156,17 +156,17 @@ class AutoLinks {
 
     final cfg = session.config.autoLinkColor;
     if (cfg != null) {
-      return base.copyWith(
-        color: resolver.readableColor(cfg, parent),
-        decoration: TextDecoration.underline,
-        decorationColor: resolver.readableColor(cfg, parent),
+      return _withLinkLine(
+        base,
+        resolver.readableColor(cfg, parent),
+        TextDecoration.underline,
       );
     }
     if (inherited.pointerEventsNone ?? false) {
-      return base.copyWith(
-        color: resolver.readableColor(defaultBlue, parent),
-        decoration: TextDecoration.underline,
-        decorationColor: resolver.readableColor(defaultBlue, parent),
+      return _withLinkLine(
+        base,
+        resolver.readableColor(defaultBlue, parent),
+        TextDecoration.underline,
       );
     }
 
@@ -199,10 +199,33 @@ class AutoLinks {
     final resolved = color == null
         ? base.color
         : resolver.readableColor(color, parent);
+    return _withLinkLine(base, resolved, decoration);
+  }
+
+  /// [base] in the link [color] with the link's own [decoration] added to
+  /// the lines its ancestors propagate to it: a descendant never removes an
+  /// ancestor's line (`<s>` around a URL keeps its line-through, and
+  /// `a{text-decoration:none}` keeps a `<u>` around an address).
+  static TextStyle _withLinkLine(
+    TextStyle base,
+    Color? color,
+    TextDecoration decoration,
+  ) {
+    final inherited = base.decoration;
+    final hasInherited = inherited != null && inherited != TextDecoration.none;
+    final combined = !hasInherited
+        ? decoration
+        : decoration == TextDecoration.none
+        ? inherited
+        : TextDecoration.combine([inherited, decoration]);
     return base.copyWith(
-      color: resolved,
-      decoration: decoration,
-      decorationColor: resolved,
+      color: color,
+      decoration: combined,
+      // Flutter draws every line of a run in one colour: the link's when it
+      // adds a line, else the ancestor's.
+      decorationColor: decoration == TextDecoration.none && hasInherited
+          ? base.decorationColor
+          : color,
     );
   }
 
