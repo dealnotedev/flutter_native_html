@@ -31,6 +31,10 @@ class HtmlImageVisibility {
   bool _scheduled = false;
   bool _disposed = false;
 
+  /// After memory pressure only visible images decode, until the reader
+  /// scrolls.
+  bool _holdOffscreen = false;
+
   /// How many times the images were evaluated (for tests).
   @visibleForTesting
   int debugEvaluations = 0;
@@ -49,9 +53,14 @@ class HtmlImageVisibility {
   /// The nearest scroll view around the message.
   set scrollable(ScrollableState? value) {
     if (identical(value, _scrollable)) return;
-    _scrollable?.position.removeListener(schedule);
+    _scrollable?.position.removeListener(_scrolled);
     _scrollable = value;
-    value?.position.addListener(schedule);
+    value?.position.addListener(_scrolled);
+    schedule();
+  }
+
+  void _scrolled() {
+    _holdOffscreen = false;
     schedule();
   }
 
@@ -108,6 +117,7 @@ class HtmlImageVisibility {
 
   /// Releases every decoded image outside the viewport (memory pressure).
   void releaseOffscreen() {
+    _holdOffscreen = true;
     _evaluate(force: true);
     for (final slot in List.of(_boxes.keys)) {
       if (slot.defersDecode && (_distances[slot] ?? 0) > 0) {
@@ -153,6 +163,7 @@ class HtmlImageVisibility {
       viewport = Offset.zero & viewportBox.size;
     }
     final loading = scope.loading;
+    final decodeDistance = _holdOffscreen ? 0.0 : loading.decodeDistance;
     for (final slot in List.of(_boxes.keys)) {
       var distance = 0.0;
       final offset = _offsets[slot];
@@ -171,7 +182,7 @@ class HtmlImageVisibility {
       _distances[slot] = distance;
       if (!slot.defersDecode) continue;
       // Between the two distances an image keeps its state.
-      if (!loading.deferDecoding || distance <= loading.decodeDistance) {
+      if (!loading.deferDecoding || distance <= decodeDistance) {
         _decode(slot);
       } else if (distance > loading.releaseDistance) {
         _release(slot);
@@ -207,7 +218,8 @@ class HtmlImageVisibility {
   /// Stops listening.
   void dispose() {
     _disposed = true;
-    _scrollable?.position.removeListener(schedule);
+    _scrollable?.position.removeListener(_scrolled);
+
     _scrollable = null;
     _boxes.clear();
     _offsets.clear();

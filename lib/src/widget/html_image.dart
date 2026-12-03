@@ -408,6 +408,11 @@ class _HtmlImageSlotState extends State<_HtmlImageSlot>
     _bytesReady = true;
     _intrinsic = natural;
     _decodedBytes = image.width * image.height * 4;
+    // A decoded-bytes budget is checked again once the bitmap is in.
+    final scope = _scope;
+    if (scope != null && scope.loading.maxDecodedBytes != null) {
+      scope.visibility.schedule();
+    }
     widget.options.runtime?.naturalSize = natural;
     // Stop listening: the image widget listens itself, and an animated
     // image must be free to pause while it is offscreen.
@@ -716,7 +721,11 @@ class _HtmlImageSlotState extends State<_HtmlImageSlot>
     if (error != null && (_dropped || _headerFailed)) {
       child = _failure(context, error, null);
     } else if (_dropped) {
-      child = _pending(context, null);
+      // An empty image keeps its place in the tree (and its box).
+      child = _pending(
+        context,
+        RawImage(width: widget.width, height: widget.height),
+      );
     } else {
       child = KeyedSubtree(
         key: ValueKey(_generation),
