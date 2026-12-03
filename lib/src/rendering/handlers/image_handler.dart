@@ -12,6 +12,7 @@ import '../../config/html_image_resolver.dart';
 import '../../css/css_length.dart';
 import '../../css/css_media_query.dart';
 import '../../css/html_style.dart';
+import '../../images/image_map.dart';
 import '../../images/srcset.dart';
 import '../../parsing/url_normalizer.dart';
 import '../../widget/fit_to_width.dart';
@@ -161,6 +162,8 @@ class ImageHandler extends HtmlElementHandler {
 
     Widget child;
     var pending = false;
+    // Image maps apply to images and to placeholders that keep the box.
+    var mapped = false;
     if (resolution.hasImage) {
       var provider = resolution.provider!;
       // A 2x candidate lays out at half its pixel size, as in browsers.
@@ -228,6 +231,7 @@ class ImageHandler extends HtmlElementHandler {
         ),
       );
       pending = true;
+      mapped = true;
     } else if (resolution.blockReason == HtmlImageBlockReason.tracker) {
       // A skipped tracking pixel lays out exactly like the loaded image
       // (its declared box) and paints nothing, whatever the placeholder
@@ -253,6 +257,10 @@ class ImageHandler extends HtmlElementHandler {
       );
       if (blocked == null) return const [];
       child = blocked.child;
+      mapped =
+          !blocked.compact &&
+          config.blockedImagePlaceholder ==
+              HtmlBlockedImagePlaceholder.declaredBox;
       if (blocked.compact) {
         width = null;
         height = null;
@@ -329,6 +337,19 @@ class ImageHandler extends HtmlElementHandler {
       );
     } else if (resolution.hasImage) {
       child = _NaturalWidthIntrinsics(child: child);
+    }
+
+    if (mapped) {
+      final map = htmlImageMapFor(element);
+      if (map != null) {
+        child = HtmlImageMapLayer(
+          areas: _mapAreas(context, map),
+          insets: box,
+          cssSize: width != null && height != null ? Size(width, height) : null,
+          runtime: runtime,
+          child: child,
+        );
+      }
     }
 
     // `min-width` / `min-height` are content-box sizes unless border-box.
@@ -717,7 +738,37 @@ class ImageHandler extends HtmlElementHandler {
     );
   }
 
+  /// The areas of [map] in tree order: links for areas with `href` (labelled
+  /// with their alt text, which also decides whether they look deceptive),
+  /// regions that swallow taps for the others. Invalid areas are left out.
+  static List<HtmlImageMapArea> _mapAreas(
+    HtmlRenderContext context,
+    dom.Element map,
+  ) => [
+    for (final area in map.querySelectorAll('area'))
+      if (HtmlAreaShape.parse(
+            area.attributes['shape'],
+            area.attributes['coords'],
+          )
+          case final shape?)
+        HtmlImageMapArea(shape, switch (area.attributes['href']) {
+          null => const HtmlInertArea(),
+          final href => context.linkBox(
+            HtmlLinkInfo.fromHref(
+              href,
+              text: area.attributes['alt'] ?? '',
+              attributes: attributesOf(area),
+            ),
+            Semantics(
+              label: area.attributes['alt'] ?? '',
+              child: const SizedBox.expand(),
+            ),
+          ),
+        }),
+  ];
+
   /// MIME types of `<picture>` sources the platform decodes.
+
   static const _supportedTypes = {
     'image/png',
     'image/jpeg',
