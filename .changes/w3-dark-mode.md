@@ -11,7 +11,9 @@
   more opaque when lightness alone cannot get there. Subtle borders stay
   subtle and strong rules stay strong. Translucent fills are judged by the
   colour they composite to. Text that was invisible on its surface (white
-  on white) stays invisible.
+  on white) stays invisible. Text that already reaches the contrast floor
+  in its own polarity keeps it: a white label on a mid-grey button stays
+  white instead of flipping to black near the surface cap.
 - **New:** `HtmlRenderConfig.colorTransform` takes an `HtmlColorTransform`,
   a strategy that adapts background, text and border colours given the
   original and the adapted backdrop (`HtmlColorContext`). The default,

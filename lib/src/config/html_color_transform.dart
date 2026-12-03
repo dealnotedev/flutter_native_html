@@ -279,10 +279,16 @@ class HtmlOklabColorTransform extends HtmlColorTransform {
     }
     final original = _Oklab.of(source);
     final around = _Oklab.of(context.sourceBackdrop);
-    final lightText =
-        contrast(const Color(0xffffffff), backdrop) >=
-        contrast(const Color(0xff000000), backdrop);
     final lighter = original.l > around.l;
+    final white = contrast(const Color(0xffffffff), backdrop);
+    final black = contrast(const Color(0xff000000), backdrop);
+    // The polarity with more room, unless the text's own polarity reaches
+    // the floor already: a white button label stays white on a fill near
+    // the mid-grey cap instead of flipping to black for a hair more
+    // contrast while the fills around it keep white labels.
+    final lightText = lighter
+        ? white >= black || white >= floor
+        : !(black >= white || black >= floor);
     final aim = floor * _contrastMargin;
     final Color result;
     if (lightText == lighter) {

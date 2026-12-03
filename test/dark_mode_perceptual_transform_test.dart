@@ -213,6 +213,33 @@ void main() {
   });
 
   group('text', () {
+    test('a white label on mid-grey button fills stays white', () {
+      // Chrome (light) draws all four labels white; adapted fills near the
+      // cap (#767676, #687981) used to flip theirs to black while their
+      // neighbours kept white.
+      for (final fill in [0xff757575, 0xff777777, 0xff7a7a7a, 0xff607d8b]) {
+        final surface = _transform.background(Color(fill), _onPage);
+        final label = _transform.text(
+          _white,
+          HtmlColorContext(
+            canvas: _canvas,
+            sourceBackdrop: Color(fill),
+            backdrop: surface,
+          ),
+        );
+        expect(
+          _lightness(label),
+          greaterThan(0.9),
+          reason: fill.toRadixString(16),
+        );
+        expect(
+          _contrast(label, surface),
+          greaterThanOrEqualTo(4.5),
+          reason: fill.toRadixString(16),
+        );
+      }
+    });
+
     test('grey text keeps its order and every step reaches 4.5:1', () {
       const greys = [
         0xff000000, // primary
