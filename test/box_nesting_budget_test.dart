@@ -123,10 +123,23 @@ void main() {
   testWidgets('padded spans keep their padding up to maxBoxNesting', (
     tester,
   ) async {
-    // Every padded span adds a spacer placeholder on each side.
-    int spacers() => tester
-        .renderObject<RenderParagraph>(find.byType(RichText).first)
-        .childCount;
+    // Every padded span adds a letter-spaced word joiner on each side.
+    int spacers() {
+      var count = 0;
+      tester
+          .renderObject<RenderParagraph>(find.byType(RichText).first)
+          .text
+          .visitChildren((span) {
+            if (span is TextSpan &&
+                span.text == '\u2060' &&
+                (span.style?.letterSpacing ?? 0) > 0) {
+              count++;
+            }
+            return true;
+          });
+      return count;
+    }
+
     const span = '<span style="padding:0 2px">';
     await tester.pumpWidget(
       _host(

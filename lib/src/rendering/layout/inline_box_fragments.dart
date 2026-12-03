@@ -286,6 +286,16 @@ class InlineBoxSpan extends WrappingTextSpan {
 /// [span] with every colour of its text and inline boxes multiplied by
 /// [opacity]: the `opacity` of an inline box drawn as text.
 InlineSpan fadedSpan(InlineSpan span, double opacity) {
+  // Images and inline boxes in the span are drawn through the opacity
+  // (spacers draw nothing).
+  if (span is WidgetSpan && span is! InlineSpacerSpan) {
+    return WidgetSpan(
+      alignment: span.alignment,
+      baseline: span.baseline,
+      style: span.style,
+      child: Opacity(opacity: opacity, child: span.child),
+    );
+  }
   if (span is! TextSpan) return span;
   Color? fade(Color? color) => color?.withValues(alpha: color.a * opacity);
   final style = span.style;
@@ -361,6 +371,7 @@ InlineSpan fadedSpan(InlineSpan span, double opacity) {
 /// stay. A selection copies the text as written; screen readers read it.
 InlineSpan withoutLineBreaks(InlineSpan span) {
   if (span is! TextSpan) return span;
+  if (span is WrappingAgainSpan) return span;
   final children = span.children
       ?.map(withoutLineBreaks)
       .toList(growable: false);
@@ -413,6 +424,14 @@ InlineSpan withoutLineBreaks(InlineSpan span) {
   );
 }
 
+/// A descendant of a `white-space:nowrap` span that sets a wrapping
+/// `white-space` again (`<b style="white-space:normal">`): its text keeps
+/// its break opportunities inside the nowrap span.
+class WrappingAgainSpan extends TextSpan {
+  /// Wraps [children] that wrap again.
+  const WrappingAgainSpan({super.children});
+}
+
 /// Whether a line may break after [cluster] in text without spaces: a
 /// hyphen or dash, a slash, `?`, `!`, closing brackets, `|`, or a CJK,
 /// kana or Hangul letter.
@@ -438,6 +457,43 @@ bool _breaksAfter(String cluster) {
 
 /// U+2060 WORD JOINER: no line break on either side.
 const wordJoinerCharacter = '\u2060';
+
+/// Horizontal space of [width] in text, for the padding, border and
+/// margin edges of an inline box: a word joiner whose letter spacing is
+/// [width], after a plain word joiner (the text engine moves a line whose
+/// first glyph has letter spacing by half the spacing; the plain joiner is
+/// that glyph instead). No line break on either side, except before it
+/// with [breakBefore] (the start edge of a box: a zero-width space first,
+/// as the text engine broke before the inline boxes it used to be).
+/// Copied and read as nothing.
+///
+/// Text, unlike an inline box per edge, keeps the paragraph linear in
+/// the text engine, which lays out many inline boxes super-linearly.
+InlineSpan inlineSpace(double width, {bool breakBefore = false}) => TextSpan(
+  children: [
+    if (breakBefore) _zeroWidthSpace,
+    _plainJoiner,
+    if (width > 0)
+      CopyAsTextSpan(
+        copyText: '',
+        text: wordJoinerCharacter,
+        semanticsLabel: '',
+        style: TextStyle(letterSpacing: width),
+      ),
+  ],
+);
+
+const InlineSpan _plainJoiner = CopyAsTextSpan(
+  copyText: '',
+  text: wordJoinerCharacter,
+  semanticsLabel: '',
+);
+
+const InlineSpan _zeroWidthSpace = CopyAsTextSpan(
+  copyText: '',
+  text: '\u200b',
+  semanticsLabel: '',
+);
 
 /// Whether [span] holds an [InlineBoxSpan].
 bool hasInlineBoxes(InlineSpan span) =>

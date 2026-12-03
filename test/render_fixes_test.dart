@@ -1244,7 +1244,9 @@ void main() {
     final paragraph = tester.renderObject<RenderParagraph>(
       find.byWidget(label),
     );
-    final start = paragraph.text.toPlainText().indexOf('Review Document');
+    final start = paragraph.text
+        .toPlainText(includeSemanticsLabels: false)
+        .indexOf('Review Document');
     final ink = paragraph.getBoxesForSelection(
       TextSelection(baseOffset: start, extentOffset: start + 15),
     );

@@ -465,7 +465,17 @@ class InlineFlow {
         padding != null &&
         (padding.left > 0 || padding.right > 0) &&
         session.canNestBox;
+    // A descendant of such an element that wraps again
+    // (`white-space:normal`) keeps its break opportunities: the outermost
+    // non-wrapping element leaves its text alone, and a non-wrapping
+    // element inside it joins its own text again.
+    final wrapsAgain =
+        _nowrapDepth > 0 &&
+        !style.preventsWrapping &&
+        _setsOwnWhiteSpace(element);
+    final outerNowrapDepth = _nowrapDepth;
     if (nowrap) _nowrapDepth++;
+    if (wrapsAgain) _nowrapDepth = 0;
     final List<HtmlBuildResult> children;
     try {
       children = session.walk.buildBoxChildren(
@@ -474,7 +484,7 @@ class InlineFlow {
         boxed: boxed || spaced || decorated,
       );
     } finally {
-      if (nowrap) _nowrapDepth--;
+      _nowrapDepth = outerNowrapDepth;
     }
 
     // The inline's own text, styled and decorated as one fragment.
@@ -485,6 +495,7 @@ class InlineFlow {
     }) {
       var span = inlineFromResults(results, ctx, background: !decorated);
       if (nowrap) span = withoutLineBreaks(span);
+      if (wrapsAgain) span = WrappingAgainSpan(children: [span]);
       span = bidiControlled(span, style);
       if (decorated) {
         return _decorated(
@@ -500,12 +511,9 @@ class InlineFlow {
       // edges occupy inline space; vertical edges do not enlarge the line.
       final before = [
         if (start && padding.left > 0)
-          InlineSpacerSpan(child: SizedBox(width: padding.left, height: 0)),
+          inlineSpace(padding.left, breakBefore: true),
       ];
-      final after = [
-        if (end && padding.right > 0)
-          InlineSpacerSpan(child: SizedBox(width: padding.right, height: 0)),
-      ];
+      final after = [if (end && padding.right > 0) inlineSpace(padding.right)];
       // An unstyled span is only a list of children: put the spacers
       // beside them instead of adding a TextSpan level for each padded
       // element.
@@ -534,6 +542,23 @@ class InlineFlow {
         ];
       }
       return _splitAroundBlocks(children, inline);
+    }
+    // The text engine can break a line on either side of an inline box
+    // (an image, an inline-block, a superscript, a padding spacer) whatever
+    // characters surround it, so a non-wrapping span that holds one (a
+    // price with superscript cents, an icon and its label) stays on one
+    // line as an atomic inline box, as Chrome keeps it.
+    if (nowrap &&
+        !boxed &&
+        session.canNestBox &&
+        children.any(
+          (child) => child is InlineResult && _holdsPlaceholder(child.span),
+        )) {
+      final content = session.blocks.flow(children, style.withoutTextIndent);
+      final box = needsBox
+          ? session.boxes.decorate(content, style, inline: true)
+          : content;
+      return [_inlineBlock(box, element, style)];
     }
     if (boxed) {
       if (!children.any(
@@ -700,37 +725,42 @@ class InlineFlow {
                 ),
             ],
     );
-    InlineSpan spacer(double width) =>
-        InlineSpacerSpan(child: SizedBox(width: width, height: 0));
     final inner = start ? left.width + padding.left : 0.0;
     final outer = end ? right.width + padding.right : 0.0;
     final content = opacity < 1 ? fadedSpan(span, opacity) : span;
     // The edges stick to the text next to them: an unbreakable word with
-    // padding is wider by the padding, in min-content too (Chrome).
-    InlineSpan joiner() => const CopyAsTextSpan(
-      copyText: '',
-      text: wordJoinerCharacter,
-      semanticsLabel: '',
-    );
+    // padding is wider by the padding, in min-content too (Chrome). The
+    // line may still break before the box.
+    final marginBefore = start && margin.left > 0;
     return TextSpan(
       children: [
-        if (start && margin.left > 0) ...[spacer(margin.left), joiner()],
+        if (marginBefore) inlineSpace(margin.left, breakBefore: true),
+        if (!marginBefore && inner > 0) inlineSpace(0, breakBefore: true),
         InlineBoxSpan(
           box: box,
           unbreakable: unbreakable,
           children: [
-            if (inner > 0) ...[spacer(inner), joiner()],
+            if (inner > 0) inlineSpace(inner),
             content,
-            if (outer > 0) ...[joiner(), spacer(outer)],
+            if (outer > 0) inlineSpace(outer),
           ],
         ),
-        if (end && margin.right > 0) ...[joiner(), spacer(margin.right)],
+        if (end && margin.right > 0) inlineSpace(margin.right),
       ],
     );
   }
 
   /// Whether `vertical-align` [value] moves an inline's baseline: `super`,
   /// `sub`, or a non-zero length or percentage.
+  static bool _holdsPlaceholder(InlineSpan span) {
+    var found = false;
+    span.visitChildren((child) {
+      if (child is PlaceholderSpan) found = true;
+      return !found;
+    });
+    return found;
+  }
+
   static bool _shiftsBaseline(String? value) {
     switch (value) {
       case null ||

@@ -25,7 +25,8 @@ List<String> _paragraphs(WidgetTester tester) => [
     withoutFillers(paragraph.text.toPlainText(includeSemanticsLabels: false)),
 ];
 
-String withoutFillers(String text) => text.replaceAll('﷐', '');
+String withoutFillers(String text) =>
+    text.replaceAll(RegExp('[\uFDD0\u200B\u2060]'), '');
 
 /// The box of the first [needle] in the paragraph that contains it.
 (RenderParagraph, TextBox) _box(WidgetTester tester, String needle) {
@@ -61,9 +62,15 @@ void main() {
       // code wraps at its spaces. It used to be an unbreakable box below
       // "Run".
       await _pump(tester, code, width: 200);
+      // The padding and border edges are letter-spaced word joiners, not
+      // inline boxes.
       expect(_paragraphs(tester), [
-        'Run ￼npm install --save-dev a-long-package￼ now',
+        'Run npm install --save-dev a-long-package now',
       ]);
+      expect(
+        tester.renderObject<RenderParagraph>(find.byType(RichText)).childCount,
+        0,
+      );
       final (_, run) = _box(tester, 'R');
       final (_, npm) = _box(tester, 'np');
       expect(npm.top, run.top);
@@ -85,8 +92,10 @@ void main() {
         top: BorderSide(color: Color(0xffcccccc)),
         bottom: BorderSide(color: Color(0xffcccccc)),
       );
-      final start = text.indexOf('￼');
-      final end = text.lastIndexOf('￼') + 1;
+      // The box's range: from its start edge (after the zero-width space
+      // before the box) to its end edge, which select as fillers.
+      final start = text.indexOf('﷐') + 1;
+      final end = text.lastIndexOf('﷐') + 1;
       final fragments = RenderInlineBoxDecorations.fragments(
         paragraph,
         box,
@@ -161,6 +170,53 @@ void main() {
     });
   });
 
+  group('many decorated inline boxes', () {
+    testWidgets('lay out in linear time, without inline boxes', (tester) async {
+      // The text engine lays out a paragraph with thousands of inline
+      // boxes super-linearly: the padding and border edges are text.
+      String paragraph(int count) =>
+          '<p>${List.generate(count, (i) => '<code style="background:#eee;'
+              'padding:1px 3px;border:1px solid #ccc;border-radius:3px">'
+              'code$i</code>').join(' ')}</p>';
+      Widget app(String html) => MaterialApp(
+        home: SingleChildScrollView(
+          child: SizedBox(width: 400, child: HtmlEmailView(html: html)),
+        ),
+      );
+      await tester.pumpWidget(app(paragraph(10)));
+      expect(
+        tester.renderObject<RenderParagraph>(find.byType(RichText)).childCount,
+        0,
+      );
+      final watch = Stopwatch()..start();
+      await tester.pumpWidget(app(paragraph(2000)));
+      // Debug build: about 0.3 s (4.6 to 6.5 s with an inline box per
+      // edge, 1 s with one per span).
+      expect(
+        watch.elapsedMilliseconds,
+        lessThan(2500),
+        reason: 'took ${watch.elapsedMilliseconds} ms',
+      );
+    });
+  });
+
+  group('an inline element with opacity', () {
+    testWidgets('fades the images and inline-blocks inside it', (tester) async {
+      // Chrome draws the whole span, its replaced and atomic boxes
+      // included, through one opacity.
+      await _pump(
+        tester,
+        '<p>Before <span style="opacity:0.3">faded <img width="20" '
+        'height="20"> <span style="display:inline-block;background:#f00;'
+        'width:10px;height:10px"></span></span> after</p>',
+      );
+      final faded = tester
+          .renderObjectList<RenderOpacity>(find.byType(Opacity))
+          .where((box) => box.opacity == 0.3);
+      expect(faded, hasLength(2));
+    });
+  });
+
   group('a nowrap inline element', () {
     testWidgets('keeps its words together but breaks around them', (
       tester,
@@ -176,6 +232,61 @@ void main() {
       final (_, c) = _box(tester, 'c');
       expect(b.top, greaterThan(a.top));
       expect(c.top, b.top);
+    });
+
+    testWidgets('holding an inline box moves to the next line whole', (
+      tester,
+    ) async {
+      // Chrome: the whole nowrap span (a price with superscript cents, an
+      // icon, an inline-block) moves to line 2; the text engine would
+      // break on either side of the inline box.
+      Rect glyph(String needle) {
+        final (paragraph, box) = _box(tester, needle);
+        return paragraph.localToGlobal(box.toRect().topLeft) &
+            box.toRect().size;
+      }
+
+      for (final inner in const [
+        '\$19<sup>99</sup>dd',
+        'bb<img width="20" height="10">cc',
+        'bb<span style="display:inline-block;width:10px;height:10px">'
+            '</span>cc',
+      ]) {
+        for (final tag in const ['span style="white-space:nowrap"', 'nobr']) {
+          final close = tag.split(' ').first;
+          await _pump(
+            tester,
+            '<p style="margin:0">aaaa <$tag>$inner</$close></p>',
+            width: 120,
+          );
+          final first = inner.substring(0, 1);
+          final last = inner.substring(inner.length - 1);
+          expect(glyph(first).left, 0, reason: '$tag $inner');
+          expect(
+            glyph(last).center.dy,
+            closeTo(glyph(first).center.dy, 6),
+            reason: '$tag $inner',
+          );
+          expect(glyph(first).top, greaterThan(glyph('a').bottom - 1));
+        }
+      }
+    });
+
+    testWidgets('lets a descendant that wraps again break', (tester) async {
+      // Chrome: min-content is the longest run without a break
+      // opportunity, "aaaaaaaaaa bbbbbbbbbbb" (22 glyphs, 308px): the
+      // `white-space:normal` <b> breaks inside, the nowrap text does not.
+      await _pump(
+        tester,
+        '<table width="300" cellspacing="0" cellpadding="0"><tr><td>Run '
+        '<span style="white-space:nowrap">aaaaaaaaaa <b style="white-space:'
+        'normal">bbbbbbbbbbb ccc</b> dd</span> x</td></tr></table>',
+      );
+      final (paragraph, _) = _box(tester, 'R');
+      expect(paragraph.size.width, closeTo(308, 0.5));
+      final (_, b) = _box(tester, 'b');
+      final (_, c) = _box(tester, 'c');
+      expect(c.top, greaterThan(b.top));
     });
 
     testWidgets('copies with plain spaces', (tester) async {
