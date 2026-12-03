@@ -172,6 +172,27 @@ void main() {
       expect(cleared, const HtmlRenderConfig());
     });
 
+    test('onRenderReport compares by presence and can be cleared', () {
+      final config = HtmlRenderConfig(onRenderReport: (_) {});
+      expect(config, HtmlRenderConfig(onRenderReport: (_) {}));
+      expect(
+        config.hashCode,
+        HtmlRenderConfig(onRenderReport: (_) {}).hashCode,
+      );
+      expect(config, isNot(const HtmlRenderConfig()));
+      void callback(HtmlRenderReport report) {}
+      expect(
+        const HtmlRenderConfig()
+            .copyWith(onRenderReport: callback)
+            .onRenderReport,
+        same(callback),
+      );
+      expect(config.copyWith().onRenderReport, same(config.onRenderReport));
+      final cleared = config.copyWith(clearOnRenderReport: true);
+      expect(cleared.onRenderReport, isNull);
+      expect(cleared, const HtmlRenderConfig());
+    });
+
     test('imageMaxHeight is a deprecated alias of maxImageHeight', () {
       // ignore: deprecated_member_use_from_same_package
       const legacy = HtmlRenderConfig(imageMaxHeight: 120);

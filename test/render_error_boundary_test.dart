@@ -212,6 +212,63 @@ void main() {
     );
   });
 
+  testWidgets('onError receives parse-limit rejections', (tester) async {
+    final errors = <Object>[];
+    await _pump(
+      tester,
+      '<p>${'x' * 200}</p>',
+      HtmlRenderConfig(
+        maxHtmlCharacters: 50,
+        onError: (error, _) => errors.add(error),
+      ),
+    );
+    // Not reported through FlutterError: a rejection is expected input.
+    expect(tester.takeException(), isNull);
+    expect(errors, hasLength(1));
+    expect(
+      (errors.single as HtmlContentLimitException).limit,
+      HtmlContentLimit.htmlCharacters,
+    );
+
+    errors.clear();
+    await _pump(
+      tester,
+      '<div><span>a</span><span>b</span></div>',
+      HtmlRenderConfig(
+        maxDomNodes: 3,
+        onError: (error, _) => errors.add(error),
+      ),
+    );
+    expect(
+      (errors.single as HtmlContentLimitException).limit,
+      HtmlContentLimit.domNodes,
+    );
+    // A rebuild does not report the same rejection again.
+    await tester.pump();
+    expect(errors, hasLength(1));
+  });
+
+  testWidgets('the default limit notice is followed by the plain text', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      '<style>p{color:red}</style><p>Hello &amp; welcome</p>'
+      '<p>${'More text. ' * 20}</p>',
+      const HtmlRenderConfig(maxHtmlCharacters: 120),
+    );
+    expect(find.text('Email content is too large to render.'), findsOneWidget);
+    // The bounded tag-stripping text of the first 120 characters.
+    final text = find.textContaining('Hello & welcome');
+    expect(text, findsOneWidget);
+    expect(tester.widget<Text>(text).data, isNot(contains('color:red')));
+    // Selectable like the rendered message.
+    expect(
+      find.ancestor(of: text, matching: find.byType(SelectionArea)),
+      findsOneWidget,
+    );
+  });
+
   test('the colour policy degrades to light when its budget runs out', () {
     final document = HtmlEmailParser().parse(
       '<style>p { color: red }</style><p>Text</p><p>More</p>',
