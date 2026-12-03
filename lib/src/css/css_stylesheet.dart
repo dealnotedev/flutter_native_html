@@ -320,11 +320,22 @@ class CssStylesheet {
       p == 'visibility' ||
       p.startsWith('border');
 
+  /// The environment [_activeRules] was last asked for, and its answer: a
+  /// resolver passes the same instance for every element.
+  CssMediaEnvironment? _lastEnvironment;
+  _RuleIndex? _lastIndex;
+
+  /// The same for [_darkOnlyRules].
+  CssMediaEnvironment? _lastDarkEnvironment;
+  _RuleIndex? _lastDarkIndex;
+
   /// The rules whose media matches [environment].
   _RuleIndex _activeRules(CssMediaEnvironment environment) {
     if (mediaQueries.isEmpty) return _allRules;
+    if (identical(environment, _lastEnvironment)) return _lastIndex!;
     final key = _normalize(environment);
-    return _cached(_indexes, key, () {
+    _lastEnvironment = environment;
+    return _lastIndex = _cached(_indexes, key, () {
       final results = HashMap<CssMediaQuery, bool>.identity();
       final index = _RuleIndex();
       for (final rule in rules) {
@@ -340,8 +351,10 @@ class CssStylesheet {
   /// The rules whose media matches [environment] in a dark color scheme
   /// but not in a light one.
   _RuleIndex _darkOnlyRules(CssMediaEnvironment environment) {
+    if (identical(environment, _lastDarkEnvironment)) return _lastDarkIndex!;
     final key = _normalize(environment.copyWith(colorScheme: Brightness.dark));
-    return _cached(_darkIndexes, key, () {
+    _lastDarkEnvironment = environment;
+    return _lastDarkIndex = _cached(_darkIndexes, key, () {
       final light = key.copyWith(colorScheme: Brightness.light);
       final results = HashMap<CssMediaQuery, bool>.identity();
       final index = _RuleIndex();
