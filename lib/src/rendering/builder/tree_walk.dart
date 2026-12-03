@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
 import '../../css/html_style.dart';
+import '../handlers/list_handler.dart';
 import '../html_build_result.dart';
 import '../html_render_context.dart';
 import '../layout/block_column.dart';
@@ -223,7 +224,8 @@ class TreeWalk {
     dom.Element element,
     HtmlRenderContext ctx,
   ) {
-    if (ctx.style.float != null) {
+    // A floated list item keeps its marker (the list-item case below).
+    if (ctx.style.float != null && ctx.style.display != CssDisplay.listItem) {
       return session.floats.buildFloatElement(element, ctx);
     }
     switch (ctx.style.display ?? CssDisplay.inline) {
@@ -239,7 +241,8 @@ class TreeWalk {
         return session.grids.buildGridElement(element, ctx) ??
             session.blocks.buildBlockElement(element, ctx);
       case CssDisplay.listItem:
-        return [session.blocks.buildBlockResult(element, ctx)];
+        // A list item of any element: a block with a marker.
+        return ListHandler.buildListItem(element, ctx);
       case CssDisplay.tableRowGroup:
       case CssDisplay.tableRow:
       case CssDisplay.tableCell:

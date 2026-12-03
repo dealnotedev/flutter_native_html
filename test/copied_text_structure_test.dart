@@ -76,12 +76,9 @@ void main() {
         tester,
         '<ul style="margin:0"><li>One</li><li>Two</li></ul>',
       );
-      // The items are on lines of their own (the list lane decides about
-      // the markers).
-      expect(copied!.split('\n').map((line) => line.trim()).toList(), [
-        anyOf('One', endsWith('One')),
-        anyOf('Two', endsWith('Two')),
-      ]);
+      // Chrome: "One\nTwo", the items on lines of their own and their
+      // bullets not copied.
+      expect(copied, 'One\nTwo');
     });
   });
 

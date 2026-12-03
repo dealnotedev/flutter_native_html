@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/css/css_parser.dart';
+import 'package:flutter_native_html/src/css/list_counter_styles.dart';
 import 'package:flutter_native_html/src/css/style_resolver.dart';
+import 'package:flutter_native_html/src/rendering/layout/list_item.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
@@ -202,8 +204,14 @@ void main() {
     for (final tag in ['menu', 'dir']) {
       testWidgets('<$tag> is a bulleted list like <ul>', (tester) async {
         await _pump(tester, '<$tag><li>First item</li></$tag>');
-        // Chrome: a disc marker and 40px of padding.
-        expect(find.text('•'), findsOneWidget);
+        // Chrome: a disc marker and 40px of padding. Like Chrome, the
+        // renderer draws the disc as a shape, not as a font's bullet.
+        expect(
+          find.byWidgetPredicate(
+            (w) => w is CssListMarkerSymbol && w.symbol == CssMarkerSymbol.disc,
+          ),
+          findsOneWidget,
+        );
         expect(_left(tester, 'First item'), 40);
       });
     }

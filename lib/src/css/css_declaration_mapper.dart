@@ -40,6 +40,22 @@ class CssDeclarationMapper {
   /// scale. [resolveParentStyle] gives the parent's computed style for
   /// `inherit`. [colorScheme] chooses light or dark system colours; it is
   /// called only when a system colour is used.
+  /// `list-style-type`: a counter style name, lower case, or a string
+  /// marker kept in double quotes so that it never reads as a name
+  /// (`'disc'` is a marker that reads "disc", not a bullet).
+  static String? _listStyleType(String value) {
+    final component = CssValues.single(value);
+    if (component is CssStringToken) return '"${component.value}"';
+    return CssValues.listStyleType(value);
+  }
+
+  /// `list-style-image`: `none` or the URL of a `url()` image.
+  static String? _listStyleImage(String value) {
+    if (CssValues.keyword(value) == 'none') return 'none';
+    final component = CssValues.single(value);
+    return component == null ? null : CssValues.url(component);
+  }
+
   /// A `flex-grow`/`flex-shrink` factor, clamped like a math function: any
   /// non-negative number is valid, and a huge factor still means "all of
   /// it" without overflowing the sums of scaled factors flex layout forms.
@@ -168,6 +184,8 @@ class CssDeclarationMapper {
     bool? visibilityHidden;
     bool? pointerEventsNone;
     String? listStyleType;
+    CssListStylePosition? listStylePosition;
+    String? listStyleImage;
     String? float;
     bool? tableLayoutFixed;
     double? borderSpacingH;
@@ -394,6 +412,11 @@ class CssDeclarationMapper {
           pointerEventsNone = parent?.pointerEventsNone ?? false;
         case 'list-style-type':
           listStyleType = parent?.listStyleType ?? 'disc';
+        case 'list-style-position':
+          listStylePosition =
+              parent?.listStylePosition ?? CssListStylePosition.outside;
+        case 'list-style-image':
+          listStyleImage = parent?.listStyleImage ?? 'none';
         case 'display':
           display = parent?.display ?? CssDisplay.inline;
         case 'box-sizing':
@@ -659,7 +682,15 @@ class CssDeclarationMapper {
         case 'pointer-events':
           pointerEventsNone = CssValues.keyword(value) == 'none';
         case 'list-style-type':
-          listStyleType = CssValues.listStyleType(value) ?? listStyleType;
+          listStyleType = _listStyleType(value) ?? listStyleType;
+        case 'list-style-position':
+          listStylePosition = switch (CssValues.keyword(value)) {
+            'inside' => CssListStylePosition.inside,
+            'outside' => CssListStylePosition.outside,
+            _ => listStylePosition,
+          };
+        case 'list-style-image':
+          listStyleImage = _listStyleImage(value) ?? listStyleImage;
         case 'float':
           switch (CssValues.keyword(value)) {
             case 'left' || 'inline-start':
@@ -1142,6 +1173,8 @@ class CssDeclarationMapper {
       visibilityHidden: visibilityHidden,
       pointerEventsNone: pointerEventsNone,
       listStyleType: listStyleType,
+      listStylePosition: listStylePosition,
+      listStyleImage: listStyleImage,
       float: float,
       tableLayoutFixed: tableLayoutFixed,
       borderSpacingH: borderSpacingH,

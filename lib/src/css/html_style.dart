@@ -121,6 +121,15 @@ enum CssOverflowWrap { normal, anywhere, breakWord }
 
 enum CssBoxSizing { contentBox, borderBox }
 
+/// CSS `list-style-position`: where a list item's marker sits.
+enum CssListStylePosition {
+  /// Outside the item's content, at its inline start (the initial value).
+  outside,
+
+  /// As the first inline box of the item's first line.
+  inside,
+}
+
 enum CssBackgroundRepeat { repeat, repeatX, repeatY, noRepeat }
 
 /// CSS `border-style` values. Every CSS style is a distinct value; `hidden`
@@ -545,6 +554,8 @@ class HtmlStyle {
     this.objectFit,
     this.verticalAlign,
     this.listStyleType,
+    this.listStylePosition,
+    this.listStyleImage,
     this.float,
     this.tableLayoutFixed,
     this.borderSpacingH,
@@ -732,7 +743,18 @@ class HtmlStyle {
   final String? textOverflow;
   final BoxFit? objectFit;
   final String? verticalAlign;
+
+  /// The computed `list-style-type` (inherited): a counter style name in
+  /// lower case (`disc`, `decimal`, `lower-roman`, `none`, ...), or a
+  /// string marker in double quotes (`"→ "`).
   final String? listStyleType;
+
+  /// The computed `list-style-position` (inherited).
+  final CssListStylePosition? listStylePosition;
+
+  /// The computed `list-style-image` (inherited): the URL of the image a
+  /// list item's marker shows instead of its `list-style-type`, or `none`.
+  final String? listStyleImage;
   final String? float; // 'left' | 'right' (non-inherited)
   final bool? tableLayoutFixed; // table-layout: fixed
   // A table's `border-spacing` (or its `cellspacing` hint) in px. Kept
@@ -808,6 +830,8 @@ class HtmlStyle {
     pointerEventsNone: pointerEventsNone,
     textDirection: textDirection,
     listStyleType: listStyleType,
+    listStylePosition: listStylePosition,
+    listStyleImage: listStyleImage,
   );
 
   static final _inheritedOnlyKeys = Expando<_InheritedKey>();
@@ -988,6 +1012,8 @@ class HtmlStyle {
       objectFit: other.objectFit ?? objectFit,
       verticalAlign: other.verticalAlign ?? verticalAlign,
       listStyleType: other.listStyleType ?? listStyleType,
+      listStylePosition: other.listStylePosition ?? listStylePosition,
+      listStyleImage: other.listStyleImage ?? listStyleImage,
       float: other.resets.contains('float') ? null : other.float ?? float,
       tableLayoutFixed: other.tableLayoutFixed ?? tableLayoutFixed,
       borderSpacingH: other.borderSpacingH ?? borderSpacingH,
@@ -1223,6 +1249,8 @@ final class _InheritedKey {
         s.pointerEventsNone,
         s.textDirection,
         s.listStyleType,
+        s.listStylePosition,
+        s.listStyleImage,
       ],
       _families = s.fontFamilies,
       _decorations = s.propagatedDecorations;
