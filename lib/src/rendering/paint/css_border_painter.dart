@@ -180,6 +180,14 @@ void paintCssBorders(
       (first.style == CssBorderStyle.dashed ||
           first.style == CssBorderStyle.dotted) &&
       !first.banded) {
+    if (isRectangular(outer)) {
+      // Square corners: each side on its own from corner to corner, with a
+      // dash or dot at both corners, as Chrome draws them.
+      for (final edge in _Edge.values) {
+        _paintPatternedSide(canvas, outer.outerRect, edge, first);
+      }
+      return;
+    }
     _paintPatternedRing(canvas, outer, first);
     return;
   }
@@ -293,8 +301,12 @@ void _paintSide(
     canvas.drawDRRect(deflateRRect(outer, widths - lines), inner, paint);
     return;
   }
-  // Dashes and dots along the side's centre line, inside the box.
-  final rect = outer.outerRect;
+  _paintPatternedSide(canvas, outer.outerRect, edge, side);
+}
+
+/// The dashes or dots of [edge]'s side of [rect], along the side's centre
+/// line from corner to corner.
+void _paintPatternedSide(Canvas canvas, Rect rect, _Edge edge, _Side side) {
   final w = side.width;
   final (start, end) = switch (edge) {
     _Edge.top => (
@@ -352,14 +364,48 @@ void _paintPatternedLine(Canvas canvas, Offset start, Offset end, _Side side) {
     _drawDash(canvas, start, end, side);
     return;
   }
-  final gap = math.max(0.0, selectCssDashGap(length, dash, preferredGap));
   final direction = (end - start) / length;
+  // Square dots and dashes on a line along whole pixels (thin borders of a
+  // pixel-aligned box): whole-pixel steps keep them crisp; fractional ones
+  // blur a 1px dotted border into a flat grey line.
+  final aligned =
+      (side.style == CssBorderStyle.dashed || side.width < 3) &&
+      (direction.dx == 0 || direction.dy == 0) &&
+      _whole(direction.dx == 0 ? start.dy : start.dx) &&
+      _whole(length);
+  if (aligned && side.style == CssBorderStyle.dotted && side.width == 1) {
+    // Chrome's 1px dots: on every other pixel from the second, counted
+    // from the top or left corner, and on both corner pixels.
+    final reversed = direction.dx < 0 || direction.dy < 0;
+    final from = reversed ? end : start;
+    final step = reversed ? -direction : direction;
+    final count = length.round();
+    for (var i = 0; i < count; i++) {
+      if (i.isOdd || i == 0 || i == count - 1) {
+        _drawDash(
+          canvas,
+          from + step * i.toDouble(),
+          from + step * (i + 1.0),
+          side,
+        );
+      }
+    }
+    return;
+  }
+  final gap = math.max(0.0, selectCssDashGap(length, dash, preferredGap));
   for (var at = 0.0; at < length - 1e-6; at += dash + gap) {
-    final to = math.min(at + dash, length);
-    _drawDash(canvas, start + direction * at, start + direction * to, side);
+    var from = at;
+    var to = math.min(at + dash, length);
+    if (aligned) {
+      from = from.roundToDouble();
+      to = math.min(math.max(to.roundToDouble(), from + 1), length);
+    }
+    _drawDash(canvas, start + direction * from, start + direction * to, side);
     if (dash + gap <= 0) break;
   }
 }
+
+bool _whole(double value) => (value - value.roundToDouble()).abs() < 1e-6;
 
 void _drawDash(Canvas canvas, Offset from, Offset to, _Side side) {
   final w = side.width;

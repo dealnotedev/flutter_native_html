@@ -201,6 +201,7 @@ class BoxDecorator {
             colorClip: colorClip,
             shadows: shadows,
             contentInsets: fixedPadding ?? EdgeInsets.zero,
+            pauseHiddenAnimations: session.config.pauseOffscreenImageAnimations,
           )
         : BoxDecoration(
             color: background,

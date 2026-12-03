@@ -7,6 +7,7 @@ import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  _backgroundTests();
   testWidgets('an initially offstage animation pauses and resumes when shown', (
     tester,
   ) async {
@@ -109,6 +110,51 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+}
+
+void _backgroundTests() {
+  testWidgets('an animated background image repaints its box per frame', (
+    tester,
+  ) async {
+    // Chrome animates a GIF background that is not tiled (no-repeat, a
+    // background-size, cover) like any GIF.
+    final image = _TestImageProvider();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: 200,
+            child: HtmlEmailView(
+              html:
+                  '<div style="width:40px;height:40px;background:'
+                  'url(cid:animation) 0 0/40px 40px no-repeat"></div>',
+              config: HtmlRenderConfig(
+                imageResolver: _Images(image),
+                enableTextSelection: false,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    image.stream.emitFrame();
+    await tester.pump();
+    final paints = <RenderObject>{};
+    final originalCallback = debugOnProfilePaint;
+    debugOnProfilePaint = paints.add;
+    try {
+      for (var i = 0; i < 3; i++) {
+        paints.clear();
+        image.stream.emitFrame();
+        await tester.pump();
+        expect(paints.whereType<RenderDecoratedBox>(), isNotEmpty);
+        expect(image.stream.listening, isTrue);
+      }
+    } finally {
+      debugOnProfilePaint = originalCallback;
+    }
+  });
 }
 
 class _Images extends HtmlImageResolver {

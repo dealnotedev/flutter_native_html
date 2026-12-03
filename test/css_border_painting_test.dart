@@ -210,6 +210,56 @@ void main() {
     });
   });
 
+  group('uniform dashed and dotted borders', () {
+    testWidgets('1px dotted draws crisp dots, not a grey line', (tester) async {
+      // Chrome: row 0 black at x=0,1,3,5,51 and white at 2,4,6,50;
+      // column 0 black at y=1,3 and white at 2,4.
+      final pixel = await _render(
+        tester,
+        '<div style="margin:0;width:98px;height:38px;'
+        'border:1px dotted #000"></div>',
+      );
+      for (final x in [0, 1, 3, 5, 51]) {
+        expect(pixel(x, 0), _rgb(0, 0, 0), reason: 'x=$x');
+      }
+      for (final x in [2, 4, 6, 50]) {
+        expect(pixel(x, 0), _rgb(255, 255, 255), reason: 'x=$x');
+      }
+      for (final y in [1, 3]) {
+        expect(pixel(0, y), _rgb(0, 0, 0), reason: 'y=$y');
+      }
+      for (final y in [2, 4]) {
+        expect(pixel(0, y), _rgb(255, 255, 255), reason: 'y=$y');
+      }
+    });
+
+    testWidgets('each side starts and ends with a dash at its corners', (
+      tester,
+    ) async {
+      // Chrome, `border:4px dashed` on a 100x60 box: blue at (2,1),
+      // (2,58), (4,2), (16,2); white at (2,8), (8,2), (20,2).
+      final pixel = await _render(
+        tester,
+        '<div style="margin:0;width:92px;height:52px;'
+        'border:4px dashed #00f"></div>',
+      );
+      for (final (x, y) in [(2, 1), (2, 58), (4, 2), (16, 2)]) {
+        expect(pixel(x, y), _rgb(0, 0, 255), reason: '($x,$y)');
+      }
+      for (final (x, y) in [(2, 8), (8, 2), (20, 2)]) {
+        expect(pixel(x, y), _rgb(255, 255, 255), reason: '($x,$y)');
+      }
+      // 4px dotted: round dots centred at (2,2) and (10,2).
+      final dots = await _render(
+        tester,
+        '<div style="margin:0;width:92px;height:52px;'
+        'border:4px dotted #f00"></div>',
+      );
+      expect(dots(2, 2), _rgb(255, 0, 0));
+      expect(dots(10, 2), _rgb(255, 0, 0));
+    });
+  });
+
   group('per-side colours', () {
     testWidgets('sides meet on the diagonal', (tester) async {
       final pixel = await _render(

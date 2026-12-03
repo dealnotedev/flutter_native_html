@@ -66,6 +66,7 @@ class CssBoxDecoration extends BoxDecoration {
     this.colorClip = CssBackgroundBox.borderBox,
     this.shadows = const [],
     this.contentInsets = EdgeInsets.zero,
+    this.pauseHiddenAnimations = true,
   });
 
   /// The borders as CSS describes them; null for none.
@@ -84,6 +85,11 @@ class CssBoxDecoration extends BoxDecoration {
   /// The padding between the padding box and the content box, for
   /// `content-box` origins and clips.
   final EdgeInsets contentInsets;
+
+  /// Whether an animated background image stops while the box is not
+  /// painted (scrolled out of a lazily built list), and goes on when it is
+  /// painted again (`HtmlRenderConfig.pauseOffscreenImageAnimations`).
+  final bool pauseHiddenAnimations;
 
   /// The CSS border widths ([cssBorders]), or the [border]'s.
   EdgeInsets get borderInsets =>
@@ -114,7 +120,8 @@ class CssBoxDecoration extends BoxDecoration {
       listEquals(other.layers, layers) &&
       other.colorClip == colorClip &&
       listEquals(other.shadows, shadows) &&
-      other.contentInsets == contentInsets;
+      other.contentInsets == contentInsets &&
+      other.pauseHiddenAnimations == pauseHiddenAnimations;
 
   @override
   int get hashCode => Object.hash(
@@ -123,6 +130,7 @@ class CssBoxDecoration extends BoxDecoration {
     colorClip,
     Object.hashAll(shadows),
     contentInsets,
+    pauseHiddenAnimations,
   );
 
   @override
@@ -150,9 +158,11 @@ bool _sameBorders(CssBorders? a, CssBorders? b) {
       same(a.left, b.left);
 }
 
-/// The decoded image of one background layer. Background images are
-/// decorative: only the first frame is kept, so an animated GIF backdrop
-/// does not repaint the box on every frame.
+/// The decoded image of one background layer: its current frame. An
+/// animated image (a GIF backdrop) repaints the box with each frame, as in
+/// Chrome; while the box is not painted between two frames, it stops
+/// listening (when its decoration pauses hidden animations) and goes on
+/// when the box is painted again.
 class _LayerImage {
   _LayerImage(this.provider);
 
@@ -160,6 +170,15 @@ class _LayerImage {
   ImageStream? stream;
   ImageStreamListener? listener;
   ImageInfo? info;
+
+  /// Whether the stream sent more than one frame.
+  bool animated = false;
+
+  /// Whether the box was painted since the last frame arrived.
+  bool painted = false;
+
+  /// Whether the stream failed.
+  bool failed = false;
 
   void stopListening() {
     final listener = this.listener;
@@ -183,25 +202,52 @@ class _CssBoxPainter extends BoxPainter {
 
   ImageInfo? _image(ImageProvider provider, ImageConfiguration configuration) {
     final entry = _images[provider] ??= _LayerImage(provider);
-    if (entry.info != null || entry.listener != null || entry.stream != null) {
+    entry.painted = true;
+    final known = entry.stream;
+    if (known != null) {
+      // An animation paused while the box was not painted goes on.
+      if (entry.listener == null && entry.animated && !entry.failed) {
+        _listen(entry, known);
+      }
       return entry.info;
     }
     final stream = provider.resolve(configuration);
     entry.stream = stream;
-    var painting = true;
-    final listener = ImageStreamListener((info, synchronousCall) {
-      if (_disposed || entry.info != null) {
-        info.dispose();
-        return;
-      }
-      entry.info = info;
-      entry.stopListening();
-      if (!painting) onChanged?.call();
-    }, onError: (error, stack) => entry.stopListening());
+    _painting = true;
+    _listen(entry, stream);
+    _painting = false;
+    return entry.info;
+  }
+
+  /// Whether [_listen] runs inside [paint] (a synchronous frame needs no
+  /// repaint).
+  bool _painting = false;
+
+  void _listen(_LayerImage entry, ImageStream stream) {
+    final listener = ImageStreamListener(
+      (info, synchronousCall) {
+        if (_disposed) {
+          info.dispose();
+          return;
+        }
+        final first = entry.info == null;
+        entry.info?.dispose();
+        entry.info = info;
+        if (!first) entry.animated = true;
+        if (!first && decoration.pauseHiddenAnimations && !entry.painted) {
+          // Not painted since the last frame: pause until it is.
+          entry.stopListening();
+        }
+        entry.painted = false;
+        if (!_painting) onChanged?.call();
+      },
+      onError: (error, stack) {
+        entry.failed = true;
+        entry.stopListening();
+      },
+    );
     entry.listener = listener;
     stream.addListener(listener);
-    painting = false;
-    return entry.info;
   }
 
   @override
