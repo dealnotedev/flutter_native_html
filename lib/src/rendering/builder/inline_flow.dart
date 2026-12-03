@@ -445,7 +445,9 @@ class InlineFlow {
     // no box of its own keeps flowing with its line, as in Chrome: each of
     // its words becomes an inline box on the shifted baseline
     // ([_shiftedWords]), so the span starts after the text before it,
-    // wraps, and the text after it continues on its last line.
+    // wraps, and the text after it continues on its last line. A span in
+    // or around a link stays one atomic box: the link stays one link node
+    // for screen readers, not one per word.
     final flowsShifted =
         textShift != null &&
         !needsBox &&
@@ -453,6 +455,7 @@ class InlineFlow {
         !style.preventsWrapping &&
         !style.preservesWhitespace &&
         !_hasHorizontalPadding(style) &&
+        !_insideLink(element) &&
         session.canNestBox;
     final boxed =
         ((needsBox && !fragments) || (shifted && !flowsShifted)) &&
@@ -600,6 +603,35 @@ class InlineFlow {
           ? session.boxes.decorate(content, style, inline: true)
           : content;
       return [_inlineBlock(wrapBox(box), element, style)];
+    }
+    // A non-wrapping span of plain text whose text has break opportunities
+    // (a sentence, a phone number with spaces), in text that wraps: its
+    // no-break spaces keep the engine from breaking the line at them, but
+    // the engine still splits a run longer than its line, where Chrome
+    // keeps it on one line and lets it overflow. The span is one
+    // unbreakable box of text instead ([_textFragment]): it overflows the
+    // line, counts whole in min-content (a shrink-to-fit box or an auto
+    // table widens to it), and its line keeps the leading of text.
+    // A descendant that wraps again (`white-space:normal`) keeps its break
+    // opportunities: the span then stays text.
+    if (nowrap &&
+        !boxed &&
+        !decorated &&
+        !spaced &&
+        session.canNestBox &&
+        _hasBreakOpportunity(children) &&
+        !children.any(
+          (child) => child is InlineResult && _wrapsAgain(child.span),
+        ) &&
+        _parentWraps(element)) {
+      final content = session.blocks.flow(children, style.withoutTextIndent);
+      return [
+        InlineResult(
+          TextSpan(
+            children: [_textFragment(wrapBox(content), style), _fragmentJoiner],
+          ),
+        ),
+      ];
     }
     if (flowsShifted) {
       final words = _shiftedWords(inline(children), style, textShift);
@@ -902,6 +934,14 @@ class InlineFlow {
   /// super-linearly, so a longer span stays text on the parent's baseline.
   static const _maxShiftedWords = 120;
 
+  /// The most words of shifted spans one build splits into boxes
+  /// ([_shiftedWords]); past it, shifted spans stay text on the parent's
+  /// baseline. Each word is a paragraph of its own.
+  static const maxShiftedWordsPerBuild = 1000;
+
+  /// The words of shifted spans this build split into boxes so far.
+  int _shiftedWordCount = 0;
+
   /// [span], the text of an element with [style] whose baseline
   /// `vertical-align: text-top | middle | text-bottom` raises by [shift],
   /// as the results that flow it with its line: each word an inline box on
@@ -910,9 +950,14 @@ class InlineFlow {
   /// for that fragment (its font's ascent and descent with half its
   /// leading), so a line holding a fragment grows as Chrome's does.
   ///
-  /// Null when the content cannot be split (it then stays one atomic
-  /// box); a span of more than [_maxShiftedWords] words is plain text of
-  /// the line, without the shift.
+  /// Screen readers read the span's text once, from its first word's box;
+  /// the boxes of the other words are left out of the semantics tree.
+  ///
+  /// Null when the content cannot be split or is one word (it then stays
+  /// one atomic box, which keeps a label, an icon or a price chip where it
+  /// was); a span of more than [_maxShiftedWords] words, or one past the
+  /// build's [maxShiftedWordsPerBuild], is plain text of the line, without
+  /// the shift.
   List<HtmlBuildResult>? _shiftedWords(
     InlineSpan span,
     HtmlStyle style,
@@ -921,30 +966,127 @@ class InlineFlow {
     final pieces = splitIntoWords(span);
     if (pieces == null) return null;
     final words = pieces.where((piece) => !piece.isSpace).length;
-    if (words == 0) return null;
-    if (words > _maxShiftedWords) return [InlineResult(span)];
+    if (words < 2) return null;
+    if (words > _maxShiftedWords ||
+        _shiftedWordCount + words > maxShiftedWordsPerBuild) {
+      return [InlineResult(span)];
+    }
+    _shiftedWordCount += words;
     final content = style.withoutTextIndent;
-    final dryDescent = _dryDescent(style);
+    final label = stripInvisibleBreaks(
+      span.toPlainText(includeSemanticsLabels: false),
+    ).trim();
+    var first = true;
+    Widget word(InlineSpan text) {
+      final Widget box = ExcludeSemantics(
+        child: session.blocks.flow([InlineResult(text)], content),
+      );
+      if (!first) return box;
+      first = false;
+      return Semantics(label: label, child: box);
+    }
+
     return [
       for (final piece in pieces)
         if (piece.isSpace)
           InlineResult(piece.span, isWhitespaceOnly: true)
         else
-          InlineResult(
-            WidgetSpan(
-              alignment: PlaceholderAlignment.baseline,
-              baseline: TextBaseline.alphabetic,
-              child: CssInlineBlockBaseline(
-                shift: shift,
-                dryDescent: dryDescent,
-                textFragment: true,
-                child: session.blocks.flow([
-                  InlineResult(piece.span),
-                ], content),
-              ),
-            ),
-          ),
+          InlineResult(_textFragment(word(piece.span), style, shift: shift)),
+      const InlineResult(_fragmentJoiner),
     ];
+  }
+
+  /// Text after a box of text ([_textFragment]): a word joiner of the
+  /// enclosing text, which screen readers skip and a selection copies as
+  /// nothing. It keeps the text that directly follows the box (a full
+  /// stop) on its line, as in Chrome, and gives the line the metrics of
+  /// that text: a line of only inline boxes would take the text's leading
+  /// once more around them.
+  static const InlineSpan _fragmentJoiner = CopyAsTextSpan(
+    copyText: '',
+    text: wordJoinerCharacter,
+    silent: true,
+  );
+
+  /// Whether [span] holds text that wraps again inside non-wrapping text
+  /// ([WrappingAgainSpan]).
+  static bool _wrapsAgain(InlineSpan span) =>
+      span is WrappingAgainSpan ||
+      (span is TextSpan && (span.children?.any(_wrapsAgain) ?? false));
+
+  /// [content], the text of an inline element with [style], as one box of
+  /// that text on the line's baseline raised by [shift]: unbreakable, and
+  /// counted as text by the paragraph, whose lines keep the even leading of
+  /// text ([CssInlineBlockBaseline.textFragment]).
+  WidgetSpan _textFragment(
+    Widget content,
+    HtmlStyle style, {
+    double shift = 0,
+  }) => WidgetSpan(
+    alignment: PlaceholderAlignment.baseline,
+    baseline: TextBaseline.alphabetic,
+    child: CssInlineBlockBaseline(
+      shift: shift,
+      dryDescent: _dryDescent(style),
+      textFragment: true,
+      child: content,
+    ),
+  );
+
+  /// Whether the text of [children] has a line break opportunity that
+  /// `white-space:nowrap` removes: a space or a character after which the
+  /// line may break (a hyphen, a slash, a CJK letter), not counting the
+  /// spaces at its edges.
+  static bool _hasBreakOpportunity(List<HtmlBuildResult> children) {
+    final text = StringBuffer();
+    for (final child in children) {
+      if (child is InlineResult) {
+        text.write(child.span.toPlainText(includeSemanticsLabels: false));
+      }
+    }
+    final trimmed = text.toString().trim();
+    if (trimmed.isEmpty) return false;
+    if (trimmed.contains(' ')) return true;
+    // A word joiner follows each character the engine would break after.
+    final joined = withoutLineBreaks(
+      TextSpan(text: trimmed),
+    ).toPlainText(includeSemanticsLabels: false);
+    return joined != trimmed;
+  }
+
+  /// Whether the text around [element] wraps: the `white-space` its parent
+  /// has (set by the nearest ancestor that sets one, author CSS or a
+  /// user-agent default such as `<pre>`, `<nobr>` or `<td nowrap>`) is one
+  /// that wraps lines.
+  bool _parentWraps(dom.Element element) {
+    for (var node = element.parent; node != null; node = node.parent) {
+      final value = session.owner.authoredValueFor(node, 'white-space');
+      if (value != null && value != 'inherit' && value != 'unset') {
+        return switch (CssValues.whiteSpace(value)) {
+          CssWhiteSpace.nowrap || CssWhiteSpace.pre => false,
+          _ => true,
+        };
+      }
+      switch (node.localName?.toLowerCase()) {
+        case 'nobr' || 'pre' || 'listing' || 'xmp' || 'plaintext':
+          return false;
+        case 'td' || 'th' when node.attributes.containsKey('nowrap'):
+          return false;
+        case 'body' || 'html':
+          return true;
+      }
+    }
+    return true;
+  }
+
+  /// Whether [element] is inside a link (`<a href>`).
+  static bool _insideLink(dom.Element element) {
+    for (var node = element.parent; node != null; node = node.parent) {
+      final tag = node.localName?.toLowerCase();
+      if (tag == 'a' && node.attributes.containsKey('href')) return true;
+      if (tag == 'body' || tag == 'html') return false;
+    }
+    return false;
   }
 
   /// Whether [style] gives an inline element left or right padding.

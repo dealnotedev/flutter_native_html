@@ -172,9 +172,12 @@ class ParagraphAssembler {
       textDirection: containerStyle.textDirection,
       softWrap: !containerStyle.preventsWrapping,
       maxLines: ellipsized ? 1 : lineClamp,
+      // A `white-space:nowrap` run wider than its line overflows the line,
+      // drawn whole as in Chrome; the view's overflow strategy decides what
+      // shows outside the message.
       overflow: ellipsized || lineClamp != null
           ? TextOverflow.ellipsis
-          : containerStyle.preventsWrapping
+          : containerStyle.preventsWrapping || spans.any(_hasTextFragmentBox)
           ? TextOverflow.visible
           : null,
       // Uniform text already carries this line-height. A duplicate strut
@@ -265,13 +268,19 @@ class ParagraphAssembler {
   }
 
   /// Whether [span] holds an inline widget with a height of its own other
-  /// than a word of a shifted span ([isShiftedTextFragment]): an image, an
-  /// inline-block, a boxed span.
+  /// than a box of text ([isTextFragmentBox]): an image, an inline-block, a
+  /// boxed span.
   static bool _hasAtomicInlineBox(InlineSpan span) =>
       (span is WidgetSpan &&
           span is! InlineSpacerSpan &&
-          !isShiftedTextFragment(span)) ||
+          !isTextFragmentBox(span)) ||
       (span is TextSpan && (span.children?.any(_hasAtomicInlineBox) ?? false));
+
+  /// Whether [span] holds a box of text ([isTextFragmentBox]): an
+  /// unbreakable run that may be wider than its line.
+  static bool _hasTextFragmentBox(InlineSpan span) =>
+      isTextFragmentBox(span) ||
+      (span is TextSpan && (span.children?.any(_hasTextFragmentBox) ?? false));
 
   /// Whether [span] holds an inline box with `vertical-align: top` or
   /// `bottom` (through the link boxes and opacities around it).

@@ -1,6 +1,5 @@
 import 'dart:ui' show BoxHeightStyle;
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
@@ -130,9 +129,11 @@ class CssInlineBlockBaseline extends SingleChildRenderObjectWidget {
   /// How far the baseline is raised, in px (negative lowers it).
   final double shift;
 
-  /// Whether the box is a word of a span's text that `vertical-align`
-  /// shifts ([splitIntoWords]) rather than an atomic inline box: the line
-  /// it is in keeps the even leading of text.
+  /// Whether the box holds a piece of an inline element's text rather than
+  /// being an atomic inline box: a word of a span's text that
+  /// `vertical-align` shifts ([splitIntoWords]), or a `white-space:nowrap`
+  /// run kept unbreakable. The line it is in keeps the even leading of text
+  /// ([isTextFragmentBox]).
   final bool textFragment;
 
   /// `vertical-align: top` or `bottom`: the box is aligned with its line
@@ -504,11 +505,11 @@ const double _spaceLineHeight = 0.01;
 /// text span with the word's font, so it takes the same width, but with
 /// almost no line height and no decoration: it is laid out (and copied,
 /// and hangs at the end of a line) as the paragraph's own space, while the
-/// words' boxes give the line its height.
+/// words' boxes give the line its height. Screen readers skip it.
 ///
 /// Returns null when [span] holds content that cannot be split this way:
-/// decorated or copy-as text, preserved white space, semantics labels or a
-/// link with an accessible name of its own.
+/// decorated or copy-as text, preserved white space, forced line breaks,
+/// right-to-left text, semantics labels or links.
 List<ShiftedTextPiece>? splitIntoWords(InlineSpan span) {
   final pieces = <ShiftedTextPiece>[];
   var word = <InlineSpan>[];
@@ -533,25 +534,21 @@ List<ShiftedTextPiece>? splitIntoWords(InlineSpan span) {
 
   InlineSpan space(TextSpan owner) {
     TextStyle? style;
-    GestureRecognizer? recognizer;
-    MouseCursor? cursor;
     for (final span in [...ancestors, owner]) {
       final own = span.style;
       if (own != null) style = style == null ? own : style.merge(own);
-      if (span.recognizer != null) {
-        recognizer = span.recognizer;
-        cursor = span.mouseCursor;
-      }
     }
-    return TextSpan(
+    // Silent: screen readers read the words' text from one box (see the
+    // builder), not a space between each pair of words.
+    return CopyAsTextSpan(
+      copyText: ' ',
+      silent: true,
       text: ' ',
       style: (style ?? const TextStyle()).copyWith(
         height: _spaceLineHeight,
         leadingDistribution: TextLeadingDistribution.proportional,
         decoration: TextDecoration.none,
       ),
-      recognizer: recognizer,
-      mouseCursor: cursor,
     );
   }
 
@@ -612,15 +609,33 @@ List<ShiftedTextPiece>? splitIntoWords(InlineSpan span) {
 }
 
 /// Whether [span] can be split into words by [splitIntoWords]: a plain
-/// text span, a wrapping one, or a link group without an accessible name
-/// of its own, none with a semantics label.
+/// text span or a wrapping one, without a semantics label or a gesture (a
+/// link stays one link: one node for screen readers, not one per word),
+/// and without forced line breaks or right-to-left text (whose words the
+/// paragraph would order as neutral boxes).
 bool _splittable(TextSpan span) {
-  if (span.semanticsLabel != null) return false;
-  if (span is HtmlLinkGroupSpan) return span.label == null;
+  if (span.semanticsLabel != null || span.recognizer != null) return false;
+  if (span.text case final text? when _hasLineBreakOrRtl(text)) return false;
   if (span is WrappingTextSpan) {
     return span.runtimeType == WrappingTextSpan && !span.preserveWhitespace;
   }
   return span.runtimeType == TextSpan;
+}
+
+/// Whether [text] holds a forced line break or a right-to-left letter
+/// (Hebrew, Arabic, Syriac, Thaana, N'Ko and their presentation forms).
+bool _hasLineBreakOrRtl(String text) {
+  for (var i = 0; i < text.length; i++) {
+    final unit = text.codeUnitAt(i);
+    if (unit == 0x0a || unit == 0x0d) return true;
+    if (unit < 0x0590) continue;
+    if (unit <= 0x08ff ||
+        (unit >= 0xfb1d && unit <= 0xfdff) ||
+        (unit >= 0xfe70 && unit <= 0xfeff)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /// Whether a line may break after the character at [index] of [text] in
@@ -658,10 +673,11 @@ bool _breaksAfter(String text, int index) {
       rune >= 0x20000;
 }
 
-/// Whether [span] is a word box of a shifted span ([splitIntoWords],
-/// [CssInlineBlockBaseline.textFragment]), through the link box and
-/// single-child wrappers around it.
-bool isShiftedTextFragment(InlineSpan span) {
+/// Whether [span] is a box of text ([CssInlineBlockBaseline.textFragment]:
+/// a word of a shifted span, see [splitIntoWords], or an unbreakable
+/// `white-space:nowrap` run), through the link box and single-child
+/// wrappers around it.
+bool isTextFragmentBox(InlineSpan span) {
   if (span is! WidgetSpan) return false;
   Widget? widget = span.child;
   for (var depth = 0; widget != null && depth < 4; depth++) {

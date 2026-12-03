@@ -255,17 +255,21 @@ void main() {
     testWidgets('keeps its words together but breaks around them', (
       tester,
     ) async {
-      // Chrome: "bb cc" moves whole to the second line of 100px.
+      // Chrome: "bb cc" moves whole to the second line of 100px. (The run
+      // is a box of its own, an unbreakable piece of the line, so the
+      // glyphs are compared in global coordinates.)
       await _pump(
         tester,
         '<p>aaa aaa <span style="white-space:nowrap">bb cc</span></p>',
         width: 100,
       );
-      final (_, a) = _box(tester, 'a');
-      final (_, b) = _box(tester, 'b');
-      final (_, c) = _box(tester, 'c');
-      expect(b.top, greaterThan(a.top));
-      expect(c.top, b.top);
+      double top(String needle) {
+        final (paragraph, box) = _box(tester, needle);
+        return paragraph.localToGlobal(Offset(box.left, box.top)).dy;
+      }
+
+      expect(top('b'), greaterThan(top('a')));
+      expect(top('c'), top('b'));
     });
 
     testWidgets('holding an inline box moves to the next line whole', (
