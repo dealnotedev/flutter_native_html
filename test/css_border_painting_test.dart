@@ -228,6 +228,38 @@ void main() {
     });
   });
 
+  group('per-side dashed and dotted borders with a radius', () {
+    testWidgets('stay inside the rounded border box', (tester) async {
+      // Chrome: white outside the rounded corners at (1,1), (0,4), (4,0),
+      // (98,1), (1,58) and (98,58).
+      var pixel = await _render(
+        tester,
+        '<div style="margin:0;width:92px;height:52px;border:4px dashed #00f;'
+        'border-top-color:#f00;border-radius:20px"></div>',
+      );
+      for (final (x, y) in [(1, 1), (0, 4), (4, 0), (98, 1), (1, 58)]) {
+        expect(pixel(x, y), _rgb(255, 255, 255), reason: '($x, $y)');
+      }
+      // Chrome: white at (0,0), (1,1) and (99,0) with only a top side.
+      pixel = await _render(
+        tester,
+        '<div style="margin:0;width:100px;height:40px;border-top:4px dashed '
+        '#f00;border-radius:20px"></div>',
+      );
+      for (final (x, y) in [(0, 0), (1, 1), (99, 0)]) {
+        expect(pixel(x, y), _rgb(255, 255, 255), reason: '($x, $y)');
+      }
+      // Chrome: white at (1,1) and (2,2) for 6px dots with a red left.
+      pixel = await _render(
+        tester,
+        '<div style="margin:0;width:88px;height:48px;border:6px dotted #00f;'
+        'border-left-color:#f00;border-radius:24px"></div>',
+      );
+      expect(pixel(1, 1), _rgb(255, 255, 255));
+      expect(pixel(2, 2), _rgb(255, 255, 255));
+    });
+  });
+
   group('uniform dashed and dotted borders', () {
     testWidgets('1px dotted draws crisp dots, not a grey line', (tester) async {
       // Chrome: row 0 black at x=0,1,3,5,51 and white at 2,4,6,50;

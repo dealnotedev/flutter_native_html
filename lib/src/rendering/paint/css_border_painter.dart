@@ -340,6 +340,20 @@ void _paintSide(
     canvas.drawDRRect(deflateRRect(outer, widths - lines), inner, paint);
     return;
   }
+  if (!isRectangular(outer)) {
+    // A rounded box: the side's dashes or dots follow the rounded ring
+    // (the wedge keeps this side's part of it), inside the border box.
+    canvas.save();
+    canvas.clipPath(
+      Path()
+        ..fillType = PathFillType.evenOdd
+        ..addRRect(outer)
+        ..addRRect(inner),
+    );
+    _paintPatternedRing(canvas, outer, side);
+    canvas.restore();
+    return;
+  }
   _paintPatternedSide(canvas, outer.outerRect, edge, side);
 }
 

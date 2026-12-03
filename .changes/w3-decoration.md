@@ -40,8 +40,10 @@
   Chrome's darker and lighter colours per side; `double` borders draw two
   lines with a gap from 3px; dashed and dotted sides use Chrome's dash
   lengths and spacing (round dots from 3px), and a single dashed or dotted
-  side now stays inside the border box. Sides of different colours meet on
-  the diagonal, also around rounded and elliptical corners.
+  side now stays inside the border box; on a rounded box per-side dashes
+  and dots follow the rounded corners instead of running straight past
+  them. Sides of different colours meet on the diagonal, also around
+  rounded and elliptical corners.
 - **New:** `box-shadow` (and `-webkit-box-shadow`): several shadows,
   offsets, blur, spread, `inset`, colours with alpha. Shadows follow the
   border radius, are painted outside the border box (inside for `inset`)
