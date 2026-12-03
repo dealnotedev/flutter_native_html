@@ -170,6 +170,29 @@ class HtmlSanitizer {
     'lang',
   };
 
+  /// What the sanitizer removes while [sanitizeWithLog] runs; null
+  /// otherwise. Sanitizing is synchronous, so one slot per isolate is
+  /// enough.
+  static HtmlSanitizerLog? _log;
+
+  /// Sanitizes [root] in place like [sanitize] (and [html], the root's
+  /// parent, like [sanitizeRootAttributes]) and reports what was removed.
+  /// A subclass that overrides [sanitize] is still called; what it removes
+  /// on its own is not reported. Internal to the package.
+  @internal
+  HtmlSanitizerLog sanitizeWithLog(dom.Element root, {dom.Element? html}) {
+    final log = HtmlSanitizerLog();
+    final previous = _log;
+    _log = log;
+    try {
+      sanitize(root);
+      if (html != null) sanitizeRootAttributes(html);
+    } finally {
+      _log = previous;
+    }
+    return log;
+  }
+
   /// Sanitizes [root] in place and returns it for chaining.
   dom.Element sanitize(dom.Element root) {
     sanitizeRootAttributes(root);
@@ -191,6 +214,7 @@ class HtmlSanitizer {
   void _visit(dom.Element child) {
     final tag = (child.localName ?? '').toLowerCase();
     if (forbiddenTags.contains(tag)) {
+      _log?.element(tag);
       child.remove();
       return;
     }
@@ -202,6 +226,7 @@ class HtmlSanitizer {
         // Show the fallback content, as a browser without the plugin does.
         final parent = child.parent;
         if (parent == null) return;
+        _log?.element(tag);
         final fallback = List<dom.Node>.of(child.nodes);
         for (final node in fallback) {
           parent.insertBefore(node, child);
@@ -218,6 +243,7 @@ class HtmlSanitizer {
 
   /// Replaces a `<video>` with its poster image, or removes it.
   void _replaceVideo(dom.Element video) {
+    _log?.element('video');
     final poster = video.attributes['poster'];
     if (poster == null ||
         poster.trim().isEmpty ||
@@ -242,10 +268,12 @@ class HtmlSanitizer {
     element.attributes.forEach((key, value) {
       final name = key.toString().toLowerCase();
       if (_eventAttr.hasMatch(name)) {
+        _log?.eventHandlers++;
         toRemove.add(key);
         return;
       }
       if (_urlAttributes.contains(name) && _isDangerousUrl(name, value, tag)) {
+        _log?.urls++;
         toRemove.add(key);
       }
     });
@@ -306,4 +334,20 @@ class HtmlSanitizer {
     Object.hashAllUnordered(allowedLinkSchemes),
     Object.hashAllUnordered(blockedLinkSchemes),
   );
+}
+
+/// What [HtmlSanitizer.sanitizeWithLog] removed. Internal to the package.
+@internal
+class HtmlSanitizerLog {
+  /// Removed elements by lower-case tag (their subtrees are not counted).
+  final Map<String, int> elements = {};
+
+  /// Removed `on*` event-handler attributes.
+  int eventHandlers = 0;
+
+  /// Removed URL attributes.
+  int urls = 0;
+
+  /// Records a removed element [tag].
+  void element(String tag) => elements[tag] = (elements[tag] ?? 0) + 1;
 }

@@ -23,6 +23,18 @@ enum HtmlContentLimit {
 
   /// Selector matching work while resolving styles for one layout.
   selectorBudget,
+
+  /// Nesting of widget-producing boxes (`HtmlRenderConfig.maxBoxNesting`).
+  /// Never thrown: deeper boxes are rendered flat, without their own
+  /// decoration, and the limit is reported as applied
+  /// (`HtmlRenderReport.limitsApplied`).
+  boxNesting,
+
+  /// Nesting of layout containers (`HtmlRenderConfig.maxLayoutNesting`).
+  /// Never thrown: deeper tables and flex containers are rendered as plain
+  /// block flow, and the limit is reported as applied
+  /// (`HtmlRenderReport.limitsApplied`).
+  layoutNesting,
 }
 
 /// Thrown when an email exceeds one of the configured content limits.
@@ -60,6 +72,10 @@ class HtmlContentLimitException implements Exception {
       HtmlContentLimit.cssCharacters => 'CSS size limit exceeded',
       HtmlContentLimit.cssRules => 'CSS rule limit exceeded',
       HtmlContentLimit.selectorBudget => 'CSS selector matching limit exceeded',
+      HtmlContentLimit.boxNesting =>
+        'Box nesting limit reached; boxes rendered flat',
+      HtmlContentLimit.layoutNesting =>
+        'Layout nesting limit reached; containers rendered as block flow',
     };
     return '$what ($observed > $allowed)';
   }

@@ -815,6 +815,8 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
         colorScheme: parsed.colorScheme,
         lineHeightQuirk: parsed.lineHeightQuirk,
         allowDataUriImages: parsed.allowDataUriImages,
+        limits: parsed.limits,
+        facts: parsed.facts,
       );
     }
     // The colour policy has a selector budget of its own (and degrades to

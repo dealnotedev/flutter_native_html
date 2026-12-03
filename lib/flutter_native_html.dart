@@ -30,7 +30,7 @@ export 'src/config/html_image_info.dart';
 export 'src/config/html_media_features.dart';
 export 'src/config/html_image_providers.dart'
     show HtmlBoundedImage, HtmlBoundedImageKey, HtmlDataUriImage;
-export 'src/parsing/html_sanitizer.dart';
+export 'src/parsing/html_sanitizer.dart' hide HtmlSanitizerLog;
 export 'src/parsing/html_email_parser.dart';
 export 'src/parsing/url_normalizer.dart' show HtmlNormalizedUrl;
 export 'src/rendering/html_link_info.dart';
