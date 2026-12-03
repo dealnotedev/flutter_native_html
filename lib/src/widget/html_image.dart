@@ -437,9 +437,11 @@ class _HtmlImageSlotState extends State<_HtmlImageSlot>
   void _fail(Object error, {required bool rebuild}) {
     if (htmlIsCancellation(error)) return;
     _error = error;
-    _failedAt ??= _now;
-    _report();
     final svg = error is HtmlSvgPayload && widget.options.svgBuilder != null;
+    // An SVG shown by the host's builder is not retried.
+    if (!svg) _failedAt ??= _now;
+    _report();
+
     if (!svg && !_errorReported) {
       _errorReported = true;
       final callback = widget.options.onError;
@@ -546,10 +548,15 @@ class _HtmlImageSlotState extends State<_HtmlImageSlot>
 
   @override
   bool retryIfFailed() {
-    if (_error == null) return false;
+    if (_error == null || _showsSvg) return false;
     _retry();
     return true;
   }
+
+  /// Whether the image is an SVG document shown by the host's builder (not
+  /// a failure).
+  bool get _showsSvg =>
+      _error is HtmlSvgPayload && widget.options.svgBuilder != null;
 
   void _retry() {
     final cache = PaintingBinding.instance.imageCache;
