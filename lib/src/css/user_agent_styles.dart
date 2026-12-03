@@ -447,6 +447,12 @@ abstract final class UserAgentStyles {
       // Quirks: a table does not inherit a legacy `align`-based alignment.
       textAlign: ua.inherited.legacyTextAlign == true ? TextAlign.start : null,
     ),
+    // `caption { text-align: -webkit-center }`: Chrome centres the caption
+    // text (and blocks in it) over the table; its `align` attribute only
+    // sets `caption-side`.
+    'caption': _fixed(
+      const HtmlStyle(textAlign: TextAlign.center, legacyTextAlign: true),
+    ),
     'thead': _fixed(const HtmlStyle(display: CssDisplay.tableRowGroup)),
     'tbody': _fixed(const HtmlStyle(display: CssDisplay.tableRowGroup)),
     'tfoot': _fixed(const HtmlStyle(display: CssDisplay.tableRowGroup)),

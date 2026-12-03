@@ -2,6 +2,8 @@ import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
 import '../../css/html_style.dart';
+import '../builder/predicates.dart';
+import '../builder/text_style_application.dart';
 import '../element_handler.dart';
 import '../html_build_result.dart';
 import '../html_render_context.dart';
@@ -165,6 +167,13 @@ class ListHandler extends HtmlElementHandler {
       // the left, with padding-left making room): the item's own box draws
       // the sprite, without a text marker.
       final noMarker = liCtx.style.backgroundImage != null || marker.isEmpty;
+      // An empty item still has the line of its marker (Chrome): it is one
+      // line tall and its margins do not collapse through it.
+      final empty = liResults.every(
+        (result) =>
+            result is InlineResult &&
+            (result.isWhitespaceOnly || !hasInlineContent(result.span)),
+      );
       rows.add(
         blocks.flowBlock(
           node,
@@ -172,7 +181,11 @@ class ListHandler extends HtmlElementHandler {
           liResults,
           wrapContent: noMarker
               ? null
-              : (content) => _row(marker, content, liCtx),
+              : (content) => _row(
+                  marker,
+                  empty ? _MarkerLine(liCtx.style) : content,
+                  liCtx,
+                ),
         ),
       );
       index++;
@@ -312,4 +325,21 @@ class ListHandler extends HtmlElementHandler {
     }
     return buffer.toString();
   }
+}
+
+/// The line box of an empty list item's marker: as tall as a line of the
+/// item's text.
+class _MarkerLine extends StatelessWidget {
+  const _MarkerLine(this.style);
+
+  final HtmlStyle style;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: emptyLineHeight(
+      style,
+      paragraphBaseStyle(style),
+      textScaler: MediaQuery.textScalerOf(context),
+    ),
+  );
 }

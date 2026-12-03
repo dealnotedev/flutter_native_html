@@ -29,8 +29,14 @@
   `min()`, `max()` or `clamp()` around a percentage (the
   `padding:0 max(16px, calc((100% - 600px) / 2))` centring gutter).
   Margins with a percentage (`margin-left:10%`, `calc(50% - 100px)`,
-  `max(16px, 5%)`) resolve against the containing block too; vertical ones
-  that collapse with their neighbours are still taken as 0.
+  `max(16px, 5%)`) resolve against the containing block's width too,
+  vertical ones included: they collapse with the margins around them during
+  layout (`margin:10% 0 0` in a 400px column is 40px, `calc(10% + 20px)`
+  60px, also inside a padded parent or under a wrapper with side padding,
+  whose content width is the base). A negative percentage margin on the
+  left or right moves the box out like a negative px margin
+  (`margin-left:-5%`). The margins and padding of a flex item resolve
+  against the flex container's width, not the item's own.
 - **Fixed:** `rem` is relative to the `html` element's font size (for
   example `html{font-size:10px}`), not to `HtmlRenderConfig.baseFontSize`.
   Viewport units resolve against the view: `vw` against its width, `vh`

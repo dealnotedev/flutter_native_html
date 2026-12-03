@@ -6,7 +6,9 @@ import '../../css/html_style.dart';
 import '../html_build_result.dart';
 import '../html_render_context.dart';
 import '../layout/css_flex_row.dart';
+import '../layout/float_flow.dart';
 import '../layout/layout_nesting.dart';
+import '../layout/percent_boxes.dart';
 import 'build_session.dart';
 import 'margin_collapse.dart';
 import 'predicates.dart';
@@ -41,7 +43,12 @@ class FlexLayout {
     }
     return [
       BlockResult.collapsible(
-        nestLayout(session.owner, () => _buildFlexLayout(element, ctx)),
+        // A flex container does not overlap floats.
+        avoidingFloats(
+          nestLayout(session.owner, () => _buildFlexLayout(element, ctx)),
+          ctx.style,
+          session.rootStyle.resolvedFontSize,
+        ),
         margins: ownMarginsOf(ctx.style, session.rootStyle.resolvedFontSize),
       ),
     ];
@@ -113,12 +120,19 @@ class FlexLayout {
             : style;
         // A flex item is a formatting context of its own: the margins of
         // its content stay inside it.
-        final results = session.walk.buildNode(
-          node,
-          ctx.childInherited,
-          resolvedStyle: usedStyle,
-          formattingRoot: true,
-        );
+        final outerItem = session.flexItemStyle;
+        session.flexItemStyle = usedStyle;
+        final List<HtmlBuildResult> results;
+        try {
+          results = session.walk.buildNode(
+            node,
+            ctx.childInherited,
+            resolvedStyle: usedStyle,
+            formattingRoot: true,
+          );
+        } finally {
+          session.flexItemStyle = outerItem;
+        }
         if (results.isEmpty) continue;
         final content = session.blocks.flow(results, usedStyle);
         if (needsCssSizing) {
@@ -145,8 +159,13 @@ class FlexLayout {
         );
       }
     });
-    Widget decorate(Widget content, HtmlStyle style) =>
-        session.boxes.decorate(content, style, verticalMargins: false);
+    // The items' percentage margins and padding refer to the container's
+    // content box.
+    Widget decorate(Widget content, HtmlStyle style) => session.boxes.decorate(
+      CssContainingBlock(child: content),
+      style,
+      verticalMargins: false,
+    );
     if (needsCssSizing) {
       return decorate(
         CssFlexRow(

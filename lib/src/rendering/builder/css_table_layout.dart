@@ -18,6 +18,7 @@ import '../layout/css_table/column_widths.dart';
 import '../layout/css_table/render_css_table.dart';
 import '../layout/css_table/row_heights.dart';
 import '../layout/css_table/table_captions.dart';
+import '../layout/float_flow.dart';
 import '../layout/css_table/table_grid.dart';
 import '../layout/css_table/table_kind.dart';
 import '../layout/layout_nesting.dart';
@@ -95,7 +96,13 @@ class CssTableLayout {
     final style = ctx.style;
     final margins = ownMarginsOf(style, _rootFontSize);
     if (margins.isZero) {
-      return BlockResult(buildAnonymousCssTable(element, ctx));
+      return BlockResult(
+        avoidingFloats(
+          buildAnonymousCssTable(element, ctx),
+          style,
+          _rootFontSize,
+        ),
+      );
     }
     final inner = session.contexts.create(
       element,
@@ -103,7 +110,11 @@ class CssTableLayout {
       childInherited: ctx.childInherited,
     );
     return BlockResult.collapsible(
-      buildAnonymousCssTable(element, inner),
+      avoidingFloats(
+        buildAnonymousCssTable(element, inner),
+        style,
+        _rootFontSize,
+      ),
       margins: margins,
     );
   }
@@ -524,11 +535,14 @@ class CssTableLayout {
       // An HTML table whose cells a stylesheet all turned into blocks or
       // inline-blocks is one column of anonymous cells: it fills its width
       // (where the inline-blocks wrap) without asking their content for
-      // intrinsic sizes, as responsive templates expect.
+      // intrinsic sizes, as responsive templates expect. An auto-width one
+      // with block-level cells shrinks to its content like any table (a
+      // button cell made `display:table` or `block` by a mobile rule).
       measureCells:
           !html ||
           shrinkToFit ||
           columns > 1 ||
+          (sizing.width.isAuto && rows.any((row) => row.blockCells)) ||
           slots.any((placed) => placed.cell.element != null),
       // A view that scales messages to fit has already chosen the widest
       // width it lays out at; what still does not fit narrows.
@@ -724,6 +738,9 @@ class CssTableLayout {
         continue;
       }
       if (html && tag != 'td' && tag != 'th') continue;
+      if (display != CssDisplay.inline && display != CssDisplay.inlineBlock) {
+        row.blockCells = true;
+      }
       anonymous.add(node);
     }
     flush();
@@ -1564,6 +1581,10 @@ class _TableRow {
   final _GroupKind kind;
   final cells = <_TableCell>[];
   int groupEnd = 0;
+
+  /// Whether an anonymous cell of the row holds a cell a stylesheet made a
+  /// block-level box (`display:block`, `table`, `flex`).
+  bool blockCells = false;
 }
 
 class _TableCell {

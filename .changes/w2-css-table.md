@@ -9,7 +9,10 @@
   scaled rows, a media-overlay stack, ...). Row groups, rows and cells are
   recognised by their computed `display`; anything else in a table is
   wrapped in anonymous rows and cells, so cells a responsive stylesheet
-  turns into blocks stack and inline-blocks wrap, as in browsers.
+  turns into blocks stack and inline-blocks wrap, as in browsers. An
+  auto-width table whose cells a stylesheet made `display:block` or
+  `display:table` shrinks to them like any table (a mobile button cell in
+  a shrink-to-fit link keeps its width instead of stretching to the line).
 - **Fixed: column widths follow the browser algorithm.** Auto columns
   share spare width in proportion to their content's max-content width
   (a `Qty | Description | Price` table no longer splits into equal
@@ -53,7 +56,16 @@
   their source order; `caption-side:bottom` (inherited from the table or
   set on the caption) and `<caption align="bottom">` put a caption below
   the table. A caption wider than an auto-width table wraps at the table's
-  width, or at its own min-content width when that is wider.
+  width, or at its own min-content width when that is wider. Caption text
+  is centred (`caption { text-align: -webkit-center }`); a caption's
+  `align` only sets its side, as in Chrome.
+- **Fixed:** `align` on a `<tr>` (or `<tbody>`, `<thead>`, `<tfoot>`)
+  centres or right-aligns the tables in its cells, as `align` on the cell
+  does (Chrome's `-webkit-center`), unless author CSS sets the cell's or
+  row's `text-align`. A table with a `max-width` inside a centred row is
+  centred again. A table, a block image and a box with its own formatting
+  context do not overlap a float: one wider than the space beside the
+  float starts below it.
 - **Fixed: `nowrap`.** `<td nowrap>` keeps its text on one line, also in a
   cell with a fixed width (as Chrome does), unless author CSS sets
   `white-space`; `white-space:nowrap` cells ask for their whole line.

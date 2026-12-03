@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
+import 'package:flutter_native_html/src/rendering/layout/block_column.dart';
 import 'package:flutter_native_html/src/rendering/layout/css_flex_row.dart';
 import 'package:flutter_native_html/src/rendering/layout/css_table/collapsed_borders.dart';
 import 'package:flutter_native_html/src/rendering/layout/css_table/column_widths.dart';
@@ -172,6 +173,59 @@ final _boxes = <String, Widget Function()>{
     floatWidth: 60,
     right: false,
     children: [const SizedBox(width: 60, height: 30), _text(_words)],
+  ),
+  'FloatFlow (several floats)': () => FloatFlow(
+    floatWidth: 60,
+    right: false,
+    exactWidth: true,
+    children: [
+      const SizedBox(width: 60, height: 30),
+      const FloatFlowItem(
+        float: 'right',
+        width: 40,
+        child: SizedBox(width: 40, height: 50),
+      ),
+      _text(_words),
+      const FloatFlowItem(
+        float: 'left',
+        width: 30,
+        clear: FloatClear.left,
+        child: SizedBox(width: 30, height: 20),
+      ),
+      FloatAvoider(width: 200, child: _text('Avoider')),
+      CssMarginGap(HtmlCollapsedMargin(-6)),
+      _text('After'),
+    ],
+  ),
+  'CssBlockColumn': () => CssBlockColumn(
+    children: [
+      _text(_words),
+      CssMarginGap(
+        HtmlCollapsedMargin.relative(
+          const CssLength(10, CssLengthUnit.percent),
+          fontSize: 16,
+          rootFontSize: 16,
+        ),
+      ),
+      _text('Second'),
+      const CssMarginGap(HtmlCollapsedMargin(-30)),
+      _text('Third'),
+      const CssMarginGap(HtmlCollapsedMargin(8), allowNegative: false),
+    ],
+  ),
+  'CssContainingBlock': () => CssContainingBlock(
+    child: Row(
+      children: [
+        Flexible(
+          child: PercentPadding(
+            fractions: const EdgeInsets.fromLTRB(0.2, 0.05, 0, 0),
+            negativeSides: true,
+            fromContainingBlock: true,
+            child: _text(_words),
+          ),
+        ),
+      ],
+    ),
   ),
   'NegativeHorizontalMargin': () =>
       NegativeHorizontalMargin(left: 8, right: 4, child: _text(_words)),

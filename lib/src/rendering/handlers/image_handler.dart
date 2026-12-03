@@ -17,6 +17,7 @@ import '../css_border_radius.dart';
 import '../element_handler.dart';
 import '../html_build_result.dart';
 import '../html_render_context.dart';
+import '../layout/float_flow.dart';
 import 'handler_utils.dart';
 
 /// Renders `<img>` as an inline widget.
@@ -350,7 +351,7 @@ class ImageHandler extends HtmlElementHandler {
     }
 
     if (style.display == CssDisplay.block || style.float != null) {
-      final block = Align(
+      Widget block = Align(
         alignment: switch (style.float) {
           'right' => Alignment.topRight,
           'left' => Alignment.topLeft,
@@ -359,6 +360,17 @@ class ImageHandler extends HtmlElementHandler {
         heightFactor: 1,
         child: child,
       );
+      if (collapses) {
+        // A block-level replaced element does not overlap floats: beside
+        // one only when it fits.
+        block = FloatAvoider(
+          width: width == null || widthFactor != null
+              ? null
+              : width + box.horizontal + ml + mr,
+          fraction: widthFactor,
+          child: block,
+        );
+      }
       return [
         collapses
             ? BlockResult.collapsible(

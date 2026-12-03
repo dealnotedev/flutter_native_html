@@ -2,10 +2,12 @@ import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
 import '../../css/css_length.dart';
+import '../../css/css_values.dart';
 import '../../css/html_style.dart';
 import '../html_build_result.dart';
 import '../html_render_context.dart';
-import '../layout/negative_margin.dart';
+import '../layout/block_column.dart';
+import '../layout/float_flow.dart';
 import 'build_session.dart';
 import 'float_layout.dart';
 import 'inline_flow.dart';
@@ -50,7 +52,7 @@ class BlockFlow {
     if (!clears &&
         content.length == 1 &&
         content.single is ColumnResult &&
-        session.floats.isNarrowFloat(content.single as ColumnResult) &&
+        session.floats.isFloatable(content.single as ColumnResult) &&
         isBareBox(ctx.style)) {
       return content;
     }
@@ -114,21 +116,27 @@ class BlockFlow {
         ? ownMarginsOf(style, session.rootStyle.resolvedFontSize)
         : HtmlBlockMargins.none;
     final shares = !formattingRoot && !establishesFormattingContext(element);
+    final edges = _overflowClipShares(element, style);
+    final rootFontSize = session.rootStyle.resolvedFontSize;
+    // A child's margin that leaves through the box: its percentages
+    // resolve against the box's content width.
+    HtmlCollapsedMargin out(HtmlCollapsedMargin margin) =>
+        throughBox(margin, style, rootFontSize);
     Widget content;
     final HtmlBlockMargins margins;
     if (shares &&
         run.isEmpty &&
         wrapContent == null &&
-        canCollapseThrough(style)) {
+        canCollapseThrough(edges)) {
       content = flowed.widget(top: false, bottom: false);
       margins = HtmlBlockMargins.collapsedThrough(
-        own.top.collapseWith(own.bottom).collapseWith(run.leading),
+        own.top.collapseWith(own.bottom).collapseWith(out(run.leading)),
       );
     } else {
-      final passTop = shares && passesTopMargin(style);
+      final passTop = shares && passesTopMargin(edges);
       // An empty run is one margin: it leaves through the top if it can.
       final passBottom =
-          shares && passesBottomMargin(style) && !(run.isEmpty && passTop);
+          shares && passesBottomMargin(edges) && !(run.isEmpty && passTop);
       // Inside a box of fixed height the last margin changes nothing.
       final height = style.height;
       final fixedHeight =
@@ -140,8 +148,10 @@ class BlockFlow {
         bottom: !passBottom && !fixedHeight,
       );
       margins = HtmlBlockMargins(
-        top: passTop ? own.top.collapseWith(run.leading) : own.top,
-        bottom: passBottom ? own.bottom.collapseWith(run.trailing) : own.bottom,
+        top: passTop ? own.top.collapseWith(out(run.leading)) : own.top,
+        bottom: passBottom
+            ? own.bottom.collapseWith(out(run.trailing))
+            : own.bottom,
       );
     }
     if (wrapContent != null) content = wrapContent(content);
@@ -149,7 +159,68 @@ class BlockFlow {
     final tag = (element?.localName ?? '').toLowerCase();
     if (_headings.contains(tag)) box = Semantics(header: true, child: box);
     if (wrap != null) box = wrap(box);
+    if (!formattingRoot &&
+        ownMargins &&
+        (!shares || edges.overflowHidden == true)) {
+      // A box with its own formatting context does not overlap floats.
+      box = avoidingFloats(box, style, rootFontSize);
+    } else if (_startsWithAvoider(flowed.children) case final inner?
+        when _sideless(style)) {
+      // A wrapper whose content starts with such a box moves with it.
+      box = FloatAvoider(
+        width: inner.width,
+        fraction: inner.fraction,
+        child: box,
+      );
+    }
     return BlockResult.collapsible(box, margins: margins, clears: clears);
+  }
+
+  /// The [FloatAvoider] the flowed [children] start with, if any.
+  static FloatAvoider? _startsWithAvoider(List<Widget> children) {
+    for (final child in children) {
+      if (child is SizedBox && child.child == null) continue;
+      if (child is CssMarginGap) continue;
+      return child is FloatAvoider ? child : null;
+    }
+    return null;
+  }
+
+  /// Whether a box with [style] is as wide as its containing block and
+  /// its content: no horizontal margins, borders or padding, and an auto
+  /// or `100%` width.
+  static bool _sideless(HtmlStyle style) {
+    bool zero(CssLength? length) =>
+        length == null || length.isAuto || length.value == 0;
+    bool noBorder(CssBorderSide? side) =>
+        side == null || side.width <= 0 || side.style.isNone;
+    final width = style.width;
+    return (width == null ||
+            width.isAuto ||
+            (width.unit == CssLengthUnit.percent && width.value == 100)) &&
+        zero(style.margin?.left) &&
+        zero(style.margin?.right) &&
+        zero(style.padding?.left) &&
+        zero(style.padding?.right) &&
+        noBorder(style.borders?.left) &&
+        noBorder(style.borders?.right);
+  }
+
+  /// [style] for margin collapsing: `overflow: clip` clips like
+  /// `hidden` but, unlike it, does not start a formatting context (CSS
+  /// Overflow 3), so margins collapse through the box.
+  HtmlStyle _overflowClipShares(dom.Element? element, HtmlStyle style) {
+    if (element == null || style.overflowHidden != true) return style;
+    final declarations = session.owner.computedDeclarationsFor(element);
+    bool clipOrVisible(String property) {
+      final value = declarations[property]?.trim().toLowerCase();
+      return value == 'clip' || value == 'visible' || value == null;
+    }
+
+    if (!clipOrVisible('overflow-x') || !clipOrVisible('overflow-y')) {
+      return style;
+    }
+    return style.merge(const HtmlStyle(overflowHidden: false));
   }
 
   /// Whether [element] establishes a block formatting context of its own
@@ -163,8 +234,14 @@ class BlockFlow {
     if (element == null) return false;
     final declarations = session.owner.computedDeclarationsFor(element);
     if (declarations.isEmpty) return false;
-    switch (declarations['display']?.trim().toLowerCase()) {
-      case 'flow-root' || 'grid' || 'inline-grid' || 'flex' || 'inline-flex':
+    final display = declarations['display'];
+    switch (display == null ? null : CssValues.displayKeyword(display)) {
+      case 'flow-root' ||
+          'flow-root list-item' ||
+          'grid' ||
+          'inline-grid' ||
+          'flex' ||
+          'inline-flex':
         return true;
     }
     bool notAuto(String property) {
@@ -231,21 +308,20 @@ class BlockFlow {
     final margins = MarginRun();
     final buffer = <InlineResult>[];
 
-    // A negative collapsed margin before the next widget, which then moves
-    // up over the one before it.
-    var overlap = 0.0;
-    void space(double gap, {bool toBlock = false}) {
-      overlap = gap < 0 ? gap : 0;
-      if (gap <= 0) return;
-      final spacer = SizedBox(height: gap);
+    // The collapsed margin before the next widget. A negative one moves
+    // the widgets after it up over the one before it, and one with a
+    // percentage resolves against the block's width: both are gaps the
+    // column resolves during layout.
+    void space(HtmlCollapsedMargin gap, {bool toBlock = false}) {
+      final Widget spacer;
+      if (gap.dependsOnWidth || gap.size < 0) {
+        spacer = CssMarginGap(gap);
+      } else if (gap.size > 0) {
+        spacer = SizedBox(height: gap.size);
+      } else {
+        return;
+      }
       toBlock ? out.addToBlock(spacer) : out.add(spacer);
-    }
-
-    Widget shifted(Widget widget) {
-      if (overlap >= 0) return widget;
-      final top = overlap;
-      overlap = 0;
-      return NegativeVerticalMargin(top: top, child: widget);
     }
 
     // A line box, a float row or a column row: margins do not collapse
@@ -255,7 +331,11 @@ class BlockFlow {
       margins.after();
     }
 
-    void placeBlock(BlockResult block, {bool toBlock = false}) {
+    void placeBlock(
+      BlockResult block, {
+      bool toBlock = false,
+      FloatClear clear = FloatClear.none,
+    }) {
       final m = block.margins;
       if (m.collapsesThrough) {
         margins.through(m.top);
@@ -263,18 +343,38 @@ class BlockFlow {
         space(margins.place(m.top), toBlock: toBlock);
         margins.after(m.bottom);
       }
-      final box = shifted(block.box);
+      final box = clear == FloatClear.none
+          ? block.box
+          : FloatFlowItem(clear: clear, child: block.box);
       toBlock ? out.addToBlock(box) : out.add(box);
     }
+
+    // The space [collapsed] adds to [placed], a margin already placed.
+    void extraSpace(HtmlCollapsedMargin collapsed, HtmlCollapsedMargin placed) {
+      if (collapsed.dependsOnWidth || placed.dependsOnWidth) {
+        out.add(CssMarginGap(collapsed, less: placed));
+        return;
+      }
+      final extra = collapsed.size - placed.size;
+      if (extra > 0) {
+        out.add(SizedBox(height: extra));
+      } else if (extra < 0) {
+        out.add(CssMarginGap(HtmlCollapsedMargin(extra)));
+      }
+    }
+
+    // White space, or an inline element without content (`<span></span>`).
+    bool empty(InlineResult result) =>
+        result.isWhitespaceOnly || !hasInlineContent(result.span);
 
     void flushInline() {
       final paragraph = paragraphs.build(buffer);
       if (paragraph != null) {
         placeContent();
-        out.add(shifted(out.withFloats(paragraph)));
+        out.add(out.withFloats(paragraph));
       } else if (out.hasFloats) {
         placeContent();
-        out.add(shifted(out.withFloats(const SizedBox.shrink())));
+        out.add(out.withFloats(const SizedBox.shrink()));
       }
       buffer.clear();
     }
@@ -290,19 +390,25 @@ class BlockFlow {
     for (final result in joinMixedInlineBlocks(results)) {
       switch (result) {
         case InlineResult():
-          // Whitespace between columns (source newlines) must not break the run.
-          if (result.isWhitespaceOnly && out.hasColumns && buffer.isEmpty) {
+          // Whitespace between columns (source newlines), or an empty
+          // inline element, must not break the run.
+          if (empty(result) && out.hasColumns && buffer.isEmpty) {
             break;
           }
-          final float = out.loneFloat();
-          if (float != null && !result.isWhitespaceOnly) {
+          final floats = out.pendingFloats();
+          if (floats != null && !empty(result)) {
             placeContent();
-            out.startFloat(float);
+            out.startFloat(floats);
           }
           flushColumns();
           buffer.add(result);
         case ColumnResult():
           flushInline();
+          // A CSS float after content beside open floats floats there too.
+          if (out.joinsFloat(result)) {
+            out.floatInto(result);
+            break;
+          }
           out.endFloat();
           if (result.float == null) placeContent();
           out.addColumn(result);
@@ -312,27 +418,44 @@ class BlockFlow {
         case BlockResult():
           if (result.clears) {
             flushInline();
+            final clear = FloatClear.parse(result.clearSide ?? 'both');
+            final pending = out.pendingFloats();
+            if (pending != null && !out.hasFloats) {
+              placeContent();
+              out.startFloat(pending);
+            }
+            if (out.floatOpen && !out.hasFloats) {
+              // Below the floats of the cleared sides, beside the others.
+              placeBlock(result, clear: clear);
+              break;
+            }
             flushColumns();
             out.endFloat();
             placeBlock(result, toBlock: true);
             break;
           }
-          final float = out.loneFloat();
-          if (float != null &&
-              !out.hasFloats &&
-              buffer.every((r) => r.isWhitespaceOnly)) {
+          final floats = out.pendingFloats();
+          if (floats != null && !out.hasFloats && buffer.every(empty)) {
             buffer.clear();
-            // The margin before the float collapses with this block's top
-            // margin above the float row: the float and the block start
-            // together below it, side by side.
+            // The floats start after the margin before them; that margin
+            // collapses with this block's top margin, which places the
+            // block (beside the floats when there is room).
             final m = result.margins;
             if (!m.collapsesThrough) {
-              space(margins.place(m.top));
-              out.startFloat(float);
-              out.add(shifted(result.box));
+              final started = !margins.isEmpty;
+              final before = margins.pending;
+              final collapsed = margins.place(m.top);
+              if (started) {
+                space(before);
+                out.startFloat(floats);
+                extraSpace(collapsed, before);
+              } else {
+                out.startFloat(floats);
+              }
+              out.add(result.box);
               margins.after(m.bottom);
             } else {
-              out.startFloat(float);
+              out.startFloat(floats);
               placeBlock(result);
             }
             break;
@@ -366,14 +489,28 @@ class FlowedContent {
   /// let them through) or reported by the caller. An empty run has a single
   /// margin, drawn only when neither edge lets it through.
   Widget widget({required bool top, required bool bottom}) {
-    final double before;
-    final double after;
+    final HtmlCollapsedMargin before;
+    final HtmlCollapsedMargin after;
     if (margins.isEmpty) {
-      before = top && bottom ? margins.leading.size : 0;
-      after = 0;
+      before = top && bottom ? margins.leading : HtmlCollapsedMargin.zero;
+      after = HtmlCollapsedMargin.zero;
     } else {
-      before = top ? margins.leading.size : 0;
-      after = bottom ? margins.trailing.size : 0;
+      before = top ? margins.leading : HtmlCollapsedMargin.zero;
+      after = bottom ? margins.trailing : HtmlCollapsedMargin.zero;
+    }
+    bool resolvedInLayout(HtmlCollapsedMargin margin) =>
+        margin.dependsOnWidth || margin.size < 0;
+    if (resolvedInLayout(before) ||
+        resolvedInLayout(after) ||
+        children.any((child) => child is CssMarginGap)) {
+      // Negative margins move the content over the box's edges, and
+      // percentages resolve against the box's width: a column of gaps.
+      final all = [
+        if (!before.isZero) CssMarginGap(before),
+        ...children,
+        if (!after.isZero) CssMarginGap(after),
+      ];
+      return CssBlockColumn(children: all);
     }
     final Widget content = switch (children.length) {
       0 => const SizedBox.shrink(),
@@ -384,27 +521,11 @@ class FlowedContent {
         children: children,
       ),
     };
-    if (before == 0 && after == 0) return content;
-    if (before < 0 || after < 0) {
-      // A negative margin inside the box moves the content over its edge.
-      final shifted = NegativeVerticalMargin(
-        top: before < 0 ? before : 0,
-        bottom: after < 0 ? after : 0,
-        child: content,
-      );
-      if (before <= 0 && after <= 0) return shifted;
-      return Padding(
-        padding: EdgeInsets.only(
-          top: before > 0 ? before : 0,
-          bottom: after > 0 ? after : 0,
-        ),
-        child: shifted,
-      );
-    }
+    if (before.size == 0 && after.size == 0) return content;
     // Padding rather than spacers: like a margin drawn by the child's own
     // box, it never makes a box of fixed height overflow its flex layout.
     return Padding(
-      padding: EdgeInsets.only(top: before, bottom: after),
+      padding: EdgeInsets.only(top: before.size, bottom: after.size),
       child: content,
     );
   }

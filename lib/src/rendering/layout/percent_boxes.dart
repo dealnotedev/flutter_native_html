@@ -10,14 +10,27 @@ import '../../css/css_length.dart';
 /// math functions such as `calc(5% + 10px)`.
 class PercentPadding extends SingleChildRenderObjectWidget {
   /// Creates padding of [fractions] of the containing block's width plus
-  /// [offsets] px; a side that computes below zero is zero.
+  /// [offsets] px; a side that computes below zero is zero, except a left
+  /// or right side with [negativeSides] (a margin), which then widens the
+  /// child and moves it out of the box.
   const PercentPadding({
     super.key,
     required this.fractions,
     this.offsets = EdgeInsets.zero,
     this.functions = const PercentMathSides(),
+    this.negativeSides = false,
+    this.fromContainingBlock = false,
     required Widget child,
   }) : super(child: child);
+
+  /// Whether a left or right side may be negative, as a margin may.
+  final bool negativeSides;
+
+  /// Whether the percentages resolve against the width of the nearest
+  /// [CssContainingBlock] above the box instead of the box's own
+  /// constraints: the margins and padding of a flex item, which the flex
+  /// container lays out at the item's own width.
+  final bool fromContainingBlock;
 
   /// Each side's padding as a fraction (0.1 for `10%`) of the width.
   final EdgeInsets fractions;
@@ -33,14 +46,22 @@ class PercentPadding extends SingleChildRenderObjectWidget {
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _RenderPercentPadding(fractions, offsets, functions);
+      _RenderPercentPadding(
+        fractions,
+        offsets,
+        functions,
+        negativeSides,
+        fromContainingBlock,
+      );
 
   @override
   void updateRenderObject(BuildContext context, RenderObject renderObject) {
     (renderObject as _RenderPercentPadding)
       ..fractions = fractions
       ..offsets = offsets
-      ..functions = functions;
+      ..functions = functions
+      ..negativeSides = negativeSides
+      ..fromContainingBlock = fromContainingBlock;
   }
 
   @override
@@ -394,13 +415,110 @@ class PercentMathSides {
       Object.hash(left, top, right, bottom, fontSize, rootFontSize);
 }
 
+/// The containing block of the boxes inside it that resolve their
+/// percentages against it ([PercentPadding.fromContainingBlock]): a flex
+/// container's content box, whose width its items' margins and padding
+/// refer to although the container lays each item out at its own width.
+class CssContainingBlock extends SingleChildRenderObjectWidget {
+  /// Creates the containing block of [child].
+  const CssContainingBlock({super.key, required super.child});
+
+  @override
+  RenderCssContainingBlock createRenderObject(BuildContext context) =>
+      RenderCssContainingBlock();
+}
+
+/// The render object of a [CssContainingBlock].
+class RenderCssContainingBlock extends RenderProxyBox {
+  /// Creates the containing block.
+  RenderCssContainingBlock() : super(null);
+
+  /// The width of the containing block at its last layout, or null before
+  /// it (or when unbounded).
+  double? get width => _width;
+  double? _width;
+
+  // The boxes that resolved a percentage against [width]: they lay out
+  // again (and drop their cached intrinsic sizes) when it changes.
+  final _dependents = <RenderBox>{};
+
+  @override
+  void performLayout() {
+    final width = constraints.maxWidth.isFinite ? constraints.maxWidth : null;
+    if (width != _width) {
+      _width = width;
+      if (_dependents.isNotEmpty) {
+        invokeLayoutCallback<BoxConstraints>((_) {
+          for (final dependent in _dependents.toList()) {
+            dependent.markNeedsLayout();
+          }
+        });
+      }
+    }
+    super.performLayout();
+  }
+}
+
 class _RenderPercentPadding extends RenderShiftedBox {
-  _RenderPercentPadding(this._fractions, this._offsets, this._functions)
-    : super(null);
+  _RenderPercentPadding(
+    this._fractions,
+    this._offsets,
+    this._functions,
+    this._negativeSides,
+    this._fromContainingBlock,
+  ) : super(null);
+
+  bool _fromContainingBlock;
+  set fromContainingBlock(bool value) {
+    if (_fromContainingBlock == value) return;
+    _fromContainingBlock = value;
+    _leaveContainingBlock();
+    markNeedsLayout();
+  }
+
+  RenderCssContainingBlock? _containingBlock;
+
+  /// The width of the containing block from [CssContainingBlock], or null
+  /// when the box resolves against its own constraints.
+  double? get _containingWidth {
+    if (!_fromContainingBlock) return null;
+    var block = _containingBlock;
+    if (block == null) {
+      RenderObject? node = parent;
+      for (var depth = 0; node != null && depth < 64; depth++) {
+        if (node is RenderCssContainingBlock) {
+          block = node;
+          break;
+        }
+        node = node.parent;
+      }
+      if (block == null) return null;
+      _containingBlock = block.._dependents.add(this);
+    }
+    return block.width;
+  }
+
+  void _leaveContainingBlock() {
+    _containingBlock?._dependents.remove(this);
+    _containingBlock = null;
+  }
+
+  @override
+  void detach() {
+    _leaveContainingBlock();
+    super.detach();
+  }
 
   EdgeInsets _fractions;
   EdgeInsets _offsets;
   PercentMathSides _functions;
+  bool _negativeSides;
+
+  set negativeSides(bool value) {
+    if (_negativeSides == value) return;
+    _negativeSides = value;
+    markNeedsLayout();
+  }
 
   set functions(PercentMathSides value) {
     if (_functions == value) return;
@@ -425,14 +543,20 @@ class _RenderPercentPadding extends RenderShiftedBox {
     return value.isFinite && value > 0 ? value : 0;
   }
 
+  double _horizontal(double width, double fraction, double offset) {
+    if (!_negativeSides) return _side(width, fraction, offset);
+    final value = width * fraction + offset;
+    return value.isFinite ? value : 0;
+  }
+
   EdgeInsets _insets(double width) {
     final functions = _functions.isEmpty
         ? EdgeInsets.zero
         : _functions.resolve(width);
     return EdgeInsets.fromLTRB(
-      _side(width, _fractions.left, _offsets.left + functions.left),
+      _horizontal(width, _fractions.left, _offsets.left + functions.left),
       _side(width, _fractions.top, _offsets.top + functions.top),
-      _side(width, _fractions.right, _offsets.right + functions.right),
+      _horizontal(width, _fractions.right, _offsets.right + functions.right),
       _side(width, _fractions.bottom, _offsets.bottom + functions.bottom),
     );
   }
@@ -450,6 +574,8 @@ class _RenderPercentPadding extends RenderShiftedBox {
   /// The containing block's width for a box [width] wide. Without a bound
   /// it is the width at which the content gets its max-content width.
   double _base(double width) {
+    final containing = _containingWidth;
+    if (containing != null) return containing;
     if (width.isFinite) return width;
     final content =
         (child?.getMaxIntrinsicWidth(double.infinity) ?? 0) +
@@ -462,6 +588,10 @@ class _RenderPercentPadding extends RenderShiftedBox {
   // padding, gets its own intrinsic width (percentages resolve against the
   // box's containing block, approximated here by the box itself).
   double _outerWidth(double content) {
+    final containing = _containingWidth;
+    if (containing != null) {
+      return math.max(0.0, content + _insets(containing).horizontal);
+    }
     final share = _contentShare;
     final fixed = content + math.max(0.0, _fixedHorizontal);
     return share > 0 ? fixed / share : fixed;

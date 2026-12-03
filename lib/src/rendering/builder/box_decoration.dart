@@ -91,7 +91,7 @@ class BoxDecorator {
       fontSize: fontSize,
       rootFontSize: rootFontSize,
     );
-    var marginFractions = percentPadding(style.margin);
+    var marginFractions = percentPadding(style.margin, negative: true);
     var marginOffsets = percentPaddingOffsets(style.margin);
     var marginSides = marginFunctions;
     if (!verticalMargins) {
@@ -106,6 +106,8 @@ class BoxDecorator {
         rootFontSize: rootFontSize,
       );
     }
+    // A flex item's percentages refer to the flex container's width.
+    final fromContainingBlock = identical(style, session.flexItemStyle);
     final hasPercentMargin =
         marginFractions != EdgeInsets.zero ||
         marginOffsets != EdgeInsets.zero ||
@@ -132,6 +134,7 @@ class BoxDecorator {
           fractions: percentInsets,
           offsets: percentOffsets,
           functions: percentFunctions,
+          fromContainingBlock: fromContainingBlock,
           child: content,
         );
       }
@@ -308,6 +311,7 @@ class BoxDecorator {
               fractions: percentInsets,
               offsets: percentOffsets,
               functions: percentFunctions,
+              fromContainingBlock: fromContainingBlock,
               child: content,
             )
           : content,
@@ -317,10 +321,14 @@ class BoxDecorator {
       if (margin != null) result = Padding(padding: margin, child: result);
     }
     if (hasPercentMargin) {
+      // A negative percentage margin on the left or right widens the box
+      // and moves it out, like a fixed one (NegativeHorizontalMargin).
       result = PercentPadding(
         fractions: marginFractions,
         offsets: marginOffsets,
         functions: marginSides,
+        negativeSides: true,
+        fromContainingBlock: fromContainingBlock,
         child: result,
       );
     }

@@ -1,4 +1,10 @@
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart' show internal, listEquals;
 import 'package:flutter/widgets.dart';
+
+import '../css/css_length.dart';
+import 'layout/block_column.dart';
 
 /// The product of building a DOM node: either an inline fragment (merged into a
 /// surrounding text run) or a standalone block widget.
@@ -38,7 +44,7 @@ class InlineSpacerSpan extends WidgetSpan {
 /// such blocks.
 class BlockResult extends HtmlBuildResult {
   /// A block drawn entirely by [widget]; its margins do not collapse.
-  const BlockResult(this.widget, {this.clears = false})
+  const BlockResult(this.widget, {this.clears = false, this.clearSide})
     : box = widget,
       margins = HtmlBlockMargins.none;
 
@@ -51,6 +57,7 @@ class BlockResult extends HtmlBuildResult {
     this.box, {
     required this.margins,
     this.clears = false,
+    this.clearSide,
   }) : widget = _withMargins(box, margins);
 
   /// The whole block: [box] plus the space of its [margins].
@@ -68,17 +75,18 @@ class BlockResult extends HtmlBuildResult {
   /// CSS `clear`: the block starts below pending floats instead of beside.
   final bool clears;
 
-  static Widget _withMargins(Widget box, HtmlBlockMargins margins) {
-    final top = margins.top.size > 0 ? margins.top.size : 0.0;
-    final bottom = margins.collapsesThrough || margins.bottom.size <= 0
-        ? 0.0
-        : margins.bottom.size;
-    if (top == 0 && bottom == 0) return box;
-    return Padding(
-      padding: EdgeInsets.only(top: top, bottom: bottom),
-      child: box,
-    );
-  }
+  /// The floats [clears] starts below: `left` or `right` ones, or all
+  /// of them when null.
+  final String? clearSide;
+
+  static Widget _withMargins(Widget box, HtmlBlockMargins margins) =>
+      withVerticalMargins(
+        box,
+        top: margins.top,
+        bottom: margins.collapsesThrough
+            ? HtmlCollapsedMargin.zero
+            : margins.bottom,
+      );
 }
 
 /// One vertical margin after margin collapsing (CSS 2.1 §8.3.1): the largest
@@ -86,30 +94,78 @@ class BlockResult extends HtmlBuildResult {
 ///
 /// Its [size] is their sum, so `margin-bottom:20px` collapsing with
 /// `margin-top:-5px` leaves 15px.
+///
+/// A margin with a percentage (`margin-top:10%`, `calc(10% + 20px)`)
+/// depends on the width of its containing block, known only during layout:
+/// [dependsOnWidth] is then true and [resolve] gives the size for a width.
+/// [positive], [negative] and [size] count such margins as zero.
 @immutable
 class HtmlCollapsedMargin {
   /// A single margin of [size] logical pixels; negative sizes pull the
   /// boxes on either side closer together.
   const HtmlCollapsedMargin(double size)
     : positive = size > 0 ? size : 0.0,
-      negative = size < 0 ? size : 0.0;
+      negative = size < 0 ? size : 0.0,
+      _relative = const [];
 
-  const HtmlCollapsedMargin._(this.positive, this.negative);
+  /// A margin of [length], whose percentage resolves against the width of
+  /// the containing block during layout; [fontSize] and [rootFontSize]
+  /// resolve its `em` and `rem` parts.
+  @internal
+  HtmlCollapsedMargin.relative(
+    CssLength length, {
+    required double fontSize,
+    required double rootFontSize,
+  }) : positive = 0,
+       negative = 0,
+       _relative = [
+         _RelativeMargin(length, fontSize, rootFontSize, inset: 0, base: null),
+       ];
+
+  const HtmlCollapsedMargin._(
+    this.positive,
+    this.negative, [
+    this._relative = const [],
+  ]);
 
   /// No margin.
   static const zero = HtmlCollapsedMargin._(0, 0);
 
-  /// The largest positive margin that collapsed into this one (0 if none).
+  /// The largest positive fixed margin that collapsed into this one (0 if
+  /// none).
   final double positive;
 
-  /// The most negative margin that collapsed into this one (0 if none).
+  /// The most negative fixed margin that collapsed into this one (0 if
+  /// none).
   final double negative;
 
-  /// The space the margin occupies: [positive] plus [negative].
+  final List<_RelativeMargin> _relative;
+
+  /// The space the margin occupies: [positive] plus [negative], without
+  /// the margins that depend on the containing block's width.
   double get size => positive + negative;
 
+  /// Whether a margin with a percentage collapsed into this one; its size
+  /// is then known only for a width ([resolve]).
+  bool get dependsOnWidth => _relative.isNotEmpty;
+
   /// Whether no non-zero margin collapsed into this one.
-  bool get isZero => positive == 0 && negative == 0;
+  bool get isZero => positive == 0 && negative == 0 && _relative.isEmpty;
+
+  /// The space the margin occupies in a containing block [width] px wide:
+  /// the largest positive plus the most negative of all the margins that
+  /// collapsed into it.
+  double resolve(double width) {
+    if (_relative.isEmpty) return size;
+    var most = positive;
+    var least = negative;
+    for (final margin in _relative) {
+      final value = margin.resolve(width);
+      if (value > most) most = value;
+      if (value < least) least = value;
+    }
+    return most + least;
+  }
 
   /// The margin this one and [other] collapse into.
   HtmlCollapsedMargin collapseWith(HtmlCollapsedMargin other) {
@@ -118,20 +174,119 @@ class HtmlCollapsedMargin {
     return HtmlCollapsedMargin._(
       other.positive > positive ? other.positive : positive,
       other.negative < negative ? other.negative : negative,
+      _union(_relative, other._relative),
     );
+  }
+
+  /// This margin as seen from outside a box it collapses through: its
+  /// percentages resolve against the box's content width, which is the
+  /// outer containing block's width less [inset] px, or exactly [width] px
+  /// when the box has a fixed width.
+  @internal
+  HtmlCollapsedMargin within({double inset = 0, double? width}) {
+    if (_relative.isEmpty || (inset == 0 && width == null)) return this;
+    return HtmlCollapsedMargin._(positive, negative, [
+      for (final margin in _relative) margin.within(inset: inset, width: width),
+    ]);
+  }
+
+  static List<_RelativeMargin> _union(
+    List<_RelativeMargin> a,
+    List<_RelativeMargin> b,
+  ) {
+    if (b.isEmpty) return a;
+    if (a.isEmpty) return b;
+    return [
+      ...a,
+      for (final margin in b)
+        if (!a.contains(margin)) margin,
+    ];
   }
 
   @override
   bool operator ==(Object other) =>
       other is HtmlCollapsedMargin &&
       other.positive == positive &&
-      other.negative == negative;
+      other.negative == negative &&
+      listEquals(other._relative, _relative);
 
   @override
-  int get hashCode => Object.hash(positive, negative);
+  int get hashCode =>
+      Object.hash(positive, negative, Object.hashAll(_relative));
 
   @override
-  String toString() => 'HtmlCollapsedMargin($positive, $negative)';
+  String toString() => _relative.isEmpty
+      ? 'HtmlCollapsedMargin($positive, $negative)'
+      : 'HtmlCollapsedMargin($positive, $negative, $_relative)';
+}
+
+/// A margin that depends on the width of its containing block.
+@immutable
+class _RelativeMargin {
+  const _RelativeMargin(
+    this.length,
+    this.fontSize,
+    this.rootFontSize, {
+    required this.inset,
+    required this.base,
+  });
+
+  final CssLength length;
+  final double fontSize;
+  final double rootFontSize;
+
+  /// How much narrower than the width it is resolved at its containing
+  /// block is.
+  final double inset;
+
+  /// The containing block's fixed width, if it has one.
+  final double? base;
+
+  double resolve(double width) {
+    final containing = base ?? math.max(0.0, width - inset);
+    final value = length.resolve(
+      fontSize: fontSize,
+      rootFontSize: rootFontSize,
+      percentBase: containing,
+      fallback: 0,
+    );
+    return value != null && value.isFinite ? value : 0;
+  }
+
+  _RelativeMargin within({required double inset, required double? width}) {
+    if (base != null) return this;
+    if (width != null) {
+      return _RelativeMargin(
+        length,
+        fontSize,
+        rootFontSize,
+        inset: 0,
+        base: math.max(0.0, width - this.inset),
+      );
+    }
+    return _RelativeMargin(
+      length,
+      fontSize,
+      rootFontSize,
+      inset: this.inset + inset,
+      base: null,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is _RelativeMargin &&
+      other.length == length &&
+      other.fontSize == fontSize &&
+      other.rootFontSize == rootFontSize &&
+      other.inset == inset &&
+      other.base == base;
+
+  @override
+  int get hashCode => Object.hash(length, fontSize, rootFontSize, inset, base);
+
+  @override
+  String toString() => '$length';
 }
 
 /// The vertical margins a block reports to the block flow that places it
@@ -198,12 +353,28 @@ class FloatResult extends HtmlBuildResult {
 /// (flex = [percent]) when they fit, or stacks them when they don't (e.g. each
 /// is 100% wide on a narrow layout).
 class ColumnResult extends HtmlBuildResult {
-  const ColumnResult(this.widget, this.percent, {this.float, this.floatWidth});
+  const ColumnResult(
+    this.widget,
+    this.percent, {
+    this.float,
+    this.floatWidth,
+    this.exactFloat = false,
+    this.clear,
+  });
   final Widget widget;
   final double percent;
 
   /// For a legacy `align` float table: the px width it asks for, if known.
   final double? floatWidth;
+
+  /// Whether [floatWidth] is the exact width of a CSS float (`float:left;
+  /// width:120px`) rather than an estimate (a legacy `align` table): the
+  /// float keeps it whatever the line, and content flows beside it as long
+  /// as there is room.
+  final bool exactFloat;
+
+  /// The CSS `clear` of a float: `left`, `right` or `both`, or null.
+  final String? clear;
 
   /// Side requested by CSS `float` for legacy email-layout columns.
   ///

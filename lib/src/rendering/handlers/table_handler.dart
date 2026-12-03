@@ -10,6 +10,7 @@ import '../html_build_result.dart';
 import '../html_render_context.dart';
 import '../layout/css_table/column_widths.dart';
 import '../layout/dry_baseline.dart';
+import '../layout/float_flow.dart';
 import '../layout/layout_nesting.dart';
 import '../layout/vertical_align_box.dart';
 
@@ -283,7 +284,12 @@ class TableHandler extends HtmlElementHandler {
     // A table in normal block flow reports its vertical margins for the
     // block flow to collapse instead of drawing them.
     final collapsible = context.decorateBlock(grid.widget, box: box);
-    final positioned = _position(collapsible.box, element, context);
+    // A table does not overlap floats: beside one only when it fits.
+    final positioned = avoidingFloats(
+      _position(collapsible.box, element, context),
+      style,
+      context.config.baseFontSize,
+    );
     return [
       ...fostered,
       BlockResult.collapsible(positioned, margins: collapsible.margins),
@@ -344,9 +350,7 @@ class TableHandler extends HtmlElementHandler {
   ) {
     final style = context.style;
     final parent = element.parent;
-    final parentAlign = (parent?.attributes['align'] ?? '')
-        .trim()
-        .toLowerCase();
+    final parentAlign = _containerAlign(parent, context);
     final tableAlign = (element.attributes['align'] ?? '').toLowerCase();
     bool isCenter(String align) => align == 'center' || align == 'middle';
     final blockAlign = style.blockAlign;
@@ -393,6 +397,42 @@ class TableHandler extends HtmlElementHandler {
   /// Whether the nearest block-level ancestor that aligns its content is a
   /// `<center>` (`text-align:-webkit-center`), looking no further than the
   /// enclosing table cell.
+  /// The legacy `align` that positions a table in [parent]: the
+  /// parent's own `align`, or for a cell without one (and without an
+  /// author `text-align`), its row's or row group's: Chrome maps `align`
+  /// on `tr`, `tbody`, `thead` and `tfoot` to `text-align:
+  /// -webkit-center` (and `-webkit-left`/`-webkit-right`), which the cells
+  /// inherit and which places their child tables.
+  static String _containerAlign(
+    dom.Element? parent,
+    HtmlRenderContext context,
+  ) {
+    if (parent == null) return '';
+    final own = parent.attributes['align'];
+    if (own != null) return own.trim().toLowerCase();
+    final tag = (parent.localName ?? '').toLowerCase();
+    if (tag != 'td' && tag != 'th') return '';
+    if (context.builder.computedDeclarationsFor(parent)['text-align'] != null) {
+      return '';
+    }
+    for (var node = parent.parent; node != null; node = node.parent) {
+      final name = (node.localName ?? '').toLowerCase();
+      if (name == 'table') break;
+      if (name != 'tr' &&
+          name != 'tbody' &&
+          name != 'thead' &&
+          name != 'tfoot') {
+        continue;
+      }
+      if (context.builder.computedDeclarationsFor(node)['text-align'] != null) {
+        return '';
+      }
+      final align = node.attributes['align'];
+      if (align != null) return align.trim().toLowerCase();
+    }
+    return '';
+  }
+
   static bool _insideCenter(dom.Element element) {
     for (var node = element.parent; node != null; node = node.parent) {
       final tag = node.localName;

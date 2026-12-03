@@ -96,6 +96,11 @@ class BuildSession {
   /// The widest declared fixed-pixel width resolved after responsive CSS.
   double maxDeclaredFixedWidth = 0;
 
+  /// The style of the flex item being built: its box resolves percentage
+  /// margins and padding against the flex container
+  /// ([PercentPadding.fromContainingBlock]).
+  HtmlStyle? flexItemStyle;
+
   /// Records a declared fixed width for the fit-to-width hint.
   void noteFixedWidth(double? px) {
     if (px != null && px.isFinite && px > maxDeclaredFixedWidth) {

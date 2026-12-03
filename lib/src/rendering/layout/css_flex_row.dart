@@ -158,13 +158,16 @@ class _RenderCssFlexRow extends RenderBox
       child = childAfter(box);
       final fontSize = style.resolvedFontSize;
       final rootFontSize = _options.rootFontSize;
+      // Percentages refer to the container's width.
       final padding = style.padding?.resolve(
         fontSize: fontSize,
         rootFontSize: rootFontSize,
+        percentBase: rowWidth,
       );
       final margin = style.margin?.resolve(
         fontSize: fontSize,
         rootFontSize: rootFontSize,
+        percentBase: rowWidth,
       );
       final boxEdges =
           math.max(0, padding?.left ?? 0) +

@@ -33,6 +33,13 @@ class BreakHandler extends HtmlElementHandler {
           _ => null,
         };
     if (clear != 'both' && clear != 'left' && clear != 'right') return [line];
-    return [line, const BlockResult(SizedBox.shrink(), clears: true)];
+    return [
+      line,
+      BlockResult(
+        const SizedBox.shrink(),
+        clears: true,
+        clearSide: clear == 'both' ? null : clear,
+      ),
+    ];
   }
 }

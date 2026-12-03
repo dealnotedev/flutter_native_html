@@ -90,7 +90,10 @@
     not apply takes its place where it is next declared, and a
     width-dependent `@media` can reorder the layers at another width.
     `revert-layer` rolls a property back to the layers below its own; in a
-    `style` attribute it rolls back to the stylesheet's value.
+    `style` attribute it rolls back to the stylesheet's value. An
+    `!important` `revert-layer` rolls back to the important declarations
+    of the layers below it (for important declarations, the later layers)
+    and then to the normal cascade.
   - `@media` nested inside `@supports`, `@layer` or another `@media`.
   - `@container` rules never apply.
   - `@import`, `@namespace`, `@charset`, `@page`, `@keyframes`,

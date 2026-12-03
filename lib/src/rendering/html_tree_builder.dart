@@ -5,6 +5,7 @@ import 'package:html/dom.dart' as dom;
 
 import '../config/html_image_resolver.dart';
 import '../config/html_render_config.dart';
+import '../css/css_values.dart';
 import '../css/html_style.dart';
 import '../css/style_resolver.dart';
 import 'builder/build_session.dart';
@@ -100,10 +101,13 @@ class HtmlTreeBuilder {
 
   /// Authored display keyword after the cascade. Table layout uses this to
   /// distinguish header and footer ordering within [CssDisplay.tableRowGroup].
-  String? displayKeywordFor(dom.Element element) => _session.resolver
-      .computedDeclarationsFor(element)['display']
-      ?.trim()
-      .toLowerCase();
+  /// A two-value `display` is given as its single keyword
+  /// (`block table` is `table`).
+  String? displayKeywordFor(dom.Element element) {
+    final value = _session.resolver.computedDeclarationsFor(element)['display'];
+    if (value == null) return null;
+    return CssValues.displayKeyword(value) ?? value.trim().toLowerCase();
+  }
 
   /// The value the author's CSS (stylesheet or inline) gives [property] on
   /// [element] after the cascade, trimmed and lower-cased; null when unset.

@@ -369,12 +369,48 @@ class CssStylesheet {
       final order = hasLayers
           ? (List.of(matched)..sort(_compareImportant))
           : matched;
+      // For an important `revert-layer`: each property's important value
+      // (and pending shorthand) before the layer that set it last.
+      Map<String, (int, String?, String?)>? importantBefore;
       for (final rule in order) {
         final declarations = rule.declarations;
         final flagged = declarations.important;
         if (flagged.isEmpty) continue;
         declarations.values.forEach((property, value) {
           if (!flagged.contains(property)) return;
+          if (hasLayers) {
+            final before = (importantBefore ??= {})[property];
+            if (before == null || before.$1 != rule.layer) {
+              importantBefore![property] = (
+                rule.layer,
+                important[property],
+                importantPending[property],
+              );
+            }
+            if (_isRevertLayer(value)) {
+              // Important layers come in reverse order: below this layer
+              // are the important declarations of the layers placed after
+              // it and, under all of them, the normal declarations.
+              final (_, previous, previousPending) =
+                  importantBefore![property]!;
+              if (previous != null) {
+                important.remove(property);
+                important[property] = previous;
+                if (previousPending == null) {
+                  importantPending.remove(property);
+                } else {
+                  importantPending[property] = previousPending;
+                }
+                return;
+              }
+              if (normal.containsKey(property)) {
+                // No important value below: the normal cascade applies.
+                important.remove(property);
+                importantPending.remove(property);
+                return;
+              }
+            }
+          }
           important.remove(property);
           important[property] = value;
           _replacePending(importantPending, property, declarations);

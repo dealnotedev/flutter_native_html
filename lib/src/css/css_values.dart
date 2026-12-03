@@ -195,19 +195,73 @@ abstract final class CssValues {
 
   // --- Keyword properties ---
 
+  /// The `display` [value] as the single keyword it is equivalent to, in
+  /// lower case: the two-value syntax of CSS Display 3 maps to the legacy
+  /// keywords (`block flow-root` is `flow-root`, `inline flex` is
+  /// `inline-flex`, `block list-item` is `list-item`), and a list item
+  /// whose inside is `flow-root` is `flow-root list-item`. Null for a
+  /// value that is not a valid `display`.
+  static String? displayKeyword(String value) {
+    final single = keyword(value);
+    if (single != null) {
+      // `flow` alone is `block flow`; Chrome has no run-in boxes.
+      return switch (single) {
+        'flow' => 'block',
+        'run-in' => null,
+        _ => single,
+      };
+    }
+    final parts = words(value);
+    if (parts.length < 2 || parts.length > 3) return null;
+    String? outside;
+    String? inside;
+    var listItem = false;
+    for (final part in parts) {
+      final word = ident(part);
+      switch (word) {
+        case 'block' || 'inline' when outside == null:
+          outside = word;
+        case 'flow' || 'flow-root' || 'table' || 'flex' || 'grid' || 'ruby'
+            when inside == null:
+          inside = word;
+        case 'list-item' when !listItem:
+          listItem = true;
+        default:
+          return null;
+      }
+    }
+    if (listItem) {
+      // `list-item` combines only with an outside and `flow`/`flow-root`.
+      if (inside != null && inside != 'flow' && inside != 'flow-root') {
+        return null;
+      }
+      if (outside == 'inline') return null;
+      return inside == 'flow-root' ? 'flow-root list-item' : 'list-item';
+    }
+    final inline = outside == 'inline';
+    return switch (inside ?? 'flow') {
+      'flow' => inline ? 'inline' : 'block',
+      'flow-root' => inline ? 'inline-block' : 'flow-root',
+      'table' => inline ? 'inline-table' : 'table',
+      'flex' => inline ? 'inline-flex' : 'flex',
+      'grid' => inline ? 'inline-grid' : 'grid',
+      _ => null,
+    };
+  }
+
   /// `display`, or null for a value the renderer does not support (it is
   /// then dropped, so an earlier fallback applies). A grid container is
   /// laid out as a block (an inline one, and an inline flex container, as
   /// an inline-block): its items stack, but it keeps the box behaviour of
   /// its display type (a new formatting context, an atomic inline). See
   /// [renderedAsDisplayed] for `@supports`.
-  static CssDisplay? display(String value) => switch (keyword(value)) {
+  static CssDisplay? display(String value) => switch (displayKeyword(value)) {
     'none' => CssDisplay.none,
     'inline' => CssDisplay.inline,
     'inline-block' || 'inline-flex' || 'inline-grid' => CssDisplay.inlineBlock,
     'block' || 'flow-root' || 'grid' => CssDisplay.block,
     'flex' => CssDisplay.flex,
-    'list-item' => CssDisplay.listItem,
+    'list-item' || 'flow-root list-item' => CssDisplay.listItem,
     'table' => CssDisplay.table,
     // An inline-level table flows in line with siblings (treated like
     // inline-block: content-sized, horizontal flow).
@@ -224,10 +278,11 @@ abstract final class CssValues {
   /// for: false for grid containers and inline flex containers, which are
   /// accepted but laid out as blocks and inline-blocks (so
   /// `@supports (display: grid)` is false).
-  static bool renderedAsDisplayed(String value) => switch (keyword(value)) {
-    'grid' || 'inline-grid' || 'inline-flex' => false,
-    _ => true,
-  };
+  static bool renderedAsDisplayed(String value) =>
+      switch (displayKeyword(value)) {
+        'grid' || 'inline-grid' || 'inline-flex' => false,
+        _ => true,
+      };
 
   /// `text-align`. `start` and `end` stay logical: the style resolver
   /// resolves them against the element's direction (and `match-parent`

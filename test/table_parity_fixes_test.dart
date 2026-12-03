@@ -5,6 +5,7 @@
 // of 14px text is 14px high.
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/semantics.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/rendering/layout/css_table/render_css_table.dart';
@@ -33,6 +34,21 @@ Future<void> _pump(WidgetTester tester, String html, {double width = 600}) =>
 
 Rect _rect(WidgetTester tester, String text) =>
     tester.getRect(find.text(text, findRichText: true));
+
+/// The global box of the glyphs of [text] (not of the whole paragraph).
+Rect _glyphs(WidgetTester tester, String text) {
+  final paragraph = tester.renderObject<RenderParagraph>(
+    find.textContaining(text, findRichText: true).first,
+  );
+  final start = paragraph.text.toPlainText().indexOf(text);
+  final box = paragraph
+      .getBoxesForSelection(
+        TextSelection(baseOffset: start, extentOffset: start + text.length),
+      )
+      .first
+      .toRect();
+  return paragraph.localToGlobal(box.topLeft) & box.size;
+}
 
 RenderCssTable _table(WidgetTester tester, {int index = 0}) => tester
     .renderObjectList<RenderCssTable>(find.byType(CssTable))
@@ -271,6 +287,79 @@ void main() {
         _rect(tester, 'A much longer caption than the table').width,
         lessThanOrEqualTo(98),
       );
+    });
+
+    testWidgets('caption text is centred over the table', (tester) async {
+      // Chrome's `caption { text-align: -webkit-center }`: "CapA" (56px)
+      // is centred in the 300px table, also when the table is centred, and
+      // `align=right` only sets the caption side (Chrome ignores `right`).
+      await _pump(
+        tester,
+        '<table width="300" $_flat><caption>CapA</caption><tr><td>x</td>'
+        '</tr></table>'
+        '<table width="300" align="center" $_flat><caption>CapB</caption>'
+        '<tr><td>y</td></tr></table>'
+        '<table width="300" $_flat><caption align="right">CapC</caption>'
+        '<tr><td>z</td></tr></table>',
+      );
+      expect(_glyphs(tester, 'CapA').left, (300 - 56) / 2);
+      expect(_glyphs(tester, 'CapB').left, 150 + (300 - 56) / 2);
+      expect(_glyphs(tester, 'CapC').left, (300 - 56) / 2);
+    });
+  });
+
+  group('row alignment', () {
+    for (final (name, table, left) in [
+      ('a fixed-width table', '<table width="200" $_flat>', 200.0),
+      ('an auto-width table', '<table $_flat>', (600 - 56) / 2),
+      (
+        'a table with a max-width',
+        '<table style="max-width:516px;min-width:220px;padding-bottom:20px" '
+            '$_flat>',
+        (600 - 220) / 2,
+      ),
+    ]) {
+      testWidgets('<tr align=center> centres $name in its cells', (
+        tester,
+      ) async {
+        // Chrome: the row's align is -webkit-center, which the cell
+        // inherits and which centres the table in it.
+        await _pump(
+          tester,
+          '<table width="100%" $_flat><tr align="center"><td>$table<tr>'
+          '<td>Cell</td></tr></table></td></tr></table>',
+        );
+        expect(_rect(tester, 'Cell').left, left);
+      });
+    }
+
+    for (final display in ['table', 'block']) {
+      testWidgets('an auto-width table around a display:$display cell '
+          'shrinks to it', (tester) async {
+        // Chrome: the anonymous cell, and so the table, is as wide as the
+        // button (2 * 14 + 2 * 16 + 2), its text at 1 + 16 (the mobile
+        // button pattern in a shrink-to-fit link).
+        await _pump(
+          tester,
+          '<div style="width:300px"><a style="display:inline-block">'
+          '<table><tr><td style="display:$display;padding:7px 16px;'
+          'border:1px solid;text-align:center">OK</td></tr></table></a>'
+          '</div>',
+        );
+        expect(_glyphs(tester, 'OK').left, 17);
+      });
+    }
+
+    testWidgets('an author text-align on the cell wins over the row', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        '<table width="100%" $_flat><tr align="center">'
+        '<td style="text-align:left"><table width="200" $_flat><tr>'
+        '<td>Cell</td></tr></table></td></tr></table>',
+      );
+      expect(_rect(tester, 'Cell').left, 0);
     });
   });
 

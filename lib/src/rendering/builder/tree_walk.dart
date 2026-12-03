@@ -4,6 +4,7 @@ import 'package:html/dom.dart' as dom;
 import '../../css/html_style.dart';
 import '../html_build_result.dart';
 import '../html_render_context.dart';
+import '../layout/block_column.dart';
 import 'build_session.dart';
 import 'margin_collapse.dart';
 import 'predicates.dart';
@@ -36,46 +37,43 @@ class TreeWalk {
     final run = flowed.margins;
     final own = ownMarginsOf(style, session.rootStyle.resolvedFontSize);
     final shares = !blocks.establishesFormattingContext(body);
-    double positive(HtmlCollapsedMargin margin) =>
-        margin.size > 0 ? margin.size : 0;
+    final rootFontSize = session.rootStyle.resolvedFontSize;
+    HtmlCollapsedMargin out(HtmlCollapsedMargin margin) =>
+        throughBox(margin, style, rootFontSize);
     Widget content;
-    var insideTop = 0.0;
-    var insideBottom = 0.0;
-    var outsideTop = 0.0;
-    var outsideBottom = 0.0;
+    var insideTop = HtmlCollapsedMargin.zero;
+    var insideBottom = HtmlCollapsedMargin.zero;
+    var outsideTop = HtmlCollapsedMargin.zero;
+    var outsideBottom = HtmlCollapsedMargin.zero;
     if (shares && run.isEmpty && canCollapseThrough(style)) {
       content = flowed.widget(top: false, bottom: false);
-      insideTop = positive(
-        own.top.collapseWith(own.bottom).collapseWith(run.leading),
-      );
+      insideTop = own.top
+          .collapseWith(own.bottom)
+          .collapseWith(out(run.leading));
     } else {
       final passTop = shares && passesTopMargin(style);
       final passBottom =
           shares && passesBottomMargin(style) && !(run.isEmpty && passTop);
       content = flowed.widget(top: !passTop, bottom: !passBottom);
       if (passTop) {
-        insideTop = positive(own.top.collapseWith(run.leading));
+        insideTop = own.top.collapseWith(out(run.leading));
       } else {
-        outsideTop = positive(own.top);
+        outsideTop = own.top;
       }
       if (passBottom) {
-        insideBottom = positive(own.bottom.collapseWith(run.trailing));
+        insideBottom = own.bottom.collapseWith(out(run.trailing));
       } else {
-        outsideBottom = positive(own.bottom);
+        outsideBottom = own.bottom;
       }
     }
-    if (insideTop > 0 || insideBottom > 0) {
-      content = Padding(
-        padding: EdgeInsets.only(top: insideTop, bottom: insideBottom),
-        child: content,
-      );
-    }
-    final box = session.boxes.decorate(content, style, verticalMargins: false);
-    if (outsideTop == 0 && outsideBottom == 0) return box;
-    return Padding(
-      padding: EdgeInsets.only(top: outsideTop, bottom: outsideBottom),
-      child: box,
+    // Negative margins at the canvas edges take no space.
+    content = withVerticalMargins(
+      content,
+      top: insideTop,
+      bottom: insideBottom,
     );
+    final box = session.boxes.decorate(content, style, verticalMargins: false);
+    return withVerticalMargins(box, top: outsideTop, bottom: outsideBottom);
   }
 
   /// Builds all child nodes of [element] into a flat result list. [inherited]

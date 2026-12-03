@@ -758,7 +758,8 @@ class StyleResolver {
     if (result.borderCollapse == true &&
         result.padding != null &&
         (result.display == CssDisplay.table ||
-            declarations['display']?.toLowerCase() == 'inline-table')) {
+            CssValues.displayKeyword(declarations['display'] ?? '') ==
+                'inline-table')) {
       result = result.merge(const HtmlStyle(resets: {'padding'}));
     }
     // An opaque background of its own covers the bitmap behind it: a white
@@ -1203,7 +1204,10 @@ class StyleResolver {
     // the table box itself (handled separately) and must NOT become a text-align
     // that would inherit into and centre the cells' text. On replaced
     // elements it floats or aligns vertically; on <hr> it sets the margins.
-    final align = tag == 'table' || tag == 'hr' ? null : attrs['align'];
+    // On <caption> it only sets caption-side (read by the table layout).
+    final align = tag == 'table' || tag == 'hr' || tag == 'caption'
+        ? null
+        : attrs['align'];
     if (align != null && _replacedAlignTags.contains(tag)) {
       // Chrome's mapping (HTMLElement::ApplyAlignmentAttributeToStyle).
       switch (align.trim().toLowerCase()) {

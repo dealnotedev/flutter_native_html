@@ -123,9 +123,11 @@ double? resolveAbsoluteLength(
 
 /// The percentage sides of [edges] as fractions of the containing width
 /// (the percentage part of a linear `calc()` side included).
-EdgeInsets percentPadding(CssEdges? edges) {
+EdgeInsets percentPadding(CssEdges? edges, {bool negative = false}) {
   double f(CssLength? v) => v?.unit == CssLengthUnit.percent
-      ? (v!.value / 100).clamp(0.0, double.infinity)
+      ? negative
+            ? v!.value / 100
+            : (v!.value / 100).clamp(0.0, double.infinity)
       : v?.expression?.linear?.fraction ?? 0;
   return EdgeInsets.fromLTRB(
     f(edges?.left),

@@ -47,12 +47,16 @@ class FloatLayout {
       ];
     }
     final outer = _outerWidth(ctx.style);
-    final available = session.availableWidth;
-    if (outer != null && available.isFinite && available > 0) {
+    if (outer != null) {
       // A float of a fixed width is a float column: the blocks after it
-      // flow beside it when it leaves them most of the line, and it does
-      // not separate the margins of the blocks around it.
+      // flow beside it while there is room, and it does not separate the
+      // margins of the blocks around it.
       final side = ctx.style.float!;
+      final available = session.availableWidth;
+      final clear = session.resolver
+          .computedDeclarationsFor(element)['clear']
+          ?.trim()
+          .toLowerCase();
       return [
         ColumnResult(
           FillWidth(
@@ -64,9 +68,14 @@ class FloatLayout {
               child: session.blocks.buildBlock(element, ctx),
             ),
           ),
-          (outer / available * 100).clamp(1.0, 100.0),
+          // The share of the line it takes in a row of columns.
+          available.isFinite && available > 0
+              ? (outer / available * 100).clamp(1.0, 100.0)
+              : 100.0,
           float: side,
           floatWidth: outer,
+          exactFloat: true,
+          clear: clear,
         ),
       ];
     }
@@ -106,15 +115,15 @@ class FloatLayout {
     return px + box + side(style.margin?.left) + side(style.margin?.right);
   }
 
-  /// A lone legacy float column (`<table align="left">` around an image) of
-  /// known width that leaves most of the line to the content after it.
-  bool isNarrowFloat(ColumnResult column) {
+  /// A float column the content after it can flow beside: a CSS float of
+  /// a fixed width, or a legacy float column (`<table align="left">`
+  /// around an image) of known width that leaves most of the line.
+  bool isFloatable(ColumnResult column) {
     final width = column.floatWidth;
-    return column.float != null &&
-        width != null &&
-        width > 0 &&
-        (!session.availableWidth.isFinite ||
-            width <= session.availableWidth / 2);
+    if (column.float == null || width == null || width <= 0) return false;
+    return column.exactFloat ||
+        !session.availableWidth.isFinite ||
+        width <= session.availableWidth / 2;
   }
 }
 
@@ -135,11 +144,11 @@ class FlowFloats {
   /// The block's widgets, top to bottom.
   final List<Widget> children = [];
 
-  // While a legacy float is open, the content after it collects here and
-  // becomes a FloatFlow beside/below it.
+  // While a float flow is open, the content after its floats (and the
+  // CSS floats among that content) collects here and becomes a FloatFlow.
   final _floatChildren = <Widget>[];
   late List<Widget> _target = children;
-  ColumnResult? _activeFloat;
+  List<ColumnResult>? _openFloats;
   final _floats = <FloatResult>[];
   // A run of percent-width inline-block columns (MJML `mj-column-per-N`): lay
   // them out side by side in a Row when their widths fit (sum <= ~100%), or
@@ -275,6 +284,13 @@ class FlowFloats {
   void flushColumns() {
     final columns = _columns;
     if (columns.isEmpty) return;
+    if (columns.every((c) => c.exactFloat)) {
+      // CSS floats with nothing after them: placed by the float flow.
+      _openFloats = List.of(columns);
+      columns.clear();
+      endFloat();
+      return;
+    }
     if (columns.length > 1 &&
         columns.first.float != null &&
         columns.every(
@@ -337,35 +353,68 @@ class FlowFloats {
     columns.clear();
   }
 
-  /// A lone narrow float column followed by content floats beside it, the
-  /// way an `align="left"` image table lets the next text wrap around it.
-  ColumnResult? loneFloat() =>
-      _activeFloat == null &&
-          _columns.length == 1 &&
-          _layout.isNarrowFloat(_columns.single)
-      ? _columns.single
-      : null;
+  /// The pending float columns the content after them flows beside, the
+  /// way an `align="left"` image table lets the next text wrap around it:
+  /// one narrow float column, or a run of CSS floats of fixed widths.
+  List<ColumnResult>? pendingFloats() {
+    if (_openFloats != null || _columns.isEmpty) return null;
+    if (!_columns.every(_layout.isFloatable)) return null;
+    if (_columns.length > 1 && !_columns.every((c) => c.exactFloat)) {
+      return null;
+    }
+    return List.of(_columns);
+  }
 
-  /// Opens [float]: the content after it collects beside it.
-  void startFloat(ColumnResult float) {
+  /// Whether a float flow is open: content goes beside its floats.
+  bool get floatOpen => _openFloats != null;
+
+  /// Whether [column] floats in the open float flow, beside or below the
+  /// floats and content already in it (a CSS float of a fixed width).
+  bool joinsFloat(ColumnResult column) =>
+      _openFloats != null && column.exactFloat && _layout.isFloatable(column);
+
+  /// Adds [column], a float, to the open float flow.
+  void floatInto(ColumnResult column) => _floatChildren.add(_floatItem(column));
+
+  static Widget _floatItem(ColumnResult column) => FloatFlowItem(
+    float: column.float,
+    width: column.floatWidth,
+    halfLine: !column.exactFloat,
+    clear: FloatClear.parse(column.clear),
+    child: column.widget,
+  );
+
+  /// Opens a float flow with [floats]: the content after them collects
+  /// beside them.
+  void startFloat(List<ColumnResult> floats) {
     _columns.clear();
-    _activeFloat = float;
+    _openFloats = floats;
     _target = _floatChildren;
   }
 
-  /// Closes the open float, if any, into a [FloatFlow] in the block.
+  /// Closes the open float flow, if any, into a [FloatFlow] in the block.
   void endFloat() {
-    final float = _activeFloat;
-    if (float == null) return;
+    final floats = _openFloats;
+    if (floats == null) return;
     final content = [..._floatChildren];
     _floatChildren.clear();
-    _activeFloat = null;
+    _openFloats = null;
     _target = children;
+    final first = floats.first;
     children.add(
       FloatFlow(
-        floatWidth: float.floatWidth!,
-        right: float.float == 'right',
-        children: [float.widget, ...content],
+        floatWidth: first.floatWidth,
+        right: first.float == 'right',
+        exactWidth: first.exactFloat,
+        children: [
+          // A lone float keeps the flow's own float settings.
+          if (floats.length == 1 && first.clear == null)
+            first.widget
+          else
+            _floatItem(first),
+          for (final float in floats.skip(1)) _floatItem(float),
+          ...content,
+        ],
       ),
     );
   }

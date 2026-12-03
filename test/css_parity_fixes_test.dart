@@ -175,6 +175,34 @@ void main() {
       expect(unlayered.color, const Color(0xff00ff00));
     });
 
+    test('an important revert-layer rolls back below its layer', () {
+      // Chrome: green. The important layers run in reverse order, and with
+      // no important value below layer b the normal cascade applies.
+      final toNormal = _style(
+        '<p id="t">x</p>',
+        css:
+            '@layer a { p { color: #00ff00 } } '
+            '@layer b { p { color: red !important; '
+            'color: revert-layer !important } }',
+      );
+      expect(toNormal.color, const Color(0xff00ff00));
+      // An important value of a lower-priority layer (b is below a for
+      // important declarations) is what a's revert-layer rolls back to.
+      final toImportant = _style(
+        '<p id="t">x</p>',
+        css:
+            '@layer a { p { color: revert-layer !important } } '
+            '@layer b { p { color: #0000ff !important } }',
+      );
+      expect(toImportant.color, const Color(0xff0000ff));
+      // Nothing below: revert-layer acts as revert (the inherited colour).
+      final none = _style(
+        '<div style="color:#00ff00"><p id="t">x</p></div>',
+        css: '@layer a { p { color: revert-layer !important } }',
+      );
+      expect(none.color, const Color(0xff00ff00));
+    });
+
     test('a reverted link colour is the user-agent link colour', () {
       for (final css in [
         'a { color: #ff0000 } a.x { color: revert }',
@@ -389,6 +417,69 @@ void main() {
       expect(
         await textLeft(tester, '<div style="margin-left:10%">Text</div>'),
         40,
+      );
+    });
+
+    testWidgets('a negative percentage margin moves the box out', (
+      tester,
+    ) async {
+      // Chrome, 400px: 40 - 20 and 40 - 30.
+      expect(
+        await textLeft(
+          tester,
+          '<div style="margin-left:-5%;padding-left:40px">Text</div>',
+        ),
+        20,
+      );
+      expect(
+        await textLeft(
+          tester,
+          '<div style="margin-left:calc(-5% - 10px);padding-left:40px">'
+          'Text</div>',
+        ),
+        10,
+      );
+    });
+
+    testWidgets("a flex item's percentages refer to the flex container", (
+      tester,
+    ) async {
+      // Chrome, 400px: the item's own width does not matter.
+      for (final (html, chrome) in [
+        ('<div style="display:flex"><div style="margin-left:50%">Text', 200.0),
+        (
+          '<div style="display:flex;width:300px">'
+              '<div style="margin-left:10%">Text',
+          30.0,
+        ),
+        (
+          '<div style="display:flex"><div '
+              'style="width:100px;margin-left:calc(10% + 5px)">Text',
+          45.0,
+        ),
+        (
+          '<div style="display:flex"><div '
+              'style="padding-left:max(10px,10%)">Text',
+          40.0,
+        ),
+        ('<div style="display:flex"><div style="padding-left:10%">Text', 40.0),
+      ]) {
+        expect(await textLeft(tester, html), chrome, reason: html);
+      }
+    });
+
+    testWidgets('a flex item follows its container when it is resized', (
+      tester,
+    ) async {
+      const html =
+          '<div style="display:flex"><div style="padding-left:10%">Text';
+      expect(await textLeft(tester, html), 40);
+      // The same render objects, laid out at another width.
+      await tester.pumpWidget(_view(html, size: const Size(300, 800)));
+      await tester.pump();
+      expect(
+        tester.getTopLeft(find.textContaining('Text', findRichText: true)).dx,
+        30,
       );
     });
   });

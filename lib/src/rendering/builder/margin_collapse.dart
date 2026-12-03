@@ -29,14 +29,25 @@ import '../../css/css_length.dart';
 import '../../css/html_style.dart';
 import '../html_build_result.dart';
 
-/// The margin [length] of a box with [style], in logical px; `auto` and
-/// percentages count as zero, as [CssEdges.resolve] draws them.
+/// The margin [length] of a box with [style]: `auto` counts as zero, and a
+/// percentage (alone or in a math function) resolves against the
+/// containing block's width during layout.
 HtmlCollapsedMargin marginOf(
   CssLength? length,
   HtmlStyle style,
   double rootFontSize,
 ) {
   if (length == null) return HtmlCollapsedMargin.zero;
+  if (length.hasPercentage) {
+    if (length.unit == CssLengthUnit.percent && length.value == 0) {
+      return HtmlCollapsedMargin.zero;
+    }
+    return HtmlCollapsedMargin.relative(
+      length,
+      fontSize: style.resolvedFontSize,
+      rootFontSize: rootFontSize,
+    );
+  }
   final px = length.resolve(
     fontSize: style.resolvedFontSize,
     rootFontSize: rootFontSize,
@@ -54,6 +65,46 @@ HtmlBlockMargins ownMarginsOf(HtmlStyle style, double rootFontSize) =>
       top: marginOf(style.margin?.top, style, rootFontSize),
       bottom: marginOf(style.margin?.bottom, style, rootFontSize),
     );
+
+/// [margin], a margin of the first or last child of a box with [style]
+/// that collapses through the box's top or bottom edge, as a margin of the
+/// box's own containing block: its percentages resolve against the box's
+/// content width (its fixed `width`, or its containing block's width less
+/// its horizontal margins, borders and padding).
+HtmlCollapsedMargin throughBox(
+  HtmlCollapsedMargin margin,
+  HtmlStyle style,
+  double rootFontSize,
+) {
+  if (!margin.dependsOnWidth) return margin;
+  final fontSize = style.resolvedFontSize;
+  double px(CssLength? length) {
+    if (length == null || length.isAuto || length.hasPercentage) return 0;
+    final value = length.resolve(
+      fontSize: fontSize,
+      rootFontSize: rootFontSize,
+    );
+    return value != null && value.isFinite ? value : 0;
+  }
+
+  final padding = px(style.padding?.left) + px(style.padding?.right);
+  final borders = _border(style.borders?.left) + _border(style.borders?.right);
+  final width = style.width;
+  if (width != null &&
+      !width.isAuto &&
+      !width.hasPercentage &&
+      style.display != CssDisplay.tableCell) {
+    final declared = px(width);
+    return margin.within(
+      width: style.boxSizing == CssBoxSizing.borderBox
+          ? declared - padding - borders
+          : declared,
+    );
+  }
+  return margin.within(
+    inset: px(style.margin?.left) + px(style.margin?.right) + padding + borders,
+  );
+}
 
 /// Whether the content of a box with [style] shares its block formatting
 /// context, so that the margins of its first and last children can adjoin
@@ -116,20 +167,22 @@ class MarginRun {
 
   /// Collapses [top] (the top margin of the box about to be placed, zero
   /// for a line box) with the margins pending above it and returns the
-  /// space to leave before the box (negative: the box overlaps the one
-  /// above it). Before the run's first box the margin
-  /// becomes the run's [leading] margin instead, and the space is zero.
-  double place([HtmlCollapsedMargin top = HtmlCollapsedMargin.zero]) {
+  /// margin to leave before the box (negative: the box overlaps the one
+  /// above it). Before the run's first box the margin becomes the run's
+  /// [leading] margin instead, and the space is zero.
+  HtmlCollapsedMargin place([
+    HtmlCollapsedMargin top = HtmlCollapsedMargin.zero,
+  ]) {
     final margin = _pending.collapseWith(top);
     _pending = HtmlCollapsedMargin.zero;
     if (!_started) {
       _started = true;
       _leading = margin;
-      return 0;
+      return HtmlCollapsedMargin.zero;
     }
     // A negative collapsed margin overlaps the boxes: the flow draws the
     // next box that much higher.
-    return margin.size;
+    return margin;
   }
 
   /// Records [bottom], the bottom margin of the box just placed.
@@ -143,6 +196,10 @@ class MarginRun {
   /// Whether no box has been placed: the run's margins all collapse into
   /// one ([leading] and [trailing] are then the same margin).
   bool get isEmpty => !_started;
+
+  /// The margin collapsed so far below the last box placed (or, before
+  /// the first, above the run).
+  HtmlCollapsedMargin get pending => _pending;
 
   /// The margin above the run's first box.
   HtmlCollapsedMargin get leading => _started ? _leading : _pending;
