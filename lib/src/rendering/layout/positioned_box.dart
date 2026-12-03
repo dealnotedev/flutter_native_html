@@ -127,6 +127,22 @@ class RenderCssRelativePosition extends RenderProxyBox {
        _zIndex = zIndex, // ignore: prefer_initializing_formals
        super(child);
 
+  /// How many of these boxes are attached: without any, no flow searches
+  /// its blocks for one ([cssPaintLayerOf]).
+  static int _attached = 0;
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _attached++;
+  }
+
+  @override
+  void detach() {
+    _attached--;
+    super.detach();
+  }
+
   CssBoxOffsets _offsets;
 
   /// The box's offsets.
@@ -269,7 +285,11 @@ int? cssPaintLayerOf(RenderBox box, {bool deep = true}) {
   // with `z-index` `auto` or above, which paints over the boxes after the
   // block: the block is painted (and hit) with the positioned boxes, which
   // its normal-flow content does not overlap.
-  return deep && _holdsPositioned(box) ? 0 : null;
+  return deep &&
+          RenderCssRelativePosition._attached > 0 &&
+          _holdsPositioned(box)
+      ? 0
+      : null;
 }
 
 /// Marks a box that draws an outline: the flow it is in paints it after
