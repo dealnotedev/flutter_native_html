@@ -220,6 +220,34 @@ void main() {
     expect(links.single.isDeceptive, isTrue);
   });
 
+  testWidgets('a blocked placeholder that keeps the box uses the map', (
+    tester,
+  ) async {
+    final host = _Host();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Material(
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 200,
+              child: HtmlEmailView(
+                html:
+                    '<img src="https://img.example/nav.png" width="200" '
+                    'height="100" alt="Navigation" usemap="#m">'
+                    '<map name="m">$_areas</map>',
+                config: host.config(),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final origin = tester.getTopLeft(find.byType(HtmlEmailView));
+    await tester.tapAt(origin + const Offset(100, 50));
+    expect(host.taps, ['https://example.com/circle']);
+  });
+
   testWidgets('maps are found case-insensitively and by id', (tester) async {
     final host = _Host();
     final rect = await _pump(
