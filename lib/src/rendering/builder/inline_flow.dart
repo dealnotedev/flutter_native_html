@@ -11,6 +11,7 @@ import '../html_render_context.dart';
 import '../link_detector.dart';
 import '../link_gestures.dart';
 import '../text_wrapping.dart';
+import '../layout/inline_typography.dart';
 import 'build_session.dart';
 import 'predicates.dart';
 import 'text_style_application.dart';
@@ -89,6 +90,8 @@ class InlineFlow {
           wrapping,
           link,
           link == null ? null : links.linkRecognizer(link),
+          caps: inherited.fontVariantCaps,
+          keepAll: inherited.wordBreak == CssWordBreak.keepAll,
         );
 
     // `capitalize` starts no word inside one that an inline element split
@@ -208,8 +211,10 @@ class InlineFlow {
     TextStyle style,
     TextWrapping? wrapping,
     HtmlLinkTarget? link,
-    HtmlLinkRecognizer? recognizer,
-  ) {
+    HtmlLinkRecognizer? recognizer, {
+    CssFontVariantCaps? caps,
+    bool keepAll = false,
+  }) {
     final cursor = link == null ? null : SystemMouseCursors.click;
     final hover = link != null && link.hasHover
         ? linkHoverCallbacks(link, recognizer!)
@@ -217,10 +222,22 @@ class InlineFlow {
     // `<wbr>` and soft hyphens stay in the text but not in the spoken label.
     final label = link == null ? null : stripInvisibleBreaks(value);
     final semanticsLabel = label == value ? null : label;
-    return InlineResult(
-      wrapping == null
+    TextSpan span(String text, {String? copyText, TextStyle? style}) {
+      if (copyText != null) {
+        return CopyAsTextSpan(
+          copyText: copyText,
+          wrapping: wrapping,
+          text: text,
+          style: style,
+          recognizer: recognizer,
+          mouseCursor: cursor,
+          onEnter: hover?.onEnter,
+          onExit: hover?.onExit,
+        );
+      }
+      return wrapping == null
           ? TextSpan(
-              text: value,
+              text: text,
               style: style,
               recognizer: recognizer,
               mouseCursor: cursor,
@@ -230,15 +247,37 @@ class InlineFlow {
             )
           : WrappingTextSpan(
               wrapping: wrapping,
-              text: value,
+              text: text,
               style: style,
               recognizer: recognizer,
               mouseCursor: cursor,
               onEnter: hover?.onEnter,
               onExit: hover?.onExit,
               semanticsLabel: semanticsLabel,
-            ),
-    );
+            );
+    }
+
+    // Small capitals the font lacks: smaller capitals (Chrome's synthesis).
+    if (wantsSmallCaps(caps) && !fontHasSmallCaps(style)) {
+      final pieces = synthesizedSmallCaps(
+        value,
+        style.fontSize ?? 14,
+        caps!,
+        (text, copyText, style) => span(text, copyText: copyText, style: style),
+      );
+      if (pieces != null) {
+        return InlineResult(TextSpan(style: style, children: pieces));
+      }
+    }
+    if (keepAll) {
+      final joined = keepAllText(value);
+      if (joined != null) {
+        return InlineResult(
+          span(joined.text, copyText: joined.copyText, style: style),
+        );
+      }
+    }
+    return InlineResult(span(value, style: style));
   }
 
   /// The target of an auto-detected link. Static, so the description closure

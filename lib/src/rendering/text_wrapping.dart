@@ -57,6 +57,30 @@ TextSpan copyTextSpan(
       semanticsLabel: semanticsLabel,
     );
   }
+  if (span is CopyAsTextSpan) {
+    // Trimmed or split text keeps the copy text of what is left, when the
+    // two line up code unit for code unit.
+    final old = span.text!;
+    final value = text ?? old;
+    final at = old.indexOf(value);
+    if (span.copyText.length == old.length && at >= 0) {
+      return CopyAsTextSpan(
+        copyText: span.copyText.substring(at, at + value.length),
+        wrapping: span.wrapping,
+        preserveWhitespace: span.preserveWhitespace,
+        text: value,
+        children: children ?? span.children,
+        style: span.style,
+        recognizer: recognizer ?? span.recognizer,
+        mouseCursor: cursor ?? span.mouseCursor,
+        onEnter: span.onEnter,
+        onExit: span.onExit,
+        semanticsLabel: semanticsLabel ?? span.semanticsLabel,
+        locale: span.locale,
+        spellOut: span.spellOut,
+      );
+    }
+  }
   return WrappingTextSpan(
     wrapping: span is WrappingTextSpan ? span.wrapping : null,
     preserveWhitespace: preservesWhitespace(span),

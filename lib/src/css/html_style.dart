@@ -46,7 +46,51 @@ class CssTabSize {
   String toString() => spaces != null ? 'CssTabSize($spaces)' : '$length';
 }
 
-/// CSS `text-transform` values.
+/// A computed CSS `text-indent`: the indentation of the first line of a
+/// block's text.
+@immutable
+class CssTextIndent {
+  /// Indents by [length] (negative for a hanging first line); [hanging]
+  /// indents every line but the first instead, and [eachLine] also the
+  /// first line after each forced line break.
+  const CssTextIndent(
+    this.length, {
+    this.hanging = false,
+    this.eachLine = false,
+  });
+
+  /// No indentation.
+  static const CssTextIndent zero = CssTextIndent(CssLength.zero);
+
+  /// The indentation: px (font-relative units already resolved), or a
+  /// percentage of the block's content width.
+  final CssLength length;
+
+  /// The `hanging` keyword.
+  final bool hanging;
+
+  /// The `each-line` keyword.
+  final bool eachLine;
+
+  /// Whether this indents nothing.
+  bool get isZero => length.value == 0 && !length.isCalc;
+
+  @override
+  bool operator ==(Object other) =>
+      other is CssTextIndent &&
+      other.length == length &&
+      other.hanging == hanging &&
+      other.eachLine == eachLine;
+
+  @override
+  int get hashCode => Object.hash(length, hanging, eachLine);
+
+  @override
+  String toString() =>
+      'CssTextIndent($length${hanging ? ' hanging' : ''}'
+      '${eachLine ? ' each-line' : ''})';
+}
+
 /// CSS `text-transform` values.
 enum CssTextTransform {
   /// `none`.
@@ -116,8 +160,9 @@ enum CssBorderStyle {
   bool get isNone => this == none || this == hidden;
 }
 
-/// CSS `font-variant-caps` values. Parsed into [HtmlStyle.fontVariantCaps];
-/// not yet rendered.
+/// CSS `font-variant-caps` values ([HtmlStyle.fontVariantCaps]), drawn
+/// with the font's OpenType features; small capitals a font lacks are
+/// synthesized as smaller capitals.
 enum CssFontVariantCaps {
   normal,
   smallCaps,
@@ -137,8 +182,9 @@ enum CssNumericSpacing { proportional, tabular }
 /// The fraction style of `font-variant-numeric`.
 enum CssNumericFraction { diagonal, stacked }
 
-/// A computed `font-variant-numeric` value. Parsed into
-/// [HtmlStyle.fontVariantNumeric]; not yet rendered.
+/// A computed `font-variant-numeric` value ([HtmlStyle.fontVariantNumeric]),
+/// drawn with the font's OpenType features (`lnum`, `onum`, `pnum`, `tnum`,
+/// `frac`, `afrc`, `ordn`, `zero`).
 @immutable
 class CssFontVariantNumeric {
   /// Creates a value; every part defaults to `normal`.
@@ -441,6 +487,9 @@ class HtmlStyle {
     this.lineHeight,
     this.lineHeightPx,
     this.letterSpacing,
+    this.wordSpacing,
+    this.textShadows,
+    this.textIndent,
     this.textAlign,
     this.logicalTextAlign,
     this.legacyTextAlign,
@@ -506,11 +555,11 @@ class HtmlStyle {
   final String? fallbackFontFamily;
 
   /// The computed `font-variant-caps` (also set by `font-variant` and the
-  /// `font` shorthand). Parsed and inherited; not yet rendered.
+  /// `font` shorthand), inherited. See [fontFeatures].
   final CssFontVariantCaps? fontVariantCaps;
 
-  /// The computed `font-variant-numeric` (also set by `font-variant`).
-  /// Parsed and inherited; not yet rendered.
+  /// The computed `font-variant-numeric` (also set by `font-variant`),
+  /// inherited. See [fontFeatures].
   final CssFontVariantNumeric? fontVariantNumeric;
 
   /// The computed `font-stretch` as a percentage (100 is `normal`). Parsed
@@ -554,6 +603,17 @@ class HtmlStyle {
   final double? lineHeight; // multiplier (CSS unitless / percent line-height)
   final double? lineHeightPx; // absolute line-height in px (inherited as-is)
   final double? letterSpacing;
+
+  /// The computed `word-spacing` in logical px (inherited): extra space
+  /// after each space; 0 for `normal`.
+  final double? wordSpacing;
+
+  /// The computed `text-shadow` (inherited), first shadow on top; empty
+  /// for `none`.
+  final List<Shadow>? textShadows;
+
+  /// The computed `text-indent` (inherited).
+  final CssTextIndent? textIndent;
 
   /// The used `text-align`. The logical values `start` and `end` are
   /// resolved against this element's [textDirection] into
@@ -710,6 +770,9 @@ class HtmlStyle {
     lineHeight: lineHeight,
     lineHeightPx: lineHeightPx,
     letterSpacing: letterSpacing,
+    wordSpacing: wordSpacing,
+    textShadows: textShadows,
+    textIndent: textIndent,
     textAlign: textAlign,
     logicalTextAlign: logicalTextAlign,
     legacyTextAlign: legacyTextAlign,
@@ -850,6 +913,9 @@ class HtmlStyle {
       letterSpacing: other.resets.contains('letter-spacing')
           ? null
           : other.letterSpacing ?? letterSpacing,
+      wordSpacing: other.wordSpacing ?? wordSpacing,
+      textShadows: other.textShadows ?? textShadows,
+      textIndent: other.textIndent ?? textIndent,
       textAlign: other.textAlign ?? textAlign,
       logicalTextAlign: other.textAlign != null
           ? other.logicalTextAlign
@@ -957,7 +1023,56 @@ class HtmlStyle {
           ? lineHeightPx! / resolvedFontSize
           : lineHeight,
       letterSpacing: letterSpacing,
+      wordSpacing: wordSpacing,
+      shadows: hidden || textShadows == null || textShadows!.isEmpty
+          ? null
+          : textShadows,
+      fontFeatures: fontFeatures,
     );
+  }
+
+  /// The OpenType features of [fontVariantCaps] and [fontVariantNumeric],
+  /// or null when both are `normal`.
+  List<FontFeature>? get fontFeatures {
+    final caps = fontVariantCaps;
+    final numeric = fontVariantNumeric;
+    if ((caps == null || caps == CssFontVariantCaps.normal) &&
+        (numeric == null || numeric.isNormal)) {
+      return null;
+    }
+    return [
+      ...switch (caps) {
+        CssFontVariantCaps.smallCaps => const [FontFeature.enable('smcp')],
+        CssFontVariantCaps.allSmallCaps => const [
+          FontFeature.enable('smcp'),
+          FontFeature.enable('c2sc'),
+        ],
+        CssFontVariantCaps.petiteCaps => const [FontFeature.enable('pcap')],
+        CssFontVariantCaps.allPetiteCaps => const [
+          FontFeature.enable('pcap'),
+          FontFeature.enable('c2pc'),
+        ],
+        CssFontVariantCaps.unicase => const [FontFeature.enable('unic')],
+        CssFontVariantCaps.titlingCaps => const [FontFeature.enable('titl')],
+        CssFontVariantCaps.normal || null => const <FontFeature>[],
+      },
+      if (numeric != null) ...[
+        if (numeric.figure == CssNumericFigure.lining)
+          const FontFeature.enable('lnum'),
+        if (numeric.figure == CssNumericFigure.oldstyle)
+          const FontFeature.enable('onum'),
+        if (numeric.spacing == CssNumericSpacing.proportional)
+          const FontFeature.enable('pnum'),
+        if (numeric.spacing == CssNumericSpacing.tabular)
+          const FontFeature.enable('tnum'),
+        if (numeric.fraction == CssNumericFraction.diagonal)
+          const FontFeature.enable('frac'),
+        if (numeric.fraction == CssNumericFraction.stacked)
+          const FontFeature.enable('afrc'),
+        if (numeric.ordinal) const FontFeature.enable('ordn'),
+        if (numeric.slashedZero) const FontFeature.enable('zero'),
+      ],
+    ];
   }
 
   double get resolvedFontSize => fontSize ?? 14.0;
@@ -1051,6 +1166,9 @@ final class _InheritedKey {
         s.lineHeight,
         s.lineHeightPx,
         s.letterSpacing,
+        s.wordSpacing,
+        s.textShadows?.join('|'),
+        s.textIndent,
         s.textAlign,
         s.logicalTextAlign,
         s.legacyTextAlign,

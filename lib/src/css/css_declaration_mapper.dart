@@ -106,6 +106,12 @@ class CssDeclarationMapper {
     CssLength? lineHeightLength;
     double? letterSpacing;
     CssLength? letterSpacingLength;
+    double? wordSpacing;
+    CssLength? wordSpacingLength;
+    List<Shadow>? textShadows;
+    String? textShadowRaw;
+    CssTextIndent? textIndent;
+    String? textIndentRaw;
     TextAlign? textAlign;
     CssTextTransform? textTransform;
     CssDisplay? display;
@@ -292,6 +298,15 @@ class CssDeclarationMapper {
           } else {
             resets.remove('letter-spacing');
           }
+        case 'word-spacing':
+          wordSpacingLength = null;
+          wordSpacing = parent?.wordSpacing ?? 0;
+        case 'text-shadow':
+          textShadowRaw = null;
+          textShadows = parent?.textShadows ?? const [];
+        case 'text-indent':
+          textIndentRaw = null;
+          textIndent = parent?.textIndent ?? CssTextIndent.zero;
         case 'text-align':
           textAlign = parent?.textAlign ?? TextAlign.left;
         case 'text-transform':
@@ -486,6 +501,29 @@ class CssDeclarationMapper {
             resets.remove('letter-spacing');
             letterSpacingLength = CssValues.lengthOf(value, percentages: false);
           }
+        case 'word-spacing':
+          // Resolved after the loop against this element's font size.
+          if (CssValues.keyword(value) == 'normal') {
+            wordSpacingLength = null;
+            wordSpacing = 0;
+          } else {
+            final length = CssValues.lengthOf(value);
+            if (length != null) wordSpacingLength = length;
+          }
+        case 'text-shadow':
+          // The registry does not check these values: an invalid one is
+          // dropped here, so an earlier valid declaration applies.
+          if (_textShadows(
+                value,
+                (text) => CssColor.tryParse(text),
+                const Color(0xff000000),
+                _anyLength,
+              ) !=
+              null) {
+            textShadowRaw = value;
+          }
+        case 'text-indent':
+          if (_textIndent(value, _anyLength) != null) textIndentRaw = value;
         case 'text-align':
           textAlign = CssValues.textAlign(value) ?? textAlign;
         case 'text-transform':
@@ -652,7 +690,9 @@ class CssDeclarationMapper {
         case final keyword:
           final inherits =
               keyword == 'inherit' ||
-              (keyword == 'unset' && CssPropertyRegistry.isInherited(prop));
+              (keyword == 'unset' &&
+                  (CssPropertyRegistry.isInherited(prop) ||
+                      _inheritedText.contains(prop)));
           if (inherits) {
             inherit(prop);
           } else {
@@ -718,6 +758,17 @@ class CssDeclarationMapper {
     if (letterSpacingLength != null) {
       letterSpacing = resolveOwn(letterSpacingLength) ?? letterSpacing;
     }
+    if (wordSpacingLength != null) {
+      // A percentage is of the space's own advance in CSS Text 4; Flutter
+      // has no such unit, so it counts against a quarter of the font size
+      // (about a space).
+      wordSpacing =
+          resolveOwn(wordSpacingLength, percentBase: ownFontSize / 4) ??
+          wordSpacing;
+    }
+    if (textIndentRaw case final raw?) {
+      textIndent = _textIndent(raw, resolveOwn) ?? textIndent;
+    }
 
     // Computed lengths: `rem` and viewport units become px; a math function
     // keeps only what needs the containing block.
@@ -762,6 +813,16 @@ class CssDeclarationMapper {
       if (parsed != null) {
         backgroundColor = parsed;
       }
+    }
+    if (textShadowRaw case final raw?) {
+      textShadows =
+          _textShadows(
+            raw,
+            (text) => parseColor(text, currentColor),
+            currentColor ?? const Color(0xff000000),
+            resolveOwn,
+          ) ??
+          textShadows;
     }
     if (textDecorationColorRaw != null) {
       textDecorationColor =
@@ -897,6 +958,9 @@ class CssDeclarationMapper {
       lineHeight: lineHeight,
       lineHeightPx: lineHeightPx,
       letterSpacing: letterSpacing,
+      wordSpacing: wordSpacing,
+      textShadows: textShadows,
+      textIndent: textIndent,
       textAlign: textAlign,
       textTransform: textTransform,
       display: display,
@@ -960,6 +1024,15 @@ class CssDeclarationMapper {
         return;
       case 'font-family':
         setInitialFontFamily();
+        return;
+      case 'word-spacing':
+        apply(prop, 'normal');
+        return;
+      case 'text-shadow':
+        apply(prop, 'none');
+        return;
+      case 'text-indent':
+        apply(prop, '0');
         return;
     }
     final initial = CssPropertyRegistry.lookup(prop)?.initial;
@@ -1067,6 +1140,88 @@ class CssDeclarationMapper {
       return (length, length);
     }
     return null;
+  }
+
+  /// A length resolver for syntax checks: every length is 0px.
+  static double? _anyLength(CssLength? length, {double? percentBase}) => 0;
+
+  /// Inherited text properties the property registry does not list.
+  static const _inheritedText = {'word-spacing', 'text-shadow', 'text-indent'};
+
+  /// `text-indent`: a length or percentage, optionally with `hanging` and
+  /// `each-line`. Font-relative lengths become px through [resolve];
+  /// percentages stay, for the block's width.
+  static CssTextIndent? _textIndent(
+    String value,
+    double? Function(CssLength? length, {double? percentBase}) resolve,
+  ) {
+    CssLength? length;
+    var hanging = false;
+    var eachLine = false;
+    for (final word in CssValues.words(value)) {
+      switch (CssValues.ident(word)) {
+        case 'hanging':
+          if (hanging) return null;
+          hanging = true;
+          continue;
+        case 'each-line':
+          if (eachLine) return null;
+          eachLine = true;
+          continue;
+      }
+      if (length != null) return null;
+      length = CssValues.length(word);
+      if (length == null) return null;
+    }
+    if (length == null) return null;
+    if (length.unit != CssLengthUnit.percent && !length.hasPercentage) {
+      final px = resolve(length);
+      if (px == null) return null;
+      length = CssLength(px, CssLengthUnit.px);
+    }
+    return CssTextIndent(length, hanging: hanging, eachLine: eachLine);
+  }
+
+  /// `text-shadow`: `none`, or comma-separated shadows of two or three
+  /// lengths (x, y, blur) and an optional colour (the text colour when
+  /// absent).
+  static List<Shadow>? _textShadows(
+    String value,
+    Color? Function(String text) color,
+    Color currentColor,
+    double? Function(CssLength? length, {double? percentBase}) resolve,
+  ) {
+    if (CssValues.keyword(value) == 'none') return const [];
+    final shadows = <Shadow>[];
+    for (final group in CssValues.commaGroups(value)) {
+      final lengths = <double>[];
+      Color? shadowColor;
+      for (final component in group) {
+        final length = CssValues.length(component, percentages: false);
+        if (length != null) {
+          final px = resolve(length);
+          if (px == null || lengths.length == 3) return null;
+          lengths.add(px);
+          continue;
+        }
+        if (shadowColor != null) return null;
+        shadowColor = color(value.substring(component.start, component.end));
+        if (shadowColor == null) return null;
+      }
+      if (lengths.length < 2) return null;
+      final blur = lengths.length == 3 ? lengths[2] : 0.0;
+      if (blur < 0) return null;
+      shadows.add(
+        Shadow(
+          color: shadowColor ?? currentColor,
+          offset: Offset(lengths[0], lengths[1]),
+          // CSS blurs with a standard deviation of half the radius; Flutter
+          // derives the deviation from its radius as 0.57735 * r + 0.5.
+          blurRadius: blur <= 1 ? 0 : (blur / 2 - 0.5) / 0.57735,
+        ),
+      );
+    }
+    return shadows;
   }
 
   static TextDecoration? _textDecoration(String value) {
