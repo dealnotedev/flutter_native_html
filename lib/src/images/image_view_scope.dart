@@ -79,8 +79,9 @@ class HtmlImageViewScope {
     );
   }
 
-  /// Unpins the bytes pinned by earlier builds (a new build pins its own).
-  void beginBuild() {
+  /// Unpins the bytes pinned by earlier builds (a new build pins its own)
+  /// and starts the image report of a build of [document].
+  void beginBuild([Object? document]) {
     final cache = HtmlEncodedImageCache.instance;
     final previous = List.of(_pins);
     _pins.clear();
@@ -91,7 +92,7 @@ class HtmlImageViewScope {
         cache.unpin(key);
       }
     });
-    recorder.beginBuild();
+    recorder.beginBuild(document);
   }
 
   /// Requests every failed image of the view again, at once. Returns how

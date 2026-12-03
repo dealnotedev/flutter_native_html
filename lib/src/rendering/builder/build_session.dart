@@ -183,13 +183,40 @@ class BuildSession {
 
   final _styleElements = Expando<dom.Element>('image request elements');
 
+  /// The element and computed style owning a background (the background's
+  /// layers or legacy image, by identity); a background shared by several
+  /// elements maps to [_sharedBackground].
+  final _backgroundOwners = Map<Object, Object>.identity();
+  static const _sharedBackground = Object();
+
   /// Notes that [element] was given the computed [style], so a box
-  /// decorated with that style can name its element in image requests.
-  void noteStyleElement(HtmlStyle style, dom.Element element) =>
-      _styleElements[style] = element;
+  /// decorated with that style (or with a box style copied from it) can
+  /// name its element in image requests.
+  void noteStyleElement(HtmlStyle style, dom.Element element) {
+    _styleElements[style] = element;
+    final background = style.backgroundLayers ?? style.backgroundImage;
+    if (background == null) return;
+    final owner = _backgroundOwners[background];
+    _backgroundOwners[background] =
+        owner == null ||
+            (owner is (dom.Element, HtmlStyle) && identical(owner.$1, element))
+        ? (element, style)
+        : _sharedBackground;
+  }
 
   /// The element [style] was computed for, when known.
   dom.Element? elementOfStyle(HtmlStyle style) => _styleElements[style];
+
+  /// The computed style a box [style] paints: [style] itself, or for a box
+  /// style copied from an element's (a table's or a cell's decoration,
+  /// sharing its background) that element's computed style. Image requests
+  /// made for it then match the dark-mode probe's.
+  HtmlStyle sourceStyleOf(HtmlStyle style) {
+    if (_styleElements[style] != null) return style;
+    final background = style.backgroundLayers ?? style.backgroundImage;
+    final owner = background == null ? null : _backgroundOwners[background];
+    return owner is (dom.Element, HtmlStyle) ? owner.$2 : style;
+  }
 
   /// The locale of the surrounding [Localizations], used by link detection.
   late final Locale? locale = buildContext

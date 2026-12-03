@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
@@ -977,6 +978,10 @@ class ImageHandler extends HtmlElementHandler {
 
 /// Reports taps, long presses and secondary clicks on an image with its
 /// on-screen bounds.
+///
+/// Its recognizers are the innermost ones, so inside a link the image's long
+/// press joins the gesture arena first and wins, and its secondary click
+/// claims the pointer at once (before the link's own claim).
 class _ImageTapTarget extends StatelessWidget {
   const _ImageTapTarget({
     required this.info,
@@ -1010,14 +1015,52 @@ class _ImageTapTarget extends StatelessWidget {
     final tap = onTap;
     final longPress = onLongPress;
     final secondaryTap = onSecondaryTap;
-    return GestureDetector(
-      onTap: tap == null ? null : () => tap(_info(context)),
-      onLongPress: longPress == null ? null : () => longPress(_info(context)),
-      onSecondaryTap: secondaryTap == null
-          ? null
-          : () => secondaryTap(_info(context)),
+    Widget result = RawGestureDetector(
+      gestures: {
+        if (tap != null)
+          TapGestureRecognizer:
+              GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+                () => TapGestureRecognizer(debugOwner: this),
+                (recognizer) => recognizer.onTap = () => tap(_info(context)),
+              ),
+        if (longPress != null)
+          LongPressGestureRecognizer:
+              GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
+                () => LongPressGestureRecognizer(debugOwner: this),
+                (recognizer) =>
+                    recognizer.onLongPress = () => longPress(_info(context)),
+              ),
+        if (secondaryTap != null)
+          _ImageSecondaryTapRecognizer:
+              GestureRecognizerFactoryWithHandlers<
+                _ImageSecondaryTapRecognizer
+              >(
+                () => _ImageSecondaryTapRecognizer(debugOwner: this),
+                (recognizer) =>
+                    recognizer.onSecondaryTap = () =>
+                        secondaryTap(_info(context)),
+              ),
+      },
       child: child,
     );
+    // The image node itself announces the long press.
+    if (longPress != null) result = MergeSemantics(child: result);
+    return result;
+  }
+}
+
+/// A secondary click on an image: claims the pointer as soon as it goes
+/// down, so a link or the text selection around the image does not handle
+/// it as well.
+class _ImageSecondaryTapRecognizer extends TapGestureRecognizer {
+  _ImageSecondaryTapRecognizer({super.debugOwner});
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    super.addAllowedPointer(event);
+    if (event.buttons == kSecondaryButton && onSecondaryTap != null) {
+      resolvePointer(event.pointer, GestureDisposition.accepted);
+    }
   }
 }
 

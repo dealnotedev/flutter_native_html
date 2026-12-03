@@ -239,7 +239,9 @@ void main() {
     await _pump(
       tester,
       '<div id="panel" style="width:200px;height:50px;background:#fff '
-      'url(https://example.com/panel.png)">Panel text</div>',
+      'url(https://example.com/panel.png)">Panel text</div>'
+      '<table><tr><td background="https://example.com/cell.png" '
+      'style="width:120px;height:40px">Cell text</td></tr></table>',
       HtmlRenderConfig(
         imageResolver: resolver,
         colorMode: HtmlEmailColorMode.dark,
@@ -253,6 +255,14 @@ void main() {
     expect(asked.toSet(), hasLength(1));
     expect(asked.first.tag, 'div');
     expect(asked.first.declaredSize, const Size(200, 50));
+    // A table cell paints a box style copied from its computed style; its
+    // request still names the cell.
+    final cell = resolver.requests
+        .where((r) => r.src == 'https://example.com/cell.png')
+        .toList();
+    expect(cell.length, greaterThanOrEqualTo(2));
+    expect(cell.toSet(), hasLength(1));
+    expect(cell.first.tag, 'td');
   });
 
   test('a DefaultHtmlImageResolver subclass gets the per-document cache', () {

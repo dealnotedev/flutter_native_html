@@ -134,13 +134,17 @@ class BoxDecorator {
         ? const <CssPaintLayer>[]
         : cssPaintLayers(
             style,
-            resolveUrl: (url) => session
-                .resolveCssImageRequest(
-                  url,
-                  element: session.elementOfStyle(style),
-                  style: style,
-                )
-                .provider,
+            resolveUrl: (url) {
+              // The request the dark-mode probe made for the element.
+              final source = session.sourceStyleOf(style);
+              return session
+                  .resolveCssImageRequest(
+                    url,
+                    element: session.elementOfStyle(source),
+                    style: source,
+                  )
+                  .provider;
+            },
           );
     final shadows = hidden
         ? const <CssBoxShadow>[]

@@ -945,7 +945,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     final config = inputs.config;
     final media = _media!.copyWith(width: width);
     // The image requests of this build replace the previous build's.
-    _images.beginBuild();
+    _images.beginBuild(inputs.document);
     var parsed = inputs.document;
     if (withoutAuthorCss) {
       parsed = ParsedEmail(

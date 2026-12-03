@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:html/dom.dart' as dom;
 
 import '../config/html_image_report.dart';
 import '../config/html_image_request.dart';
@@ -21,14 +22,20 @@ class HtmlImageReportRecorder {
   int _blockedBackgrounds = 0;
   int _blockedTrackers = 0;
   final _hosts = <String>{};
-  final _requests = <HtmlImageRequest>[];
+  final _requests = <(Object, HtmlImageRequest)>[];
+  Object? _document;
   final _missing = <String>{};
   final _loadMissing = <String>{};
   final _images = <Object, (HtmlImageLoadState, int)>{};
   HtmlImageReport? _cached;
 
-  /// Starts the requests of a new build.
-  void beginBuild() {
+  /// Starts the requests of a new build of [document]. Attachments the
+  /// loader did not find are remembered while the document stays the same.
+  void beginBuild([Object? document]) {
+    if (!identical(document, _document)) {
+      _document = document;
+      _loadMissing.clear();
+    }
     _seen.clear();
     _blockedImages = 0;
     _blockedBackgrounds = 0;
@@ -57,13 +64,17 @@ class HtmlImageReportRecorder {
         } else {
           _blockedBackgrounds++;
         }
-        final host = Uri.tryParse(request.src)?.host;
+        var uri = Uri.tryParse(request.src);
+        final base = request.documentBaseUri;
+        if (uri != null && !uri.hasScheme && base != null) {
+          uri = base.resolveUri(uri);
+        }
+        final host = uri?.host;
         if (host != null && host.isNotEmpty) {
           _hosts.add(htmlNormalizeHost(host));
         }
-
         if (_requests.length < HtmlImageReport.maxBlockedRequests) {
-          _requests.add(request);
+          _requests.add((owner, request));
         }
       }
       _changed();
@@ -132,7 +143,7 @@ class HtmlImageReportRecorder {
       blockedBackgrounds: _blockedBackgrounds,
       blockedTrackers: _blockedTrackers,
       blockedHosts: Set.unmodifiable(_hosts),
-      blockedRequests: List.unmodifiable(_requests),
+      blockedRequests: List.unmodifiable(_inDocumentOrder()),
       missingAttachments: Set.unmodifiable(missing),
       loadedImages: loaded,
       pendingImages: pending,
@@ -142,7 +153,46 @@ class HtmlImageReportRecorder {
   }
 }
 
+extension on HtmlImageReportRecorder {
+  /// The recorded requests in document order. A box paints its background
+  /// after building its children, so the recording order is not the
+  /// document's.
+  List<HtmlImageRequest> _inDocumentOrder() {
+    final requests = _requests;
+    final elements = <dom.Element>{
+      for (final (owner, _) in requests)
+        if (owner is dom.Element) owner,
+    };
+    if (elements.length < 2) return [for (final (_, r) in requests) r];
+    dom.Node root = elements.first;
+    while (root.parent != null) {
+      root = root.parent!;
+    }
+    final order = <dom.Element, int>{};
+    final stack = <dom.Node>[root];
+    var index = 0;
+    while (stack.isNotEmpty && order.length < elements.length) {
+      final node = stack.removeLast();
+      if (node is dom.Element && elements.contains(node)) {
+        order[node] = index;
+      }
+      index++;
+      final children = node.nodes;
+      for (var i = children.length - 1; i >= 0; i--) {
+        final child = children[i];
+        if (child is dom.Element) stack.add(child);
+      }
+    }
+    final positions = [
+      for (var i = 0; i < requests.length; i++)
+        (order[requests[i].$1] ?? 1 << 50, i),
+    ]..sort((a, b) => a.$1 != b.$1 ? a.$1.compareTo(b.$1) : a.$2 - b.$2);
+    return [for (final (_, i) in positions) requests[i].$2];
+  }
+}
+
 /// The Content-ID of a `cid:` source, or null when it is malformed.
+
 String? htmlContentIdOf(String src) {
   if (src.length < 4 || src.substring(0, 4).toLowerCase() != 'cid:') {
     return null;
