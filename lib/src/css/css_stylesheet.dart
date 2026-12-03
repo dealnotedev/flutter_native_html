@@ -328,6 +328,9 @@ class CssStylesheet {
     // For `revert-layer`: each property's value (and pending shorthand)
     // before the layer that set it last started setting it.
     Map<String, (int, String?, String?)>? beforeLayer;
+    // For an important `revert-layer`: each property's normal cascaded
+    // value at the end of every layer that set it, lowest layer first.
+    Map<String, List<(int, String?, String?)>>? normalByLayer;
     for (final rule in matched) {
       final declarations = rule.declarations;
       final flagged = declarations.important;
@@ -342,6 +345,11 @@ class CssStylesheet {
               normal[property],
               normalPending[property],
             );
+            ((normalByLayer ??= {})[property] ??= []).add((
+              rule.layer,
+              null,
+              null,
+            ));
           }
           if (_isRevertLayer(value)) {
             // Roll back to the cascaded value of the layers below this
@@ -363,6 +371,20 @@ class CssStylesheet {
         normal[property] = value;
         _replacePending(normalPending, property, declarations);
       });
+      if (normalByLayer != null) {
+        // The value each property has once this rule applied: the value of
+        // its layer so far.
+        declarations.values.forEach((property, _) {
+          if (flagged.contains(property)) return;
+          final history = normalByLayer![property];
+          if (history == null || history.isEmpty) return;
+          history[history.length - 1] = (
+            rule.layer,
+            normal[property],
+            normalPending[property],
+          );
+        });
+      }
     }
     if (anyImportant) {
       // Important declarations of earlier layers win (CSS Cascade 5).
@@ -403,11 +425,24 @@ class CssStylesheet {
                 }
                 return;
               }
-              if (normal.containsKey(property)) {
-                // No important value below: the normal cascade applies.
-                important.remove(property);
-                importantPending.remove(property);
-                return;
+              // No important value below: the normal declarations of the
+              // layers before this one (CSS Cascade 5; Chrome). Those of
+              // this layer and of the layers after it, unlayered rules
+              // included, are rolled back with it.
+              final history = normalByLayer?[property];
+              if (history != null) {
+                for (var k = history.length - 1; k >= 0; k--) {
+                  final (layer, value, pending) = history[k];
+                  if (layer >= rule.layer || value == null) continue;
+                  important.remove(property);
+                  important[property] = value;
+                  if (pending == null) {
+                    importantPending.remove(property);
+                  } else {
+                    importantPending[property] = pending;
+                  }
+                  return;
+                }
               }
             }
           }
