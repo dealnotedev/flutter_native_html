@@ -1208,13 +1208,26 @@ class StyleResolver {
               sourceBackdrop,
             ) >=
             1.2) {
-      // Default text: the host's default colour, kept where it is readable.
-      color = transform.foreground(
-        defaultColor,
-        background,
-        sourceBackground: background,
-        largeText: large,
-      );
+      // Default text: the host's default colour where it is readable on
+      // the adapted surface. On a surface that stays light (an author dark
+      // theme's light badge, a highlighted span) it is not: the text is
+      // then the original black ink adapted like any author colour, which
+      // keeps it dark there (passing the light surface as the text's
+      // original backdrop would make readable text count as invisible).
+      final host = HtmlOklabColorTransform.contrast(defaultColor, background);
+      color = host >= 4.5
+          ? transform.foreground(
+              defaultColor,
+              background,
+              sourceBackground: background,
+              largeText: large,
+            )
+          : transform.foreground(
+              const Color(0xff000000),
+              background,
+              sourceBackground: sourceBackdrop,
+              largeText: large,
+            );
     } else {
       color = text(sourceColor);
     }

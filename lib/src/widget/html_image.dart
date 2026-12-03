@@ -55,6 +55,16 @@ Widget buildHtmlImage({
         color: shade,
         colorBlendMode: shade == null ? null : BlendMode.modulate,
         gaplessPlayback: true,
+        // The plate is behind the image only: an image that fails shows its
+        // error widget (its alt text, in the adapted text colour) on the
+        // dark canvas, not on a light plate.
+        frameBuilder: backplateColor == null
+            ? null
+            : (context, child, frame, synchronous) => HtmlImageBackplate(
+                color: backplateColor,
+                radius: backplateRadius,
+                child: child,
+              ),
         errorBuilder: (context, error, stackTrace) {
           onError();
           return HtmlImageFailure(
@@ -69,12 +79,7 @@ Widget buildHtmlImage({
       return _HtmlImage(image: standardImage);
     },
   );
-  if (backplateColor == null) return built;
-  return HtmlImageBackplate(
-    color: backplateColor,
-    radius: backplateRadius,
-    child: built,
-  );
+  return built;
 }
 
 /// The light plate behind an image in a message adapted to a dark canvas
@@ -374,6 +379,11 @@ class _HtmlImageState extends State<_HtmlImage> with WidgetsBindingObserver {
         label: spec.semanticLabel ?? '',
         child: image,
       );
+    }
+    // The backplate (buildHtmlImage), as Image applies it.
+    final frameBuilder = spec.frameBuilder;
+    if (frameBuilder != null) {
+      image = frameBuilder(context, image, _frame == null ? null : 0, false);
     }
     return _animated
         ? _AnimatedImageBoundary(

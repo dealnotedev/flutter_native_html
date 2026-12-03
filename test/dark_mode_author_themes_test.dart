@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 // Author dark themes: a message with its own dark styles (a dark
 // color-scheme, prefers-color-scheme rules, or rules for Outlook.com's dark
 // mode markers) is shown with them, and the colours they set are not
@@ -140,6 +142,61 @@ void main() {
       expect(decision.treatment, HtmlEmailColorTreatment.authorDarkRules);
       expect(decision.reason, HtmlEmailColorReason.authorDarkRules);
       expect(_textColor(tester, 'Open'), const Color(0xff000000));
+    });
+  });
+
+  group('default text on a surface an author dark rule keeps light', () {
+    double contrast(Color a, Color b) {
+      final la = a.computeLuminance(), lb = b.computeLuminance();
+      return (math.max(la, lb) + 0.05) / (math.min(la, lb) + 0.05);
+    }
+
+    for (final (name, html) in const [
+      (
+        'prefers-color-scheme',
+        '<style>@media (prefers-color-scheme: dark){.badge{background-color:'
+            '#e8eaed !important}}</style><p>Intro</p>'
+            '<div class="badge">Badge text</div>',
+      ),
+      (
+        'Outlook [data-ogsb]',
+        '<style>[data-ogsb] .badge{background-color:#f1f3f4 !important}'
+            '</style><p>Intro</p><div class="badge">Badge text</div>',
+      ),
+      (
+        'a white cell',
+        '<style>@media (prefers-color-scheme: dark){.box{background:#ffffff '
+            '!important}}</style><table><tr><td class="box">Badge text</td>'
+            '</tr></table>',
+      ),
+    ]) {
+      testWidgets('stays readable: $name', (tester) async {
+        // Chrome (prefers dark, no color-scheme): the default black text
+        // on the light surface, 16 to 21:1. The host's light default
+        // colour must not be kept there as "invisible" text.
+        await _pump(tester, html);
+        final surface = _backgrounds(
+          tester,
+        ).firstWhere((color) => color.computeLuminance() > 0.5);
+        expect(
+          contrast(_textColor(tester, 'Badge text'), surface),
+          greaterThan(7),
+        );
+      });
+    }
+
+    testWidgets('on a highlighted span it is as dark as in a <mark>', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        '<p><span style="background:#ffff00">Yellow text</span> and '
+        '<mark>Marked text</mark></p>',
+      );
+      expect(
+        _textColor(tester, 'Yellow text').computeLuminance(),
+        lessThan(0.02),
+      );
     });
   });
 

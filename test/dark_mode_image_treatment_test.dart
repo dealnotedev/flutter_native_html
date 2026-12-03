@@ -68,6 +68,32 @@ void main() {
       expect(tester.getSize(_plates), const Size(120, 40));
     });
 
+    testWidgets('an image that fails shows its alt text without a plate', (
+      tester,
+    ) async {
+      // The alt text is drawn in the adapted (light) text colour: on the
+      // light plate it would be unreadable (1.04:1).
+      await _pump(
+        tester,
+        '<p>Thanks!</p><img src="data:image/png;base64,AAAAAAAAAAAAAAAA" '
+        'width="160" height="40" alt="Example Ltd logo">',
+      );
+      for (var i = 0; i < 5; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+      expect(find.byType(HtmlImageFailure), findsOneWidget);
+      expect(
+        find.ancestor(
+          of: find.byType(HtmlImageFailure),
+          matching: find.byType(HtmlImageBackplate),
+        ),
+        findsNothing,
+      );
+    });
+
     testWidgets('an image on a surface that kept its colours has none', (
       tester,
     ) async {
