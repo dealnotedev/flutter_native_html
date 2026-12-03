@@ -639,6 +639,7 @@ class RenderFloatFlow extends RenderBox
     if (firstChild == null) {
       if (layout) {
         _carried = const [];
+        _carriers = const [];
         _floatOverhang = 0;
       }
       return 0;
@@ -777,8 +778,14 @@ class RenderFloatFlow extends RenderBox
         continue;
       }
       y = math.max(y, clearance(data.clear));
+      // Measured before it was ever laid out here (no floats set), or for
+      // its intrinsic height, a participant is estimated as a block beside
+      // the floats.
       final participant = _participantIn(child);
-      if (participant != null && measure != _Measure.intrinsic) {
+      if (participant != null &&
+          (layout ||
+              (measure == _Measure.dry &&
+                  participant.$1.floatExclusions != null))) {
         // A block of this formatting context: full width, its lines
         // wrap around the floats.
         final (target, inset) = participant;
