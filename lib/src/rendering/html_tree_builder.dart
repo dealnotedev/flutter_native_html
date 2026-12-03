@@ -8,16 +8,32 @@ import '../config/html_render_config.dart';
 import '../css/html_style.dart';
 import '../css/style_resolver.dart';
 import 'builder/build_session.dart';
+import 'element_handler.dart';
 import 'html_build_result.dart';
 import 'html_render_context.dart';
 import 'link_gestures.dart';
 
 /// Walks the sanitized DOM and produces the Flutter widget tree.
 ///
+/// `HtmlEmailView` creates one builder per build of a message; hosts do not
+/// create builders themselves. A custom [HtmlElementHandler] reaches the
+/// builder of the current build through [HtmlRenderContext.builder], but
+/// the context itself is the extension surface to use first: it builds
+/// children ([HtmlRenderContext.buildChildren]), flows and decorates them
+/// ([HtmlRenderContext.flow], [HtmlRenderContext.decorate],
+/// [HtmlRenderContext.flowBlock], [HtmlRenderContext.decorateBlock]),
+/// resolves descendants' styles ([HtmlRenderContext.contextFor],
+/// [HtmlRenderContext.styleFor]), reads the layout width
+/// ([HtmlRenderContext.availableWidth]) and makes link gestures
+/// ([HtmlRenderContext.linkRecognizer], [HtmlRenderContext.linkBox]).
+///
+/// Members annotated `@internal` serve the view and the built-in handlers
+/// and may change without notice.
+///
 /// This class is a thin facade. The work is done by the modules under
 /// `src/rendering/builder/`, which share one [BuildSession]:
 /// - `tree_walk.dart`: recursion over the DOM and dispatch to the element's
-///   [ElementRegistry] handler or its `display`;
+///   handler or its `display`;
 /// - `block_flow.dart`: block boxes and the vertical flow of their content;
 /// - `margin_collapse.dart`: vertical margin collapsing;
 /// - `inline_flow.dart`, `whitespace.dart`, `paragraph_builder.dart`,
@@ -25,11 +41,12 @@ import 'link_gestures.dart';
 ///   content;
 /// - `box_decoration.dart`: margin/padding/border/background of a box;
 /// - `flex_layout.dart`, `css_table_layout.dart`, `float_layout.dart`:
-///   flex containers, anonymous CSS tables and floats.
-///
-/// One builder instance is created per build; it owns any gesture
-/// recognizers created for links so the widget can dispose them.
+///   flex containers, anonymous CSS tables and floats;
+/// - `subtree_facts.dart`: per-element facts computed once per build.
 class HtmlTreeBuilder {
+  /// Creates the builder of one build. Internal: the view creates it with
+  /// the document's internal style resolver.
+  @internal
   HtmlTreeBuilder({
     required HtmlRenderConfig config,
     required BuildContext buildContext,
@@ -52,7 +69,7 @@ class HtmlTreeBuilder {
 
   late final BuildSession _session;
 
-  /// The state and modules of this build. Internal to the renderer.
+  /// The state and modules of this build.
   @internal
   BuildSession get session => _session;
 
@@ -60,6 +77,7 @@ class HtmlTreeBuilder {
   HtmlRenderConfig get config => _session.config;
 
   /// See [ParsedEmail.lineHeightQuirk].
+  @internal
   bool get lineHeightQuirk => _session.lineHeightQuirk;
 
   /// The Flutter context the document is built in.
@@ -77,6 +95,7 @@ class HtmlTreeBuilder {
   /// Whether this build made a decision from [availableWidth]. A build that
   /// did not depends on the width only through `@media` rules, so the view
   /// can reuse it at any width inside the same media interval.
+  @internal
   bool get readsAvailableWidth => _session.readsAvailableWidth;
 
   /// Authored display keyword after the cascade. Table layout uses this to
@@ -102,17 +121,26 @@ class HtmlTreeBuilder {
 
   /// Gesture recognizers created during this build (links). Disposed by the
   /// owning widget.
+  @internal
   List<GestureRecognizer> get recognizers => _session.recognizers;
 
   /// The widest declared fixed-pixel width resolved after responsive CSS.
   /// This is only a hint: the fit-to-width wrapper combines it with the root
   /// render tree's minimum intrinsic width, which also catches side-by-side
   /// columns and unbreakable content wider than any one declaration.
+  @internal
   double get maxDeclaredFixedWidth => _session.maxDeclaredFixedWidth;
+
+  /// Overwrites the fit-to-width hint, which only [noteFixedWidth] should
+  /// raise.
+  @Deprecated('Report widths with noteFixedWidth; the hint only grows.')
   set maxDeclaredFixedWidth(double value) =>
       _session.maxDeclaredFixedWidth = value;
 
-  /// Records a declared fixed width for [maxDeclaredFixedWidth].
+  /// Records a fixed width, in logical px, that content of this build was
+  /// declared with (a `width="600"` table, a 640px image). The view uses
+  /// the widest one as a hint when it scales an oversized message to fit
+  /// ([HtmlOverflowStrategy.fitToWidth]).
   void noteFixedWidth(double? px) => _session.noteFixedWidth(px);
 
   // --- Box nesting budget ---
@@ -137,6 +165,7 @@ class HtmlTreeBuilder {
   T nestBox<T>(T Function() build) => _session.nestBox(build);
 
   /// Builds the full body element into a single block widget.
+  @internal
   Widget buildRoot(dom.Element body) => _session.walk.buildRoot(body);
 
   // --- Recursion ---
@@ -185,12 +214,15 @@ class HtmlTreeBuilder {
       _session.inline.buildInline(element, ctx);
 
   /// Flows an element's children into a block widget and applies its box
-  /// decoration.
+  /// decoration, margins included.
   Widget buildBlock(dom.Element element, HtmlRenderContext ctx) =>
       _session.blocks.buildBlock(element, ctx);
 
   /// Lays a result list out vertically: runs of inline spans become rich-text
-  /// paragraphs; block results are emitted as siblings.
+  /// paragraphs; block results are emitted as siblings, their vertical
+  /// margins collapsed. The margins of the first and last blocks stay
+  /// inside the returned widget.
+  ///
   /// A single inline run can use [TextWidthBasis.longestLine] to shrink during
   /// paragraph layout without an additional intrinsic-width parent.
   Widget flow(
@@ -212,13 +244,16 @@ class HtmlTreeBuilder {
   /// Past the box budget ([canNestBox] is false) the content is returned
   /// unchanged: deeply nested boxes render flat instead of overflowing the
   /// stack.
+  ///
+  /// For a block in normal flow prefer [HtmlRenderContext.decorateBlock],
+  /// whose vertical margins collapse with the blocks around it.
   Widget decorate(Widget content, HtmlStyle style, {bool inline = false}) =>
       _session.boxes.decorate(content, style, inline: inline);
 
   /// Creates (and keeps for disposal) the recognizer of a link drawn as text.
   ///
   /// Internal to the renderer: [HtmlLinkTarget] is not part of the public
-  /// API.
+  /// API. Handlers use [HtmlRenderContext.linkRecognizer].
   @internal
   HtmlLinkRecognizer linkRecognizer(HtmlLinkTarget link) =>
       _session.links.linkRecognizer(link);

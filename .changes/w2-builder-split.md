@@ -38,6 +38,10 @@
 
 #### Custom element handlers
 
+`HtmlRenderContext` is now the documented extension surface of an
+`HtmlElementHandler` (see its class documentation and the example on
+`HtmlElementHandler`):
+
 - **New: `HtmlRenderContext.decorateBlock(content, {box})`** applies a CSS
   box like `decorate` and returns a `BlockResult` whose vertical margins
   collapse with the blocks around it.
@@ -47,4 +51,30 @@
 - **New: `BlockResult.collapsible(box, margins: ...)`**, with
   `BlockResult.box`, `BlockResult.margins`, `HtmlBlockMargins` and
   `HtmlCollapsedMargin`, for handlers that report their own margins. A
-  `BlockResult(widget)` built as before keeps drawing its margins itself.
+  `BlockResult(widget)` built as before keeps drawing its margins itself,
+  and `BlockResult.widget` is still the whole block, margins included.
+- **New: `HtmlRenderContext.linkRecognizer(HtmlLinkInfo)`** returns a
+  recognizer for a link `TextSpan` that reports to `HtmlRenderConfig.links`
+  (null without link callbacks), and **`HtmlRenderContext.linkBox(link,
+  child)`** makes any widget a link with a click cursor and one link
+  semantics node. The view disposes the recognizers; neither keeps the
+  builder alive.
+- **New: `HtmlRenderContext.availableWidth`**, **`styleFor(descendant)`**
+  (a descendant's computed style) and **`authoredValue(property, {of})`**
+  (a cascaded author declaration HtmlStyle does not model).
+- `HtmlTreeBuilder.flow` and `HtmlRenderContext.flow` collapse the margins
+  between the blocks they lay out; the margins of the first and last block
+  stay inside the returned widget, as before.
+
+#### Public API housekeeping
+
+- **Internal (`@internal`, analyzer warning outside the package):** the
+  `HtmlTreeBuilder` constructor (it needs the non-exported style resolver;
+  `HtmlEmailView` creates builders), `HtmlTreeBuilder.session`,
+  `.recognizers`, `.maxDeclaredFixedWidth`, `.readsAvailableWidth`,
+  `.lineHeightQuirk`, `.buildRoot` and `.linkRecognizer`, the
+  `HtmlRenderContext` constructor and `HtmlRenderContext.subtreeFacts`.
+  They keep working; handlers should use the `HtmlRenderContext` members
+  above.
+- **Deprecated:** the `HtmlTreeBuilder.maxDeclaredFixedWidth` setter. Use
+  `noteFixedWidth`, which only raises the fit-to-width hint.
