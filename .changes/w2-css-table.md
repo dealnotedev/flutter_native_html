@@ -82,7 +82,10 @@
   rotation) takes the new value.
 - **Fixed: baselines.** Asking a table (or a flex row or float) for its
   dry baseline no longer aborts layout in debug builds when a cell holds
-  no text, only a linked image or an empty bordered box.
+  no text, only a linked image or an empty bordered box; neither does an
+  inline-block table of such cells (a row of social icons) inside a
+  paragraph, nor a `<sup>`/`<sub>` around blocks. An inline table without
+  a line of text sits on its bottom edge.
 - **Fixed: bulletproof buttons.** A line holding an inline-block link
   around a button table is as tall as the button.
 - **Fixed: `max-width` boxes.** An auto-width box with `max-width` (an

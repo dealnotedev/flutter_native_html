@@ -335,7 +335,16 @@ void main() {
         '</b><hr></div>'
         '<table><tr><td><b style="display:inline-block"><span '
         'style="display:table-cell;border-top:1px solid red"></span>\n</b>'
-        '<hr></td></tr></table>',
+        '<hr></td></tr></table>'
+        // A row of social icons: an inline-block table of padded cells
+        // holding only linked block images, inside a centred cell.
+        '<table><tr><td align="center"><table style="display:inline-block" '
+        '$_flat role="presentation"><tr><td style="padding:0 5px">'
+        '<a href="https://example.com/a"><img width="32" height="32" '
+        'src="https://example.com/a.png" alt="A" style="display:block"></a>'
+        '</td><td style="padding:0 5px"><a href="https://example.com/b">'
+        '<img width="32" height="32" src="https://example.com/b.png" alt="B" '
+        'style="display:block"></a></td></tr></table></td></tr></table>',
       );
       expect(tester.takeException(), isNull);
       expect(find.text('Follow', findRichText: true), findsNothing);

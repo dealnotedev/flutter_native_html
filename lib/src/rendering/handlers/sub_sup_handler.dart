@@ -4,6 +4,7 @@ import 'package:html/dom.dart' as dom;
 import '../element_handler.dart';
 import '../html_build_result.dart';
 import '../html_render_context.dart';
+import '../layout/dry_baseline.dart';
 
 /// Renders `<sub>` and `<sup>`: smaller text shifted below or above the
 /// baseline.
@@ -51,18 +52,19 @@ class SubSupHandler extends HtmlElementHandler {
     // plus 1px for `sub`, up by a third plus 1px for `super`.
     final parentSize = builder.session.resolver.parentFontSizeOf(element);
     final isSub = (element.localName ?? '').toLowerCase() == 'sub';
+    final Widget shifted = Transform.translate(
+      offset: Offset(0, isSub ? parentSize / 5 + 1 : -(parentSize / 3 + 1)),
+      child: content,
+    );
     return [
       InlineResult(
         WidgetSpan(
           alignment: PlaceholderAlignment.baseline,
           baseline: TextBaseline.alphabetic,
-          child: Transform.translate(
-            offset: Offset(
-              0,
-              isSub ? parentSize / 5 + 1 : -(parentSize / 3 + 1),
-            ),
-            child: content,
-          ),
+          // Text always has a baseline; blocks (an image in a `<div>`) may
+          // have none, which Flutter's placeholder wrapper cannot report in
+          // debug builds.
+          child: inline ? shifted : CssInlineBaseline(child: shifted),
         ),
       ),
     ];

@@ -9,6 +9,7 @@ import '../element_handler.dart';
 import '../html_build_result.dart';
 import '../html_render_context.dart';
 import '../layout/css_table/column_widths.dart';
+import '../layout/dry_baseline.dart';
 import '../layout/layout_nesting.dart';
 import '../layout/vertical_align_box.dart';
 
@@ -272,7 +273,9 @@ class TableHandler extends HtmlElementHandler {
                 ? PlaceholderAlignment.bottom
                 : PlaceholderAlignment.baseline,
             baseline: TextBaseline.alphabetic,
-            child: context.builder.decorate(grid.widget, box),
+            child: CssInlineBaseline(
+              child: context.builder.decorate(grid.widget, box),
+            ),
           ),
         ),
       ];

@@ -730,7 +730,17 @@ class RenderCssTable extends RenderBox
   /// The columns' measures. With [reporting] (the min-content width the
   /// table reports to its parent) a cell whose fixed width is its minimum
   /// counts that width; laying the table out, it may still narrow.
-  List<CssTableColumnMeasure> _measureColumns({bool reporting = false}) {
+  List<CssTableColumnMeasure> _measureColumns({bool reporting = false}) =>
+      cssDryMemo(
+        this,
+        #measureColumns,
+        reporting,
+        () => _measureColumnsUncached(reporting: reporting),
+      );
+
+  List<CssTableColumnMeasure> _measureColumnsUncached({
+    bool reporting = false,
+  }) {
     final cells = <CssTableCellWidth>[];
     for (
       var child = firstChild;
@@ -996,7 +1006,21 @@ class RenderCssTable extends RenderBox
     CssTableRowLayout rows,
     Map<RenderBox, double> baselines,
   })
-  _dryGrid(BoxConstraints constraints) {
+  _dryGrid(BoxConstraints constraints) => cssDryMemo(
+    this,
+    #dryGrid,
+    constraints,
+    () => _dryGridUncached(constraints),
+  );
+
+  ({
+    double width,
+    List<double> columns,
+    double spacing,
+    CssTableRowLayout rows,
+    Map<RenderBox, double> baselines,
+  })
+  _dryGridUncached(BoxConstraints constraints) {
     final tableHeight = _tableHeight(constraints);
     final grid = _layoutColumns(constraints.maxWidth, constraints.minWidth);
     final cells = <CssTableCellHeight>[];
@@ -1710,9 +1734,16 @@ class RenderCssTableCellContent extends RenderShiftedBox {
   Size computeDryLayout(covariant BoxConstraints constraints) {
     final child = this.child;
     if (child == null) return constraints.smallest;
-    return _sizeFor(
-      constraints,
-      child.getDryLayout(_childConstraints(constraints)),
+    return _sizeFor(constraints, _childDryLayout(child, constraints));
+  }
+
+  Size _childDryLayout(RenderBox child, BoxConstraints constraints) {
+    final childConstraints = _childConstraints(constraints);
+    return cssDryMemo(
+      this,
+      #childDryLayout,
+      childConstraints,
+      () => child.getDryLayout(childConstraints),
     );
   }
 
@@ -1726,7 +1757,7 @@ class RenderCssTableCellContent extends RenderShiftedBox {
     final childConstraints = _childConstraints(constraints);
     final result = cssDryBaselineOf(child, childConstraints, baseline);
     if (result == null) return null;
-    final childSize = child.getDryLayout(childConstraints);
+    final childSize = _childDryLayout(child, constraints);
     final shift = constraints.hasBoundedHeight
         ? _cell()?.baselineShift ?? 0
         : 0.0;
