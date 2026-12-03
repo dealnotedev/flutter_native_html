@@ -579,19 +579,21 @@ class RenderCssFlexBox extends RenderBox
           minHeight,
           item.maxHeight ?? double.infinity,
         );
-        final fixed = item.height;
+        final fixed = item.height == null
+            ? null
+            : _clamp(item.height!, minHeight, maxHeight);
         item.measure = fixed != null
-            ? stretchedCellConstraints(
-                item.main,
-                _clamp(fixed, minHeight, maxHeight),
-              )
+            ? stretchedCellConstraints(item.main, fixed)
             : BoxConstraints(
                 minWidth: item.main,
                 maxWidth: item.main,
                 minHeight: minHeight,
                 maxHeight: maxHeight,
               );
-        item.cross = sizer.size(item.child, item.measure).height;
+        final measured = sizer.size(item.child, item.measure).height;
+        // A definite height is the height, without the slack of its
+        // constraints.
+        item.cross = fixed ?? measured;
         final margins = item.marginTop + item.marginBottom;
         if (_isBaseline(item) && !item.autoTop && !item.autoBottom) {
           final baseline =

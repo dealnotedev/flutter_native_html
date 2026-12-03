@@ -710,4 +710,114 @@ void main() {
       expect(_rect(tester, 'C'), const Rect.fromLTWH(200, 40, 200, 20));
     });
   });
+
+  group('email patterns', () {
+    // A 1x1 GIF; its width and height attributes size it.
+    const pixel =
+        'src="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAA'
+        'AAABAAEAAAICRAEAOw=="';
+
+    Rect imageRect(WidgetTester tester) {
+      final origin = tester.getTopLeft(find.byType(HtmlEmailView));
+      return tester.getRect(find.byType(RawImage).first).shift(-origin);
+    }
+
+    testWidgets('an icon centred beside its label', (tester) async {
+      // gap:10px. Chrome: the image [0,0,40,30], the label [50,5,64,20]; the
+      // row is 30px tall.
+      await _pump(
+        tester,
+        '<div style="display:flex;align-items:center;gap:10px">'
+        '<img $pixel width="40" height="30"><span>Text</span></div>',
+      );
+      await tester.pumpAndSettle();
+      expect(
+        imageRect(tester),
+        rectMoreOrLessEquals(const Rect.fromLTWH(0, 0, 40, 30), epsilon: 1e-3),
+      );
+      expect(_at(tester, 'Text'), const Offset(50, 5));
+      expect(_height(tester), 30);
+    });
+
+    testWidgets('a wide image with max-width:100% fits the row', (
+      tester,
+    ) async {
+      // width=600 height=100. Chrome: [0,0,400,100], the next paragraph at
+      // 100.
+      await _pump(
+        tester,
+        '<div style="display:flex"><img $pixel width="600" height="100" '
+        'style="max-width:100%"></div><p style="margin:0">Delta</p>',
+      );
+      await tester.pumpAndSettle();
+      expect(
+        imageRect(tester),
+        rectMoreOrLessEquals(
+          const Rect.fromLTWH(0, 0, 400, 100),
+          epsilon: 1e-3,
+        ),
+      );
+      expect(_at(tester, 'Delta'), const Offset(0, 100));
+    });
+
+    testWidgets('a sized image in a column keeps its width', (tester) async {
+      // Chrome: centred [180,0,40,30] with the label [168,30,64,20]; not
+      // centred, [0,0,40,30] (its width is definite, so it is not
+      // stretched).
+      await _pump(
+        tester,
+        '<div style="display:flex;flex-direction:column;align-items:center">'
+        '<img $pixel width="40" height="30"><span>Text</span></div>'
+        '<div style="display:flex;flex-direction:column">'
+        '<img $pixel width="40" height="30"></div>',
+      );
+      await tester.pumpAndSettle();
+      expect(
+        imageRect(tester),
+        rectMoreOrLessEquals(
+          const Rect.fromLTWH(180, 0, 40, 30),
+          epsilon: 1e-3,
+        ),
+      );
+      expect(_at(tester, 'Text'), const Offset(168, 30));
+      final second = tester.getRect(find.byType(RawImage).at(1));
+      expect(second.size.width, moreOrLessEquals(40, epsilon: 1e-3));
+      expect(second.size.height, moreOrLessEquals(30, epsilon: 1e-3));
+      expect(_height(tester), 80);
+    });
+
+    testWidgets('two columns that wrap on a narrow screen', (tester) async {
+      // flex:1 1 250px; padding:10px. Chrome: each item takes its own line
+      // and grows to 400px: [0,0,400,40] and [0,40,400,40], the next
+      // paragraph at 80.
+      await _pump(
+        tester,
+        '<div style="display:flex;flex-wrap:wrap">'
+        '<div style="flex:1 1 250px;padding:10px">Left column text</div>'
+        '<div style="flex:1 1 250px;padding:10px">Right</div></div>'
+        '<p style="margin:0">Delta</p>',
+      );
+      expect(
+        _rect(tester, 'Left column text'),
+        const Rect.fromLTWH(10, 10, 380, 20),
+      );
+      expect(_at(tester, 'Right'), const Offset(10, 50));
+      expect(_at(tester, 'Delta'), const Offset(0, 80));
+    });
+
+    testWidgets('a full-width table beside a fixed item shrinks', (
+      tester,
+    ) async {
+      // A width:100% table and a 100px item share 400px, shrinking in
+      // proportion to their sizes. Chrome: the table 320px, the item
+      // [320,0,80,...].
+      await _pump(
+        tester,
+        '<div style="display:flex"><table style="width:100%"><tr><td>Alpha'
+        '</td></tr></table><div style="width:100px">B</div></div>',
+      );
+      expect(_rect(tester, 'B').left, 320);
+      expect(_rect(tester, 'B').width, 80);
+    });
+  });
 }

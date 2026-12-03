@@ -581,7 +581,7 @@ class CssFlexValues {
     },
     '-webkit-box-pack' => boxPack(value) != null,
     '-webkit-box-align' => boxAlign(value) != null,
-    '-webkit-box-flex' => CssValues.numberOf(value) != null,
+    '-webkit-box-flex' => CssValues.numberOf(value, min: 0) != null,
     '-webkit-box-ordinal-group' => integer(value, min: 1) != null,
     '-webkit-line-clamp' => lineClamp(value) != null,
     _ => null,
@@ -594,6 +594,7 @@ class CssFlexValues {
     CssFlexbox set(CssFlexbox change) => current.merge(change);
     switch (property) {
       case 'display':
+        if (CssValues.display(value) == null) return current;
         return set(
           CssFlexbox(container: containerOf(CssValues.displayKeyword(value))),
         );
@@ -638,12 +639,12 @@ class CssFlexValues {
       case '-webkit-box-align':
         return set(CssFlexbox(boxAlign: boxAlign(value)));
       case '-webkit-box-flex':
-        final flex = CssValues.numberOf(value);
+        final flex = CssValues.numberOf(value, min: 0);
         return set(
           CssFlexbox(
             boxFlex: flex == null
                 ? null
-                : math.max(0, math.min(flex, CssMathExpression.maxMagnitude)),
+                : math.min(flex, CssMathExpression.maxMagnitude),
           ),
         );
       case '-webkit-box-ordinal-group':
