@@ -103,7 +103,6 @@ class ParagraphAssembler {
     // Preserved tabs advance to the next tab stop (TabStops); Flutter
     // would draw each as one space.
     final tabs = preserveWs && plain.contains('\t');
-    if (tabs) splitTabs(spans);
     // Flutter can reuse the preceding line's metrics for an empty last
     // line, doubling the height of a tall inline image. Lay out the blank
     // lines independently. The first break terminates the content line.

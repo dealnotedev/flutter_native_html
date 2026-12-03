@@ -537,7 +537,9 @@ void main() {
       CopySelectionTextIntent.copy,
     );
     await tester.pump();
-    expect(clipboard, 'Caption\nAfter image');
+    // Chrome copies the blank line the second <br> makes: the first <br>
+    // ends the caption's line, the second is an empty line of its own.
+    expect(clipboard, 'Caption\n\nAfter image');
   });
 
   testWidgets('middle aligned image does not duplicate inherited line leading', (

@@ -72,6 +72,94 @@ TextSpan copyTextSpan(
   );
 }
 
+/// A character that stands for nothing in selected (copied) text.
+///
+/// A span that draws text which is not the document's own text (the spaces
+/// that widen a tab, hidden text) gives this character in its plain text
+/// for selection instead, one per code unit, so text offsets stay intact.
+/// The view's selection removes it from what is copied. U+FDD0 is a Unicode
+/// noncharacter, reserved for such internal use.
+const selectionFiller = '\ufdd0';
+
+/// Text drawn as [text] that a selection copies as [copyText] (which may be
+/// shorter: the rest of the text copies as nothing).
+///
+/// Screen readers read [text] (or [semanticsLabel]).
+class CopyAsTextSpan extends WrappingTextSpan {
+  /// Creates a span drawn as [text] that copies as [copyText].
+  const CopyAsTextSpan({
+    required this.copyText,
+    required String super.text,
+    super.wrapping,
+    super.preserveWhitespace,
+    super.children,
+    super.style,
+    super.recognizer,
+    super.mouseCursor,
+    super.onEnter,
+    super.onExit,
+    super.semanticsLabel,
+    super.locale,
+    super.spellOut,
+  });
+
+  /// What a selection of the whole [text] copies.
+  final String copyText;
+
+  @override
+  void computeToPlainText(
+    StringBuffer buffer, {
+    bool includeSemanticsLabels = true,
+    bool includePlaceholders = true,
+  }) {
+    if (includeSemanticsLabels) {
+      super.computeToPlainText(
+        buffer,
+        includeSemanticsLabels: includeSemanticsLabels,
+        includePlaceholders: includePlaceholders,
+      );
+      return;
+    }
+    // Selection: one code unit for each of the text's.
+    final length = text!.length;
+    final copied = copyText.length <= length
+        ? copyText
+        : copyText.substring(0, length);
+    buffer
+      ..write(copied)
+      ..write(selectionFiller * (length - copied.length));
+    for (final child in children ?? const <InlineSpan>[]) {
+      child.computeToPlainText(
+        buffer,
+        includeSemanticsLabels: includeSemanticsLabels,
+        includePlaceholders: includePlaceholders,
+      );
+    }
+  }
+
+  @override
+  RenderComparison compareTo(InlineSpan other) {
+    final result = super.compareTo(other);
+    if (result == RenderComparison.identical &&
+        (other is! CopyAsTextSpan || other.copyText != copyText)) {
+      return RenderComparison.metadata;
+    }
+    return result;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      super == other && other is CopyAsTextSpan && other.copyText == copyText;
+
+  @override
+  int get hashCode => Object.hash(super.hashCode, copyText);
+}
+
+/// [text] without the [selectionFiller]s of [CopyAsTextSpan]s.
+String withoutSelectionFillers(String text) => text.contains(selectionFiller)
+    ? text.replaceAll(selectionFiller, '')
+    : text;
+
 const softBreak = '\u200b';
 final _nonBreaking = RegExp(r'[\s\u200b\u2060\ufeff]');
 // Flutter already applies its Unicode line breaking, including in CJK text.

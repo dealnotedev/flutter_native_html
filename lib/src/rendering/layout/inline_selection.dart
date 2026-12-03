@@ -1,0 +1,125 @@
+import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
+
+import '../text_wrapping.dart';
+
+/// Gives the text copied from the message its structure, like a browser's
+/// plain-text copy.
+///
+/// Flutter joins the selected text of separate paragraphs without
+/// anything between them. Below this widget, two selected runs of text
+/// that belong to different paragraphs are joined by:
+/// - a tab when the second starts to the right of the first on the same
+///   row (table cells and side-by-side columns: `A\tB`);
+/// - a line feed when it starts below (blocks, list items, table rows);
+/// - two line feeds when a gap of at least half a line separates them
+///   (paragraphs and headings with their margins, Gmail's `<div><br></div>`
+///   blank lines), the way Chrome adds a blank line after a `<p>`.
+///
+/// It also drops the [selectionFiller]s that stand for text that copies
+/// as nothing (hidden text, the spaces that widen a tab).
+class HtmlSelectionStructure extends StatefulWidget {
+  /// Structures the text copied from [child].
+  const HtmlSelectionStructure({super.key, required this.child});
+
+  /// The selectable content.
+  final Widget child;
+
+  @override
+  State<HtmlSelectionStructure> createState() => _HtmlSelectionStructureState();
+}
+
+class _HtmlSelectionStructureState extends State<HtmlSelectionStructure> {
+  final _delegate = HtmlSelectionDelegate();
+
+  @override
+  Widget build(BuildContext context) {
+    if (SelectionContainer.maybeOf(context) == null) return widget.child;
+    return SelectionContainer(delegate: _delegate, child: widget.child);
+  }
+
+  @override
+  void dispose() {
+    _delegate.dispose();
+    super.dispose();
+  }
+}
+
+/// The selection delegate of [HtmlSelectionStructure].
+class HtmlSelectionDelegate extends StaticSelectionContainerDelegate {
+  /// Whether a selectable was added; the base class takes it in only after
+  /// the frame.
+  bool _hasAdditions = false;
+
+  @override
+  void add(Selectable selectable) {
+    super.add(selectable);
+    if (!_hasAdditions) {
+      _hasAdditions = true;
+      // Report content now, so the container registers with the selection
+      // region in this frame rather than one frame after its selectables
+      // (select-all right after the first frame reaches them).
+      notifyListeners();
+    }
+  }
+
+  @override
+  SelectionGeometry get value {
+    final value = super.value;
+    if (value.hasContent || !_hasAdditions) return value;
+    return value.copyWith(hasContent: true);
+  }
+
+  @override
+  SelectedContent? getSelectedContent() {
+    final buffer = StringBuffer();
+    Selectable? previous;
+    var any = false;
+    for (final selectable in selectables) {
+      final content = selectable.getSelectedContent();
+      if (content == null) continue;
+      any = true;
+      final text = withoutSelectionFillers(content.plainText);
+      if (text.isEmpty) continue;
+      if (previous != null) {
+        var separator = separatorBetween(previous, selectable);
+        final written = buffer.toString();
+        // A paragraph that already ends with its line break.
+        if (separator.startsWith('\n') && written.endsWith('\n')) {
+          separator = separator.substring(1);
+        }
+        buffer.write(separator);
+      }
+      buffer.write(text);
+      previous = selectable;
+    }
+    if (!any) return null;
+    return SelectedContent(plainText: buffer.toString());
+  }
+
+  /// What separates the text of [before] from the text of [after] that
+  /// follows it in reading order.
+  static String separatorBetween(Selectable before, Selectable after) {
+    final beforeTransform = before.getTransformTo(null);
+    final afterTransform = after.getTransformTo(null);
+    // The runs of one paragraph (split by its inline boxes) share its
+    // transform and size.
+    if (beforeTransform == afterTransform && before.size == after.size) {
+      return '';
+    }
+    final beforeBoxes = before.boundingBoxes;
+    final afterBoxes = after.boundingBoxes;
+    if (beforeBoxes.isEmpty || afterBoxes.isEmpty) return '\n';
+    final a = MatrixUtils.transformRect(beforeTransform, beforeBoxes.last);
+    final b = MatrixUtils.transformRect(afterTransform, afterBoxes.first);
+    final overlap =
+        (a.bottom < b.bottom ? a.bottom : b.bottom) -
+        (a.top > b.top ? a.top : b.top);
+    final shorter = a.height < b.height ? a.height : b.height;
+    if (overlap > shorter / 2 && b.left >= a.right - 1) return '\t';
+    if (b.top >= a.bottom - 1 && b.top - a.bottom >= a.height / 2 - 0.01) {
+      return '\n\n';
+    }
+    return '\n';
+  }
+}

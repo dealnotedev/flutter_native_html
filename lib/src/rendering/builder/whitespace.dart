@@ -1,6 +1,6 @@
 /// White-space processing of text runs (CSS Text 3 §4): collapsing source
 /// white space, trimming it at line edges and around boundaries between
-/// differently styled runs, and expanding preserved tabs.
+/// differently styled runs. Preserved tabs are laid out by `TabStops`.
 ///
 /// Only ASCII white space collapses: space, tab, line feed and carriage
 /// return (plus form feed and vertical tab, which browsers draw as nothing
@@ -12,7 +12,6 @@ library;
 import 'package:flutter/painting.dart';
 
 import '../html_build_result.dart';
-import '../layout/tab_stops.dart';
 import '../text_wrapping.dart';
 import 'predicates.dart';
 
@@ -137,52 +136,6 @@ InlineSpan trimSpanWhitespace(
   if (identical(trimmed, children[i])) return span;
   final newChildren = List<InlineSpan>.of(children)..[i] = trimmed;
   return copyTextSpan(span, children: newChildren);
-}
-
-/// Splits every tab in [spans] into a [TabStopSpan] of its own, which
-/// [TabStops] widens to the next tab stop during layout (Flutter draws a
-/// tab as one space).
-///
-/// Only preserved white space still contains tabs: collapsing turns every
-/// other tab into a space before spans are built.
-void splitTabs(List<InlineSpan> spans) {
-  InlineSpan visit(InlineSpan span) {
-    if (span is! TextSpan) return span;
-    final text = span.text;
-    List<InlineSpan>? pieces;
-    String? head;
-    if (text != null && text.contains('\t')) {
-      final parts = text.split('\t');
-      head = parts.first;
-      pieces = [];
-      for (var i = 1; i < parts.length; i++) {
-        pieces.add(const TabStopSpan());
-        if (parts[i].isNotEmpty) {
-          // The text after the tab keeps the span's link and cursor.
-          pieces.add(copyTextSpan(span, text: parts[i], children: const []));
-        }
-      }
-    }
-    List<InlineSpan>? children;
-    if (span.children case final original?) {
-      for (var i = 0; i < original.length; i++) {
-        final child = visit(original[i]);
-        if (!identical(child, original[i])) {
-          (children ??= List.of(original))[i] = child;
-        }
-      }
-    }
-    if (pieces == null && children == null) return span;
-    return copyTextSpan(
-      span,
-      text: head,
-      children: [...?pieces, ...?(children ?? span.children)],
-    );
-  }
-
-  for (var i = 0; i < spans.length; i++) {
-    spans[i] = visit(spans[i]);
-  }
 }
 
 /// Walk the span tree in reverse paint order, retaining each span's style

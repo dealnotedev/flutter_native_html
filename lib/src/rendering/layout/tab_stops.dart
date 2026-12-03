@@ -4,108 +4,37 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../css/html_style.dart';
+import '../text_wrapping.dart';
 
-/// A preserved tab character (`white-space: pre`, `pre-wrap`) in a
-/// paragraph laid out by [TabStops], which widens it to the next tab stop.
+/// A preserved tab character (`white-space: pre`, `pre-wrap`) of a
+/// paragraph laid out by [TabStops].
 ///
-/// It is an inline box of the paragraph that [TabStops] sizes during
-/// layout; the paragraph's plain text still has a `\t` in its place, so a
-/// selection of the paragraph copies the tab.
-class TabStopSpan extends WidgetSpan {
-  /// A tab of the paragraph's text.
-  const TabStopSpan()
-    : super(
-        child: const _TabStopBox(),
-        alignment: PlaceholderAlignment.baseline,
-        baseline: TextBaseline.alphabetic,
-      );
-
-  @override
-  void computeToPlainText(
-    StringBuffer buffer, {
-    bool includeSemanticsLabels = true,
-    bool includePlaceholders = true,
-  }) {
-    if (includePlaceholders) buffer.writeCharCode(0x09);
-  }
+/// It is plain text: [TabStops] widens the tab to the next tab stop by
+/// giving it extra letter spacing, so the paragraph keeps one text run per
+/// line and a selection of the paragraph copies the tab. Any `\t` in the
+/// paragraph's text is a tab stop, in a [TabStopSpan] or not; the span only
+/// marks one explicitly.
+class TabStopSpan extends TextSpan {
+  /// A tab of the paragraph's text, drawn with [style].
+  const TabStopSpan({super.style}) : super(text: '\t');
 }
 
-/// The box of a [TabStopSpan]: as wide as [TabStops] makes it, without
-/// height.
-class _TabStopBox extends LeafRenderObjectWidget {
-  const _TabStopBox();
-
-  @override
-  _RenderTabStopBox createRenderObject(BuildContext context) =>
-      _RenderTabStopBox();
-}
-
-/// A zero-height box as wide as [RenderTabStops] makes it, whose baseline
-/// is its top.
-class _RenderTabStopBox extends RenderBox {
-  double? _width;
-
-  /// Sets the width during [RenderTabStops]' layout.
-  void setWidth(double value) {
-    if (value == _width) return;
-    _width = value;
-    markNeedsLayout();
-  }
-
-  /// The width; before [RenderTabStops] has measured the line, one tab
-  /// interval (the most a tab takes).
-  double get _extent {
-    if (_width case final width?) return width;
-    RenderObject? node = parent;
-    for (var depth = 0; node != null && depth < 32; depth++) {
-      if (node is RenderTabStops) return node._interval;
-      node = node.parent;
-    }
-    return 0;
-  }
-
-  @override
-  void performLayout() {
-    size = constraints.constrain(Size(_extent, 0));
-  }
-
-  @override
-  Size computeDryLayout(covariant BoxConstraints constraints) =>
-      constraints.constrain(Size(_extent, 0));
-
-  @override
-  double? computeDryBaseline(
-    covariant BoxConstraints constraints,
-    TextBaseline baseline,
-  ) => 0;
-
-  @override
-  double? computeDistanceToActualBaseline(TextBaseline baseline) => 0;
-
-  @override
-  double computeMinIntrinsicWidth(double height) => _extent;
-
-  @override
-  double computeMaxIntrinsicWidth(double height) => _extent;
-
-  @override
-  double computeMinIntrinsicHeight(double width) => 0;
-
-  @override
-  double computeMaxIntrinsicHeight(double width) => 0;
-
-  @override
-  bool hitTestSelf(Offset position) => false;
-}
-
-/// Lays out the tabs ([TabStopSpan]) of the paragraph below it at CSS tab
-/// stops: each tab advances to the next multiple of [tabSize] (spaces of
-/// [style]'s font, or a length) from the start of its line, measured after
-/// everything before it on the line, inline boxes and images included
-/// (CSS Text 3 §4.2). A stop closer than half a space is skipped.
+/// Lays out the tabs of the paragraph below it at CSS tab stops: each tab
+/// advances to the next multiple of [tabSize] (spaces of [style]'s font, or
+/// a length) from the start of its line, measured after everything before
+/// it on the line, inline boxes and images included (CSS Text 3 §4.2). A
+/// stop closer than half a space is skipped.
 ///
-/// It lays the paragraph out once with narrow tabs, measures where each tab
-/// starts, and lays it out again with each tab as wide as it must be.
+/// The positions come from one pass over the paragraph's text: the advance
+/// of each grapheme cluster (measured once per style and cluster) is summed
+/// from the start of each line, so the work is linear in the length of the
+/// text however many tabs it holds. Each tab then gets the letter spacing
+/// that takes it to its stop, and the paragraph is laid out once with
+/// them. The positions do not depend on the paragraph's width, so a
+/// relayout at a new width lays the text out once more and nothing else.
+///
+/// Kerning across a tab is not modelled, and a `pre-wrap` line that wraps
+/// measures the tabs after the wrap from the start of its source line.
 class TabStops extends SingleChildRenderObjectWidget {
   /// Creates the tab stops of the paragraph in [child].
   const TabStops({
@@ -151,38 +80,61 @@ class RenderTabStops extends RenderProxyBox {
   set tabSize(CssTabSize? value) {
     if (value == _tabSize) return;
     _tabSize = value;
-    markNeedsLayout();
+    _invalidate();
   }
 
   TextStyle _style;
   set style(TextStyle value) {
     if (value == _style) return;
     _style = value;
-    _space = null;
-    markNeedsLayout();
+    _invalidate();
   }
 
   TextScaler _textScaler;
   set textScaler(TextScaler value) {
     if (value == _textScaler) return;
     _textScaler = value;
+    _advances.clear();
+    _invalidate();
+  }
+
+  void _invalidate() {
     _space = null;
+    _adjusted = null;
     markNeedsLayout();
+  }
+
+  /// Advances of grapheme clusters, per text style, at [_textScaler].
+  final Map<TextStyle, _Advances> _advances = {};
+
+  /// The number of text layouts made to measure cluster advances (for
+  /// tests that bound the work of a layout).
+  @visibleForTesting
+  int debugMeasureCount = 0;
+
+  double _measure(TextStyle style, String text) {
+    debugMeasureCount++;
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: TextDirection.ltr,
+      textScaler: _textScaler,
+    )..layout();
+    // The selection boxes count trailing white space, which the painter's
+    // width leaves out.
+    var width = 0.0;
+    for (final box in painter.getBoxesForSelection(
+      TextSelection(baseOffset: 0, extentOffset: text.length),
+    )) {
+      width += box.right - box.left;
+    }
+    painter.dispose();
+    return width;
   }
 
   double? _space;
 
   /// The advance of a space in the block's font, letter spacing included.
-  double get _spaceAdvance => _space ??= () {
-    final painter = TextPainter(
-      text: TextSpan(text: ' ', style: _style),
-      textDirection: TextDirection.ltr,
-      textScaler: _textScaler,
-    )..layout();
-    final width = painter.width;
-    painter.dispose();
-    return width;
-  }();
+  double get _spaceAdvance => _space ??= _measure(_style, ' ');
 
   /// The distance between two tab stops.
   double get _interval {
@@ -209,45 +161,212 @@ class RenderTabStops extends RenderProxyBox {
     return null;
   }
 
-  /// The tab boxes among [paragraph]'s inline children, in text order.
-  static List<_RenderTabStopBox> _tabs(RenderParagraph paragraph) {
-    final tabs = <_RenderTabStopBox>[];
-    paragraph.visitChildren((child) {
-      final box = _tabBoxOf(child);
-      if (box != null) tabs.add(box);
-    });
-    return tabs;
+  /// The text the paragraph's widget gave it, before the tab widths.
+  TextSpan? _source;
+
+  /// [_source] with every tab widened to its stop.
+  TextSpan? _adjusted;
+
+  /// The inline box widths [_adjusted] was made for.
+  List<double> _adjustedFor = const [];
+
+  /// The paragraph's own text: [_source] while the paragraph shows
+  /// [_adjusted], otherwise whatever its widget gave it last.
+  TextSpan? _sourceOf(RenderParagraph paragraph) {
+    final text = paragraph.text;
+    if (_adjusted != null && identical(text, _adjusted)) return _source;
+    return text is TextSpan ? text : null;
   }
 
-  /// The width each tab of a paragraph takes, from [boxOf] (the box of the
-  /// tab at a text offset, laid out one unit wide before scaling) and the
-  /// paragraph's plain [text]. Widths are in the tab boxes' own units.
-  List<double> _widths(String text, TextBox? Function(int offset) boxOf) {
+  /// [source] with each tab as wide as the space to its stop, given the
+  /// widths of the paragraph's inline boxes in text order. Cached: the
+  /// result is the same at every paragraph width.
+  TextSpan _adjust(TextSpan source, List<double> boxWidths) {
+    if (_adjusted != null &&
+        identical(_source, source) &&
+        _sameWidths(_adjustedFor, boxWidths)) {
+      return _adjusted!;
+    }
     final interval = _interval;
     final space = _spaceAdvance;
-    final widths = <double>[];
-    TextBox? previous;
-    var shift = 0.0;
-    for (var i = text.indexOf('\t'); i >= 0; i = text.indexOf('\t', i + 1)) {
-      final box = boxOf(i);
-      if (box == null || interval <= 0) {
-        widths.add(0);
-        continue;
-      }
-      final scale = box.right - box.left;
-      final sameLine =
-          previous != null &&
-          (box.top - previous.top).abs() < 0.5 &&
-          box.left >= previous.left;
-      if (!sameLine) shift = 0;
-      previous = box;
-      final x = box.left + shift;
+    var x = 0.0;
+    // At the start of a line, or right after an inline box.
+    var fresh = true;
+    void advance(_Advances advances, String text) {
+      if (text.isEmpty) return;
+      x = advances.advance(text, x);
+      fresh = text.endsWith('\n');
+    }
+
+    var box = 0;
+    final spacings = <double, TextStyle>{};
+    // Each tab with its own letter spacing is a text run of its own, which
+    // the engine shapes separately: past a few dozen tabs, whole spaces.
+    final fill = _countTabs(source) > maxExactTabs;
+
+    double tabWidth() {
+      if (interval <= 0) return 0;
       var stop = ((x + 1e-6) / interval).floor() * interval + interval;
       if (stop - x < space / 2) stop += interval;
-      final width = stop - x;
-      widths.add(scale > 0 ? width / scale : width);
-      shift += width - scale;
+      return stop - x;
     }
+
+    InlineSpan visit(InlineSpan span, TextStyle inherited) {
+      if (span is PlaceholderSpan) {
+        x += box < boxWidths.length ? boxWidths[box] : 0;
+        fresh = true;
+        box++;
+        return span;
+      }
+      if (span is! TextSpan) return span;
+      final style = span.style == null
+          ? inherited
+          : inherited.merge(span.style);
+      final advances = _advances.putIfAbsent(
+        style,
+        () => _Advances(style, _measure),
+      );
+      final text = span.text;
+      List<InlineSpan>? pieces;
+      String? head;
+      if (text != null && text.isNotEmpty) {
+        if (!text.contains('\t')) {
+          advance(advances, text);
+        } else {
+          final parts = text.split('\t');
+          head = parts.first;
+          advance(advances, head);
+          pieces = [];
+          final tabAdvance = advances.of('\t');
+          final spaceAdvance = advances.of(' ');
+          final own = style.letterSpacing ?? 0;
+          for (var i = 1; i < parts.length; i++) {
+            final width = tabWidth();
+            // The pieces are children of [span]: they inherit its style.
+            if (fill && spaceAdvance > 0) {
+              // Whole spaces, which keep the line one text run; copied
+              // as the tab.
+              final count = math.max(1, (width / spaceAdvance).round());
+              x += count * spaceAdvance;
+              pieces.add(_TabFill(span, count));
+            } else {
+              // A tab only adds its letter spacing. At the start of a line
+              // and after an inline box the engine also puts half of the
+              // first cluster's spacing before it: the tab then takes 1.5
+              // times its spacing.
+              final extra = width - (tabAdvance - own);
+              final spacing = fresh ? extra * 2 / 3 : extra;
+              x += width;
+              pieces.add(
+                _piece(
+                  span,
+                  '\t',
+                  spacings[spacing] ??= TextStyle(letterSpacing: spacing),
+                ),
+              );
+            }
+            if (parts[i].isNotEmpty) {
+              advance(advances, parts[i]);
+              pieces.add(_piece(span, parts[i], null));
+            }
+          }
+        }
+      }
+      List<InlineSpan>? children;
+      if (span.children case final original?) {
+        for (var i = 0; i < original.length; i++) {
+          final child = visit(original[i], style);
+          if (!identical(child, original[i])) {
+            (children ??= List.of(original))[i] = child;
+          }
+        }
+      }
+      if (pieces == null && children == null) return span;
+      return copyTextSpan(
+        span,
+        text: head,
+        children: [...?pieces, ...?(children ?? span.children)],
+      );
+    }
+
+    final adjusted = visit(source, const TextStyle()) as TextSpan;
+    _source = source;
+    _adjusted = adjusted;
+    _adjustedFor = boxWidths;
+    return adjusted;
+  }
+
+  /// A child of [span] with [span]'s link, [text] and [style].
+  static TextSpan _piece(TextSpan span, String text, TextStyle? style) =>
+      WrappingTextSpan(
+        wrapping: span is WrappingTextSpan ? span.wrapping : null,
+        preserveWhitespace: preservesWhitespace(span),
+        text: text,
+        style: style,
+        recognizer: span.recognizer,
+        mouseCursor: span.mouseCursor,
+        onEnter: span.onEnter,
+        onExit: span.onExit,
+        locale: span.locale,
+        spellOut: span.spellOut,
+      );
+
+  static bool _sameWidths(List<double> a, List<double> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if ((a[i] - b[i]).abs() > 1e-6) return false;
+    }
+    return true;
+  }
+
+  /// The most tabs of a paragraph that reach their stops exactly. A
+  /// paragraph with more fills each tab with whole spaces of its font, the
+  /// nearest to the stop: exact in a monospace font, within half a space
+  /// otherwise.
+  static const maxExactTabs = 64;
+
+  static int _countTabs(InlineSpan span) {
+    var count = 0;
+    span.visitChildren((child) {
+      if (child is TextSpan) {
+        final text = child.text;
+        if (text != null) {
+          for (
+            var i = text.indexOf('\t');
+            i >= 0;
+            i = text.indexOf('\t', i + 1)
+          ) {
+            count++;
+          }
+        }
+      }
+      return true;
+    });
+    return count;
+  }
+
+  static bool _hasTab(InlineSpan span) {
+    var found = false;
+    span.visitChildren((child) {
+      if (child is TextSpan && (child.text?.contains('\t') ?? false)) {
+        found = true;
+        return false;
+      }
+      return true;
+    });
+    return found;
+  }
+
+  /// The widths of [paragraph]'s inline boxes in a dry layout.
+  static List<double> _dryBoxWidths(
+    RenderParagraph paragraph,
+    BoxConstraints constraints,
+  ) {
+    final widths = <double>[];
+    final childConstraints = BoxConstraints(maxWidth: constraints.maxWidth);
+    paragraph.visitChildren((child) {
+      widths.add((child as RenderBox).getDryLayout(childConstraints).width);
+    });
     return widths;
   }
 
@@ -255,95 +374,66 @@ class RenderTabStops extends RenderProxyBox {
   void performLayout() {
     final paragraph = _paragraph();
     final child = this.child;
-    final tabs = paragraph == null
-        ? const <_RenderTabStopBox>[]
-        : _tabs(paragraph);
-    if (child == null || paragraph == null || tabs.isEmpty) {
+    final source = paragraph == null ? null : _sourceOf(paragraph);
+    if (child == null ||
+        paragraph == null ||
+        source == null ||
+        !_hasTab(source)) {
       super.performLayout();
       return;
     }
-    // The paragraph with tabs one unit wide: where does each tab start, and
-    // how much is it scaled?
-    invokeLayoutCallback<BoxConstraints>((_) {
-      for (final tab in tabs) {
-        tab.setWidth(1);
-      }
-    });
-    child.layout(constraints, parentUsesSize: true);
-    final widths = _widths(
-      paragraph.text.toPlainText(includeSemanticsLabels: false),
-      (offset) {
-        final boxes = paragraph.getBoxesForSelection(
-          TextSelection(baseOffset: offset, extentOffset: offset + 1),
-        );
-        return boxes.isEmpty ? null : boxes.first;
-      },
-    );
-    invokeLayoutCallback<BoxConstraints>((_) {
-      for (var i = 0; i < tabs.length; i++) {
-        tabs[i].setWidth(i < widths.length ? widths[i] : 0);
-      }
-    });
+    // The inline boxes take part in the column count.
+    final boxes = paragraph.childCount > 0
+        ? _dryBoxWidths(paragraph, constraints)
+        : const <double>[];
+    final adjusted = _adjust(source, boxes);
+    if (!identical(paragraph.text, adjusted)) {
+      invokeLayoutCallback<BoxConstraints>((_) {
+        paragraph.text = adjusted;
+      });
+    }
     child.layout(constraints, parentUsesSize: true);
     size = child.size;
   }
 
-  /// The paragraph laid out at [constraints] without changing it: a text
-  /// painter with the paragraph's text and settings, its inline boxes at
-  /// their dry sizes, and the tabs as [performLayout] sizes them. Null
-  /// without tabs.
+  /// The paragraph laid out at [constraints] with its tab stops, without
+  /// changing it. Null without tabs.
   TextPainter? _dryPainter(BoxConstraints constraints) {
     final paragraph = _paragraph();
-    if (paragraph == null || _tabs(paragraph).isEmpty) return null;
+    if (paragraph == null) return null;
+    final source = _sourceOf(paragraph);
+    if (source == null || !_hasTab(source)) return null;
     final childConstraints = BoxConstraints(maxWidth: constraints.maxWidth);
-    // Each inline box at its dry size; a tab as [tabWidth] of its units,
-    // scaled like the paragraph scales it.
-    List<PlaceholderDimensions> dimensions(double Function(int) tabWidth) {
-      final result = <PlaceholderDimensions>[];
-      var tab = 0;
-      paragraph.visitChildren((object) {
-        final child = object as RenderBox;
-        final span = (child.parentData! as TextParentData).span;
-        final box = _tabBoxOf(child);
-        if (box != null) {
-          final unit = box._extent;
-          final scaled = child.getDryLayout(childConstraints).width;
-          final scale = unit > 0 ? scaled / unit : 1.0;
-          result.add(
-            PlaceholderDimensions(
-              size: Size(tabWidth(tab++) * scale, 0),
-              alignment: PlaceholderAlignment.baseline,
-              baseline: TextBaseline.alphabetic,
-              baselineOffset: 0,
-            ),
-          );
-          return;
-        }
-        final size = child.getDryLayout(childConstraints);
-        final alignment = span?.alignment ?? PlaceholderAlignment.bottom;
-        final baseline = span?.baseline;
-        result.add(
-          PlaceholderDimensions(
-            size: size,
-            alignment: alignment,
-            baseline: baseline,
-            baselineOffset:
-                alignment == PlaceholderAlignment.baseline && baseline != null
-                ? child.getDryBaseline(childConstraints, baseline)
-                : null,
-          ),
-        );
-      });
-      return result;
-    }
-
+    final boxes = paragraph.childCount > 0
+        ? _dryBoxWidths(paragraph, constraints)
+        : const <double>[];
+    final text = _adjust(source, boxes);
+    final dimensions = <PlaceholderDimensions>[];
+    paragraph.visitChildren((object) {
+      final child = object as RenderBox;
+      final span = (child.parentData! as TextParentData).span;
+      final size = child.getDryLayout(childConstraints);
+      final alignment = span?.alignment ?? PlaceholderAlignment.bottom;
+      final baseline = span?.baseline;
+      dimensions.add(
+        PlaceholderDimensions(
+          size: size,
+          alignment: alignment,
+          baseline: baseline,
+          baselineOffset:
+              alignment == PlaceholderAlignment.baseline && baseline != null
+              ? child.getDryBaseline(childConstraints, baseline)
+              : null,
+        ),
+      );
+    });
     final painter = TextPainter(
-      text: paragraph.text,
+      text: text,
       textAlign: paragraph.textAlign,
       textDirection: paragraph.textDirection,
       textScaler: paragraph.textScaler,
       maxLines: paragraph.maxLines,
-      ellipsis: paragraph.overflow == TextOverflow.ellipsis ? '\u2026' : null,
+      ellipsis: paragraph.overflow == TextOverflow.ellipsis ? '…' : null,
       locale: paragraph.locale,
       strutStyle: paragraph.strutStyle,
       textWidthBasis: paragraph.textWidthBasis,
@@ -354,38 +444,14 @@ class RenderTabStops extends RenderProxyBox {
         ? constraints.maxWidth
         : double.infinity;
     painter
-      ..setPlaceholderDimensions(dimensions((_) => 1))
-      ..layout(minWidth: constraints.minWidth, maxWidth: maxWidth);
-    final widths = _widths(
-      paragraph.text.toPlainText(includeSemanticsLabels: false),
-      (offset) {
-        final boxes = painter.getBoxesForSelection(
-          TextSelection(baseOffset: offset, extentOffset: offset + 1),
-        );
-        return boxes.isEmpty ? null : boxes.first;
-      },
-    );
-    painter
-      ..setPlaceholderDimensions(
-        dimensions((i) => i < widths.length ? widths[i] : 0),
-      )
+      ..setPlaceholderDimensions(dimensions)
       ..layout(minWidth: constraints.minWidth, maxWidth: maxWidth);
     return painter;
   }
 
-  static _RenderTabStopBox? _tabBoxOf(RenderObject child) {
-    RenderObject? node = child;
-    for (var depth = 0; node != null && depth < 6; depth++) {
-      if (node is _RenderTabStopBox) return node;
-      if (node is! RenderObjectWithChildMixin) return null;
-      node = node.child;
-    }
-    return null;
-  }
-
   /// [measure] of the paragraph laid out at [constraints] with its tab
   /// stops, or null without tabs.
-  double? _measure(
+  double? _measureDry(
     BoxConstraints constraints,
     double Function(TextPainter painter) measure,
   ) {
@@ -398,22 +464,22 @@ class RenderTabStops extends RenderProxyBox {
 
   @override
   double computeMinIntrinsicWidth(double height) =>
-      _measure(const BoxConstraints(), (p) => p.minIntrinsicWidth) ??
+      _measureDry(const BoxConstraints(), (p) => p.minIntrinsicWidth) ??
       super.computeMinIntrinsicWidth(height);
 
   @override
   double computeMaxIntrinsicWidth(double height) =>
-      _measure(const BoxConstraints(), (p) => p.maxIntrinsicWidth) ??
+      _measureDry(const BoxConstraints(), (p) => p.maxIntrinsicWidth) ??
       super.computeMaxIntrinsicWidth(height);
 
   @override
   double computeMinIntrinsicHeight(double width) =>
-      _measure(BoxConstraints(maxWidth: width), (p) => p.height) ??
+      _measureDry(BoxConstraints(maxWidth: width), (p) => p.height) ??
       super.computeMinIntrinsicHeight(width);
 
   @override
   double computeMaxIntrinsicHeight(double width) =>
-      _measure(BoxConstraints(maxWidth: width), (p) => p.height) ??
+      _measureDry(BoxConstraints(maxWidth: width), (p) => p.height) ??
       super.computeMaxIntrinsicHeight(width);
 
   @override
@@ -440,5 +506,82 @@ class RenderTabStops extends RenderProxyBox {
     );
     painter.dispose();
     return result;
+  }
+}
+
+/// A tab drawn as [count] spaces, which copies as the tab.
+class _TabFill extends CopyAsTextSpan {
+  _TabFill(TextSpan span, int count)
+    : super(
+        copyText: '\t',
+        text: ' ' * count,
+        wrapping: span is WrappingTextSpan ? span.wrapping : null,
+        preserveWhitespace: true,
+        recognizer: span.recognizer,
+        mouseCursor: span.mouseCursor,
+        onEnter: span.onEnter,
+        onExit: span.onExit,
+      );
+}
+
+/// The advances of the grapheme clusters of one text style.
+class _Advances {
+  _Advances(this.style, this._measure);
+
+  final TextStyle style;
+  final double Function(TextStyle style, String text) _measure;
+
+  /// ASCII advances by code unit.
+  final List<double?> _ascii = List<double?>.filled(128, null);
+
+  /// Other clusters.
+  final Map<String, double> _clusters = {};
+
+  /// The advance of one cluster.
+  double of(String cluster) {
+    if (cluster.length == 1) {
+      final unit = cluster.codeUnitAt(0);
+      if (unit < 128) return _ascii[unit] ??= _measure(style, cluster);
+    }
+    return _clusters[cluster] ??= _measure(style, cluster);
+  }
+
+  static bool _asciiCluster(String text, int i) =>
+      text.codeUnitAt(i) < 0x80 &&
+      (i + 1 >= text.length || text.codeUnitAt(i + 1) < 0x80);
+
+  /// The position after [text] drawn from [x]; a line feed starts a new
+  /// line at zero.
+  double advance(String text, double x) {
+    final length = text.length;
+    var i = 0;
+    while (i < length) {
+      final unit = text.codeUnitAt(i);
+      if (unit == 0x0a) {
+        x = 0;
+        i++;
+        continue;
+      }
+      if (_asciiCluster(text, i)) {
+        x += _ascii[unit] ??= _measure(style, String.fromCharCode(unit));
+        i++;
+        continue;
+      }
+      // A run up to the next ASCII character that starts a cluster of its
+      // own (the boundary before such a character is a cluster boundary).
+      var j = i + 1;
+      while (j < length && !_asciiCluster(text, j)) {
+        j++;
+      }
+      for (final cluster in text.substring(i, j).characters) {
+        if (cluster.contains('\n')) {
+          x = 0;
+          continue;
+        }
+        x += of(cluster);
+      }
+      i = j;
+    }
+    return x;
   }
 }
