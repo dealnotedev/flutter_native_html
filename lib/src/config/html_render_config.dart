@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart' show SelectedContent;
 import 'package:flutter/widgets.dart';
 
+import '../analysis/html_render_report.dart';
 import '../parsing/html_content_limit.dart';
 import '../parsing/html_sanitizer.dart';
 import '../rendering/element_handler.dart';
@@ -53,6 +54,10 @@ typedef HtmlBlockedImageBuilder =
 /// exhausted; the message is then rendered without its `<style>` rules
 /// instead of failing.
 ///
+/// A message rejected by a parse limit is passed as its
+/// [HtmlContentLimitException] too (without [FlutterError.reportError]); the
+/// view then shows [HtmlRenderConfig.contentLimitBuilder] or the notice.
+///
 /// The view builds the message during layout, so the callback can run inside
 /// a build or layout phase: log or record the error, and defer any
 /// `setState` (for example with a post-frame callback).
@@ -72,6 +77,11 @@ typedef HtmlErrorWidgetBuilder =
 /// [HtmlRenderConfig.maxCssCharacters] or [HtmlRenderConfig.maxCssRules]).
 /// [HtmlContentLimitException.limit] says which one, with the observed and
 /// allowed amounts.
+///
+/// For a plain-text fallback, `analyzeHtmlEmail(html).plainText` extracts
+/// the text of a rejected message with a bounded, linear pass. Without a
+/// builder the view shows [HtmlRenderConfig.contentLimitMessage] followed by
+/// that text.
 typedef HtmlContentLimitBuilder =
     Widget Function(BuildContext context, HtmlContentLimitException exception);
 
@@ -211,7 +221,7 @@ class HtmlSelectionConfig {
 /// host may create one inline in `build`: an equal config never rebuilds the
 /// message. Callbacks and builders ([links], [onImageInfoTap],
 /// [blockedImageInfoBuilder], [imageErrorBuilder], [onColorDecision],
-/// [onError], [errorBuilder],
+/// [onError], [onRenderReport], [errorBuilder],
 /// [contentLimitBuilder], the selection callbacks and the deprecated
 /// [onLinkTap], [onImageTap] and [blockedImageBuilder]) are compared by
 /// presence only, so a new closure never rebuilds the message: the view
@@ -284,6 +294,7 @@ class HtmlRenderConfig {
     this.selection,
     this.zoom,
     this.onError,
+    this.onRenderReport,
     this.errorBuilder,
     this.contentLimitBuilder,
     this.contentLimitMessage = 'Email content is too large to render.',
@@ -693,12 +704,45 @@ class HtmlRenderConfig {
   /// Receives exceptions caught while rendering (see [HtmlRenderErrorCallback]).
   final HtmlRenderErrorCallback? onError;
 
+  /// Called with an [HtmlRenderReport] of the message: whether it rendered,
+  /// was rejected or failed, its laid-out size, the fit-to-width scale, the
+  /// content limits that changed it, its colour decision and timings.
+  ///
+  /// The view reports after the frame that shows the result (so the
+  /// callback may call `setState`): after the first layout of every build
+  /// (a new message, a configuration change, a rebuild at a new width or
+  /// `@media` interval), again after a frame in which the message's size
+  /// changed by half a pixel or more (an image decoded), and once for a
+  /// rejected or failed message. A report equal to the last one is not
+  /// delivered again, except for a new message. Never for intrinsic or dry
+  /// layouts, and not after the view is disposed.
+  ///
+  /// Read when it is called and compared by presence only, like the other
+  /// callbacks: a new closure receives the next report without a rebuild.
+  /// While it is null, nothing is recorded. An exception it throws is
+  /// reported like one from [onColorDecision].
+  ///
+  /// ```dart
+  /// HtmlRenderConfig(
+  ///   onRenderReport: (report) {
+  ///     if (report.limitsApplied.isNotEmpty) {
+  ///       // Show "This message was simplified".
+  ///     }
+  ///     debugPrint('built in ${report.timings.build.inMilliseconds} ms');
+  ///   },
+  /// )
+  /// ```
+  final HtmlRenderReportCallback? onRenderReport;
+
   /// Builds the replacement for a message that failed to render. Null shows
   /// the message's plain text.
   final HtmlErrorWidgetBuilder? errorBuilder;
 
   /// Builds the replacement for a message rejected by a parsing limit (see
-  /// [HtmlContentLimitException]). Null shows [contentLimitMessage].
+  /// [HtmlContentLimitException]). Null shows [contentLimitMessage] followed
+  /// by the message's plain text (a bounded tag-stripping extraction of at
+  /// most [maxHtmlCharacters] characters, selectable when [selection]
+  /// allows).
   final HtmlContentLimitBuilder? contentLimitBuilder;
 
   /// The default notice for a message rejected by a parsing limit. Localize
@@ -794,6 +838,8 @@ class HtmlRenderConfig {
     bool clearZoom = false,
     HtmlRenderErrorCallback? onError,
     bool clearOnError = false,
+    HtmlRenderReportCallback? onRenderReport,
+    bool clearOnRenderReport = false,
     HtmlErrorWidgetBuilder? errorBuilder,
     bool clearErrorBuilder = false,
     HtmlContentLimitBuilder? contentLimitBuilder,
@@ -916,6 +962,11 @@ class HtmlRenderConfig {
       selection: pick(selection, this.selection, clearSelection),
       zoom: pick(zoom, this.zoom, clearZoom),
       onError: pick(onError, this.onError, clearOnError),
+      onRenderReport: pick(
+        onRenderReport,
+        this.onRenderReport,
+        clearOnRenderReport,
+      ),
       errorBuilder: pick(errorBuilder, this.errorBuilder, clearErrorBuilder),
       contentLimitBuilder: pick(
         contentLimitBuilder,
@@ -999,6 +1050,7 @@ class HtmlRenderConfig {
         other.selection == selection &&
         other.zoom == zoom &&
         (other.onError == null) == (onError == null) &&
+        (other.onRenderReport == null) == (onRenderReport == null) &&
         (other.errorBuilder == null) == (errorBuilder == null) &&
         (other.contentLimitBuilder == null) == (contentLimitBuilder == null) &&
         other.contentLimitMessage == contentLimitMessage;
@@ -1058,6 +1110,7 @@ class HtmlRenderConfig {
     selection,
     zoom,
     onError == null,
+    onRenderReport == null,
     errorBuilder == null,
     contentLimitBuilder == null,
     contentLimitMessage,

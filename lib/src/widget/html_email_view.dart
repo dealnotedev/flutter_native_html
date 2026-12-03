@@ -16,6 +16,8 @@ import 'package:html/dom.dart' as dom;
 
 import '../analysis/email_color_policy.dart';
 import '../analysis/html_document_insets.dart';
+import '../analysis/html_plain_text.dart' show plainTextOfHtmlSource;
+import '../analysis/html_render_report.dart';
 import '../analysis/media_breakpoints.dart';
 import '../config/html_color_transform.dart';
 import '../config/html_image_info.dart';
@@ -27,8 +29,10 @@ import '../css/html_style.dart';
 import '../css/style_resolver.dart';
 import '../parsing/html_email_parser.dart';
 import '../rendering/html_link_info.dart';
+import '../rendering/builder/render_diagnostics.dart';
 import '../rendering/html_tree_builder.dart';
 import '../rendering/layout/inline_selection.dart';
+import '../rendering/layout/layout_nesting.dart';
 import 'fallback_horizontal_padding.dart';
 import 'fit_to_width.dart';
 import 'html_email_zoom.dart';
@@ -56,6 +60,11 @@ import 'html_email_zoom.dart';
 /// Exceptions thrown while rendering are reported through
 /// [FlutterError.reportError] and [HtmlRenderConfig.onError], and the view
 /// shows [HtmlRenderConfig.errorBuilder] or the message's plain text instead.
+/// A message rejected by a parse limit is passed to
+/// [HtmlRenderConfig.onError] as its [HtmlContentLimitException], and the
+/// view shows [HtmlRenderConfig.contentLimitBuilder], or
+/// [HtmlRenderConfig.contentLimitMessage] followed by the message's plain
+/// text. [HtmlRenderConfig.onRenderReport] receives what happened.
 class HtmlEmailView extends StatefulWidget {
   /// Renders the raw HTML email body [html].
   const HtmlEmailView({
@@ -143,8 +152,17 @@ sealed class _Failure {
 }
 
 class _LimitFailure extends _Failure {
-  const _LimitFailure(this.exception);
+  _LimitFailure(this.exception, this.source, this.maxCharacters);
   final HtmlContentLimitException exception;
+
+  /// The rejected HTML and the most characters its plain text is taken
+  /// from (computed only when the default notice shows it).
+  final String source;
+  final int maxCharacters;
+  late final String plainText = plainTextOfHtmlSource(
+    source,
+    maxCharacters: maxCharacters,
+  );
 }
 
 class _ErrorFailure extends _Failure {
@@ -191,6 +209,23 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
 
   HtmlInsetsEstimator? _estimator;
 
+  /// Render report bookkeeping; null while no `onRenderReport` is set.
+  RenderReportRecorder? _reports;
+
+  void _deliverReport(HtmlRenderReport report) {
+    if (!mounted) return;
+    final callback = widget.config.onRenderReport;
+    if (callback == null) return;
+    try {
+      callback(report);
+    } catch (error, stack) {
+      _report(error, stack);
+    }
+  }
+
+  void _laidOut(Size size, double width, Duration elapsed) =>
+      _reports?.laidOut(size, width, elapsed);
+
   HtmlZoomController? _ownZoom;
 
   HtmlZoomController get _zoomController =>
@@ -218,11 +253,13 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
         !identical(oldWidget.document, widget.document)) {
       _ownZoom?.reset();
       _colorDecision = null;
+      _reports?.newMessage();
     }
   }
 
   @override
   void dispose() {
+    _reports?.dispose();
     _disposeRecognizers();
     _canvasColor.dispose();
     _ownZoom?.dispose();
@@ -277,9 +314,22 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
             _report(error, stack);
           }
         }
-        return Semantics(
+        final notice = Semantics(
           liveRegion: true,
           child: Text(config.contentLimitMessage),
+        );
+        // The bounded plain text, like the error fallback's, so the reader
+        // still gets the message's words.
+        final plainText = failure.plainText;
+        if (plainText.isEmpty) return notice;
+        return _withSelection(
+          context,
+          config.effectiveSelection,
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [notice, const SizedBox(height: 12), Text(plainText)],
+          ),
         );
       case _ErrorFailure(:final error, :final plainText):
         final builder = config.errorBuilder;
@@ -314,31 +364,35 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     // exact split once it has scanned the markup.
     final length = widget.html.length;
     if (length > config.maxHtmlCharacters + config.maxDataUriCharacters) {
-      _parseFailure = _LimitFailure(
-        HtmlContentLimitException(
-          HtmlContentLimit.htmlCharacters,
-          observed: length - config.maxDataUriCharacters,
-          allowed: config.maxHtmlCharacters,
-        ),
+      final exception = HtmlContentLimitException(
+        HtmlContentLimit.htmlCharacters,
+        observed: length - config.maxDataUriCharacters,
+        allowed: config.maxHtmlCharacters,
       );
+      _parseFailure = _LimitFailure(
+        exception,
+        widget.html,
+        config.maxHtmlCharacters,
+      );
+      // A rejection is expected input, not a bug: onError only.
+      _report(exception, StackTrace.current, flutterError: false);
       return null;
     }
+    final watch = _reports == null ? null : (Stopwatch()..start());
     try {
-      _parsed = HtmlEmailParser(
-        sanitizer: config.sanitizer,
-        maxHtmlCharacters: config.maxHtmlCharacters,
-        maxDomNodes: config.maxDomNodes,
-        maxDomDepth: config.maxDomDepth,
-        maxCssCharacters: config.maxCssCharacters,
-        maxCssRules: config.maxCssRules,
-        maxDataUriCharacters: config.maxDataUriCharacters,
-      ).parse(widget.html);
-    } on HtmlContentLimitException catch (exception) {
-      _parseFailure = _LimitFailure(exception);
+      _parsed = HtmlEmailParser.fromConfig(config).parse(widget.html);
+    } on HtmlContentLimitException catch (exception, stack) {
+      _parseFailure = _LimitFailure(
+        exception,
+        widget.html,
+        config.maxHtmlCharacters,
+      );
+      _report(exception, stack, flutterError: false);
     } catch (error, stack) {
       _report(error, stack);
       _parseFailure = _ErrorFailure(error, _plainTextOfSource(widget.html));
     }
+    if (watch != null) _reports?.parseTime = watch.elapsed;
     return _parsed;
   }
 
@@ -426,10 +480,31 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.config.onRenderReport != null) {
+      _reports ??= RenderReportRecorder(_deliverReport);
+    } else if (_reports != null) {
+      _reports!.dispose();
+      _reports = null;
+    }
     final document = _ensureParsed();
     final failure = _parseFailure;
     if (document == null || failure != null) {
       _invalidate();
+      final reports = _reports;
+      if (reports != null) {
+        final diagnostics = reports.startBuild();
+        switch (failure!) {
+          case _LimitFailure(:final exception):
+            diagnostics
+              ..outcome = HtmlRenderOutcome.rejected
+              ..limitException = exception;
+          case _ErrorFailure(:final error):
+            diagnostics
+              ..outcome = HtmlRenderOutcome.failed
+              ..error = error;
+        }
+        reports.failed(diagnostics);
+      }
       return _failureWidget(context, failure!);
     }
     final inputs = _readInputs(document);
@@ -463,6 +538,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
         generation: _generation,
         view: View.maybeOf(context),
         builder: _layoutDocument,
+        onLayout: _reports == null ? null : _laidOut,
       ),
     );
     if (config.fallbackHorizontalPadding > 0 &&
@@ -745,14 +821,22 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     _document = null;
     Widget built;
     var widthDependent = true;
+    final diagnostics = _reports?.startBuild();
+    final watch = diagnostics == null ? null : (Stopwatch()..start());
     try {
-      final result = _buildDocument(layoutContext, inputs, width);
+      final result = _buildDocument(
+        layoutContext,
+        inputs,
+        width,
+        diagnostics: diagnostics,
+      );
       built = result.widget;
       widthDependent = result.widthDependent;
     } on CssMatchLimitException catch (error, stack) {
       // A pathological stylesheet exhausted the selector budget: render the
       // message with its inline styles only instead of refusing it.
       _report(error, stack, flutterError: false);
+      diagnostics?.limitException = error;
       _disposeRecognizers();
       try {
         final result = _buildDocument(
@@ -760,14 +844,34 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
           inputs,
           width,
           withoutAuthorCss: true,
+          diagnostics: diagnostics,
         );
         built = result.widget;
         widthDependent = result.widthDependent;
       } catch (error, stack) {
-        built = _buildFailure(layoutContext, inputs.document, error, stack);
+        built = _buildFailure(
+          layoutContext,
+          inputs.document,
+          error,
+          stack,
+          diagnostics,
+        );
       }
     } catch (error, stack) {
-      built = _buildFailure(layoutContext, inputs.document, error, stack);
+      built = _buildFailure(
+        layoutContext,
+        inputs.document,
+        error,
+        stack,
+        diagnostics,
+      );
+    }
+    if (diagnostics != null) {
+      diagnostics
+        ..build = watch!.elapsed
+        ..nodeCount = inputs.document.facts.nodeCount
+        ..unsupportedFeatures = inputs.document.facts.unsupportedFeatures;
+      _reports!.finishBuild(diagnostics);
     }
     _document = _BuiltDocument(
       widget: built,
@@ -784,8 +888,12 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     BuildContext context,
     ParsedEmail document,
     Object error,
-    StackTrace stack,
-  ) {
+    StackTrace stack, [
+    RenderDiagnostics? diagnostics,
+  ]) {
+    diagnostics
+      ?..outcome = HtmlRenderOutcome.failed
+      ..error = error;
     _disposeRecognizers();
     _report(error, stack);
     _canvasColor.value = null;
@@ -803,6 +911,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     _ViewInputs inputs,
     double width, {
     bool withoutAuthorCss = false,
+    RenderDiagnostics? diagnostics,
   }) {
     HtmlEmailView._documentBuildCount++;
     final config = inputs.config;
@@ -891,6 +1000,17 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     // kept the rules matched so far and inline styles for the rest.
     if (resolver.matchLimitReached case final limit?) {
       _report(limit, StackTrace.current, flutterError: false);
+      diagnostics?.limitException ??= limit;
+    }
+    if (diagnostics != null) {
+      diagnostics.limits
+        ..addAll(parsed.limits.applied)
+        ..addAll({
+          if (withoutAuthorCss || resolver.matchLimitReached != null)
+            HtmlContentLimit.selectorBudget,
+          if (tree.session.boxNestingExceeded) HtmlContentLimit.boxNesting,
+          if (layoutNestingExceeded(tree)) HtmlContentLimit.layoutNesting,
+        });
     }
     Widget rendered = switch (config.overflow) {
       // On a narrow viewport, present an oversized (non-responsive) email
@@ -901,6 +1021,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
         child: FitToWidth(
           declaredWidthHint: tree.maxDeclaredFixedWidth,
           minScale: config.fitToWidthMinScale,
+          onLayout: diagnostics?.fit,
           child: root,
         ),
       ),
@@ -911,6 +1032,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
           declaredWidthHint: tree.maxDeclaredFixedWidth,
           scaleDown: false,
           viewportWidth: width,
+          onLayout: diagnostics?.fit,
           child: root,
         ),
       ),
@@ -927,7 +1049,9 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       if (background != null) canvas = Color.alphaBlend(background, canvas);
     }
     _canvasColor.value = canvas;
-    _reportColorDecision(colors.decision(canvasColor: canvas));
+    final decision = colors.decision(canvasColor: canvas);
+    _reportColorDecision(decision);
+    diagnostics?.colorDecision = decision;
     rendered = RepaintBoundary(
       child: ColoredBox(color: canvas, child: rendered),
     );
@@ -1087,7 +1211,12 @@ class _DocumentLayout extends AbstractLayoutBuilder<double> {
     required this.generation,
     required this.view,
     required this.builder,
+    this.onLayout,
   });
+
+  /// Called after each layout (never an intrinsic or dry one) with the
+  /// message's size, the layout width and the time the layout took.
+  final void Function(Size size, double width, Duration elapsed)? onLayout;
 
   /// Changes whenever the message must be rebuilt for the same width.
   final int generation;
@@ -1104,14 +1233,16 @@ class _DocumentLayout extends AbstractLayoutBuilder<double> {
 
   @override
   _RenderDocumentLayout createRenderObject(BuildContext context) =>
-      _RenderDocumentLayout(view);
+      _RenderDocumentLayout(view)..onLayout = onLayout;
 
   @override
   void updateRenderObject(
     BuildContext context,
     _RenderDocumentLayout renderObject,
   ) {
-    renderObject.view = view;
+    renderObject
+      ..view = view
+      ..onLayout = onLayout;
   }
 }
 
@@ -1123,6 +1254,9 @@ class _RenderDocumentLayout extends RenderBox
   _RenderDocumentLayout(this.view);
 
   FlutterView? view;
+
+  /// See [_DocumentLayout.onLayout].
+  void Function(Size size, double width, Duration elapsed)? onLayout;
 
   /// The widest layout used for an unbounded width.
   static const _maxFallbackWidth = 600.0;
@@ -1221,8 +1355,13 @@ class _RenderDocumentLayout extends RenderBox
       size = constraints.smallest;
       return;
     }
+    final onLayout = this.onLayout;
+    final watch = onLayout == null ? null : (Stopwatch()..start());
     child.layout(_childConstraints(constraints), parentUsesSize: true);
     size = constraints.constrain(child.size);
+    if (onLayout != null) {
+      onLayout(child.size, _widthFor(constraints), watch!.elapsed);
+    }
   }
 
   bool get _overflows =>

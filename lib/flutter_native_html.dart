@@ -43,6 +43,47 @@ export 'src/rendering/link_detector.dart'
 export 'src/parsing/html_content_limit.dart';
 export 'src/analysis/html_document_insets.dart' hide HtmlInsetsEstimator;
 export 'src/analysis/html_page_layout.dart';
+export 'src/parsing/html_document_facts.dart'
+    show HtmlDocumentFacts, HtmlUnsupportedFeature, HtmlUnsupportedFeatureKind;
+
+// Message analysis (no rendering) and render reports
+export 'src/analysis/html_email_analysis.dart'
+    show
+        analyzeHtmlEmail,
+        analyzeHtmlEmailInIsolate,
+        analyzeParsedEmail,
+        HtmlAnalysisWarning,
+        HtmlAnalysisWarningKind,
+        HtmlAuthorColorScheme,
+        HtmlEmailAnalysis,
+        HtmlEmailLink;
+export 'src/analysis/html_analysis_options.dart';
+export 'src/analysis/html_message_sections.dart'
+    show
+        detectHtmlSections,
+        HtmlDetectedSection,
+        HtmlDomBoundary,
+        HtmlDomRange,
+        HtmlMessageSection,
+        HtmlMessageSectionKind,
+        HtmlQuoteDetector,
+        HtmlQuotedSection,
+        HtmlSectionDetector,
+        HtmlSectionMatch,
+        HtmlSignatureDetector,
+        HtmlSignatureSection,
+        HtmlTextLine;
+export 'src/analysis/html_plain_text.dart'
+    show extractHtmlPlainText, HtmlPlainTextOptions;
+export 'src/analysis/html_quote_text.dart';
+export 'src/analysis/html_render_report.dart';
+export 'src/analysis/html_resource_reference.dart'
+    show
+        HtmlResourceKind,
+        HtmlResourceOrigin,
+        HtmlResourceReference,
+        HtmlResourceVisibility;
+export 'src/analysis/html_tracker_heuristics.dart';
 
 // Extension points (custom rendering)
 export 'src/rendering/element_handler.dart';
