@@ -20,6 +20,25 @@ String _text(WidgetTester tester) => tester
     .toPlainText(includeSemanticsLabels: false);
 
 void main() {
+  group('Chrome special casing and word boundaries', () {
+    // Chrome's innerText for each transform.
+    for (final (transform, input, chrome) in const [
+      ('capitalize', 'a.b.c', 'A.B.C'),
+      ('capitalize', 'x_y', 'X_y'),
+      ('capitalize', '\u01c6ungla', '\u01c5ungla'),
+      ('capitalize', '\ufb01sh', 'Fish'),
+      ('uppercase', '\ufb01ne', 'FINE'),
+      ('uppercase', '\u0149', '\u02bcN'),
+      ('lowercase', '\u0391\u03a3.\u0392', '\u03b1\u03c3.\u03b2'),
+      ('lowercase', '\u0130', 'i\u0307'),
+    ]) {
+      testWidgets('$transform $input', (tester) async {
+        await _pump(tester, '<p style="text-transform:$transform">$input</p>');
+        expect(_text(tester), chrome);
+      });
+    }
+  });
+
   group('uppercase', () {
     testWidgets('German sharp s becomes SS', (tester) async {
       // Chrome: "STRASSE".
@@ -91,13 +110,15 @@ void main() {
       );
     });
 
-    testWidgets('apostrophes and full stops stay inside words', (tester) async {
-      // Chrome: "Don't Stop E.g. L'été".
+    testWidgets('apostrophes stay inside words, full stops do not', (
+      tester,
+    ) async {
+      // Chrome 159: "Don't Stop E.G. L'été" ("a.b.c" is "A.B.C").
       await _pump(
         tester,
         "<p style=\"text-transform:capitalize\">don't stop e.g. l'\u00e9t\u00e9</p>",
       );
-      expect(_text(tester), "Don't Stop E.g. L'\u00e9t\u00e9");
+      expect(_text(tester), "Don't Stop E.G. L'\u00e9t\u00e9");
     });
 
     testWidgets('a word split by an inline element is one word', (

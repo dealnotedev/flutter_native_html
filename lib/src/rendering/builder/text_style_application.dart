@@ -200,10 +200,67 @@ bool _isWordPart(String char) {
   return _wordPart.hasMatch(char);
 }
 
-/// Whether [char] joins the letters on either side into one word (an
-/// apostrophe or a full stop between letters, as in "don't" or "e.g.").
+/// Whether [char] joins the letters on either side into one word for
+/// `capitalize` (an apostrophe, as in "don't"). Chrome starts a new word
+/// after a full stop ("a.b.c" is "A.B.C").
 bool _isMidWord(String char) =>
-    char == "'" || char == '\u2019' || char == '.' || char == '\u00b7';
+    char == "'" || char == '\u2019' || char == '\u00b7';
+
+/// Whether [char] is case-ignorable around a Greek sigma (Unicode's
+/// Final_Sigma context): a full stop, an apostrophe, a colon, a middle dot
+/// or a mark.
+bool _isCaseIgnorable(String char) =>
+    char == '.' ||
+    char == "'" ||
+    char == '\u2019' ||
+    char == ':' ||
+    char == '\u00b7' ||
+    _mark.hasMatch(char);
+
+final RegExp _mark = RegExp(r'^\p{M}', unicode: true);
+
+/// Full upper-case mappings (Unicode SpecialCasing) that `toUpperCase`
+/// leaves alone: Latin ligatures and letters without a single upper-case
+/// form.
+const Map<String, String> _specialUpper = {
+  '\u00df': 'SS',
+  '\ufb00': 'FF',
+  '\ufb01': 'FI',
+  '\ufb02': 'FL',
+  '\ufb03': 'FFI',
+  '\ufb04': 'FFL',
+  '\ufb05': 'ST',
+  '\ufb06': 'ST',
+  '\u0149': '\u02bcN',
+  '\u01f0': 'J\u030c',
+  '\u0587': '\u0535\u0552',
+};
+
+/// Title-case mappings that differ from the upper-case ones: the Latin
+/// digraph letters and ligatures (`capitalize`).
+const Map<String, String> _specialTitle = {
+  '\u01c4': '\u01c5',
+  '\u01c5': '\u01c5',
+  '\u01c6': '\u01c5',
+  '\u01c7': '\u01c8',
+  '\u01c8': '\u01c8',
+  '\u01c9': '\u01c8',
+  '\u01ca': '\u01cb',
+  '\u01cb': '\u01cb',
+  '\u01cc': '\u01cb',
+  '\u01f1': '\u01f2',
+  '\u01f2': '\u01f2',
+  '\u01f3': '\u01f2',
+  '\u00df': 'Ss',
+  '\ufb00': 'Ff',
+  '\ufb01': 'Fi',
+  '\ufb02': 'Fl',
+  '\ufb03': 'Ffi',
+  '\ufb04': 'Ffl',
+  '\ufb05': 'St',
+  '\ufb06': 'St',
+  '\u0149': '\u02bcN',
+};
 
 /// Whether [locale] uses the Turkish and Azeri dotted and dotless `i`.
 bool _turkic(Locale? locale) =>
@@ -213,27 +270,48 @@ bool _turkic(Locale? locale) =>
 String _upper(String text, Locale? locale) {
   if (_turkic(locale)) text = text.replaceAll('i', '\u0130');
   final upper = text.toUpperCase();
-  // German sharp s has no single upper-case letter (Unicode SpecialCasing).
-  return upper.contains('\u00df') ? upper.replaceAll('\u00df', 'SS') : upper;
+  // Letters without a single upper-case letter (German sharp s, Latin
+  // ligatures; Unicode SpecialCasing).
+  if (!upper.runes.any((rune) => rune == 0xdf || rune >= 0x149)) return upper;
+  final buffer = StringBuffer();
+  for (final rune in upper.runes) {
+    final char = String.fromCharCode(rune);
+    buffer.write(_specialUpper[char] ?? char);
+  }
+  return buffer.toString();
 }
+
+/// The title case of [char], one letter (`capitalize`).
+String _title(String char, Locale? locale) =>
+    _specialTitle[char] ?? _upper(char, locale);
 
 String _lower(String text, Locale? locale) {
   if (_turkic(locale)) {
     text = text.replaceAll('I', '\u0131').replaceAll('\u0130', 'i');
+  } else if (text.contains('\u0130')) {
+    // Capital I with dot above keeps its dot: i and a combining dot.
+    text = text.replaceAll('\u0130', 'i\u0307');
   }
   final lower = text.toLowerCase();
   if (!text.contains('\u03a3')) return lower;
-  // Greek capital sigma at the end of a word is the final sigma.
+  // Greek capital sigma at the end of a word is the final sigma (Unicode
+  // Final_Sigma: a cased letter before it and none after it, skipping
+  // case-ignorable characters such as a full stop).
   final chars = lower.runes.toList();
   final original = text.runes.toList();
   if (chars.length != original.length) return lower;
+  bool letterAt(int i, int step) {
+    for (var j = i + step; j >= 0 && j < original.length; j += step) {
+      final char = String.fromCharCode(original[j]);
+      if (_isCaseIgnorable(char)) continue;
+      return _isLetter(char);
+    }
+    return false;
+  }
+
   for (var i = 0; i < chars.length; i++) {
     if (original[i] != 0x03a3) continue;
-    final before = i > 0 && _isLetter(String.fromCharCode(original[i - 1]));
-    final after =
-        i + 1 < original.length &&
-        _isWordPart(String.fromCharCode(original[i + 1]));
-    if (before && !after) chars[i] = 0x03c2;
+    if (letterAt(i, -1) && !letterAt(i, 1)) chars[i] = 0x03c2;
   }
   return String.fromCharCodes(chars);
 }
@@ -248,9 +326,10 @@ String _capitalize(String text, Locale? locale, bool continuesWord) {
   var pendingJoin = false;
   for (final rune in text.runes) {
     final char = String.fromCharCode(rune);
-    if (_isWordPart(char)) {
+    // An underscore joins the word (Unicode ExtendNumLet): "x_y" is one.
+    if (_isWordPart(char) || (inWord && char == '_')) {
       if (!inWord && !pendingJoin && _isLetter(char)) {
-        buffer.write(_upper(char, locale));
+        buffer.write(_title(char, locale));
         inWord = true;
         pendingJoin = false;
         continue;
