@@ -377,6 +377,57 @@ void main() {
     expect(HtmlEmailView.debugDocumentBuildCount, builds);
   });
 
+  testWidgets('moving the view with a GlobalKey keeps the find', (
+    tester,
+  ) async {
+    final key = GlobalKey();
+    Widget view({required bool scrolled}) {
+      final email = HtmlEmailView(
+        key: key,
+        html: '<p>alpha beta alpha</p>',
+        controller: controller,
+      );
+      return MaterialApp(
+        home: Scaffold(
+          body: scrolled
+              ? SingleChildScrollView(child: email)
+              : Column(children: [email]),
+        ),
+      );
+    }
+
+    await tester.pumpWidget(view(scrolled: true));
+    await tester.pump();
+    final builds = HtmlEmailView.debugDocumentBuildCount;
+    expect((await _find(tester, controller, 'alpha')).matchCount, 2);
+    await controller.findNext();
+    await tester.pump();
+    var notified = 0;
+    controller.addListener(() => notified++);
+    await tester.pumpWidget(view(scrolled: false));
+    await tester.pump();
+    await tester.pump();
+    expect(HtmlEmailView.debugDocumentBuildCount, builds);
+    expect(controller.isAttached, isTrue);
+    expect(
+      controller.findResult,
+      const HtmlFindResult(query: 'alpha', matchCount: 2, currentIndex: 1),
+    );
+    expect(controller.debugHighlightRects.matches, hasLength(2));
+    expect(notified, 0);
+
+    // Another view taking the controller clears the find.
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HtmlEmailView(html: '<p>gamma</p>', controller: controller),
+      ),
+    );
+    await tester.pump();
+    expect(controller.findResult, HtmlFindResult.none);
+    expect(controller.debugHighlightRects.matches, isEmpty);
+    expect(notified, 1);
+  });
+
   testWidgets('a controller on two views is an error', (tester) async {
     await tester.pumpWidget(
       MaterialApp(

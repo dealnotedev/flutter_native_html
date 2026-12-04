@@ -695,7 +695,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
   // controller go at once, so the next view can take it in the same frame.
   @override
   void deactivate() {
-    widget.controller?.detach(this);
+    widget.controller?.suspend(this);
     super.deactivate();
   }
 

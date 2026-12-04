@@ -284,6 +284,10 @@ class HtmlEmailController extends ChangeNotifier {
   final bool _ownsQuotedText;
   final HtmlFindHighlights _highlights;
   HtmlEmailControllerClient? _client;
+
+  /// The view taken out of the tree that last held this controller, until
+  /// it comes back, another view attaches or it is disposed.
+  HtmlEmailControllerClient? _suspended;
   bool _disposed = false;
 
   /// Whether a mounted view is driven by this controller.
@@ -813,14 +817,43 @@ class HtmlEmailController extends ChangeNotifier {
       }
       return true;
     }());
-    if (_client != null) _resetMessageState(notify: false);
+    final resumed = _client == null && identical(_suspended, client);
+    if (_client != null) {
+      _resetMessageState(notify: false);
+    } else if (_suspended != null && !resumed) {
+      // Another view takes the controller from a view taken out of the
+      // tree: the find belonged to the other view's message.
+      _resetMessageState(notify: true);
+    }
+    _suspended = null;
     _client = client;
+    _index = null;
+    // The same view, moved (a GlobalKey): its message is unchanged, so an
+    // active find runs again on the moved text after the frame.
+    if (resumed) handleRebuilt();
+  }
+
+  /// The view [client] was taken out of the tree (deactivated). The
+  /// controller lets it go at once, so another view can take it in the
+  /// same frame, but keeps the find: when the same view comes back
+  /// ([attach] after a move with a GlobalKey), it shows the same message.
+  /// Internal.
+  @internal
+  void suspend(HtmlEmailControllerClient client) {
+    if (!identical(_client, client)) return;
+    _client = null;
+    _suspended = client;
     _index = null;
   }
 
   /// The view [client] no longer uses this controller. Internal.
   @internal
   void detach(HtmlEmailControllerClient client) {
+    if (identical(_suspended, client)) {
+      _suspended = null;
+      _resetMessageState(notify: true);
+      return;
+    }
     if (!identical(_client, client)) return;
     _client = null;
     _resetMessageState(notify: true);
@@ -911,6 +944,7 @@ class HtmlEmailController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _client = null;
+    _suspended = null;
     final completer = _pendingCompleter;
     _pendingCompleter = null;
     completer?.complete(HtmlFindResult.none);
