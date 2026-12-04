@@ -164,6 +164,40 @@ void main() {
     expect(pages.page, 1);
   });
 
+  testWidgets('a nested table that fits keeps its clip column widths', (
+    tester,
+  ) async {
+    List<Rect> rects() => [
+      for (final paragraph in tester.renderObjectList<RenderParagraph>(
+        find.byType(RichText),
+      ))
+        MatrixUtils.transformRect(
+          paragraph.getTransformTo(null),
+          Offset.zero & paragraph.size,
+        ),
+    ];
+    for (final html in [
+      '<table width="100%" cellpadding="8"><tr><td><table><tr><td>'
+          '<b>Wireless headphones</b><br>Colour: midnight blue, quantity two'
+          '</td></tr></table></td><td>Delivered to the address on file within '
+          'five working days after dispatch from the warehouse</td></tr>'
+          '</table>',
+      '<table width="100%"><tr><td><table><tr><td>Alpha beta gamma delta '
+          'epsilon zeta eta theta</td></tr></table></td><td>Lorem ipsum dolor '
+          'sit amet, consectetur adipiscing elit, sed do eiusmod tempor '
+          'incididunt ut labore et dolore magna aliqua</td></tr></table>',
+    ]) {
+      await tester.pumpWidget(_host(html, config: const HtmlRenderConfig()));
+      await tester.pump();
+      final clipped = rects();
+      await tester.pumpWidget(_host(html));
+      await tester.pump();
+      await tester.pump();
+      expect(rects(), clipped, reason: html);
+      expect(_scrollers(tester), isEmpty, reason: html);
+    }
+  });
+
   testWidgets('an overflow-x:auto block scrolls', (tester) async {
     await tester.pumpWidget(
       _host(

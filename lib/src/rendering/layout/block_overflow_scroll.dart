@@ -278,9 +278,12 @@ class RenderBlockScrollViewport extends RenderBox
     return constraints.constrain(Size(width, childSize.height));
   }
 
-  // The boxes around count it as zero wide at min-content.
+  // The boxes around see the content's own min-content width, so they size
+  // (an auto table sharing out its columns, a float, a flex item) exactly
+  // as under clip; only a box that still gets less than that scrolls.
   @override
-  double computeMinIntrinsicWidth(double height) => 0;
+  double computeMinIntrinsicWidth(double height) =>
+      child?.getMinIntrinsicWidth(height) ?? 0;
 
   @override
   double computeMaxIntrinsicWidth(double height) =>
