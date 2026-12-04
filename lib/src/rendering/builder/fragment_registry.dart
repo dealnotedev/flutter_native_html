@@ -3,59 +3,8 @@ import 'dart:collection';
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../fragment_targets.dart' show HtmlFragmentElements;
 import '../html_build_result.dart';
-
-/// The elements of a message a fragment can name: every element with an
-/// `id` and every `<a name>`, by name in document order. Cached per DOM
-/// root (the DOM is immutable once parsed).
-class HtmlFragmentElements {
-  HtmlFragmentElements._(this.ids, this.names, this.all);
-
-  /// The fragment elements under [root].
-  static HtmlFragmentElements of(dom.Element root) =>
-      _cache[root] ??= _scan(root);
-
-  static final Expando<HtmlFragmentElements> _cache = Expando();
-
-  static HtmlFragmentElements _scan(dom.Element root) {
-    final ids = <String, List<dom.Element>>{};
-    final names = <String, List<dom.Element>>{};
-    final all = HashSet<dom.Element>.identity();
-    final pending = <dom.Element>[root];
-    while (pending.isNotEmpty) {
-      final element = pending.removeLast();
-      final id = element.attributes['id'];
-      if (id != null && id.isNotEmpty) {
-        (ids[id] ??= []).add(element);
-        all.add(element);
-      }
-      if (element.localName == 'a') {
-        final name = element.attributes['name'];
-        if (name != null && name.isNotEmpty) {
-          (names[name] ??= []).add(element);
-          all.add(element);
-        }
-      }
-      final children = element.children;
-      for (var i = children.length - 1; i >= 0; i--) {
-        pending.add(children[i]);
-      }
-    }
-    return HtmlFragmentElements._(ids, names, all);
-  }
-
-  /// The elements with each `id`, in document order.
-  final Map<String, List<dom.Element>> ids;
-
-  /// The `<a>` elements with each `name`, in document order.
-  final Map<String, List<dom.Element>> names;
-
-  /// Every element with an `id` or an `<a name>`.
-  final Set<dom.Element> all;
-
-  /// Whether the message has no fragment elements.
-  bool get isEmpty => all.isEmpty;
-}
 
 /// Records, during one build, the widget each fragment element of the
 /// message was rendered as, so the view can scroll to it.

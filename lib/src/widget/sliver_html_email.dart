@@ -26,8 +26,10 @@ import '../parsing/html_email_parser.dart';
 import '../preparation/prepare_html_email.dart';
 import '../preparation/prewarmed_cascade.dart';
 import '../rendering/builder/root_chunks.dart';
+import '../rendering/fragment_targets.dart';
 import '../rendering/layout/inline_selection.dart';
 import '../rendering/text_wrapping.dart' show withoutSelectionFillers;
+import 'controller/fragment_navigation.dart';
 import 'fallback_horizontal_padding.dart';
 import 'html_document_engine.dart';
 import 'html_email_source.dart';
@@ -600,6 +602,8 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // Links into the message scroll to their targets.
+    _engine.fragmentNavigator = _SliverFragmentNavigator(this);
   }
 
   @override
@@ -1954,4 +1958,42 @@ class _RenderDeferredMessage extends RenderSliver
         mainAxisPosition: mainAxisPosition,
         crossAxisPosition: crossAxisPosition,
       );
+}
+
+/// Scrolls a sliver to the targets of the links into its message: the
+/// chunk that builds the target is brought to the top of the viewport (the
+/// top of the message for `#` and `#top`).
+class _SliverFragmentNavigator implements HtmlFragmentNavigator {
+  _SliverFragmentNavigator(this.state);
+
+  final _SliverHtmlEmailState state;
+
+  HtmlFragmentTarget? _target(String fragment) {
+    if (!state.mounted || !state.widget.config.followFragmentLinks) {
+      return null;
+    }
+    final root = state.document?.root;
+    if (root == null) return null;
+    return resolveHtmlFragmentIn(
+      fragment,
+      HtmlFragmentIndex.of(root).elements,
+      isRendered: (element) => state.chunkIndexOf(element) != null,
+    );
+  }
+
+  @override
+  bool canNavigateTo(String fragment) => _target(fragment) != null;
+
+  @override
+  Future<bool> navigateTo(String fragment) async {
+    switch (_target(fragment)) {
+      case null:
+        return false;
+      case HtmlFragmentTop():
+        await state.revealChunk(0);
+        return true;
+      case HtmlFragmentElement(:final element):
+        return state.revealNode(element);
+    }
+  }
 }

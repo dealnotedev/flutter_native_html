@@ -27,6 +27,8 @@ import '../preparation/plain_text_fallback.dart';
 import '../rendering/fragment_targets.dart';
 import '../rendering/html_link_info.dart';
 import '../rendering/html_tree_builder.dart';
+import '../rendering/link_gestures.dart' show HtmlFragmentLinkCallbacks;
+import 'controller/fragment_navigation.dart' show htmlHasInMessageLinks;
 import 'fit_to_width.dart';
 import 'html_ink_overflow.dart';
 
@@ -783,6 +785,17 @@ class HtmlDocumentEngine {
         links?.onActivate != null ||
         // ignore: deprecated_member_use_from_same_package
         config.onLinkTap != null;
+    // Without a host tap handler, links into the message still scroll
+    // there (when a fragment navigator is installed): only they get a tap
+    // target.
+    final email = _inputs?.document;
+    if (!activates &&
+        config.followFragmentLinks &&
+        _navigator != null &&
+        email != null &&
+        htmlHasInMessageLinks(config, email)) {
+      return _builderConfigWithFragments(config);
+    }
     return config.copyWith(
       links: links == null && !activates
           ? null
@@ -825,6 +838,26 @@ class HtmlDocumentEngine {
     );
   }
 
+  /// [builderConfig] for a host without tap handlers on a message with
+  /// links into itself: those links (only) are tappable and scroll.
+  HtmlRenderConfig _builderConfigWithFragments(HtmlRenderConfig config) {
+    final links = config.links;
+    final built = config.copyWith(
+      links: HtmlFragmentLinkCallbacks(
+        onActivate: _activateLink,
+        onLongPress: links?.onLongPress == null ? null : _linkCallbackLongPress,
+        onSecondaryTap: links?.onSecondaryTap == null
+            ? null
+            : _linkCallbackSecondaryTap,
+        onHover: links?.onHover == null ? null : _linkCallbackHover,
+      ),
+    );
+    // The other callbacks forward like [builderConfig]'s.
+    return builderConfig(
+      built.copyWith(followFragmentLinks: false),
+    ).copyWith(links: built.links, followFragmentLinks: true);
+  }
+
   void _linkCallbackTap(HtmlLinkInfo link) => config().links?.onTap?.call(link);
 
   void _linkCallbackLongPress(HtmlLinkInfo link) =>
@@ -836,12 +869,12 @@ class HtmlDocumentEngine {
   void _linkCallbackHover(HtmlLinkInfo? link) =>
       config().links?.onHover?.call(link);
 
-  /// Scrolls to a fragment of the message; null until a controller
-  /// installs one.
+  /// Scrolls to a fragment of the message; null until the widget installs
+  /// one (`SliverHtmlEmail` does).
   HtmlFragmentNavigator? fragmentNavigator;
 
   HtmlFragmentNavigator? get _navigator =>
-      fragmentNavigator ?? HtmlFragmentNavigator.debugOverride;
+      HtmlFragmentNavigator.debugOverride ?? fragmentNavigator;
 
   bool _navigatesInMessage(HtmlLinkInfo link) {
     final fragment = link.fragment;

@@ -1,6 +1,9 @@
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../../config/html_render_config.dart';
+import '../../parsing/html_email_parser.dart';
+import '../../rendering/fragment_targets.dart';
 import '../../rendering/html_link_targets.dart' show percentDecodeLenient;
 import '../../rendering/builder/fragment_registry.dart';
 
@@ -38,19 +41,33 @@ class HtmlFragmentElement extends HtmlFragmentTarget {
 HtmlFragmentTarget? resolveHtmlFragment(
   String fragment,
   HtmlFragmentRegistry? registry,
-) {
+) => resolveHtmlFragmentIn(
+  fragment,
+  registry?.elements,
+  isRendered: (element) => registry!.isRendered(element),
+  isAtBottom: (element) => registry!.isAtBottom(element),
+);
+
+/// [resolveHtmlFragment] among [elements], with [isRendered] telling which
+/// of them are rendered (a sliver asks its chunk plan) and [isAtBottom]
+/// which stand for the bottom of the message.
+HtmlFragmentTarget? resolveHtmlFragmentIn(
+  String fragment,
+  HtmlFragmentElements? elements, {
+  required bool Function(dom.Element element) isRendered,
+  bool Function(dom.Element element)? isAtBottom,
+}) {
   final raw = fragment.startsWith('#') ? fragment.substring(1) : fragment;
   if (raw.isEmpty) return const HtmlFragmentTop();
   HtmlFragmentTarget? find(String name) {
-    if (registry == null) return null;
-    final elements = registry.elements;
+    if (elements == null) return null;
     for (final list in [elements.ids[name], elements.names[name]]) {
       if (list == null) continue;
       for (final element in list) {
-        if (registry.isRendered(element)) {
+        if (isRendered(element)) {
           return HtmlFragmentElement(
             element,
-            atBottom: registry.isAtBottom(element),
+            atBottom: isAtBottom?.call(element) ?? false,
           );
         }
       }
@@ -70,6 +87,29 @@ HtmlFragmentTarget? resolveHtmlFragment(
   }
   return null;
 }
+
+/// Whether [email] has a link into itself with a target (an anchor whose
+/// fragment names an element or the top), described as the view describes
+/// links under [config]; checked once per document.
+bool htmlHasInMessageLinks(HtmlRenderConfig config, ParsedEmail email) {
+  final known = _inMessageLinks[email.root];
+  if (known != null) return known;
+  final scope = HtmlLinkScope.of(config, email);
+  var found = false;
+  for (final anchor in email.root.getElementsByTagName('a')) {
+    final href = anchor.attributes['href'];
+    if (href == null || !href.contains('#')) continue;
+    final link = scope.describe(href, text: '');
+    if (link.fragment != null && link.hasFragmentTarget) {
+      found = true;
+      break;
+    }
+  }
+  _inMessageLinks[email.root] = found;
+  return found;
+}
+
+final _inMessageLinks = Expando<bool>('in-message links');
 
 /// The render box of the element (under [root]) whose widget is [widget];
 /// null when it is not mounted.

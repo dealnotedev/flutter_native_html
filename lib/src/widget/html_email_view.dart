@@ -2205,30 +2205,11 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
     return Future.wait(moves).then((_) {});
   }
 
-  /// Whether the message has a link into itself with a target (an anchor
-  /// whose fragment names an element or the top), checked once per
-  /// document.
+  /// Whether the message has a link into itself with a target.
   bool _hasInMessageLinks(HtmlRenderConfig config) {
     final email = _inputs?.document;
-    if (email == null) return false;
-    final known = _inMessageLinks[email.root];
-    if (known != null) return known;
-    final scope = HtmlLinkScope.of(config, email);
-    var found = false;
-    for (final anchor in email.root.getElementsByTagName('a')) {
-      final href = anchor.attributes['href'];
-      if (href == null || !href.contains('#')) continue;
-      final link = scope.describe(href, text: '');
-      if (link.fragment != null && link.hasFragmentTarget) {
-        found = true;
-        break;
-      }
-    }
-    _inMessageLinks[email.root] = found;
-    return found;
+    return email != null && htmlHasInMessageLinks(config, email);
   }
-
-  static final _inMessageLinks = Expando<bool>('in-message links');
 
   /// [_builderConfig] for a host without tap handlers on a message with
   /// links into itself: those links (only) are tappable and scroll.

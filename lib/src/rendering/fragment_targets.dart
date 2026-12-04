@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 import 'package:flutter/foundation.dart';
 import 'package:html/dom.dart' as dom;
 
@@ -10,7 +12,8 @@ import 'html_link_info.dart';
 /// the first element with each `id`, and the first `<a name>` with each
 /// name. Internal to the renderer.
 ///
-/// Built on first use by walking the DOM once, and cached per root.
+/// Built on first use from [HtmlFragmentElements] (one DOM walk per root,
+/// shared with the view's fragment registry).
 @internal
 class HtmlFragmentIndex {
   HtmlFragmentIndex._(this.root);
@@ -24,28 +27,8 @@ class HtmlFragmentIndex {
   /// The indexed subtree.
   final dom.Element root;
 
-  late final (Map<String, dom.Element>, Map<String, dom.Element>) _maps = () {
-    final ids = <String, dom.Element>{};
-    final names = <String, dom.Element>{};
-    final pending = <dom.Element>[root];
-    while (pending.isNotEmpty) {
-      final element = pending.removeLast();
-      final id = element.attributes['id'];
-      if (id != null && id.isNotEmpty) ids.putIfAbsent(id, () => element);
-      if (element.localName == 'a') {
-        final name = element.attributes['name'];
-        if (name != null && name.isNotEmpty) {
-          names.putIfAbsent(name, () => element);
-        }
-      }
-      // Document order: the first child is visited first.
-      final children = element.children;
-      for (var i = children.length - 1; i >= 0; i--) {
-        pending.add(children[i]);
-      }
-    }
-    return (ids, names);
-  }();
+  /// The fragment elements under [root].
+  HtmlFragmentElements get elements => HtmlFragmentElements.of(root);
 
   /// The element [fragment] (as given, not decoded again) points at: the
   /// first element whose `id` equals it, else the first `<a>` whose `name`
@@ -53,16 +36,73 @@ class HtmlFragmentIndex {
   /// there is none. The top of the message (`''`, `top`) is not an element.
   dom.Element? targetFor(String fragment) {
     if (fragment.isEmpty) return null;
-    final (ids, names) = _maps;
-    return ids[fragment] ?? names[fragment];
+    final elements = this.elements;
+    return elements.ids[fragment]?.first ?? elements.names[fragment]?.first;
   }
+
+  /// Whether [fragment] points at the top of the message: an empty
+  /// fragment, or `top` in any ASCII case.
+  static bool isTop(String fragment) =>
+      fragment.isEmpty ||
+      (fragment.length == 3 && fragment.toLowerCase() == 'top');
 
   /// Whether [fragment] points at an element of the message or at its top
   /// (an empty fragment, or `top` in any ASCII case).
   bool hasTarget(String fragment) =>
-      fragment.isEmpty ||
-      (fragment.length == 3 && fragment.toLowerCase() == 'top') ||
-      targetFor(fragment) != null;
+      isTop(fragment) || targetFor(fragment) != null;
+}
+
+/// The elements of a message a fragment can name: every element with an
+/// `id` and every `<a name>`, by name in document order. Cached per DOM
+/// root (the DOM is immutable once parsed).
+@internal
+class HtmlFragmentElements {
+  HtmlFragmentElements._(this.ids, this.names, this.all);
+
+  /// The fragment elements under [root].
+  static HtmlFragmentElements of(dom.Element root) =>
+      _cache[root] ??= _scan(root);
+
+  static final Expando<HtmlFragmentElements> _cache = Expando();
+
+  static HtmlFragmentElements _scan(dom.Element root) {
+    final ids = <String, List<dom.Element>>{};
+    final names = <String, List<dom.Element>>{};
+    final all = HashSet<dom.Element>.identity();
+    final pending = <dom.Element>[root];
+    while (pending.isNotEmpty) {
+      final element = pending.removeLast();
+      final id = element.attributes['id'];
+      if (id != null && id.isNotEmpty) {
+        (ids[id] ??= []).add(element);
+        all.add(element);
+      }
+      if (element.localName == 'a') {
+        final name = element.attributes['name'];
+        if (name != null && name.isNotEmpty) {
+          (names[name] ??= []).add(element);
+          all.add(element);
+        }
+      }
+      final children = element.children;
+      for (var i = children.length - 1; i >= 0; i--) {
+        pending.add(children[i]);
+      }
+    }
+    return HtmlFragmentElements._(ids, names, all);
+  }
+
+  /// The elements with each `id`, in document order.
+  final Map<String, List<dom.Element>> ids;
+
+  /// The `<a>` elements with each `name`, in document order.
+  final Map<String, List<dom.Element>> names;
+
+  /// Every element with an `id` or an `<a name>`.
+  final Set<dom.Element> all;
+
+  /// Whether the message has no fragment elements.
+  bool get isEmpty => all.isEmpty;
 }
 
 /// Scrolls the view to a fragment of the message. Internal: the view holds
