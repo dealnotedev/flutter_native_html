@@ -716,12 +716,17 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
       return source.email;
     }
     final html = widget.html!;
-    if (preparesInBackground(html, config)) {
+    final key = backgroundPreparationKey(html, config);
+    // Turning the preparation on or off for the message shown (or a
+    // threshold change that moves it across) parses nothing again: the
+    // message already parsed, or prepared, stays.
+    if (_source?.holdsReady(key) ?? false) return _source!.email;
+    if (preparesInBackground(html, config) && !_engine.hasParsed(html)) {
       final source = _source ??= HtmlEmailSourceLoader(
         onChanged: _sourceChanged,
       );
       source.prepareInBackground(
-        backgroundPreparationKey(html, config),
+        key,
         html,
         config: config,
         hints: HtmlPreparationHints.snapshotOf(

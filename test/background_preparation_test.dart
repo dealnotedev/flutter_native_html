@@ -2,10 +2,24 @@ import 'package:flutter/material.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/preparation/preparation_worker.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:html/dom.dart' as dom;
 
 import 'support/html_geometry.dart';
 
 PreparationScheduler get _scheduler => PreparationScheduler.instance;
+
+/// Counts the sanitizations on this isolate (a worker counts its own copy).
+class _CountingSanitizer extends HtmlSanitizer {
+  _CountingSanitizer();
+
+  int calls = 0;
+
+  @override
+  dom.Element sanitize(dom.Element root) {
+    calls++;
+    return super.sanitize(root);
+  }
+}
 
 Widget _host(Widget view) => MaterialApp(
   home: Material(child: SingleChildScrollView(child: view)),
@@ -193,6 +207,45 @@ void main() {
     expect(find.text('Preparing'), findsOneWidget);
     await _settle(tester);
     expect(find.textContaining('Restarted'), findsOneWidget);
+  });
+
+  testWidgets('turning the preparation on or off for the message shown '
+      'parses nothing again', (tester) async {
+    final sanitizer = _CountingSanitizer();
+    final html = _message('Toggled', rows: 3);
+    final plain = HtmlRenderConfig(sanitizer: sanitizer);
+    final prepared = plain.copyWith(preparation: _preparation);
+    await tester.pumpWidget(_host(HtmlEmailView(html: html, config: plain)));
+    expect(sanitizer.calls, 1);
+    // On: the message parsed in the frame stays, without a job.
+    await tester.pumpWidget(_host(HtmlEmailView(html: html, config: prepared)));
+    expect(find.text('Preparing'), findsNothing);
+    expect(find.textContaining('Toggled'), findsOneWidget);
+    expect(_scheduler.debugActiveJobs + _scheduler.debugQueuedJobs, 0);
+    expect(sanitizer.calls, 1);
+
+    // A message prepared in the background stays when it is turned off.
+    final next = _message('Prepared first', rows: 3);
+    await tester.pumpWidget(_host(HtmlEmailView(html: next, config: prepared)));
+    expect(find.text('Preparing'), findsOneWidget);
+    await _settle(tester);
+    expect(find.textContaining('Prepared first'), findsOneWidget);
+    await tester.pumpWidget(_host(HtmlEmailView(html: next, config: plain)));
+    expect(find.textContaining('Prepared first'), findsOneWidget);
+    expect(sanitizer.calls, 1);
+    // So does it across a threshold change.
+    await tester.pumpWidget(
+      _host(
+        HtmlEmailView(
+          html: next,
+          config: plain.copyWith(
+            preparation: const HtmlPreparationConfig(minCharacters: 1 << 20),
+          ),
+        ),
+      ),
+    );
+    expect(find.textContaining('Prepared first'), findsOneWidget);
+    expect(sanitizer.calls, 1);
   });
 
   testWidgets('a viewport height the stylesheet ignores does not build a '

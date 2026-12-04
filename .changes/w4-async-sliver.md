@@ -147,3 +147,9 @@
   viewport height or pixel ratio change that the stylesheet ignores no
   longer plans a prepared sliver again and rebuilds all its chunks.
   `HtmlPreparationHints.of` itself still depends on them (documented).
+- Turning `HtmlRenderConfig.preparation` on or off for the message shown,
+  or a `minCharacters` change that moves it across the threshold, parses
+  nothing again, in `HtmlEmailView` and `SliverHtmlEmail`: a message parsed
+  in the frame stays shown (no placeholder, no background job), and a
+  message prepared in the background stays when preparation is turned off.
+  A new message or a parse setting change prepares or parses as before.

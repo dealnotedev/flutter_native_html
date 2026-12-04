@@ -56,6 +56,12 @@ class HtmlEmailSourceLoader {
   /// Whether a source is in use.
   bool get isActive => _key != null;
 
+  /// Whether the source with [key] (see [prepareInBackground]) is in use
+  /// and its message is ready: the owner keeps showing it when it would
+  /// otherwise parse the same message itself (preparation turned off), as
+  /// the message and its parse settings are the same.
+  bool holdsReady(Object key) => _key == key && _prepared != null;
+
   /// The error to report, once per failure.
   (Object, StackTrace)? takeErrorToReport() {
     final error = this.error;

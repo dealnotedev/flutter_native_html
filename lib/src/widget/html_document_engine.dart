@@ -347,6 +347,11 @@ class HtmlDocumentEngine {
   /// The failure of the last [parse], if any.
   HtmlDocumentFailure? get parseFailure => _parseFailure;
 
+  /// Whether [html] was parsed (or rejected) under the current parse
+  /// settings: a preparation turned on for it then has nothing to do.
+  bool hasParsed(String html) =>
+      (_parsed != null || _parseFailure != null) && _parsedSource == html;
+
   /// Forgets the parsed message (a parse setting changed).
   void forgetParse() {
     _parsed = null;

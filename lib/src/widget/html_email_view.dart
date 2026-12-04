@@ -882,12 +882,25 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
   /// its message is pending (null when the view builds a message).
   Widget? _buildSource(BuildContext context) {
     final config = widget.config;
-    final background =
+    final ownHtml =
         widget.document == null &&
         widget.prepared == null &&
         widget.future == null &&
-        widget.plainText == null &&
-        preparesInBackground(widget.html, config);
+        widget.plainText == null;
+    // Turning the preparation on or off for the message shown (or a
+    // threshold change that moves it across) parses nothing again: the
+    // message already parsed, or prepared, stays.
+    if (ownHtml &&
+        (_source?.holdsReady(backgroundPreparationKey(widget.html, config)) ??
+            false)) {
+      _sourceActive = true;
+      return null;
+    }
+    final background =
+        ownHtml &&
+        preparesInBackground(widget.html, config) &&
+        !((_parsed != null || _parseFailure != null) &&
+            _parsedSource == widget.html);
     if (widget.prepared == null && widget.future == null && !background) {
       _source?.clear();
       _sourceActive = false;

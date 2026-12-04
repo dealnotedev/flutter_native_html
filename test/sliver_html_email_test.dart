@@ -48,6 +48,19 @@ int _inflated(WidgetTester tester) => find
 State<SliverHtmlEmail> _state(WidgetTester tester) =>
     tester.state<State<SliverHtmlEmail>>(find.byType(SliverHtmlEmail));
 
+/// Counts the sanitizations on this isolate (a worker counts its own copy).
+class _CountingSanitizer extends HtmlSanitizer {
+  _CountingSanitizer();
+
+  int calls = 0;
+
+  @override
+  dom.Element sanitize(dom.Element root) {
+    calls++;
+    return super.sanitize(root);
+  }
+}
+
 /// A handler whose output reads the theme of the build context.
 class _ThemedHandler extends HtmlElementHandler {
   const _ThemedHandler();
@@ -630,6 +643,42 @@ void main() {
       expect(find.text('Loading message'), findsNothing);
       expect(find.textContaining('Paragraph 0 '), findsOneWidget);
       expect(SliverHtmlEmail.debugLastPlanChunks, 30);
+    });
+
+    testWidgets('turning the preparation on or off for the message shown '
+        'parses nothing again', (tester) async {
+      final scheduler = PreparationScheduler.instance;
+      final sanitizer = _CountingSanitizer();
+      final plain = HtmlRenderConfig(sanitizer: sanitizer);
+      final prepared = plain.copyWith(
+        preparation: const HtmlPreparationConfig(minCharacters: 64),
+      );
+      Widget sliver(String html, HtmlRenderConfig config) =>
+          _thread(SliverHtmlEmail(html: html, config: config));
+      final html = _paragraphs(40);
+      await tester.pumpWidget(sliver(html, plain));
+      expect(sanitizer.calls, 1);
+      await tester.pumpWidget(sliver(html, prepared));
+      expect(find.textContaining('Paragraph 0 '), findsOneWidget);
+      expect(scheduler.debugActiveJobs + scheduler.debugQueuedJobs, 0);
+      expect(sanitizer.calls, 1);
+
+      final next = '<p>Prepared first</p>${_paragraphs(40)}';
+      await tester.pumpWidget(sliver(next, prepared));
+      for (var i = 0; i < 500; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+        await tester.pump();
+        if (scheduler.debugActiveJobs == 0 && scheduler.debugQueuedJobs == 0) {
+          await tester.pump();
+          break;
+        }
+      }
+      expect(find.textContaining('Prepared first'), findsOneWidget);
+      await tester.pumpWidget(sliver(next, plain));
+      expect(find.textContaining('Prepared first'), findsOneWidget);
+      expect(sanitizer.calls, 1);
     });
 
     testWidgets('a viewport height the stylesheet ignores does not plan a '
