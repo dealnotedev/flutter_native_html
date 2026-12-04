@@ -10,3 +10,8 @@
 ### Breaking changes
 
 - `width:600px; width:-webkit-fill-available` (and the other intrinsic sizing keywords after a fallback) no longer keeps the fallback: the keyword is valid and wins, as in Chrome. `HtmlStyle.width` and the other sizing fields hold `CssLength.auto` for such a keyword.
+
+### Fixed after integration
+
+- The line may break again between an image or inline-block and a word glued to it (as in Chrome and before this wave): the invisible character that gives such a line the metrics of text is now a zero-width space, which copies as nothing and is not read, instead of a zero-width no-break space. The line holding the box is no longer taller than Chrome's when the text after it wraps.
+- A `white-space:nowrap` run glued to the word before it (`bbbb<nobr>cc dd</nobr>`, `(<nobr>…</nobr>)`) stays text, as before this wave, so the glued word moves to the next line with it: the text engine always lets a line break before a box.

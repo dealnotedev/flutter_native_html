@@ -49,6 +49,28 @@ Rect _word(WidgetTester tester, String word) {
 }
 
 void main() {
+  testWidgets('a run glued to the word before it keeps it on its line', (
+    tester,
+  ) async {
+    // Chrome (and b87e732): 'bbbb' moves to the second line with 'cc'.
+    await _pump(
+      tester,
+      '<div>aaaaa bbbb<span style="white-space:nowrap">cc dd</span></div>',
+      width: 200,
+    );
+    await tester.pump();
+    expect(_word(tester, 'bbbb').topLeft, const Offset(0, 14));
+    expect(_word(tester, 'cc').topLeft, const Offset(56, 14));
+    await _pump(
+      tester,
+      '<div>aaaaaa (<span style="white-space:nowrap">ccc ddd</span>) bb</div>',
+      width: 200,
+    );
+    await tester.pump();
+    expect(_word(tester, '(').topLeft, const Offset(0, 14));
+    expect(_word(tester, 'ccc').topLeft, const Offset(14, 14));
+  });
+
   for (final (name, open, close) in [
     ('a nowrap span', '<span style="white-space:nowrap">', '</span>'),
     ('<nobr>', '<nobr>', '</nobr>'),

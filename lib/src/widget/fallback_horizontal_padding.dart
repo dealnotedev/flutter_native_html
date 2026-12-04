@@ -1,3 +1,4 @@
+import '../rendering/link_detector.dart' show stripInvisibleBreaks;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
@@ -124,11 +125,14 @@ class RenderHtmlFallbackHorizontalPadding extends RenderShiftedBox {
     super.detach();
   }
 
+  /// Whether [paragraph] draws text: not only white space, inline boxes
+  /// and the invisible characters placed around them.
+  static bool _hasText(RenderParagraph paragraph) => stripInvisibleBreaks(
+    paragraph.text.toPlainText(includePlaceholders: false),
+  ).trim().isNotEmpty;
+
   bool _containsText(RenderObject node) {
-    if (node is RenderParagraph &&
-        node.text.toPlainText(includePlaceholders: false).trim().isNotEmpty) {
-      return true;
-    }
+    if (node is RenderParagraph && _hasText(node)) return true;
     var found = false;
     node.visitChildren((child) => found = found || _containsText(child));
     return found;
@@ -147,11 +151,7 @@ class RenderHtmlFallbackHorizontalPadding extends RenderShiftedBox {
       if (node is RenderBox &&
           (fittedText ||
               translatedText ||
-              node is RenderParagraph &&
-                  node.text
-                      .toPlainText(includePlaceholders: false)
-                      .trim()
-                      .isNotEmpty)) {
+              node is RenderParagraph && _hasText(node))) {
         // A render object may only read its immediate child's size during
         // layout. Paragraph dry layout uses the same final text constraints.
         final textSize = node.getDryLayout(node.constraints);

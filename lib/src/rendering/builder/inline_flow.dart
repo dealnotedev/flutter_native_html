@@ -628,7 +628,11 @@ class InlineFlow {
         !children.any(
           (child) => child is InlineResult && _wrapsAgain(child.span),
         ) &&
-        _parentWraps(element)) {
+        _parentWraps(element) &&
+        // The text engine always lets a line break before a box, so a run
+        // glued to the word before it (`bbbb<nobr>cc dd</nobr>`,
+        // `(<nobr>…</nobr>)`) stays text, which keeps the two together.
+        !_gluedBefore(element)) {
       final content = session.blocks.flow(children, style.withoutTextIndent);
       return [
         InlineResult(
@@ -1073,6 +1077,49 @@ class InlineFlow {
   /// has (set by the nearest ancestor that sets one, author CSS or a
   /// user-agent default such as `<pre>`, `<nobr>` or `<td nowrap>`) is one
   /// that wraps lines.
+  /// Whether the text before [element] ends with a character the line may
+  /// not break after (a letter, a digit, an opening bracket): the element
+  /// is glued to it. White space, a hyphen, a line break or a block before
+  /// it, or the start of its block, leave a break opportunity.
+  static bool _gluedBefore(dom.Element element) {
+    dom.Node node = element;
+    for (var depth = 0; depth < 32; depth++) {
+      final parent = node.parentNode;
+      if (parent == null) return false;
+      final siblings = parent.nodes;
+      for (var i = siblings.indexOf(node) - 1; i >= 0; i--) {
+        final sibling = siblings[i];
+        final String text;
+        if (sibling is dom.Text) {
+          text = sibling.data;
+        } else if (sibling is dom.Element) {
+          if (_wordSeparatingTags.contains(sibling.localName)) return false;
+          text = sibling.text;
+        } else {
+          continue;
+        }
+        if (text.isEmpty) continue;
+        final last = text.codeUnitAt(text.length - 1);
+        return !(last == 0x20 ||
+            last == 0x09 ||
+            last == 0x0a ||
+            last == 0x0d ||
+            last == 0x0c ||
+            last == 0x2d ||
+            last == 0xad ||
+            last == 0x200b);
+      }
+      // At the start of its parent: glued to what precedes an inline
+      // parent, not to anything before a block.
+      if (parent is! dom.Element ||
+          _wordSeparatingTags.contains(parent.localName)) {
+        return false;
+      }
+      node = parent;
+    }
+    return false;
+  }
+
   bool _parentWraps(dom.Element element) {
     for (var node = element.parent; node != null; node = node.parent) {
       final value = session.owner.authoredValueFor(node, 'white-space');

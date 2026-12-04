@@ -116,6 +116,38 @@ void main() {
     });
   });
 
+  testWidgets('text glued after an inline box may wrap below it', (
+    tester,
+  ) async {
+    // Chrome breaks between an image (or inline-block) and a word glued to
+    // it: 'bbbbb' starts the second 24px line, not a third. The first line
+    // is the 20px box over the strut's 8.5px below the baseline (CSS:
+    // 28.5 + 24; Chrome with Ahem: 27.8 + 24).
+    for (final box in [
+      '<img src="$_png" width="60" height="20">',
+      '<span style="display:inline-block;width:60px;height:20px"></span>',
+    ]) {
+      await tester.runAsync(() async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: 100,
+                child: HtmlEmailView(
+                  html: '<div style="line-height:24px">${box}bbbbb</div>',
+                ),
+              ),
+            ),
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      });
+      await tester.pump();
+      expect(_height(tester), closeTo(52.5, 0.6), reason: box);
+    }
+  });
+
   testWidgets('a row of image cells keeps the gap under the images', (
     tester,
   ) async {

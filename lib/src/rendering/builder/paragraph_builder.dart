@@ -256,8 +256,7 @@ class ParagraphAssembler {
         (containerStyle.resolvedFontSize <= 0 && !hasInlineWidget);
     // `<wbr>` (U+200B) is a break opportunity, not text: browsers copy
     // nothing for it, so keep it out of the clipboard as well.
-    if (wrapping?.hasVisualBreaks == true ||
-        source.toPlainText(includeSemanticsLabels: false).contains(softBreak)) {
+    if (wrapping?.hasVisualBreaks == true || _copiesSoftBreak(source)) {
       paragraph = SoftBreakSelection(child: paragraph);
     }
     var minContentBreaks = wrapping?.minContentBreaks ?? const <int>[];
@@ -312,15 +311,27 @@ class ParagraphAssembler {
       span is! InlineSpacerSpan &&
       !isTextFragmentBox(span);
 
-  /// The text after an atomic inline box: a zero-width no-break space
-  /// (U+FEFF) that screen readers skip and a selection copies as nothing;
-  /// plain text trimmed of white space drops it, so a paragraph of only
-  /// images still reads as one without text.
+  /// The text after an atomic inline box: a zero-width space (U+200B)
+  /// that screen readers skip and a selection copies as nothing; plain
+  /// text trimmed of white space drops it, so a paragraph of only images
+  /// still reads as one without text. It gives the line the metrics of
+  /// text, and, like the box itself, lets the line break after the box
+  /// (Chrome breaks between an image and a word glued to it).
   static const InlineSpan _afterBox = CopyAsTextSpan(
     copyText: '',
-    text: '﻿',
+    text: '\u200B',
     silent: true,
   );
+
+  /// Whether [span] holds a soft break (U+200B) that a selection would
+  /// copy: one outside the spans that copy as other text (the zero-width
+  /// space after an inline box copies as nothing already).
+  static bool _copiesSoftBreak(InlineSpan span) {
+    if (span is CopyAsTextSpan) return false;
+    if (span is! TextSpan) return false;
+    if (span.text?.contains(softBreak) ?? false) return true;
+    return span.children?.any(_copiesSoftBreak) ?? false;
+  }
 
   /// [spans] with [_afterBox] after each atomic inline box in them, at any
   /// depth (a sibling of the box, so the spans around it keep their
