@@ -40,6 +40,58 @@ Future<void> _settle(WidgetTester tester) async {
 }
 
 void main() {
+  group('values', () {
+    test('HtmlPreparationConfig compares by value, its placeholder by '
+        'presence', () {
+      Widget other(BuildContext context) => const SizedBox();
+      expect(const HtmlPreparationConfig(), const HtmlPreparationConfig());
+      expect(
+        const HtmlPreparationConfig().hashCode,
+        const HtmlPreparationConfig().hashCode,
+      );
+      expect(
+        const HtmlPreparationConfig().timeout,
+        HtmlPreparationConfig.defaultTimeout,
+      );
+      expect(const HtmlPreparationConfig().minCharacters, 32 * 1024);
+      for (final different in [
+        const HtmlPreparationConfig(timeout: null),
+        const HtmlPreparationConfig(timeout: Duration(seconds: 1)),
+        const HtmlPreparationConfig(minCharacters: 10),
+        const HtmlPreparationConfig(placeholderBuilder: _placeholder),
+      ]) {
+        expect(different, isNot(const HtmlPreparationConfig()));
+      }
+      expect(
+        const HtmlPreparationConfig(placeholderBuilder: _placeholder),
+        HtmlPreparationConfig(placeholderBuilder: other),
+      );
+      expect(
+        const HtmlPreparationConfig(placeholderBuilder: _placeholder).hashCode,
+        HtmlPreparationConfig(placeholderBuilder: other).hashCode,
+      );
+      expect(_preparation.toString(), contains('minCharacters: 64'));
+    });
+
+    test('HtmlRenderConfig.preparation takes part in ==, hashCode and '
+        'copyWith', () {
+      const plain = HtmlRenderConfig();
+      expect(plain.preparation, isNull);
+      final prepared = plain.copyWith(preparation: _preparation);
+      expect(prepared.preparation, _preparation);
+      expect(prepared, isNot(plain));
+      expect(prepared, const HtmlRenderConfig(preparation: _preparation));
+      expect(
+        prepared.hashCode,
+        const HtmlRenderConfig(preparation: _preparation).hashCode,
+      );
+      // Unchanged unless given; cleared with the flag.
+      expect(prepared.copyWith(baseFontSize: 15).preparation, _preparation);
+      expect(prepared.copyWith(clearPreparation: true).preparation, isNull);
+      expect(prepared.copyWith(clearPreparation: true), plain);
+    });
+  });
+
   testWidgets('a long message shows the placeholder, then renders as the '
       'synchronous view would', (tester) async {
     final html = _message('Background message', rows: 5);

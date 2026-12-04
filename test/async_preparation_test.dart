@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:isolate';
 
-import 'package:flutter/widgets.dart' show Brightness;
+import 'package:flutter/cupertino.dart' show CupertinoTheme, CupertinoThemeData;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/material.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/preparation/preparation_worker.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -71,6 +73,114 @@ void main() {
     _scheduler
       ..debugMaxWorkers = null
       ..debugForceCallingIsolate = false;
+  });
+
+  group('values', () {
+    test('HtmlPreparationHints compares by value and copies', () {
+      const hints = HtmlPreparationHints(width: 375);
+      expect(hints, const HtmlPreparationHints(width: 375));
+      expect(hints.hashCode, const HtmlPreparationHints(width: 375).hashCode);
+      expect(hints.brightness, Brightness.light);
+      expect(hints.platform, isNull);
+      for (final different in const [
+        HtmlPreparationHints(width: 376),
+        HtmlPreparationHints(width: 375, brightness: Brightness.dark),
+        HtmlPreparationHints(
+          width: 375,
+          media: HtmlMediaFeatures(viewportHeight: 800),
+        ),
+        HtmlPreparationHints(width: 375, platform: TargetPlatform.iOS),
+      ]) {
+        expect(different, isNot(hints));
+      }
+      final dark = hints.copyWith(brightness: Brightness.dark);
+      expect(
+        dark,
+        const HtmlPreparationHints(width: 375, brightness: Brightness.dark),
+      );
+      expect(dark.copyWith(width: 400).brightness, Brightness.dark);
+      expect(hints.toString(), contains('375'));
+    });
+
+    testWidgets('HtmlPreparationHints.of reads the host as the view does', (
+      tester,
+    ) async {
+      late HtmlPreparationHints auto;
+      late HtmlPreparationHints original;
+      late HtmlPreparationHints forced;
+      late HtmlPreparationHints narrow;
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(390, 844),
+            devicePixelRatio: 3,
+            disableAnimations: true,
+          ),
+          child: CupertinoTheme(
+            data: const CupertinoThemeData(brightness: Brightness.dark),
+            child: Builder(
+              builder: (context) {
+                auto = HtmlPreparationHints.of(context);
+                original = HtmlPreparationHints.of(
+                  context,
+                  config: const HtmlRenderConfig(
+                    colorMode: HtmlEmailColorMode.original,
+                  ),
+                );
+                forced = HtmlPreparationHints.of(
+                  context,
+                  config: const HtmlRenderConfig(brightness: Brightness.light),
+                );
+                narrow = HtmlPreparationHints.of(context, width: 300);
+                return const SizedBox();
+              },
+            ),
+          ),
+        ),
+      );
+      expect(auto.width, 390);
+      expect(auto.brightness, Brightness.dark);
+      expect(auto.media.viewportHeight, 844);
+      expect(auto.media.devicePixelRatio, 3);
+      expect(auto.media.prefersReducedMotion, isTrue);
+      expect(auto.platform, defaultTargetPlatform);
+      expect(original.brightness, Brightness.light);
+      expect(forced.brightness, Brightness.light);
+      expect(narrow.width, 300);
+    });
+
+    test('HtmlPreparationStats compares by value', () {
+      const stats = HtmlPreparationStats(
+        queued: Duration(milliseconds: 1),
+        parse: Duration(milliseconds: 2),
+        cascade: Duration(milliseconds: 3),
+        elements: 4,
+        stylesheetRules: 5,
+        prewarmedCascades: 1,
+        backgroundIsolate: true,
+      );
+      const same = HtmlPreparationStats(
+        queued: Duration(milliseconds: 1),
+        parse: Duration(milliseconds: 2),
+        cascade: Duration(milliseconds: 3),
+        elements: 4,
+        stylesheetRules: 5,
+        prewarmedCascades: 1,
+        backgroundIsolate: true,
+      );
+      expect(stats, same);
+      expect(stats.hashCode, same.hashCode);
+      expect(stats, isNot(const HtmlPreparationStats()));
+      expect(
+        const HtmlPreparationStats(elements: 1),
+        isNot(const HtmlPreparationStats()),
+      );
+      expect(
+        const HtmlPreparationStats(backgroundIsolate: true),
+        isNot(const HtmlPreparationStats()),
+      );
+      expect(stats.toString(), contains('elements: 4'));
+    });
   });
 
   testWidgets('a job over its timeout is killed and fails with '
