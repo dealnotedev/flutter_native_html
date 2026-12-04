@@ -294,7 +294,8 @@ void main() {
     await tester.pump();
     expect(controller.remoteImagesLoaded, isFalse);
     expect(find.byType(RawImage), findsNothing);
-    expect(notified, greaterThanOrEqualTo(0));
+    // One notification after the frame tells a banner to show again.
+    expect(notified, 1);
   });
 
   testWidgets('zoom, scroll, find and selection are kept', (tester) async {

@@ -153,10 +153,12 @@ enum HtmlOverflowStrategy {
   /// space they get scroll horizontally on their own, as a browser's
   /// `overflow-x: auto` boxes do.
   ///
-  /// The candidates are `<pre>` and blocks whose computed `white-space` is
-  /// `pre` or `nowrap`, tables (`<table>`, `display: table`), blocks with an
-  /// authored `overflow-x` (or `overflow`) of `auto` or `scroll`, and
-  /// blocks with a fixed pixel width. A candidate lays its content out at
+  /// The candidates are `<pre>` and blocks the author's CSS gives a
+  /// `white-space` of `pre` or `nowrap` (on the block itself: the blocks
+  /// inside that inherit it scroll with it), tables (`<table>`,
+  /// `display: table`), blocks with an authored `overflow-x` (or
+  /// `overflow`) of `auto` or `scroll`, and blocks with a fixed pixel
+  /// width. A candidate lays its content out at
   /// the larger of the space it gets, its content's min-content width and
   /// its declared fixed width, and counts as zero wide for the boxes around
   /// it, so they keep the width they have under [clip]: a wide `<pre>`

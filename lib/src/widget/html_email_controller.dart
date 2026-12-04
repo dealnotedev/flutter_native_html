@@ -807,10 +807,14 @@ class HtmlEmailController extends ChangeNotifier {
     _resetMessageState(notify: true);
   }
 
-  /// The view shows another message: the find is cleared (listeners are
-  /// told after the frame). Internal.
+  /// The view shows another message: the find is cleared, and listeners
+  /// are told once after the frame (the consent to load remote images and
+  /// the fragment targets belong to the message too). Internal.
   @internal
-  void handleNewMessage() => _resetMessageState(notify: true);
+  void handleNewMessage() {
+    _resetMessageState(notify: false);
+    _notifyAfterFrame();
+  }
 
   void _resetMessageState({required bool notify}) {
     _index = null;
