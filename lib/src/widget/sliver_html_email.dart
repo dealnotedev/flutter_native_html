@@ -1688,6 +1688,7 @@ class _RenderChunkList extends RenderSliverList implements HtmlChunkFillHost {
   void performLayout() {
     _jumpIfFar();
     super.performLayout();
+    if (_keepContentAtFirstChunk()) return;
     var child = firstChild;
     while (child != null) {
       if (child.hasSize) plan.setExtent(indexOf(child), paintExtentOf(child));
@@ -1705,6 +1706,44 @@ class _RenderChunkList extends RenderSliverList implements HtmlChunkFillHost {
       ..firstLaidOut = firstChild == null ? null : indexOf(firstChild!)
       ..lastLaidOut = lastChild == null ? null : indexOf(lastChild!)
       ..onLaidOut?.call();
+  }
+
+  /// After scrolling up to the first chunk, whose place came from the
+  /// estimates of the chunks above the ones laid out (a jump), the first
+  /// chunk is not at the start of the message. [RenderSliverList] moves it
+  /// there and corrects the scroll offset by the scroll offset, or not at
+  /// all, so the content on screen moved by the error of the estimates.
+  /// This moves the chunks laid out with it and corrects the scroll offset
+  /// by the same distance, so the content on screen stays where it is.
+  /// Returns whether it did.
+  bool _keepContentAtFirstChunk() {
+    final first = firstChild;
+    if (first == null || indexOf(first) != 0 || !first.hasSize) return false;
+    final correction = geometry?.scrollOffsetCorrection;
+    // The offset the list lays its children out from (the cache region's
+    // start).
+    final scrollOffset = constraints.scrollOffset + constraints.cacheOrigin;
+    if (correction != null &&
+        (correction + scrollOffset).abs() > precisionErrorTolerance) {
+      return false;
+    }
+    // Where the first chunk is, or was before the list put it at the
+    // start: the chunks after it are where the estimates put them.
+    var was = childScrollOffset(first) ?? 0;
+    final next = childAfter(first);
+    if (was.abs() <= precisionErrorTolerance && next != null) {
+      final nextOffset = childScrollOffset(next);
+      if (nextOffset != null) was = nextOffset - paintExtentOf(first);
+    }
+    if (was.abs() <= precisionErrorTolerance) return false;
+    for (RenderBox? child = first; child != null; child = childAfter(child)) {
+      final data = child.parentData! as SliverMultiBoxAdaptorParentData;
+      data.layoutOffset = identical(child, first)
+          ? 0.0
+          : data.layoutOffset! - was;
+    }
+    geometry = SliverGeometry(scrollOffsetCorrection: -was);
+    return true;
   }
 
   /// Starts at the chunk estimated at the scroll offset when it is more
@@ -2017,6 +2056,9 @@ class _RenderDeferredMessage extends RenderSliver
   double? _lastExtent;
   int? _epochSeen;
 
+  /// Whether the last layout found the viewport past the message's end.
+  bool _wasAbove = false;
+
   @override
   _Reach get layoutInfo => (
     width: constraints.crossAxisExtent,
@@ -2061,6 +2103,9 @@ class _RenderDeferredMessage extends RenderSliver
     final child = this.child;
     if (!_reached || child == null) {
       geometry = _estimated(c, estimate);
+      _wasAbove =
+          c.scrollOffset > 0 &&
+          c.scrollOffset >= estimate - precisionErrorTolerance;
       return;
     }
     child.layout(c, parentUsesSize: true);
@@ -2074,8 +2119,21 @@ class _RenderDeferredMessage extends RenderSliver
     _epochSeen = epoch;
     final previous = _lastExtent ?? estimate;
     _lastExtent = g.scrollExtent;
-    if (changed &&
+    // A message that was wholly above the viewport changes extent when
+    // its estimates are replaced or refined (its chunk list starting at
+    // another chunk, the known extents of its chunks growing): nothing of
+    // it is visible, so the content after it must not move. (A jump past
+    // the estimated end of a message lands inside it: no correction.)
+    final pastPrevious =
         c.scrollOffset > 0 &&
+        c.scrollOffset >= previous - precisionErrorTolerance;
+    final above = _wasAbove && pastPrevious;
+    // Corrected, the message stays above the viewport.
+    _wasAbove =
+        pastPrevious ||
+        (c.scrollOffset > 0 &&
+            c.scrollOffset >= g.scrollExtent - precisionErrorTolerance);
+    if ((changed && c.scrollOffset > 0 || above) &&
         (g.scrollExtent - previous).abs() > precisionErrorTolerance) {
       // The real extent replaces the estimate above the viewport: keep the
       // content after the message where it is.

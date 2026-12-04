@@ -168,3 +168,12 @@
   background. A view and a sliver of such messages are pixel-identical.
   Frames with background images, gradients, shadows, rounded corners,
   opacity or percentage padding still paint their background per chunk.
+- Scrolling up through a thread after a jump keeps the visible text in
+  place also when its messages differ in length: a message wholly above
+  the viewport corrects the scroll offset for every change of its extent
+  (its chunk list starting at another chunk, its estimates refined as
+  chunk extents become known), not only when it is first built; and a
+  message's first chunk, placed by estimates, moves to the start together
+  with the chunks after it, with the scroll offset corrected by the same
+  distance (the list moved it alone, or corrected by the scroll offset).
+  A jump past a message's estimated end still lands inside it.

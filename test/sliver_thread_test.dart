@@ -139,4 +139,73 @@ void main() {
     expect(checked, greaterThan(30));
     expect(seen.length, greaterThanOrEqualTo(4));
   });
+  testWidgets('estimate corrections keep the visible text in place in a '
+      'thread of messages of different lengths', (tester) async {
+    // Messages alternate between 6 and 80 paragraphs of varying length:
+    // estimates are replaced by extents that differ widely, also after the
+    // first correction of a message and for messages far above.
+    String message(int index) {
+      final count = index.isEven ? 6 : 80;
+      return '<style>.m$index p { margin: 0 0 ${4 + index % 5}px }</style>'
+          '<div class="m$index" style="padding:8px;background:#f8f8f8">'
+          '${[for (var p = 0; p < count; p++) '<p>Message $index paragraph $p ${'word ' * (1 + (p * 7) % 23)}</p>'].join()}'
+          '</div>';
+    }
+
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Material(
+          child: CustomScrollView(
+            controller: controller,
+            slivers: [
+              for (var i = 0; i < 16; i++) ...[
+                SliverToBoxAdapter(
+                  child: SizedBox(height: 40, child: Text('Header $i')),
+                ),
+                SliverHtmlEmail(html: message(i)),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+    controller.jumpTo(controller.position.maxScrollExtent);
+    await tester.pump();
+    controller.jumpTo(controller.position.maxScrollExtent);
+    await tester.pump();
+    var checked = 0;
+    final jumps = <String>[];
+    for (var step = 0; step < 2000 && controller.offset > 200; step++) {
+      final visible = find
+          .textContaining('paragraph', findRichText: true)
+          .evaluate()
+          .map((element) => element.renderObject! as RenderBox)
+          .where((box) {
+            final y = box.localToGlobal(Offset.zero).dy;
+            return y > 100 && y < 500;
+          })
+          .toList();
+      if (visible.isEmpty) {
+        controller.jumpTo(controller.offset - 97);
+        await tester.pump();
+        continue;
+      }
+      final box = visible.first;
+      final before = box.localToGlobal(Offset.zero).dy;
+      controller.jumpTo(controller.offset - 97);
+      await tester.pump();
+      if (!box.attached) continue;
+      final moved = box.localToGlobal(Offset.zero).dy - before;
+      if ((moved - 97).abs() > 0.5) {
+        jumps.add(
+          'step $step: ${(box as RenderParagraph).text.toPlainText().substring(0, 24)} moved $moved',
+        );
+      }
+      checked++;
+    }
+    expect(checked, greaterThan(100));
+    expect(jumps, isEmpty);
+  });
 }
