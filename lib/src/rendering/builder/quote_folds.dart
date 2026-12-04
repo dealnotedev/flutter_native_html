@@ -899,17 +899,37 @@ class _QuoteFoldState extends State<QuoteFold> {
 }
 
 /// A toggle row that a copy does not count as space between the text
-/// around it ([selectionGapExtents]): its own height and the toggle's
+/// around it ([selectionGapExtents], in its selection container): its own
+/// height and the toggle's
 /// margins above and below it.
 class _SelectionGap extends SingleChildRenderObjectWidget {
   const _SelectionGap({required super.child});
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _RenderSelectionGap();
+      _RenderSelectionGap()..scope = SelectionContainer.maybeOf(context);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderSelectionGap renderObject,
+  ) {
+    renderObject.scope = SelectionContainer.maybeOf(context);
+  }
 }
 
 class _RenderSelectionGap extends RenderProxyBox {
+  /// The selection container the row is in: only its copies leave the
+  /// row out.
+  Object? get scope => _scope;
+  Object? _scope;
+  set scope(Object? value) {
+    if (identical(value, _scope)) return;
+    if (attached && _scope != null) removeSelectionGap(_scope!, _extent);
+    _scope = value;
+    if (attached && value != null) addSelectionGap(value, _extent);
+  }
+
   /// The row's global extent with the toggle's margins; null before
   /// layout. Tear-offs of it are equal, so it is added and removed by
   /// value.
@@ -932,12 +952,14 @@ class _RenderSelectionGap extends RenderProxyBox {
   @override
   void attach(PipelineOwner owner) {
     super.attach(owner);
-    selectionGapExtents.add(_extent);
+    final scope = _scope;
+    if (scope != null) addSelectionGap(scope, _extent);
   }
 
   @override
   void detach() {
-    selectionGapExtents.remove(_extent);
+    final scope = _scope;
+    if (scope != null) removeSelectionGap(scope, _extent);
     super.detach();
   }
 }

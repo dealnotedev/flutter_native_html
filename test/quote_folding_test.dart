@@ -746,6 +746,73 @@ void main() {
       expect(await _copyAll(tester), 'Before\nAfter');
     });
 
+    testWidgets('a toggle row in another view does not change a copy', (
+      tester,
+    ) async {
+      Future<String?> copyRight({required bool folded}) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 300,
+                    child: HtmlEmailView(
+                      html:
+                          '<div>Reply</div><div class="gmail_quote">'
+                          '<div class="gmail_attr">On Mon, Ann wrote:</div>'
+                          '<blockquote class="gmail_quote">Old</blockquote>'
+                          '</div>',
+                      config: folded ? _quoted : const HtmlRenderConfig(),
+                    ),
+                  ),
+                  const SizedBox(
+                    width: 300,
+                    child: HtmlEmailView(
+                      html:
+                          '<p style="margin:0 0 45px">Alpha</p>'
+                          '<p style="margin:0">Beta</p>',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(_toggles, folded ? findsOneWidget : findsNothing);
+        String? clipboard;
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(SystemChannels.platform, (
+          call,
+        ) async {
+          if (call.method == 'Clipboard.setData') {
+            clipboard = (call.arguments as Map)['text'] as String;
+          }
+          return null;
+        });
+        addTearDown(
+          () =>
+              messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+        );
+        tester
+            .state<SelectableRegionState>(find.byType(SelectableRegion).last)
+            .selectAll(SelectionChangedCause.keyboard);
+        await tester.pump();
+        Actions.invoke(
+          tester.element(find.text('Alpha', findRichText: true)),
+          CopySelectionTextIntent.copy,
+        );
+        await tester.pump();
+        return clipboard;
+      }
+
+      expect(await copyRight(folded: false), 'Alpha\n\nBeta');
+      expect(await copyRight(folded: true), 'Alpha\n\nBeta');
+    });
+
     testWidgets('folded text is not in the semantics tree', (tester) async {
       final semantics = tester.ensureSemantics();
       await _pump(tester, _gmailReply);

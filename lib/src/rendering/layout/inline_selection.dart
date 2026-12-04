@@ -92,7 +92,7 @@ class HtmlSelectionDelegate extends StaticSelectionContainerDelegate {
       final text = withoutSelectionFillers(content.plainText);
       if (text.isEmpty) continue;
       if (previous != null) {
-        var separator = separatorBetween(previous, selectable);
+        var separator = separatorBetween(previous, selectable, scope: this);
         // Side-by-side pieces that hold several lines (table cells with
         // blocks, columns): the line breaks of their blocks win over the
         // tab, as in a browser's copy.
@@ -119,7 +119,15 @@ class HtmlSelectionDelegate extends StaticSelectionContainerDelegate {
 
   /// What separates the text of [before] from the text of [after] that
   /// follows it in reading order.
-  static String separatorBetween(Selectable before, Selectable after) {
+  ///
+  /// The toggle rows registered for [scope] (the selection container that
+  /// holds both, see [selectionGapBetween]) do not count as space between
+  /// them.
+  static String separatorBetween(
+    Selectable before,
+    Selectable after, {
+    Object? scope,
+  }) {
     // Runs of lines of one paragraph laid out apart (beside floats): the
     // lines continue, unless a forced break ended the run before.
     final run = _SelectionRunState._runs[before]?.widget;
@@ -148,7 +156,7 @@ class HtmlSelectionDelegate extends StaticSelectionContainerDelegate {
     final shorter = a.height < b.height ? a.height : b.height;
     if (overlap > shorter / 2 && b.left >= a.right - 1) return '\t';
     if (b.top >= a.bottom - 1 &&
-        b.top - a.bottom - selectionGapBetween(a.bottom, b.top) >=
+        b.top - a.bottom - selectionGapBetween(scope, a.bottom, b.top) >=
             a.height / 2 - 0.01) {
       return '\n\n';
     }
@@ -158,16 +166,34 @@ class HtmlSelectionDelegate extends StaticSelectionContainerDelegate {
 
 /// The global vertical extents of rows that a copy does not count as space
 /// between blocks (the toggle rows of folded quotes, which stand for a
-/// block boundary, not a blank line). Each entry gives the extent while its
-/// row is laid out, or null. Internal to the package.
-final Set<Rect? Function()> selectionGapExtents = {};
+/// block boundary, not a blank line), by the selection container (the
+/// [SelectionRegistrar]) the row is in. Each entry gives the extent while
+/// its row is laid out, or null. Internal to the package.
+final Map<Object, Set<Rect? Function()>> selectionGapExtents = {};
 
-/// The height of the [selectionGapExtents] that lie between [top] and
-/// [bottom] (global coordinates). Internal to the package.
-double selectionGapBetween(double top, double bottom) {
-  if (selectionGapExtents.isEmpty) return 0;
+/// Registers [extent] as a gap of the selection container [scope].
+/// Internal to the package.
+void addSelectionGap(Object scope, Rect? Function() extent) {
+  (selectionGapExtents[scope] ??= {}).add(extent);
+}
+
+/// Removes [extent] from the gaps of [scope]. Internal to the package.
+void removeSelectionGap(Object scope, Rect? Function() extent) {
+  final gaps = selectionGapExtents[scope];
+  if (gaps == null) return;
+  gaps.remove(extent);
+  if (gaps.isEmpty) selectionGapExtents.remove(scope);
+}
+
+/// The height of the gaps of the selection container [scope] that lie
+/// between [top] and [bottom] (global coordinates). Gaps of other
+/// containers (another view, another table cell) never count. Internal to
+/// the package.
+double selectionGapBetween(Object? scope, double top, double bottom) {
+  final gaps = scope == null ? null : selectionGapExtents[scope];
+  if (gaps == null) return 0;
   var height = 0.0;
-  for (final extent in selectionGapExtents) {
+  for (final extent in gaps) {
     final rect = extent();
     if (rect == null) continue;
     if (rect.top >= top - 1 && rect.bottom <= bottom + 1) {
