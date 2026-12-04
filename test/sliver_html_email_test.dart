@@ -52,11 +52,14 @@ State<SliverHtmlEmail> _state(WidgetTester tester) =>
 class _CountingSanitizer extends HtmlSanitizer {
   _CountingSanitizer();
 
-  int calls = 0;
+  // A sanitizer is immutable: the count lives in a mutable holder.
+  final _count = [0];
+
+  int get calls => _count[0];
 
   @override
   dom.Element sanitize(dom.Element root) {
-    calls++;
+    _count[0]++;
     return super.sanitize(root);
   }
 }
