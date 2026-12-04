@@ -377,6 +377,42 @@ void main() {
     expect(HtmlEmailView.debugDocumentBuildCount, builds);
   });
 
+  testWidgets('find sees a quote expanded again after a collapse', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      '<p>Hi there needle</p><div class="gmail_quote"><div>On Mon, A '
+      'wrote:</div><blockquote class="gmail_quote"><p>old needle text</p>'
+      '</blockquote></div>',
+      controller,
+      config: const HtmlRenderConfig(quotedText: HtmlQuotedTextConfig()),
+    );
+    expect((await _find(tester, controller, 'needle')).matchCount, 1);
+    controller.quotedText.expandAll();
+    await tester.pump();
+    await tester.pump();
+    expect(controller.findResult.matchCount, 2);
+    controller.quotedText.collapseAll();
+    await tester.pump();
+    await tester.pump();
+    expect((await _find(tester, controller, 'needle')).matchCount, 1);
+    controller.clearFind();
+    controller.quotedText.expandAll();
+    await tester.pump();
+    await tester.pump();
+    expect((await _find(tester, controller, 'needle')).matchCount, 2);
+    // An active find follows the next collapse and expansion by itself.
+    controller.quotedText.collapseAll();
+    await tester.pump();
+    await tester.pump();
+    expect(controller.findResult.matchCount, 1);
+    controller.quotedText.expandAll();
+    await tester.pump();
+    await tester.pump();
+    expect(controller.findResult.matchCount, 2);
+  });
+
   testWidgets('moving the view with a GlobalKey keeps the find', (
     tester,
   ) async {

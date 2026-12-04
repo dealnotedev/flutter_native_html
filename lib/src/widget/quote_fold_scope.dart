@@ -28,7 +28,13 @@ class QuoteFoldHost {
     required this.onNeedsBuild,
     required this.controller,
     required this.report,
+    this.onFoldChanged,
   });
+
+  /// A fold of the message was expanded or collapsed (its content was
+  /// added to or removed from the tree without a message build): what
+  /// indexes the built text (the controller's find) must look again.
+  final VoidCallback? onFoldChanged;
 
   /// Builds the message again (the view schedules it safely).
   final VoidCallback onNeedsBuild;

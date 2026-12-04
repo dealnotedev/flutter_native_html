@@ -839,6 +839,7 @@ class _QuoteFoldState extends State<QuoteFold> {
     if (!mounted || _expanded == _shown) return;
     _requestContentIfNeeded();
     setState(() {});
+    _scope?.host.onFoldChanged?.call();
   }
 
   void _toggle() {

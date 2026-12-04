@@ -530,6 +530,11 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
     onNeedsBuild: _rebuildForQuotes,
     controller: () => _quotedTextController,
     report: _report,
+    // The controller's find indexes the shown text: an expanded or
+    // collapsed fold changes it without a message build.
+    onFoldChanged: () {
+      if (mounted) widget.controller?.handleRebuilt();
+    },
   );
 
   /// Builds the message again for a section expanded for the first time.
