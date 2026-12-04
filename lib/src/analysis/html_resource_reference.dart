@@ -34,8 +34,9 @@ enum HtmlResourceOrigin {
   /// An attachment of the message: a `cid:` reference.
   attachment,
 
-  /// A relative URL. A message has no base URL of its own, so the
-  /// renderer cannot load it.
+  /// A relative URL without a document base (no `<base href>` and no
+  /// `HtmlRenderConfig.baseUri`), so the renderer cannot load it. With a
+  /// base, the resource is reported resolved against it.
   relative,
 
   /// Any other scheme.
@@ -79,8 +80,10 @@ class HtmlResourceReference {
   });
 
   /// The URL normalized with [HtmlNormalizedUrl] (`//host` becomes
-  /// `https:`). For a `data:` URI only its header (`data:<type>[;base64]`)
-  /// is kept, never the payload.
+  /// `https:`) and, when relative, resolved against the document base as
+  /// the view requests it. For an image, the source the view chooses from
+  /// its `<picture>` sources or `srcset`. For a `data:` URI only its header
+  /// (`data:<type>[;base64]`) is kept, never the payload.
   final String url;
 
   /// [url] parsed; null for a `data:` URI and for a URL that does not
@@ -107,7 +110,8 @@ class HtmlResourceReference {
   /// The image's `alt` text.
   final String? alt;
 
-  /// The normalized `href` of the link around the image, if any.
+  /// The `href` of the link around the image, if any, normalized and
+  /// resolved against the document base like `HtmlImageInfo.linkHref`.
   final String? linkHref;
 
   /// The number of payload characters of a `data:` URI; 0 otherwise.

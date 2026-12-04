@@ -4,12 +4,15 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart' show TextDirection, TextRange;
 import 'package:html/dom.dart' as dom;
 
+import '../config/html_image_resolver.dart';
 import '../config/html_media_features.dart';
 import '../config/html_render_config.dart';
 import '../css/css_background_values.dart';
 import '../css/css_length.dart';
+import '../css/css_media_query.dart';
 import '../css/css_parser.dart';
 import '../css/html_style.dart';
+import '../images/srcset.dart';
 import '../parsing/html_email_parser.dart';
 import '../parsing/html_sanitizer.dart';
 import '../parsing/url_normalizer.dart';
@@ -1286,7 +1289,19 @@ final class _DocumentWalk {
     String? linkHref,
     bool relativeSize = false,
   }) {
-    final described = describeResourceUrl(raw);
+    var described = describeResourceUrl(raw);
+    // A relative URL loads from the document base, as the view requests it
+    // (`HtmlImageRequest.documentBaseUri`, then the resolver's own base).
+    final base = _resourceBase;
+    if (described.origin == HtmlResourceOrigin.relative &&
+        base != null &&
+        described.url.isNotEmpty) {
+      try {
+        described = describeResourceUrl(base.resolve(described.url).toString());
+      } on FormatException {
+        // Kept relative.
+      }
+    }
     final visibility = state == null
         ? HtmlResourceVisibility.visible
         : _visibility(state);
@@ -1325,9 +1340,59 @@ final class _DocumentWalk {
     );
   }
 
-  static String? _hrefOf(dom.Element? anchor) {
+  /// The `href` of the link [anchor] as the view describes it
+  /// (`HtmlImageInfo.linkHref`): normalized and resolved against the
+  /// document base.
+  String? _hrefOf(dom.Element? anchor) {
     final href = anchor?.attributes['href'];
-    return href == null ? null : HtmlNormalizedUrl.parse(href).value;
+    return href == null ? null : _scope.describe(href, text: '').url;
+  }
+
+  /// What relative resource URLs resolve against: the document base, else
+  /// the default resolver's own `baseUri` (absolute `http` or `https`).
+  late final Uri? _resourceBase = () {
+    Uri? http(Uri? uri) =>
+        uri != null &&
+            uri.hasAuthority &&
+            (uri.scheme == 'http' || uri.scheme == 'https')
+        ? uri
+        : null;
+    final resolver = context.config.imageResolver;
+    return http(_baseUri) ??
+        (resolver is DefaultHtmlImageResolver ? http(resolver.baseUri) : null);
+  }();
+
+  /// The source [image] loads, as the view chooses it: a `<picture>`
+  /// source or a `srcset` candidate for the analysis's width and the
+  /// configured pixel ratio, else its `src`.
+  String? _sourceOf(dom.Element image, HtmlStyle style) {
+    final inPicture =
+        (image.parent?.localName ?? '').toLowerCase() == 'picture';
+    if (inPicture || (image.attributes['srcset']?.trim() ?? '').isNotEmpty) {
+      final media = context.resolver.mediaEnvironment;
+      final svg = context.config.svgBuilder != null;
+      final chosen = htmlChooseImageSource(
+        image,
+        HtmlSourceEnvironment(
+          devicePixelRatio: media.devicePixelRatio,
+          viewportWidth: media.width.isFinite && media.width > 0
+              ? media.width
+              : context.width,
+          fontSize: style.resolvedFontSize,
+          rootFontSize: context.config.baseFontSize,
+          mediaMatches: (text) {
+            final query = CssMediaQuery.parse(text);
+            return (
+              matches: query.matches(media),
+              readsSize: query.dependencies & CssMediaDependency.size != 0,
+            );
+          },
+          supportsType: (type) => htmlSupportsSourceType(type, svg: svg),
+        ),
+      );
+      if (chosen != null) return chosen.url;
+    }
+    return image.attributes['src'];
   }
 
   void _image(
@@ -1336,8 +1401,8 @@ final class _DocumentWalk {
     dom.Element? anchor,
     int position,
   ) {
-    final src = image.attributes['src'];
     final style = state.style;
+    final src = _sourceOf(image, style);
     final width = style.width?.isAuto ?? false
         ? null
         : _px(style.width, style) ?? _attribute(image, 'width');

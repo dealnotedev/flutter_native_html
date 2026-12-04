@@ -1000,17 +1000,6 @@ class ImageHandler extends HtmlElementHandler {
 
   /// MIME types of `<picture>` sources the platform decodes.
 
-  static const _supportedTypes = {
-    'image/png',
-    'image/jpeg',
-    'image/jpg',
-    'image/pjpeg',
-    'image/gif',
-    'image/webp',
-    'image/bmp',
-    'image/x-icon',
-    'image/vnd.microsoft.icon',
-  };
 
   /// The source chosen from the image's `<picture>` sources or `srcset`, or
   /// null when it has neither. A choice that read the layout width (a `w`
@@ -1045,11 +1034,7 @@ class ImageHandler extends HtmlElementHandler {
             readsSize: query.dependencies & CssMediaDependency.size != 0,
           );
         },
-        supportsType: (type) {
-          final mime = type.split(';').first.trim().toLowerCase();
-          return _supportedTypes.contains(mime) ||
-              (svg && mime == 'image/svg+xml');
-        },
+        supportsType: (type) => htmlSupportsSourceType(type, svg: svg),
       ),
     );
     if (chosen != null && chosen.readsLayoutWidth) {

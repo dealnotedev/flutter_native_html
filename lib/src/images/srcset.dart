@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show internal;
 import 'package:html/dom.dart' as dom;
 
 import '../css/css_length.dart';
@@ -182,6 +183,29 @@ class HtmlChosenSource {
 
   @override
   String toString() => 'HtmlChosenSource($url, ${density}x)';
+}
+
+/// The image types the decoder supports, for `<source type>`.
+const _decodableImageTypes = {
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/pjpeg',
+  'image/gif',
+  'image/webp',
+  'image/bmp',
+  'image/x-icon',
+  'image/vnd.microsoft.icon',
+};
+
+/// Whether a `<source type>` of [type] is one the view loads: a type the
+/// decoder supports, or SVG when the host renders it ([svg]: the config
+/// has an `svgBuilder`). Internal to the package.
+@internal
+bool htmlSupportsSourceType(String type, {required bool svg}) {
+  final mime = type.split(';').first.trim().toLowerCase();
+  return _decodableImageTypes.contains(mime) ||
+      (svg && mime == 'image/svg+xml');
 }
 
 /// What source selection needs from the environment.

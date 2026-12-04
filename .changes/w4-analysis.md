@@ -125,3 +125,13 @@
   content (inline-blocks, blocks, tables, lists, filler characters): the
   view and the analysis describe a link's text by one rule (see the links
   notes), so `deceptiveLinks` and its warning agree with the view.
+- `HtmlEmailAnalysis.resources` lists what the view loads: a relative image,
+  background, list marker or font URL is reported resolved against the
+  document base (`<base href>` or `HtmlRenderConfig.baseUri`, then the
+  default resolver's `baseUri`) with origin `remote`, an image's source is
+  the one the view chooses from its `<picture>` sources or `srcset` (for
+  the analysis width and the configured pixel ratio), and `linkHref` is
+  resolved like `HtmlImageInfo.linkHref`. `hasRemoteContent`,
+  `remoteResourceCount` and `likelyTrackerCount` therefore agree with the
+  view's `HtmlImageReport` for such messages (a "show images" banner was
+  missing for them).

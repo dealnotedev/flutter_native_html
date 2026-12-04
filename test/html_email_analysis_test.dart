@@ -49,6 +49,115 @@ Future<List<HtmlLinkInfo>> _tapped(
 
 void main() {
   group('resources', () {
+    test('relative sources resolve against the document base', () {
+      var analysis = analyzeHtmlEmail(
+        '<html><head><base href="https://cdn.example.com/m/"></head><body>'
+        '<img src="hero.png" width=300 height=100>'
+        '<div style="background-image:url(bg.png)">x</div></body></html>',
+      );
+      expect(analysis.hasRemoteContent, isTrue);
+      expect(analysis.remoteResourceCount, 2);
+      expect(
+        [for (final resource in analysis.resources) resource.url],
+        [
+          'https://cdn.example.com/m/hero.png',
+          'https://cdn.example.com/m/bg.png',
+        ],
+      );
+      expect(
+        analysis.resources.every(
+          (resource) => resource.origin == HtmlResourceOrigin.remote,
+        ),
+        isTrue,
+      );
+      // The host's base URL without a <base>.
+      analysis = analyzeHtmlEmail(
+        '<img src="hero.png" width=300 height=100>',
+        config: HtmlRenderConfig(
+          baseUri: Uri.parse('https://cdn.example.com/'),
+        ),
+      );
+      expect(analysis.resources.single.url, 'https://cdn.example.com/hero.png');
+      expect(analysis.hasRemoteContent, isTrue);
+      // Without any base it stays relative.
+      analysis = analyzeHtmlEmail('<img src="hero.png">');
+      expect(analysis.resources.single.origin, HtmlResourceOrigin.relative);
+      expect(analysis.hasRemoteContent, isFalse);
+    });
+
+    test('srcset and <picture> sources are the ones the view loads', () {
+      var analysis = analyzeHtmlEmail(
+        '<img srcset="https://img.example.com/a.png 1x, '
+        'https://img.example.com/a2.png 2x" width=100 height=40>',
+      );
+      expect(analysis.resources.single.url, 'https://img.example.com/a.png');
+      expect(analysis.hasRemoteContent, isTrue);
+      analysis = analyzeHtmlEmail(
+        '<picture><source srcset="https://img.example.com/b.webp" '
+        'type="image/webp"><img src="cid:part1@example.com" width=20 '
+        'height=20></picture>',
+      );
+      expect(analysis.resources.single.url, 'https://img.example.com/b.webp');
+      expect(analysis.hasRemoteContent, isTrue);
+      expect(analysis.referencedContentIds, isEmpty);
+    });
+
+    test('a linked image reports its link resolved like HtmlImageInfo', () {
+      final analysis = analyzeHtmlEmail(
+        '<base href="https://example.com/dir/"><a href="page.html">'
+        '<img src="https://img.example.com/a.png"></a>',
+      );
+      expect(
+        analysis.resources.single.linkHref,
+        'https://example.com/dir/page.html',
+      );
+    });
+
+    testWidgets('remote resources are what the view blocks', (tester) async {
+      for (final (html, config) in [
+        (
+          '<html><head><base href="https://cdn.example.com/m/"></head><body>'
+              '<img src="hero.png" width=300 height=100></body></html>',
+          const HtmlRenderConfig(),
+        ),
+        (
+          '<img src="hero.png" width=300 height=100>',
+          HtmlRenderConfig(baseUri: Uri.parse('https://cdn.example.com/')),
+        ),
+        (
+          '<img srcset="https://img.example.com/a.png 1x, '
+              'https://img.example.com/a2.png 2x" width=100 height=40>',
+          const HtmlRenderConfig(),
+        ),
+        (
+          '<picture><source srcset="https://img.example.com/b.webp" '
+              'type="image/webp"><img src="cid:part1@example.com" width=20 '
+              'height=20></picture>',
+          const HtmlRenderConfig(),
+        ),
+      ]) {
+        HtmlRenderReport? report;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: SingleChildScrollView(
+              child: HtmlEmailView(
+                html: html,
+                config: config.copyWith(onRenderReport: (r) => report = r),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        final images = report!.images!;
+        final analysis = analyzeHtmlEmail(html, config: config);
+        expect(analysis.hasRemoteContent, images.hasBlockedRemoteContent);
+        expect(images.blockedHosts, {
+          for (final resource in analysis.resources)
+            if (resource.isRemote) resource.uri!.host,
+        });
+      }
+    });
+
     test('kinds in document order, fonts first', () {
       final analysis = analyzeHtmlEmail(
         '<style>@font-face{font-family:X;src:url("https://example.com/x.woff2") '
