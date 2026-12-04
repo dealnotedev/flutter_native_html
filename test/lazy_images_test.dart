@@ -65,6 +65,7 @@ Future<ScrollController> _pumpSliver(
   String html, {
   HtmlRenderConfig config = const HtmlRenderConfig(enableTextSelection: false),
   double cacheExtent = 6000,
+  HtmlSliverKeepAlive keepAlive = HtmlSliverKeepAlive.none,
 }) async {
   tester.view.physicalSize = const Size(400, 600);
   tester.view.devicePixelRatio = 1;
@@ -77,7 +78,9 @@ Future<ScrollController> _pumpSliver(
         child: CustomScrollView(
           controller: controller,
           scrollCacheExtent: ScrollCacheExtent.pixels(cacheExtent),
-          slivers: [SliverHtmlEmail(html: html, config: config)],
+          slivers: [
+            SliverHtmlEmail(html: html, config: config, keepAlive: keepAlive),
+          ],
         ),
       ),
     ),
@@ -216,5 +219,28 @@ void main() {
     await _settle(tester);
     expect(SliverHtmlEmail.debugLastPlanChunks, 1);
     expect(_decoded(tester), [0, 1, 2, 3, 4, 5, 6, 7]);
+  });
+
+  testWidgets('kept-alive chunk images far away release their bitmaps', (
+    tester,
+  ) async {
+    final controller = await _pumpSliver(
+      tester,
+      _tall(images),
+      cacheExtent: 0,
+      keepAlive: HtmlSliverKeepAlive.visited,
+    );
+    await _settle(tester);
+    // Without a cache extent only the visible chunks are built.
+    expect(_decoded(tester), containsAll([0, 1]));
+
+    controller.jumpTo(8400);
+    await _settle(tester);
+    // Images 0 and 1 were shown and are kept alive (painted nowhere); they
+    // are more than releaseDistance away and gave their bitmaps back.
+    final built = _built(tester);
+    expect(built.keys, containsAll([0, 1]));
+    expect(_decoded(tester), isNot(anyOf(contains(0), contains(1))));
+    expect(_decoded(tester), containsAll([28, 29]));
   });
 }

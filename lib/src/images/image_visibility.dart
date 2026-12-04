@@ -177,7 +177,11 @@ class HtmlImageVisibility {
           rect.left - viewport.right,
           viewport.left - rect.right,
         );
-        distance = math.max(0, math.max(dx, dy));
+        // A box with no paint transform (a sliver's kept-alive child is
+        // painted nowhere) measures NaN: it is far away.
+        distance = rect.isFinite
+            ? math.max(0, math.max(dx, dy))
+            : double.infinity;
       }
       _distances[slot] = distance;
       if (!slot.defersDecode) continue;
