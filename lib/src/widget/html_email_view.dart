@@ -905,7 +905,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
         backgroundPreparationKey(widget.html, config),
         widget.html,
         config: config,
-        hints: HtmlPreparationHints.of(
+        hints: HtmlPreparationHints.snapshotOf(
           context,
           config: config,
           width: built != null && built.isFinite && built > 0 ? built : null,

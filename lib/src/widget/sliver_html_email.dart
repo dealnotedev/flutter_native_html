@@ -724,7 +724,11 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
         backgroundPreparationKey(html, config),
         html,
         config: config,
-        hints: HtmlPreparationHints.of(context, config: config, width: width),
+        hints: HtmlPreparationHints.snapshotOf(
+          context,
+          config: config,
+          width: width,
+        ),
         timeout: config.preparation!.timeout,
       );
       return source.email;

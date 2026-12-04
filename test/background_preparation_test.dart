@@ -195,6 +195,26 @@ void main() {
     expect(find.textContaining('Restarted'), findsOneWidget);
   });
 
+  testWidgets('a viewport height the stylesheet ignores does not build a '
+      'prepared message again', (tester) async {
+    Widget app(double height) => MediaQuery(
+      data: MediaQueryData(size: Size(800, height)),
+      child: _host(
+        HtmlEmailView(
+          html: _message('Hello there', rows: 3),
+          config: const HtmlRenderConfig(preparation: _preparation),
+        ),
+      ),
+    );
+    await tester.pumpWidget(app(600));
+    await _settle(tester);
+    expect(find.textContaining('Hello there'), findsOneWidget);
+    final builds = HtmlEmailView.debugDocumentBuildCount;
+    await tester.pumpWidget(app(500));
+    await tester.pump();
+    expect(HtmlEmailView.debugDocumentBuildCount, builds);
+  });
+
   testWidgets('dispose cancels the job', (tester) async {
     await tester.pumpWidget(
       _host(

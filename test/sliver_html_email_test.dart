@@ -632,6 +632,40 @@ void main() {
       expect(SliverHtmlEmail.debugLastPlanChunks, 30);
     });
 
+    testWidgets('a viewport height the stylesheet ignores does not plan a '
+        'prepared message again', (tester) async {
+      final scheduler = PreparationScheduler.instance;
+      Widget app(double height) => MediaQuery(
+        data: MediaQueryData(size: Size(800, height)),
+        child: _thread(
+          SliverHtmlEmail(
+            html: _paragraphs(40),
+            config: const HtmlRenderConfig(
+              preparation: HtmlPreparationConfig(minCharacters: 64),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(app(600));
+      for (var i = 0; i < 500; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+        await tester.pump();
+        if (scheduler.debugActiveJobs == 0 && scheduler.debugQueuedJobs == 0) {
+          await tester.pump();
+          break;
+        }
+      }
+      expect(find.textContaining('Paragraph 0 '), findsOneWidget);
+      final plans = SliverHtmlEmail.debugPlanCount;
+      final chunks = SliverHtmlEmail.debugChunkBuildCount;
+      await tester.pumpWidget(app(500));
+      await tester.pump();
+      expect(SliverHtmlEmail.debugPlanCount, plans);
+      expect(SliverHtmlEmail.debugChunkBuildCount, chunks);
+    });
+
     testWidgets('SliverHtmlEmail(html:) prepares long messages in the '
         'background with the sliver\'s hints', (tester) async {
       final scheduler = PreparationScheduler.instance;

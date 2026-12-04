@@ -47,13 +47,37 @@ class HtmlPreparationHints {
   /// `@media` queries see. [config]'s `mediaFeatures` overrides win when
   /// the cascade is computed.
   ///
-  /// Reads only the [MediaQuery] aspects the view itself reads.
+  /// [context] depends on those [MediaQuery] aspects (and the appearance)
+  /// afterwards: a change of any of them rebuilds it.
   factory HtmlPreparationHints.of(
     BuildContext context, {
     double? width,
     HtmlRenderConfig config = const HtmlRenderConfig(),
+  }) => _of(context, width: width, config: config, listen: true);
+
+  /// [HtmlPreparationHints.of] without making [context] depend on the
+  /// [MediaQuery] aspects it reads: the views start a preparation with
+  /// these hints, which only decide whether a build can adopt the prepared
+  /// cascade, so a change of the viewport height or the pixel ratio must
+  /// not rebuild (and plan again) a message whose stylesheet ignores it.
+  /// Internal: the views call it.
+  @internal
+  static HtmlPreparationHints snapshotOf(
+    BuildContext context, {
+    double? width,
+    HtmlRenderConfig config = const HtmlRenderConfig(),
+  }) => _of(context, width: width, config: config, listen: false);
+
+  static HtmlPreparationHints _of(
+    BuildContext context, {
+    required double? width,
+    required HtmlRenderConfig config,
+    required bool listen,
   }) {
-    final size = MediaQuery.maybeSizeOf(context);
+    final data = listen
+        ? null
+        : context.getInheritedWidgetOfExactType<MediaQuery>()?.data;
+    final size = listen ? MediaQuery.maybeSizeOf(context) : data?.size;
     var layoutWidth = width ?? size?.width;
     if (layoutWidth == null || !layoutWidth.isFinite || layoutWidth <= 0) {
       final view = View.maybeOf(context);
@@ -78,9 +102,15 @@ class HtmlPreparationHints {
       brightness: brightness,
       media: HtmlMediaFeatures(
         viewportHeight: size?.height,
-        devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context),
-        prefersReducedMotion: MediaQuery.maybeDisableAnimationsOf(context),
-        prefersHighContrast: MediaQuery.maybeHighContrastOf(context),
+        devicePixelRatio: listen
+            ? MediaQuery.maybeDevicePixelRatioOf(context)
+            : data?.devicePixelRatio,
+        prefersReducedMotion: listen
+            ? MediaQuery.maybeDisableAnimationsOf(context)
+            : data?.disableAnimations,
+        prefersHighContrast: listen
+            ? MediaQuery.maybeHighContrastOf(context)
+            : data?.highContrast,
         pointer: CssMediaEnvironment.platformPointer(platform),
         hover: CssMediaEnvironment.platformHover(platform),
       ),

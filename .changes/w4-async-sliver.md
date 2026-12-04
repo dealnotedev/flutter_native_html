@@ -142,3 +142,8 @@
   midway through the first pass over a long message no longer costs time
   in proportion to the chunks laid out times the chunks left (18 ms a
   frame at 3,000 paragraphs in debug, now about 1 ms).
+- The hints a view or sliver starts its own background preparation with
+  are read without depending on the `MediaQuery` aspects they hold: a
+  viewport height or pixel ratio change that the stylesheet ignores no
+  longer plans a prepared sliver again and rebuilds all its chunks.
+  `HtmlPreparationHints.of` itself still depends on them (documented).
