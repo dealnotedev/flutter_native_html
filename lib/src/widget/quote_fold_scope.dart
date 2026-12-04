@@ -65,6 +65,7 @@ class QuoteFoldHost {
     _buildRequested = false;
     _folds.clear();
     _keys.clear();
+    _memberKeys.clear();
     if (_published.isNotEmpty) _schedulePublish();
     return this;
   }
@@ -115,9 +116,33 @@ class QuoteFoldHost {
   List<HtmlMessageSection> _published = const [];
   bool _publishScheduled = false;
 
+  /// The fold key of each top-level node of the folds of the last build.
+  final Map<dom.Node, dom.Node> _memberKeys = HashMap.identity();
+
+  /// The key of the fold of the last build whose content holds [node] (the
+  /// innermost one drawn), or null.
+  dom.Node? foldContaining(dom.Node node) {
+    for (
+      dom.Node? current = node;
+      current != null;
+      current = current.parentNode
+    ) {
+      final key = _memberKeys[current];
+      if (key != null) return key;
+    }
+    return null;
+  }
+
   /// Notes that this build drew a toggle for [section], whose first node is
-  /// [key].
-  void noteFold(HtmlMessageSection section, dom.Node key) {
+  /// [key] and whose top-level nodes are [members].
+  void noteFold(
+    HtmlMessageSection section,
+    dom.Node key, {
+    Iterable<dom.Node> members = const [],
+  }) {
+    for (final member in members) {
+      _memberKeys[member] = key;
+    }
     for (var i = 0; i < _keys.length; i++) {
       if (identical(_keys[i], key)) {
         _folds[i] = section;
@@ -154,6 +179,7 @@ class QuoteFoldHost {
     _cache = null;
     _folds.clear();
     _keys.clear();
+    _memberKeys.clear();
     if (_published.isNotEmpty) _schedulePublish();
   }
 

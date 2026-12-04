@@ -79,6 +79,8 @@ Future<void> _tapText(WidgetTester tester, String text) async {
 }
 
 void main() {
+  group('targets in collapsed quotes', _foldedTargets);
+
   late HtmlEmailController controller;
   late ScrollController scroll;
 
@@ -320,5 +322,64 @@ void main() {
     await tester.pump();
     expect(result, isTrue);
     expect(scroll.offset, greaterThan(0));
+  });
+}
+
+void _foldedTargets() {
+  const quoted =
+      '<div>Reply text</div><div style="height:600px"></div>'
+      '<div class="gmail_quote"><div class="gmail_attr">On Mon, Ann wrote:'
+      '</div><blockquote class="gmail_quote"><p>before</p>'
+      '<div id="target">Target text</div></blockquote></div>';
+  const config = HtmlRenderConfig(quotedText: HtmlQuotedTextConfig());
+
+  testWidgets('scrollToFragment expands a collapsed quote first', (
+    tester,
+  ) async {
+    final controller = HtmlEmailController();
+    final scroll = ScrollController();
+    addTearDown(controller.dispose);
+    addTearDown(scroll.dispose);
+    await _pump(
+      tester,
+      '$quoted<div style="height:900px"></div>',
+      controller: controller,
+      config: config,
+      scroll: scroll,
+    );
+    expect(find.byType(HtmlQuoteToggle), findsOneWidget);
+    final done = controller.scrollToFragment('target');
+    for (var i = 0; i < 6; i++) {
+      await tester.pump();
+    }
+    expect(await done, isTrue);
+    expect(controller.quotedText.hasCollapsedSections, isFalse);
+    expect(scroll.offset, greaterThan(0));
+    expect(_paragraphRect(tester, 'Target text').top, moreOrLessEquals(0));
+  });
+
+  testWidgets('a link into a collapsed quote expands it and scrolls', (
+    tester,
+  ) async {
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    final tapped = <HtmlLinkInfo>[];
+    await _pump(
+      tester,
+      '<p><a href="#target">Jump</a></p>$quoted'
+      '<div style="height:900px"></div>',
+      config: HtmlRenderConfig(
+        quotedText: const HtmlQuotedTextConfig(),
+        links: HtmlLinkCallbacks(onTap: tapped.add),
+      ),
+      scroll: scroll,
+    );
+    await _tapText(tester, 'Jump');
+    for (var i = 0; i < 6; i++) {
+      await tester.pump();
+    }
+    expect(tapped, isEmpty);
+    expect(scroll.offset, greaterThan(0));
+    expect(_paragraphRect(tester, 'Target text').top, moreOrLessEquals(0));
   });
 }

@@ -2102,7 +2102,18 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
   /// Whether a tap on a link into the message scrolls the view now.
   bool _canNavigateTo(String fragment) =>
       widget.config.followFragmentLinks &&
-      resolveHtmlFragment(fragment, _fragments) != null;
+      (resolveHtmlFragment(fragment, _fragments) != null ||
+          _foldOfFragment(fragment) != null);
+
+  /// The key of the fold of the last build whose content holds the target
+  /// of [fragment], or null: navigating there expands it first.
+  dom.Node? _foldOfFragment(String fragment) {
+    if (widget.config.quotedText == null) return null;
+    final root = _quotes.document?.root;
+    if (root == null) return null;
+    final element = HtmlFragmentIndex.of(root).targetFor(fragment);
+    return element == null ? null : _quotes.foldContaining(element);
+  }
 
   @override
   Future<bool> scrollToFragment(
@@ -2128,17 +2139,42 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
   Future<bool> _scrollToFragmentNow(
     String fragment,
     Duration duration,
-    Curve curve,
-  ) async {
+    Curve curve, {
+    int expansions = 0,
+  }) async {
     if (!mounted) return false;
+    // A target inside a collapsed quote: the quote is expanded (its
+    // content may need one more message build) and the target is
+    // revealed after the frames that lay it out. Nested quotes expand
+    // one level per round.
+    Future<bool> expandFold() async {
+      final key = _foldOfFragment(fragment);
+      if (key == null || expansions >= 8) return false;
+      final quotes = _quotedTextController;
+      if (!quotes.isExpandedKey(key)) quotes.setExpanded(key, true);
+      for (var frame = 0; frame < 3 && mounted; frame++) {
+        await SchedulerBinding.instance.endOfFrame;
+        if (resolveHtmlFragment(fragment, _fragments) != null &&
+            _fragmentBox(fragment) != null) {
+          break;
+        }
+      }
+      return _scrollToFragmentNow(
+        fragment,
+        duration,
+        curve,
+        expansions: expansions + 1,
+      );
+    }
+
     final target = resolveHtmlFragment(fragment, _fragments);
     switch (target) {
       case null:
-        return false;
+        return expandFold();
       case HtmlFragmentTop():
         await scrollToTop(duration: duration, curve: curve);
         return true;
-      case HtmlFragmentElement(:final element, :final atBottom):
+      case HtmlFragmentElement(:final atBottom):
         final root = findRoot;
         if (root == null) return false;
         if (atBottom) {
@@ -2151,11 +2187,8 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
           );
           return true;
         }
-        final widget = _fragments?.widgetOf(element);
-        final layout = _document?.element;
-        if (widget == null || layout == null || !layout.mounted) return false;
-        final box = renderBoxOfWidget(layout, widget);
-        if (box == null) return false;
+        final box = _fragmentBox(fragment);
+        if (box == null) return expandFold();
         await reveal(
           box,
           Offset.zero & box.size,
@@ -2165,6 +2198,17 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
         );
         return true;
     }
+  }
+
+  /// The laid-out box of the element [fragment] targets, or null.
+  RenderBox? _fragmentBox(String fragment) {
+    final target = resolveHtmlFragment(fragment, _fragments);
+    if (target is! HtmlFragmentElement) return null;
+    final widget = _fragments?.widgetOf(target.element);
+    final layout = _document?.element;
+    if (widget == null || layout == null || !layout.mounted) return null;
+    final box = renderBoxOfWidget(layout, widget);
+    return box != null && box.attached && box.hasSize ? box : null;
   }
 
   @override

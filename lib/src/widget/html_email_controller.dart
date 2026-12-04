@@ -306,9 +306,10 @@ class HtmlEmailController extends ChangeNotifier {
   /// quoted-text controller, it keeps its state for the document shown and
   /// drops it for another one.
   ///
-  /// [find] and [scrollToFragment] see only the sections shown: to reach
-  /// text in a folded one, [HtmlQuotedTextController.expand] it and wait
-  /// for the next frame (the first expansion builds the message again).
+  /// [find] sees only the sections shown: to reach text in a folded one,
+  /// [HtmlQuotedTextController.expand] it and wait for the next frame (the
+  /// first expansion builds the message again). [scrollToFragment] expands
+  /// the quote that holds its target by itself.
   HtmlQuotedTextController get quotedText => _quotedText;
 
   // --- Find ---
@@ -638,8 +639,8 @@ class HtmlEmailController extends ChangeNotifier {
   ///
   /// A leading `#` is dropped. An empty fragment is the top of the
   /// message. Otherwise the target is the first element the message
-  /// renders (not `display: none`, not inside a closed `<details>` or a
-  /// collapsed quote; `visibility: hidden` counts) whose `id` equals the
+  /// renders (not `display: none`, not inside a closed `<details>`;
+  /// `visibility: hidden` counts) whose `id` equals the
   /// fragment (case-sensitively), else the first rendered `<a name>` equal
   /// to it; then the same with the fragment percent-decoded (UTF-8); then
   /// `top` in any ASCII case is the top of the message (HTML's "indicated
@@ -652,9 +653,12 @@ class HtmlEmailController extends ChangeNotifier {
   /// target uses its border box's top; an inline target the top of its
   /// paragraph (not its line); a target without a box of its own (an empty
   /// `<a name>`, a table row or cell, a `display: contents` element) the
-  /// first content built after it starts. Before the first layout the
-  /// future completes after the frame. Navigation only scrolls: it never
-  /// calls the host or opens a URL. Detached, it returns false.
+  /// first content built after it starts. A target inside a collapsed
+  /// quote (`HtmlRenderConfig.quotedText`) expands that quote (and the
+  /// quotes around it) first and is revealed once it is laid out, a frame
+  /// or two later. Before the first layout the future completes after the
+  /// frame. Navigation only scrolls (and expands quotes): it never calls
+  /// the host or opens a URL. Detached, it returns false.
   Future<bool> scrollToFragment(
     String fragment, {
     Duration duration = Duration.zero,

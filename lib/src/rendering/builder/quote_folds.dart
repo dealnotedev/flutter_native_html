@@ -356,7 +356,7 @@ class QuoteFolds {
         firstStyle.color ?? session.rootStyle.color ?? const Color(0xff000000);
     final direction = firstStyle.textDirection ?? TextDirection.ltr;
     final backdrop = resolver.backdropOf(parent);
-    host.noteFold(decision.section, key);
+    host.noteFold(decision.section, key, members: section.members);
     final controller = host.controller();
     Widget? content;
     var bottom = _toggleMargin;
