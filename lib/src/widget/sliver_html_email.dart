@@ -538,8 +538,28 @@ class _Plan {
   /// The first chunk laid out and its offset, at the last layout.
   (int, double)? lastFirst;
 
-  /// Laid-out extents of the chunks, for estimates.
+  /// Laid-out extents of the chunks, for estimates. Set through
+  /// [setExtent], which keeps their sums.
   final extents = <int, double>{};
+
+  /// The sum of [extents] and of the weights of their chunks (each plus
+  /// one), kept as they are set: estimates read them for every chunk not
+  /// laid out, at every layout.
+  double _knownExtent = 0;
+  int _knownWeight = 0;
+
+  /// Records the laid-out [extent] of chunk [index].
+  void setExtent(int index, double extent) {
+    final previous = extents[index];
+    if (previous == extent) return;
+    if (previous == null) {
+      _knownWeight += plan.leaves[index].weight + 1;
+    } else {
+      _knownExtent -= previous;
+    }
+    extents[index] = extent;
+    _knownExtent += extent;
+  }
 
   bool get widthDependent => session?.widthDependent ?? true;
 
@@ -551,16 +571,8 @@ class _Plan {
     return (plan.leaves[index].weight + 1) * _perWeight;
   }
 
-  double get _perWeight {
-    if (extents.isEmpty) return 1;
-    var extent = 0.0;
-    var weight = 0;
-    for (final MapEntry(key: index, value: value) in extents.entries) {
-      extent += value;
-      weight += plan.leaves[index].weight + 1;
-    }
-    return extent / weight;
-  }
+  double get _perWeight =>
+      _knownWeight == 0 ? 1 : math.max(0.0, _knownExtent) / _knownWeight;
 
   /// The estimated start of chunk [index] within the message.
   double startOf(int index) {
@@ -1512,7 +1524,7 @@ class _RenderChunkList extends RenderSliverList {
     super.performLayout();
     var child = firstChild;
     while (child != null) {
-      if (child.hasSize) plan.extents[indexOf(child)] = paintExtentOf(child);
+      if (child.hasSize) plan.setExtent(indexOf(child), paintExtentOf(child));
       child = childAfter(child);
     }
     final first = firstChild;

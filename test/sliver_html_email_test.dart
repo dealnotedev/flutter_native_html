@@ -100,6 +100,41 @@ void main() {
     expect(_inflated(tester), lessThan(80));
   });
 
+  testWidgets('a frame of a long message costs the same before and after '
+      'many chunks were laid out', (tester) async {
+    // The estimate of the chunks not laid out yet read every known extent
+    // for each of them: quadratic in the message midway through a first
+    // pass (18 ms a frame for 3,000 paragraphs in debug, against 2 ms).
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      _thread(SliverHtmlEmail(html: _paragraphs(3000)), controller: controller),
+    );
+    Future<double> nudge() async {
+      final watch = Stopwatch()..start();
+      for (var i = 0; i < 10; i++) {
+        controller.jumpTo(controller.offset + (i.isEven ? 2 : -2));
+        await tester.pump();
+      }
+      return watch.elapsedMicroseconds / 10000;
+    }
+
+    await nudge();
+    final early = await nudge();
+    // Through the first half, building every chunk on the way.
+    while (controller.offset < controller.position.maxScrollExtent / 2) {
+      controller.jumpTo(controller.offset + 700);
+      await tester.pump();
+    }
+    await nudge();
+    final midway = await nudge();
+    expect(
+      midway,
+      lessThan(math.max(early * 3, 5.0)),
+      reason: 'early $early ms, midway $midway ms a frame',
+    );
+  });
+
   testWidgets('a width inside the @media interval reuses the plan; a '
       'breakpoint plans again', (tester) async {
     final html =

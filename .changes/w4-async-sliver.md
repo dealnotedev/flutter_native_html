@@ -137,3 +137,8 @@
   or a style hook), nor when the package's resolver blocks every remote
   image, the default. A 4,000-paragraph prepared message opens in about a
   sixth of the time.
+- The estimate of the chunks not laid out yet keeps the sums of the
+  laid-out extents instead of adding them up for each such chunk: a frame
+  midway through the first pass over a long message no longer costs time
+  in proportion to the chunks laid out times the chunks left (18 ms a
+  frame at 3,000 paragraphs in debug, now about 1 ms).
