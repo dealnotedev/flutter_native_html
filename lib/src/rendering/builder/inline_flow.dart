@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
@@ -17,6 +19,7 @@ import '../layout/inline_box_fragments.dart';
 import '../layout/inline_typography.dart';
 import '../layout/intrinsic_sizing.dart';
 import '../layout/inline_vertical_align.dart';
+import '../layout/shifted_text.dart';
 import 'build_session.dart';
 import 'predicates.dart';
 import 'text_style_application.dart';
@@ -443,21 +446,16 @@ class InlineFlow {
     final textShift = _parentTextShift(style, element);
     final shifted = _shiftsBaseline(style.verticalAlign) || textShift != null;
     // A span that `text-top`, `middle` or `text-bottom` moves and that has
-    // no box of its own keeps flowing with its line, as in Chrome: each of
-    // its words becomes an inline box on the shifted baseline
-    // ([_shiftedWords]), so the span starts after the text before it,
-    // wraps, and the text after it continues on its last line. A span in
-    // or around a link stays one atomic box: the link stays one link node
-    // for screen readers, not one per word.
+    // no box of its own stays text of its line, as in Chrome
+    // ([_shiftedText]): it starts after the text before it, wraps, and the
+    // text after it continues on its last line; it is found, copied, read
+    // and tapped (a link inside it or around it included) as text, and its
+    // glyphs are drawn on the shifted baseline.
     final flowsShifted =
         textShift != null &&
         !needsBox &&
-        wrap == null &&
         !style.preventsWrapping &&
-        !style.preservesWhitespace &&
-        !_hasHorizontalPadding(style) &&
-        !_insideLink(element) &&
-        session.canNestBox;
+        !_hasHorizontalPadding(style);
     final boxed =
         ((needsBox && !fragments) || (shifted && !flowsShifted)) &&
         session.canNestBox;
@@ -643,10 +641,16 @@ class InlineFlow {
       ];
     }
     if (flowsShifted) {
-      final words = _shiftedWords(inline(children), style, textShift);
-      if (words != null) return words;
+      final text = _shiftedText(
+        inline(children),
+        children,
+        style,
+        element,
+        textShift,
+      );
+      if (text != null) return [InlineResult(text)];
     }
-    if (boxed || flowsShifted) {
+    if (boxed || (flowsShifted && session.canNestBox)) {
       if (!children.any(
         (child) => child is InlineResult && hasInlineContent(child.span),
       )) {
@@ -947,71 +951,95 @@ class InlineFlow {
     return shift.isFinite && shift.abs() >= 0.5 ? shift : null;
   }
 
-  /// The most words a shifted span is split into ([_shiftedWords]): the
-  /// text engine lays out many inline boxes in one paragraph
-  /// super-linearly, so a longer span stays text on the parent's baseline.
-  static const _maxShiftedWords = 120;
-
-  /// The most words of shifted spans one build splits into boxes
-  /// ([_shiftedWords]); past it, shifted spans stay text on the parent's
-  /// baseline. Each word is a paragraph of its own.
-  static const maxShiftedWordsPerBuild = 1000;
-
-  /// The words of shifted spans this build split into boxes so far.
-  int _shiftedWordCount = 0;
-
-  /// [span], the text of an element with [style] whose baseline
-  /// `vertical-align: text-top | middle | text-bottom` raises by [shift],
-  /// as the results that flow it with its line: each word an inline box on
-  /// the shifted baseline, the spaces between them the paragraph's own
-  /// (see [splitIntoWords]). Each word's box is the element's inline box
-  /// for that fragment (its font's ascent and descent with half its
-  /// leading), so a line holding a fragment grows as Chrome's does.
+  /// [span], the text of an element whose baseline `vertical-align:
+  /// text-top | middle | text-bottom` raises by [shift], as text of its
+  /// paragraph drawn on the shifted baseline ([hideShiftedText]; the
+  /// paragraph draws it with a [ShiftedTextOverlay]). Its line keeps the
+  /// height of its text.
   ///
-  /// Screen readers read the span's text once, from its first word's box;
-  /// the boxes of the other words are left out of the semantics tree.
-  ///
-  /// Null when the content cannot be split or is one word (it then stays
-  /// one atomic box, which keeps a label, an icon or a price chip where it
-  /// was); a span of more than [_maxShiftedWords] words, or one past the
-  /// build's [maxShiftedWordsPerBuild], is plain text of the line, without
-  /// the shift.
-  List<HtmlBuildResult>? _shiftedWords(
+  /// Null for a span of one word without a line break (a label, an icon,
+  /// a price chip), which keeps the exact alignment of one atomic inline
+  /// box, and for one holding an inline box (an image, a padded span),
+  /// which the paragraph cannot shift.
+  InlineSpan? _shiftedText(
     InlineSpan span,
+    List<HtmlBuildResult> children,
     HtmlStyle style,
+    dom.Element element,
     double shift,
   ) {
-    final pieces = splitIntoWords(span);
-    if (pieces == null) return null;
-    final words = pieces.where((piece) => !piece.isSpace).length;
-    if (words < 2) return null;
-    if (words > _maxShiftedWords ||
-        _shiftedWordCount + words > maxShiftedWordsPerBuild) {
-      return [InlineResult(span)];
-    }
-    _shiftedWordCount += words;
-    final content = style.withoutTextIndent;
-    final label = stripInvisibleBreaks(
-      span.toPlainText(includeSemanticsLabels: false),
-    ).trim();
-    var first = true;
-    Widget word(InlineSpan text) {
-      final Widget box = ExcludeSemantics(
-        child: session.blocks.flow([InlineResult(text)], content),
-      );
-      if (!first) return box;
-      first = false;
-      return Semantics(label: label, child: box);
-    }
+    final text = span.toPlainText(includeSemanticsLabels: false);
+    if (!text.contains('\n') && !_hasBreakOpportunity(children)) return null;
+    return hideShiftedText(
+      span,
+      shift,
+      height: _shiftedLineHeight(style, element, shift),
+    );
+  }
 
-    return [
-      for (final piece in pieces)
-        if (piece.isSpace)
-          InlineResult(piece.span, isWhitespaceOnly: true)
-        else
-          InlineResult(_textFragment(word(piece.span), style, shift: shift)),
-      const InlineResult(_fragmentJoiner),
-    ];
+  /// The line height multiple (with even leading) that gives the text of
+  /// an element with [style], raised by [shift], the extent in its line
+  /// that Chrome's shifted inline box has: the line holding it is as tall
+  /// as Chrome's line of the parent's text and the shifted box (the
+  /// parent's line height stands for the line's strut). A shifted box
+  /// inside the strut adds nothing to the line, as in Chrome, where the
+  /// unshifted text would.
+  double? _shiftedLineHeight(
+    HtmlStyle style,
+    dom.Element element,
+    double shift,
+  ) {
+    final fontSize = style.resolvedFontSize;
+    final parentFontSize = session.resolver.parentFontSizeOf(element);
+    if (fontSize <= 0 || parentFontSize <= 0) return null;
+    final text = paragraphBaseStyle(style);
+    TextStyle font(double size, {double? height}) => TextStyle(
+      inherit: false,
+      fontSize: size,
+      fontFamily: text.fontFamily,
+      fontFamilyFallback: text.fontFamilyFallback,
+      fontWeight: text.fontWeight,
+      fontStyle: text.fontStyle,
+      height: height,
+    );
+    double? multiple(double size) => style.lineHeightPx != null
+        ? style.lineHeightPx! / size
+        : style.lineHeight;
+    final box = lineMetrics(text);
+    final glyphs = lineMetrics(font(fontSize));
+    final strut = lineMetrics(
+      font(parentFontSize, height: multiple(parentFontSize)),
+    );
+    // Chrome's line: the strut and the shifted box.
+    final chrome =
+        math.max(strut.ascent, box.ascent + shift) +
+        math.max(strut.descent, box.descent - shift);
+    // This text's line with half-leading [e] on its glyphs.
+    double line(double e) =>
+        math.max(strut.ascent, glyphs.ascent + e) +
+        math.max(strut.descent, glyphs.descent + e);
+    final flat = math.min(
+      strut.ascent - glyphs.ascent,
+      strut.descent - glyphs.descent,
+    );
+    double e;
+    if (chrome <= line(flat) + 1e-6) {
+      e = flat;
+    } else {
+      var low = flat;
+      var high = flat + chrome;
+      for (var i = 0; i < 40; i++) {
+        final middle = (low + high) / 2;
+        if (line(middle) < chrome) {
+          low = middle;
+        } else {
+          high = middle;
+        }
+      }
+      e = high;
+    }
+    final height = (glyphs.ascent + glyphs.descent + 2 * e) / fontSize;
+    return height.isFinite ? math.max(0.01, height) : null;
   }
 
   /// Text after a box of text ([_textFragment]): a zero-width no-break
@@ -1139,16 +1167,6 @@ class InlineFlow {
       }
     }
     return true;
-  }
-
-  /// Whether [element] is inside a link (`<a href>`).
-  static bool _insideLink(dom.Element element) {
-    for (var node = element.parent; node != null; node = node.parent) {
-      final tag = node.localName?.toLowerCase();
-      if (tag == 'a' && node.attributes.containsKey('href')) return true;
-      if (tag == 'body' || tag == 'html') return false;
-    }
-    return false;
   }
 
   /// Whether [style] gives an inline element left or right padding.

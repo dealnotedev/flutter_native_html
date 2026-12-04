@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
+import 'package:flutter_native_html/src/rendering/layout/shifted_text.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 // Spans that `vertical-align: text-top | middle | text-bottom` moves off
@@ -268,5 +269,157 @@ void main() {
       paragraphs.single.text.toPlainText(includeSemanticsLabels: false),
       'Hi $words',
     );
+  });
+
+  group('a shifted span is text of its paragraph', () {
+    for (final (name, html) in [
+      (
+        'inside a link',
+        '<p style="margin:0">Hi <a href="https://example.com/x"><span '
+            'style="vertical-align:middle;font-size:12px">$_sentence</span>'
+            '</a> end</p>',
+      ),
+      (
+        'as a link',
+        '<p style="margin:0">Hi <a href="https://example.com/x" '
+            'style="vertical-align:middle;font-size:12px">$_sentence</a> '
+            'end</p>',
+      ),
+    ]) {
+      testWidgets('$name: flows with its line', (tester) async {
+        // Chrome (Ahem): 'this' at (42, 0), 'end' at (146, 73.6), 87.6px
+        // tall. It started a line of its own, 'end' on another below.
+        await _pump(tester, html);
+        final first = _word(tester, 'this');
+        expect(first.dx, closeTo(42, 0.5));
+        expect(first.dy, lessThan(4));
+        final end = _word(tester, 'end');
+        expect(end.dx, closeTo(146, 0.5));
+        expect(end.dy, closeTo(73.6, 4));
+        expect(_height(tester), closeTo(87.6, 4));
+      });
+    }
+
+    testWidgets('with a line break: flows with its line', (tester) async {
+      await _pump(
+        tester,
+        '<p style="margin:0">Hi <span style="vertical-align:middle;'
+        'font-size:12px">this is<br>a sentence</span> end</p>',
+      );
+      // 'this is' after 'Hi ' on the first line, 'a sentence end' on the
+      // second (Chrome: the same lines).
+      expect(_word(tester, 'this').dx, closeTo(42, 0.5));
+      expect(_word(tester, 'this').dy, lessThan(4));
+      expect(_word(tester, 'a sentence').dx, 0);
+      expect(
+        _word(tester, 'end').dy,
+        closeTo(_word(tester, 'a sentence').dy, 4),
+      );
+    });
+
+    testWidgets('is one paragraph: found across words and read as one line', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      final controller = HtmlEmailController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 400,
+              child: HtmlEmailView(
+                html:
+                    '<p style="margin:0">Hi <span style="vertical-align:'
+                    'middle;font-size:12px">read the whole message online '
+                    'today</span> end</p>',
+                controller: controller,
+              ),
+            ),
+          ),
+        ),
+      );
+      final result = await controller.find('whole message');
+      expect(result.matchCount, 1);
+      expect(
+        tester.renderObjectList<RenderParagraph>(find.byType(RichText)),
+        hasLength(1),
+      );
+      final labels = <String>[];
+      void visit(SemanticsNode node) {
+        final label = node.getSemanticsData().label;
+        if (label.isNotEmpty) labels.add(label);
+        node.visitChildren((child) {
+          visit(child);
+          return true;
+        });
+      }
+
+      visit(tester.getSemantics(find.byType(HtmlEmailView)));
+      expect(labels.join('\n'), contains('Hi read the whole message online'));
+      expect(labels.join('\n'), isNot(contains('\n')));
+      handle.dispose();
+    });
+
+    testWidgets('its background and underline cover the spaces', (
+      tester,
+    ) async {
+      // Chrome paints the span's background (and underline) continuously;
+      // the spaces between its words were left blank.
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Align(
+            alignment: Alignment.topLeft,
+            child: RepaintBoundary(
+              key: const ValueKey('shot'),
+              child: SizedBox(
+                width: 300,
+                child: HtmlEmailView(
+                  html:
+                      '<p style="margin:0">Hi <span style="vertical-align:'
+                      'middle;font-size:12px;background:#ffff00;'
+                      'color:#ff0000">aaa bbb ccc</span> end</p>',
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final aaa = _word(tester, 'aaa');
+      final bbb = _word(tester, 'bbb');
+      // The middle of the space between 'aaa' and 'bbb'.
+      final space = Offset((aaa.dx + 36 + bbb.dx) / 2, aaa.dy + 6);
+      final boundary = tester.renderObject<RenderRepaintBoundary>(
+        find.byKey(const ValueKey('shot')),
+      );
+      late int pixel;
+      await tester.runAsync(() async {
+        final image = await boundary.toImage();
+        final data = (await image.toByteData())!;
+        pixel = data.getUint32(
+          ((space.dy.round() * image.width) + space.dx.round()) * 4,
+        );
+        image.dispose();
+      });
+      expect(pixel.toRadixString(16), 'ffff00ff');
+    });
+
+    testWidgets('its glyphs are drawn on the shifted baseline', (tester) async {
+      // The paragraph lays the text out where it would be unshifted and
+      // draws it invisibly; the overlay draws it raised by the shift.
+      await _pump(
+        tester,
+        '<p style="margin:0">Hi <span style="vertical-align:text-top;'
+        'font-size:7px">aaa bbb ccc</span> end</p>',
+      );
+      expect(RenderShiftedTextOverlay.debugLayoutCount, greaterThan(0));
+      final overlay = tester.renderObject<RenderShiftedTextOverlay>(
+        find.byType(ShiftedTextOverlay),
+      );
+      expect(overlay.debugShifts, hasLength(1));
+      // text-top: the 7px text's top at the 14px text's top, 5.6px up.
+      expect(overlay.debugShifts.single, closeTo(5.6, 0.5));
+    });
   });
 }

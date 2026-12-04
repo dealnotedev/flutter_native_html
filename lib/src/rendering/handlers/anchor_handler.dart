@@ -71,9 +71,7 @@ class AnchorHandler extends HtmlElementHandler {
     // other element, its whole box tappable.
     if (context.style.float != null &&
         context.style.display != CssDisplay.listItem) {
-      final link = interactive
-          ? _linkTarget(context, href!, element)
-          : null;
+      final link = interactive ? _linkTarget(context, href!, element) : null;
       return session.floats.buildFloatElement(
         element,
         context,
@@ -99,9 +97,7 @@ class AnchorHandler extends HtmlElementHandler {
     // browser.
     final children = context.buildChildren(element);
 
-    final link = interactive
-        ? _linkTarget(context, href!, element)
-        : null;
+    final link = interactive ? _linkTarget(context, href!, element) : null;
 
     final hasBlock = children.any((r) => r is! InlineResult);
     final isInlineBlock = display == CssDisplay.inlineBlock;
@@ -357,13 +353,7 @@ class AnchorHandler extends HtmlElementHandler {
         style.pointerEventsNone == true) {
       return null;
     }
-    final link = _target(
-      config,
-      scope,
-      href,
-      element,
-      text,
-    );
+    final link = _target(config, scope, href, element, text);
     return link == null ? null : _linkBox(link);
   }
 

@@ -1000,7 +1000,6 @@ class ImageHandler extends HtmlElementHandler {
 
   /// MIME types of `<picture>` sources the platform decodes.
 
-
   /// The source chosen from the image's `<picture>` sources or `srcset`, or
   /// null when it has neither. A choice that read the layout width (a `w`
   /// descriptor, a width condition) makes the build width-dependent, so a

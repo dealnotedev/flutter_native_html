@@ -15,6 +15,7 @@ import '../layout/inline_vertical_align.dart' show CssLineRelativeBoxes;
 import '../layout/inline_box_fragments.dart' show InlineBoxDecorations;
 import '../layout/intrinsic_sizing.dart';
 import '../layout/paragraph_min_width.dart';
+import '../layout/shifted_text.dart' show ShiftedTextOverlay;
 import '../layout/vertical_align_box.dart';
 import '../text_wrapping.dart' show CopyAsTextSpan, SoftBreakSelection;
 import 'block_flow.dart';
@@ -380,6 +381,7 @@ class FloatLayout {
     var softBreaks = false;
     var inlineBoxes = false;
     var lineRelative = false;
+    var shifted = false;
     if (node is ParagraphMinWidth) node = node.child;
     if (node is SoftBreakSelection) {
       softBreaks = true;
@@ -396,15 +398,21 @@ class FloatLayout {
       lineRelative = true;
       node = node.child;
     }
+    // Each run of lines draws the shifted text it holds.
+    if (node is ShiftedTextOverlay) {
+      shifted = true;
+      node = node.child;
+    }
     if (node is! Text) return paragraph;
     return FloatWrapText(
       paragraph: paragraph,
       text: node,
-      wrapSegment: softBreaks || inlineBoxes || lineRelative
+      wrapSegment: softBreaks || inlineBoxes || lineRelative || shifted
           ? _segmentWrapper(
               softBreaks: softBreaks,
               inlineBoxes: inlineBoxes,
               lineRelative: lineRelative,
+              shifted: shifted,
             )
           : null,
     );
@@ -416,8 +424,9 @@ class FloatLayout {
     required bool softBreaks,
     required bool inlineBoxes,
     required bool lineRelative,
+    required bool shifted,
   }) => (segment) {
-    var wrapped = segment;
+    var wrapped = shifted ? ShiftedTextOverlay(child: segment) : segment;
     if (lineRelative) wrapped = CssLineRelativeBoxes(child: wrapped);
     if (inlineBoxes) wrapped = InlineBoxDecorations(child: wrapped);
     if (softBreaks) wrapped = SoftBreakSelection(child: wrapped);

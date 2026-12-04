@@ -9,6 +9,7 @@ import '../layout/inline_vertical_align.dart';
 import '../link_gestures.dart';
 import '../layout/paragraph_min_width.dart';
 import '../layout/final_line_break_trim.dart';
+import '../layout/shifted_text.dart';
 import '../layout/tab_stops.dart';
 import '../text_wrapping.dart';
 import 'build_session.dart';
@@ -213,6 +214,10 @@ class ParagraphAssembler {
       textHeightBehavior: TextHeightBehavior(leadingDistribution: distribution),
       style: baseStyle,
     );
+    // Text that `vertical-align` moves off the baseline is drawn shifted.
+    if (spans.any(hasShiftedText)) {
+      paragraph = ShiftedTextOverlay(child: paragraph);
+    }
     // Preserved white space keeps the text's final forced break (a `<br>`
     // ending the block, `<div><br></div>`, a final line feed), which
     // copies as one, but the empty line after it is not laid out: a block
