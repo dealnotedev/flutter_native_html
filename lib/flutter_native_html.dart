@@ -21,7 +21,7 @@ library;
 // Widget
 export 'src/widget/html_email_view.dart';
 export 'src/widget/sliver_html_email.dart'
-    show HtmlSliverKeepAlive, SliverHtmlEmail;
+    show HtmlEmailScrollView, HtmlSliverKeepAlive, SliverHtmlEmail;
 export 'src/widget/html_email_zoom.dart' show HtmlEmailZoom, HtmlZoomController;
 
 // Preparation ahead of rendering (background isolates, prewarmed cascade)

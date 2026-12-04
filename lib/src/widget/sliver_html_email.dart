@@ -1,8 +1,15 @@
 import 'dart:developer' as developer;
 import 'dart:math' as math;
 
+import 'package:flutter/cupertino.dart'
+    show
+        CupertinoAdaptiveTextSelectionToolbar,
+        CupertinoLocalizations,
+        cupertinoTextSelectionHandleControls;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart'
+    show AdaptiveTextSelectionToolbar, MaterialLocalizations, SelectionArea;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
@@ -81,6 +88,9 @@ enum HtmlSliverKeepAlive {
 /// copied text is then structured as `HtmlEmailView`'s. With selection
 /// disabled ([HtmlRenderConfig.selection]) the message is not selectable.
 /// A chunk that holds part of the selection, or the focus, stays alive.
+/// Only built chunks can be selected: select-all covers the chunks built
+/// at that moment. For one message on its own, [HtmlEmailScrollView] is
+/// this sliver in a scroll view and a selection area.
 ///
 /// ```dart
 /// SelectionArea(
@@ -190,6 +200,218 @@ class SliverHtmlEmail extends StatefulWidget {
 
   @override
   State<SliverHtmlEmail> createState() => _SliverHtmlEmailState();
+}
+
+/// A self-scrolling HTML email body, the drop-in replacement for a
+/// WebView showing one message: a [SliverHtmlEmail] in a
+/// [CustomScrollView], inside a selection area built as `HtmlEmailView`
+/// builds its own (a Material `SelectionArea`, or a [SelectableRegion]
+/// with a Cupertino or no toolbar), following [HtmlRenderConfig.selection].
+///
+/// The message is built in chunks as the reader scrolls, so a very long
+/// message opens as fast as its first screen. [header] and [footer] scroll
+/// with it (for example the sender block and the attachments) and are
+/// selectable with it.
+///
+/// It is the same as writing:
+///
+/// ```dart
+/// SelectionArea(
+///   child: CustomScrollView(
+///     controller: scrollController,
+///     slivers: [
+///       SliverToBoxAdapter(child: header),
+///       SliverHtmlEmail(html: html, config: config),
+///       SliverToBoxAdapter(child: footer),
+///     ],
+///   ),
+/// )
+/// ```
+///
+/// Use that form for a thread (one [SliverHtmlEmail] per message, see
+/// there) or for other slivers around the message. Pinch zoom is not
+/// supported ([HtmlRenderConfig.zoom] is ignored, as by [SliverHtmlEmail]);
+/// use `HtmlEmailView` in a scroll view for a zoomable message.
+class HtmlEmailScrollView extends StatelessWidget {
+  /// Renders the raw HTML email body [html].
+  const HtmlEmailScrollView({
+    super.key,
+    required String this.html,
+    this.config = const HtmlRenderConfig(),
+    this.scrollController,
+    this.physics,
+    this.primary,
+    this.header,
+    this.footer,
+    this.keepAlive = HtmlSliverKeepAlive.none,
+  }) : prepared = null,
+       future = null,
+       placeholderBuilder = null;
+
+  /// Renders a message prepared ahead ([prepareHtmlEmail]).
+  const HtmlEmailScrollView.prepared({
+    super.key,
+    required PreparedHtmlEmail this.prepared,
+    this.config = const HtmlRenderConfig(),
+    this.scrollController,
+    this.physics,
+    this.primary,
+    this.header,
+    this.footer,
+    this.keepAlive = HtmlSliverKeepAlive.none,
+  }) : html = null,
+       future = null,
+       placeholderBuilder = null;
+
+  /// Renders the message [future] completes with, showing
+  /// [placeholderBuilder] meanwhile (see [SliverHtmlEmail.future]). Create
+  /// the future outside `build`.
+  const HtmlEmailScrollView.future({
+    super.key,
+    required Future<PreparedHtmlEmail> this.future,
+    this.placeholderBuilder,
+    this.config = const HtmlRenderConfig(),
+    this.scrollController,
+    this.physics,
+    this.primary,
+    this.header,
+    this.footer,
+    this.keepAlive = HtmlSliverKeepAlive.none,
+  }) : html = null,
+       prepared = null;
+
+  /// The raw HTML of [HtmlEmailScrollView.new].
+  final String? html;
+
+  /// The message of [HtmlEmailScrollView.prepared].
+  final PreparedHtmlEmail? prepared;
+
+  /// The message of [HtmlEmailScrollView.future].
+  final Future<PreparedHtmlEmail>? future;
+
+  /// What [HtmlEmailScrollView.future] shows while pending.
+  final WidgetBuilder? placeholderBuilder;
+
+  /// The rendering configuration ([HtmlRenderConfig.zoom] is ignored).
+  final HtmlRenderConfig config;
+
+  /// Controls the scroll position (see [ScrollView.controller]).
+  final ScrollController? scrollController;
+
+  /// How the scroll view responds to input (see [ScrollView.physics]).
+  final ScrollPhysics? physics;
+
+  /// Whether this is the primary scroll view (see [ScrollView.primary]).
+  final bool? primary;
+
+  /// A widget above the message, scrolling with it.
+  final Widget? header;
+
+  /// A widget below the message, scrolling with it.
+  final Widget? footer;
+
+  /// Which chunks of the message stay alive off screen.
+  final HtmlSliverKeepAlive keepAlive;
+
+  @override
+  Widget build(BuildContext context) {
+    final Widget message;
+    if (prepared case final prepared?) {
+      message = SliverHtmlEmail.prepared(
+        prepared: prepared,
+        config: config,
+        keepAlive: keepAlive,
+      );
+    } else if (future case final future?) {
+      message = SliverHtmlEmail.future(
+        future: future,
+        placeholderBuilder: placeholderBuilder,
+        config: config,
+        keepAlive: keepAlive,
+      );
+    } else {
+      message = SliverHtmlEmail(
+        html: html!,
+        config: config,
+        keepAlive: keepAlive,
+      );
+    }
+    final scroll = CustomScrollView(
+      controller: scrollController,
+      physics: physics,
+      primary: primary,
+      slivers: [
+        if (header case final header?) SliverToBoxAdapter(child: header),
+        message,
+        if (footer case final footer?) SliverToBoxAdapter(child: footer),
+      ],
+    );
+    return _selectionArea(context, config.effectiveSelection, scroll);
+  }
+
+  /// [child] in the selection area `HtmlEmailView` builds for [selection].
+  static Widget _selectionArea(
+    BuildContext context,
+    HtmlSelectionConfig selection,
+    Widget child,
+  ) {
+    // Handles and toolbars live in an overlay: without one (a bare
+    // `WidgetsApp.builder`) the message is not selectable.
+    if (!selection.enabled || Overlay.maybeOf(context) == null) return child;
+    final customMenu = selection.contextMenuBuilder;
+    final onChanged = selection.onSelectionChanged;
+    Widget result;
+    if (Localizations.of<MaterialLocalizations>(
+          context,
+          MaterialLocalizations,
+        ) !=
+        null) {
+      result = SelectionArea(
+        contextMenuBuilder: customMenu ?? _materialContextMenu,
+        onSelectionChanged: onChanged,
+        child: child,
+      );
+    } else {
+      final cupertino =
+          Localizations.of<CupertinoLocalizations>(
+            context,
+            CupertinoLocalizations,
+          ) !=
+          null;
+      result = SelectableRegion(
+        selectionControls: cupertino
+            ? cupertinoTextSelectionHandleControls
+            : emptyTextSelectionControls,
+        contextMenuBuilder:
+            customMenu ?? (cupertino ? _cupertinoContextMenu : null),
+        onSelectionChanged: onChanged,
+        child: child,
+      );
+    }
+    final color = selection.selectionColor;
+    if (color != null) {
+      result = DefaultSelectionStyle.merge(
+        selectionColor: color,
+        child: result,
+      );
+    }
+    return result;
+  }
+
+  static Widget _materialContextMenu(
+    BuildContext context,
+    SelectableRegionState state,
+  ) => AdaptiveTextSelectionToolbar.selectableRegion(
+    selectableRegionState: state,
+  );
+
+  static Widget _cupertinoContextMenu(
+    BuildContext context,
+    SelectableRegionState state,
+  ) => CupertinoAdaptiveTextSelectionToolbar.buttonItems(
+    anchors: state.contextMenuAnchors,
+    buttonItems: state.contextMenuButtonItems,
+  );
 }
 
 /// What a controller reaches through the state of a [SliverHtmlEmail]

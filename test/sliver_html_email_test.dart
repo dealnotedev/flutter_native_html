@@ -363,4 +363,147 @@ void main() {
     expect(box.localToGlobal(Offset.zero).dy, closeTo(0, 0.5));
     expect(find.textContaining('Paragraph 4 '), findsOneWidget);
   });
+
+  group('HtmlEmailScrollView', () {
+    String? copied;
+    setUp(() => copied = null);
+
+    void mockClipboard(WidgetTester tester) {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+    }
+
+    Future<String?> selectAllAndCopy(WidgetTester tester, Finder text) async {
+      copied = null;
+      await tester.tap(text);
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      return copied;
+    }
+
+    testWidgets('scrolls a long message by itself', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Material(
+            child: HtmlEmailScrollView(
+              html: _paragraphs(500),
+              header: const Text('Header block'),
+              footer: const Text('Footer block'),
+            ),
+          ),
+        ),
+      );
+      expect(find.text('Header block'), findsOneWidget);
+      expect(find.textContaining('Paragraph 0 '), findsOneWidget);
+      // Fewer chunks than the message's 500 are built.
+      expect(SliverHtmlEmail.debugLastPlanChunks, 500);
+      expect(_inflated(tester), lessThan(80));
+
+      await tester.fling(
+        find.byType(HtmlEmailScrollView),
+        const Offset(0, -3000),
+        5000,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Header block'), findsNothing);
+      expect(find.textContaining('Paragraph 0 '), findsNothing);
+      expect(
+        find.textContaining('Paragraph', findRichText: true),
+        findsWidgets,
+      );
+
+      final scrollable = tester.state<ScrollableState>(find.byType(Scrollable));
+      scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
+      await tester.pump();
+      scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
+      await tester.pump();
+      expect(find.text('Footer block'), findsOneWidget);
+      expect(find.textContaining('Paragraph 499 '), findsOneWidget);
+    });
+
+    testWidgets('select-all copies the message as HtmlEmailView does, with '
+        'the header and footer', (tester) async {
+      mockClipboard(tester);
+      const html =
+          '<p>First paragraph.</p><blockquote style="border-left:2px '
+          'solid #ccc"><p>Quoted line.</p></blockquote>'
+          '<table><tr><td>Cell A</td><td>Cell B</td></tr></table>'
+          '<p>Last paragraph.</p>';
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Material(
+            child: SingleChildScrollView(child: HtmlEmailView(html: html)),
+          ),
+        ),
+      );
+      final fromView = await selectAllAndCopy(
+        tester,
+        find.textContaining('First', findRichText: true),
+      );
+      expect(fromView, contains('Cell A\tCell B'));
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Material(
+            child: HtmlEmailScrollView(
+              html: html,
+              header: Text('Header block'),
+              footer: Text('Footer block'),
+            ),
+          ),
+        ),
+      );
+      final fromScrollView = await selectAllAndCopy(
+        tester,
+        find.textContaining('First', findRichText: true),
+      );
+      expect(fromScrollView, startsWith('Header block'));
+      expect(fromScrollView, contains(fromView!));
+      expect(fromScrollView, endsWith('Footer block'));
+    });
+
+    testWidgets('without selection there is no selection area; a prepared '
+        'message renders', (tester) async {
+      final prepared = prepareHtmlEmailSync('<p>Prepared text</p>');
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Material(
+            child: HtmlEmailScrollView.prepared(
+              prepared: prepared,
+              config: const HtmlRenderConfig(enableTextSelection: false),
+            ),
+          ),
+        ),
+      );
+      expect(find.textContaining('Prepared text'), findsOneWidget);
+      expect(find.byType(SelectableRegion), findsNothing);
+      expect(find.byType(SelectionArea), findsNothing);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Material(
+            child: HtmlEmailScrollView.prepared(prepared: prepared),
+          ),
+        ),
+      );
+      expect(find.byType(SelectionArea), findsOneWidget);
+    });
+  });
 }
