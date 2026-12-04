@@ -813,6 +813,37 @@ void main() {
       expect(await copyRight(folded: true), 'Alpha\n\nBeta');
     });
 
+    testWidgets('fitToWidth measures again when a fold collapses', (
+      tester,
+    ) async {
+      const html =
+          '<div>Reply text</div><div class="gmail_quote"><div '
+          'class="gmail_attr">On Mon, Ann wrote:</div><blockquote '
+          'class="gmail_quote"><table width="600"><tr><td>Newsletter</td></tr>'
+          '</table></blockquote></div>';
+      final controller = HtmlQuotedTextController();
+      await _pump(
+        tester,
+        html,
+        width: 360,
+        controller: controller,
+        config: const HtmlRenderConfig(
+          quotedText: HtmlQuotedTextConfig(),
+          overflow: HtmlOverflowStrategy.fitToWidth,
+        ),
+      );
+      double replyHeight() => _rects(tester)['Reply text']!.height;
+      expect(replyHeight(), 14);
+      controller.expandAll();
+      await tester.pump();
+      await tester.pump();
+      expect(replyHeight(), lessThan(14));
+      controller.collapseAll();
+      await tester.pump();
+      await tester.pump();
+      expect(replyHeight(), 14);
+    });
+
     testWidgets('content after an expanded fold moves by the row only', (
       tester,
     ) async {

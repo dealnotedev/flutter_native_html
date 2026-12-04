@@ -11,6 +11,8 @@
 /// images are never requested and the handlers of its elements never run.
 library;
 
+import 'dart:math' as math;
+
 import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
@@ -363,11 +365,19 @@ class QuoteFolds {
     if (host.isBuilt(key) || controller.isExpandedKey(key)) {
       host.markBuilt(key);
       _building.add(section);
+      // The fixed widths inside a fold do not count in the message's
+      // declared width (fit-to-width's hint): the fold may be collapsed
+      // without a build. Its content counts them as its minimum width
+      // instead, only while it is shown.
+      final declaredWidth = session.maxDeclaredFixedWidth;
+      var foldWidth = 0.0;
       final List<HtmlBuildResult> results;
       try {
         results = session.walk.buildNodes(section.members, inherited);
       } finally {
         _building.remove(section);
+        foldWidth = session.maxDeclaredFixedWidth;
+        session.maxDeclaredFixedWidth = declaredWidth;
       }
       final flowed = session.blocks.flowContent(results, _styleOf(parent));
       final run = flowed.margins;
@@ -380,6 +390,9 @@ class QuoteFolds {
         flowed.widget(top: false, bottom: false),
         top: _toggleMargin.collapseWith(run.leading),
       );
+      if (foldWidth > declaredWidth) {
+        content = _DeclaredMinWidth(width: foldWidth, child: content);
+      }
       if (controller.isExpandedKey(key)) bottom = run.trailing;
     }
     return BlockResult.collapsible(
@@ -901,6 +914,46 @@ class _QuoteFoldState extends State<QuoteFold> {
       children: [row, if (expanded && content != null) content],
     );
   }
+}
+
+/// Reports at least [width] as the minimum intrinsic width of [child]:
+/// the widest fixed width declared inside a fold's content, which
+/// fit-to-width counts while the content is shown.
+class _DeclaredMinWidth extends SingleChildRenderObjectWidget {
+  const _DeclaredMinWidth({required this.width, super.child});
+
+  final double width;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderDeclaredMinWidth(width);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderDeclaredMinWidth renderObject,
+  ) {
+    renderObject.width = width;
+  }
+}
+
+class _RenderDeclaredMinWidth extends RenderProxyBox {
+  _RenderDeclaredMinWidth(this._width);
+
+  double _width;
+  set width(double value) {
+    if (value == _width) return;
+    _width = value;
+    markNeedsLayout();
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) =>
+      math.max(_width, super.computeMinIntrinsicWidth(height));
+
+  @override
+  double computeMaxIntrinsicWidth(double height) =>
+      math.max(_width, super.computeMaxIntrinsicWidth(height));
 }
 
 /// A toggle row that a copy does not count as space between the text

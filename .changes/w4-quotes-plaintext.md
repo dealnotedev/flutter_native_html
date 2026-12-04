@@ -24,3 +24,4 @@
 - A select-all copy of a message no longer ends with the line break of its last line (a plain-text body ending in blank lines copies exactly), and a blank line after a paragraph of several lines copies as a blank line.
 - When a fold is expanded, the content after it moves down by the toggle row only: the last folded block's own bottom margin is the fold's (the row's 4px margin applies while it is collapsed).
 - A plain-text quote takes the direction of its first strong character (`dir` on its `<blockquote>`), so the toggle of a right-to-left quote without an attribution line sits on the right, like its bar.
+- With `HtmlOverflowStrategy.fitToWidth`, a fold that holds wide fixed-width content scales the message only while it is expanded: collapsing it again brings the message back to its own scale.
