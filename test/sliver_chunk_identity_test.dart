@@ -3,8 +3,28 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:html/dom.dart' as dom;
 
 import 'support/html_geometry.dart';
+
+/// A handler that builds `<x-card>` as a fixed-size decorated block.
+class _CardHandler extends HtmlElementHandler {
+  const _CardHandler();
+
+  @override
+  Set<String> get tags => const {'x-card'};
+
+  @override
+  List<HtmlBuildResult> build(dom.Element element, HtmlRenderContext context) =>
+      [
+        context.decorateBlock(
+          const DecoratedBox(
+            decoration: BoxDecoration(color: Color(0xFFE0E8F0)),
+            child: SizedBox(height: 48, child: Text('Card body')),
+          ),
+        ),
+      ];
+}
 
 /// Geometry of `HtmlEmailView` laid out [width] wide.
 Future<HtmlGeometry> _viewGeometry(
@@ -138,6 +158,10 @@ const _singleChunkFixtures = <String, (String, HtmlRenderConfig)>{
     '<table width="900"><tr><td>Wide layout</td></tr></table><p>Below</p>',
     HtmlRenderConfig(overflow: HtmlOverflowStrategy.horizontalScroll),
   ),
+  'negative margin': (
+    '<p>One</p><p style="margin-top:-8px">Pulled up</p><p>Three</p>',
+    HtmlRenderConfig(),
+  ),
   'selector budget': (
     '<style>div p span { color: red } .a .b .c { color: blue }</style>'
         '<div class="a"><p class="b"><span class="c">x</span></p></div>'
@@ -169,10 +193,27 @@ void main() {
     testWidgets('single chunk: $name', (tester) async {
       final view = await _viewGeometry(tester, html, 375, config);
       final sliver = await _sliverGeometry(tester, html, 375, config);
+      expect(SliverHtmlEmail.debugLastPlanChunks, 1);
       expect(view.lines, isNotEmpty);
       expect(sliver, view);
     });
   }
+
+  testWidgets('a custom-handler element is built as its own chunk', (
+    tester,
+  ) async {
+    const config = HtmlRenderConfig(handlers: [_CardHandler()]);
+    const html =
+        '<p>Before the card</p><x-card></x-card><p>After the card</p>'
+        '<p>End</p>';
+    for (final width in const [375.0, 800.0]) {
+      final view = await _viewGeometry(tester, html, width, config);
+      final sliver = await _sliverGeometry(tester, html, width, config);
+      expect(SliverHtmlEmail.debugLastPlanChunks, 4);
+      expect(view.boxes, isNotEmpty);
+      expect(sliver, view);
+    }
+  });
 
   testWidgets('select-all copies the same text as the view', (tester) async {
     final html = _fixtures['nested blockquotes']!;
