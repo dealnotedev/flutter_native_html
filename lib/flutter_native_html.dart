@@ -115,7 +115,8 @@ export 'src/analysis/html_resource_reference.dart'
         HtmlResourceOrigin,
         HtmlResourceReference,
         HtmlResourceVisibility;
-export 'src/analysis/html_tracker_heuristics.dart';
+export 'src/analysis/html_tracker_heuristics.dart'
+    hide declaresRelativeImageSize;
 
 // Extension points (custom rendering)
 export 'src/rendering/element_handler.dart';

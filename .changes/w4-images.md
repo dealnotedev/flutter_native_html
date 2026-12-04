@@ -35,7 +35,11 @@
   a list marker) with its element, attributes, declared size and visibility,
   and calls `HtmlImageResolver.resolveRequest`, whose default forwards to
   `resolve`, so existing resolvers keep working.
-  `HtmlImageRequest.looksLikeTracker` is the shared tracker rule.
+  `HtmlImageRequest.looksLikeTracker` is the shared tracker rule. An image
+  with a side declared as a percentage (`HtmlImageRequest.relativeSize`,
+  such as a full-width `width="100%" height="1"` divider) is no tracking
+  pixel unless a fixed side is 0; `HtmlTrackerHeuristics.isTrackerSize` and
+  `classify` take the same `relativeSize`.
   `HtmlImageResolution` gains `blockReason` (`HtmlImageBlockReason`),
   `intrinsicSize` (a size hint for the box before decoding) and value
   equality. `DefaultHtmlImageResolver` gains `baseUri` (relative sources

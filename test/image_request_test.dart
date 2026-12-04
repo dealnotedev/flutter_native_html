@@ -26,6 +26,20 @@ class _RecordingResolver extends HtmlImageResolver {
   }
 }
 
+/// Allows every remote image and records the sources it gives a provider.
+class _CountingAllowAll extends DefaultHtmlImageResolver {
+  _CountingAllowAll() : super(allowRemoteImages: true);
+
+  final loaded = <String>[];
+
+  @override
+  HtmlImageResolution resolveRequest(HtmlImageRequest request) {
+    final resolution = super.resolveRequest(request);
+    if (resolution.provider != null) loaded.add(request.src);
+    return resolution;
+  }
+}
+
 /// A resolver written before requests existed: it overrides resolve() only.
 class _LegacyResolver extends HtmlImageResolver {
   final sources = <String>[];
@@ -147,6 +161,53 @@ void main() {
       );
       expect(tracker(1, 1, kind: HtmlImageKind.listMarker), isFalse);
     });
+
+    test('a side declared as a percentage is no tracking pixel', () {
+      bool tracker(double? width, double? height) => HtmlImageRequest(
+        src: 'https://t.example/rule.gif',
+        declaredWidth: width,
+        declaredHeight: height,
+        relativeSize: true,
+      ).looksLikeTracker;
+
+      expect(tracker(null, 1), isFalse, reason: 'width=100% height=1');
+      expect(tracker(null, 2), isFalse, reason: 'width:100%;height:2px');
+      expect(tracker(null, null), isFalse);
+      expect(tracker(null, 0), isTrue, reason: 'a 0px side cannot show');
+      expect(
+        HtmlTrackerHeuristics.classify(
+          Uri.parse('https://cdn.example/rule.gif'),
+          declaredHeight: 1,
+          relativeSize: true,
+        ),
+        isEmpty,
+      );
+    });
+  });
+
+  testWidgets('full-width rule images load; tracking pixels do not', (
+    tester,
+  ) async {
+    final resolver = _CountingAllowAll();
+    await _pump(
+      tester,
+      '<img src="https://cdn.example/rule1.gif" width="100%" height="1">'
+      '<img src="https://cdn.example/rule2.gif" style="width:100%;height:2px">'
+      '<img src="https://cdn.example/rule3.gif" width="600" height="1">'
+      '<img src="https://cdn.example/pixel.gif" width="1" height="1">',
+      HtmlRenderConfig(imageResolver: resolver),
+    );
+    expect(resolver.loaded, [
+      'https://cdn.example/rule1.gif',
+      'https://cdn.example/rule2.gif',
+      'https://cdn.example/rule3.gif',
+    ]);
+    final analysis = analyzeHtmlEmail(
+      '<img src="https://cdn.example/rule1.gif" width="100%" height="1">'
+      '<img src="https://cdn.example/rule2.gif" style="width:100%;height:2px">'
+      '<img src="https://cdn.example/pixel.gif" width="1" height="1">',
+    );
+    expect(analysis.likelyTrackerCount, 1);
   });
 
   group('HtmlImageResolution', () {

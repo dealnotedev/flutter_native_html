@@ -1,3 +1,7 @@
+import 'package:html/dom.dart' as dom;
+import 'package:flutter/foundation.dart' show internal;
+
+import '../css/css_length.dart' show CssLength, CssLengthUnit;
 import '../parsing/url_normalizer.dart';
 
 /// Why an image looks like a tracking pixel (see
@@ -48,9 +52,20 @@ abstract final class HtmlTrackerHeuristics {
   /// `1x1`, `0x0`, a lone `width=1` and a lone `height=1` are, while a
   /// `1x20` spacer and a `600x1` rule are not.
   ///
+  /// [relativeSize] says that a side is declared relative to the
+  /// container (`width="100%"`, `width:50%`). Such an image takes its
+  /// container's size, so a full-width `width="100%" height="1"` divider
+  /// is a rule, not a tracking pixel; only a fixed side of 0 (an image
+  /// that cannot show) still makes it one.
+  ///
   /// The image policy skips such images (`HtmlImageRequest.looksLikeTracker`)
   /// and [classify] reports them as [HtmlTrackerSignal.tinyImage].
-  static bool isTrackerSize({double? declaredWidth, double? declaredHeight}) {
+  static bool isTrackerSize({
+    double? declaredWidth,
+    double? declaredHeight,
+    bool relativeSize = false,
+  }) {
+    if (relativeSize) return declaredWidth == 0 || declaredHeight == 0;
     if (declaredWidth == null && declaredHeight == null) return false;
     return (declaredWidth == null || declaredWidth <= maxTrackerSide) &&
         (declaredHeight == null || declaredHeight <= maxTrackerSide);
@@ -60,14 +75,17 @@ abstract final class HtmlTrackerHeuristics {
   /// URIs get signals; a null or other URI gives an empty set.
   ///
   /// [declaredWidth] and [declaredHeight] are the image's declared size in
-  /// logical px (CSS first, else the attribute), [hidden] whether it is
-  /// invisible, and [trackerHosts] the host's own list of tracker domains.
+  /// logical px (CSS first, else the attribute), [relativeSize] whether a
+  /// side is declared as a percentage (see [isTrackerSize]), [hidden]
+  /// whether it is invisible, and [trackerHosts] the host's own list of
+  /// tracker domains.
   static Set<HtmlTrackerSignal> classify(
     Uri? uri, {
     double? declaredWidth,
     double? declaredHeight,
     bool hidden = false,
     Set<String> trackerHosts = const {},
+    bool relativeSize = false,
   }) {
     if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
       return const {};
@@ -76,6 +94,7 @@ abstract final class HtmlTrackerHeuristics {
       if (isTrackerSize(
         declaredWidth: declaredWidth,
         declaredHeight: declaredHeight,
+        relativeSize: relativeSize,
       ))
         HtmlTrackerSignal.tinyImage,
       if (hidden) HtmlTrackerSignal.hiddenImage,
@@ -164,4 +183,25 @@ abstract final class HtmlTrackerHeuristics {
     if (value.startsWith('www.')) value = value.substring(4);
     return value;
   }
+}
+
+/// Whether [image] declares a side relative to its container: its CSS
+/// [width] or [height] is a percentage, or (without a CSS side) its
+/// `width` or `height` attribute is one. See
+/// [HtmlTrackerHeuristics.isTrackerSize]. Internal to the package.
+@internal
+bool declaresRelativeImageSize(
+  dom.Element image,
+  CssLength? width,
+  CssLength? height,
+) {
+  bool relative(CssLength? length, String attribute) {
+    if (length != null && !length.isAuto) {
+      return length.unit == CssLengthUnit.percent;
+    }
+    if (length != null) return false;
+    return image.attributes[attribute]?.trim().endsWith('%') ?? false;
+  }
+
+  return relative(width, 'width') || relative(height, 'height');
 }

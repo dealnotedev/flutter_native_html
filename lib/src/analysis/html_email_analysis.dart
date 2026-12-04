@@ -1283,6 +1283,7 @@ final class _DocumentWalk {
     double? height,
     String? alt,
     String? linkHref,
+    bool relativeSize = false,
   }) {
     final described = describeResourceUrl(raw);
     final visibility = state == null
@@ -1316,6 +1317,7 @@ final class _DocumentWalk {
                     kind == HtmlResourceKind.image &&
                     visibility != HtmlResourceVisibility.visible,
                 trackerHosts: options.trackerHosts,
+                relativeSize: relativeSize,
               )
             : const {},
       ),
@@ -1356,6 +1358,7 @@ final class _DocumentWalk {
       height: height,
       alt: image.attributes['alt'],
       linkHref: _hrefOf(anchor),
+      relativeSize: declaresRelativeImageSize(image, style.width, style.height),
     );
   }
 

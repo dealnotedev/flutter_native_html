@@ -78,6 +78,7 @@ class HtmlImageRequest {
     this.declaredHeight,
     this.isHidden = false,
     this.documentBaseUri,
+    this.relativeSize = false,
   });
 
   /// The source as loaded (see the constructor).
@@ -113,6 +114,12 @@ class HtmlImageRequest {
   /// message has none.
   final Uri? documentBaseUri;
 
+  /// Whether a side is declared relative to the container (a percentage,
+  /// such as `width="100%"` or `width:50%`), so the image takes its
+  /// container's size: a full-width `width="100%" height="1"` divider is
+  /// no tracking pixel (see [looksLikeTracker]).
+  final bool relativeSize;
+
   /// The declared size, when both sides are known.
   Size? get declaredSize {
     final width = declaredWidth;
@@ -147,8 +154,9 @@ class HtmlImageRequest {
   /// ([HtmlTrackerHeuristics.isTrackerSize]: at least one side is declared
   /// and every declared side is at most
   /// [HtmlTrackerHeuristics.maxTrackerSide] CSS px). So `1x1`, `0x0`, a lone
-  /// `width=1` and a lone `height=1` are trackers, while a `1x20` spacer and
-  /// a `600x1` rule are not.
+  /// `width=1` and a lone `height=1` are trackers, while a `1x20` spacer, a
+  /// `600x1` rule and a full-width `width="100%" height="1"` rule
+  /// ([relativeSize]) are not.
   ///
   /// These are the size and hidden signals of [HtmlTrackerHeuristics.classify],
   /// which the message analysis uses. Its URL and tracker-host signals are
@@ -159,6 +167,7 @@ class HtmlImageRequest {
           HtmlTrackerHeuristics.isTrackerSize(
             declaredWidth: declaredWidth,
             declaredHeight: declaredHeight,
+            relativeSize: relativeSize,
           ));
 
   /// A copy with the given fields replaced.
@@ -171,6 +180,7 @@ class HtmlImageRequest {
     double? declaredHeight,
     bool? isHidden,
     Uri? documentBaseUri,
+    bool? relativeSize,
   }) => HtmlImageRequest(
     src: src ?? this.src,
     kind: kind ?? this.kind,
@@ -180,6 +190,7 @@ class HtmlImageRequest {
     declaredHeight: declaredHeight ?? this.declaredHeight,
     isHidden: isHidden ?? this.isHidden,
     documentBaseUri: documentBaseUri ?? this.documentBaseUri,
+    relativeSize: relativeSize ?? this.relativeSize,
   );
 
   @override
@@ -192,6 +203,7 @@ class HtmlImageRequest {
       other.declaredHeight == declaredHeight &&
       other.isHidden == isHidden &&
       other.documentBaseUri == documentBaseUri &&
+      other.relativeSize == relativeSize &&
       (identical(other.attributes, attributes) ||
           mapEquals(other.attributes, attributes));
 
@@ -204,6 +216,7 @@ class HtmlImageRequest {
     declaredHeight,
     isHidden,
     documentBaseUri,
+    relativeSize,
     Object.hashAllUnordered(
       attributes.entries.map((e) => Object.hash(e.key, e.value)),
     ),

@@ -749,6 +749,7 @@ final class _ContentScan {
     return HtmlTrackerHeuristics.isTrackerSize(
       declaredWidth: side(style.width, 'width'),
       declaredHeight: side(style.height, 'height'),
+      relativeSize: declaresRelativeImageSize(image, style.width, style.height),
     );
   }
 }
