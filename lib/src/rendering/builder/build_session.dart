@@ -25,6 +25,7 @@ import 'grid_layout.dart';
 import 'float_layout.dart';
 import 'inline_flow.dart';
 import 'positioned_layout.dart';
+import 'quote_folds.dart';
 import 'subtree_facts.dart';
 import 'tree_walk.dart';
 
@@ -376,4 +377,7 @@ class BuildSession {
 
   /// Per-element facts about subtrees and ancestors, computed once.
   late final SubtreeFacts facts = SubtreeFacts(this);
+
+  /// Quoted sections folded behind toggles (`HtmlRenderConfig.quotedText`).
+  late final QuoteFolds quotes = QuoteFolds(this);
 }

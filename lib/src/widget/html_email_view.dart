@@ -35,6 +35,7 @@ import '../css/style_resolver.dart';
 import '../images/image_view_scope.dart';
 import '../images/image_visibility.dart';
 import '../parsing/html_email_parser.dart';
+import '../plain_text/html_plain_text.dart';
 import '../rendering/fragment_targets.dart';
 import '../rendering/html_link_info.dart';
 import '../rendering/builder/render_diagnostics.dart';
@@ -45,6 +46,8 @@ import 'fallback_horizontal_padding.dart';
 import 'fit_to_width.dart';
 import 'html_email_zoom.dart';
 import 'html_ink_overflow.dart';
+import 'html_quoted_text_controller.dart';
+import 'quote_fold_scope.dart';
 
 /// A native (no-WebView) widget that renders an HTML email body.
 ///
@@ -81,7 +84,12 @@ class HtmlEmailView extends StatefulWidget {
     required this.html,
     this.config = const HtmlRenderConfig(),
     this.zoomController,
-  }) : document = null;
+    this.quotedTextController,
+  }) : document = null,
+       plainText = null,
+       plainTextFormat = HtmlPlainTextFormat.fixed,
+       plainTextDelSp = false,
+       plainTextStyle = const HtmlPlainTextStyle();
 
   /// Renders an already parsed/sanitized document. Useful when the host caches
   /// preparation outside frequent widget rebuilds.
@@ -94,7 +102,57 @@ class HtmlEmailView extends StatefulWidget {
     required this.document,
     this.config = const HtmlRenderConfig(),
     this.zoomController,
-  }) : html = '';
+    this.quotedTextController,
+  }) : html = '',
+       plainText = null,
+       plainTextFormat = HtmlPlainTextFormat.fixed,
+       plainTextDelSp = false,
+       plainTextStyle = const HtmlPlainTextStyle();
+
+  /// Renders the `text/plain` body [text] (see [parsePlainTextEmail]).
+  ///
+  /// [text] is decoded Unicode: parsing the MIME message, and decoding its
+  /// charset and transfer encoding, is the host's job. Take [format] and
+  /// [delSp] from the body part's `Content-Type` with
+  /// [HtmlPlainTextFormat.fromContentType]. Lines are kept as sent
+  /// (`format=fixed`) or reflowed per RFC 3676 (`format=flowed`), `>`
+  /// quote levels are drawn with Thunderbird-style coloured bars, the
+  /// signature is dimmed ([style]), and URLs, e-mail addresses and bare
+  /// domains are linked through [HtmlRenderConfig.autoLinkify] and
+  /// [HtmlRenderConfig.linkDetector], reported through
+  /// [HtmlRenderConfig.links] with `isAutoDetected` set. The text never
+  /// becomes markup: `<b>` shows as typed.
+  ///
+  /// The message renders like an HTML one: font size, line height and
+  /// text colour come from [config], and selection, zoom, the overflow
+  /// strategies, [HtmlRenderConfig.fallbackHorizontalPadding], text
+  /// scaling, dark mode (the document declares `color-scheme: light dark`,
+  /// so dark hosts get the dark bar palette on
+  /// [HtmlRenderConfig.darkBackgroundColor]) and [HtmlRenderConfig.quotedText]
+  /// (folding the exact quote, forward and signature sections) work as
+  /// for HTML. Custom handlers for `div` and `blockquote` apply to its text
+  /// blocks and quote levels.
+  ///
+  /// The text is converted once per text, [format], [delSp], [style] and
+  /// parse limits; a text over [HtmlRenderConfig.maxHtmlCharacters] or
+  /// [HtmlRenderConfig.maxDomNodes] reaches
+  /// [HtmlRenderConfig.contentLimitBuilder], and
+  /// [HtmlRenderConfig.errorBuilder] receives the original text.
+  const HtmlEmailView.plainText(
+    String text, {
+    super.key,
+    HtmlPlainTextFormat format = HtmlPlainTextFormat.fixed,
+    bool delSp = false,
+    HtmlPlainTextStyle style = const HtmlPlainTextStyle(),
+    this.config = const HtmlRenderConfig(),
+    this.zoomController,
+    this.quotedTextController,
+  }) : html = '',
+       document = null,
+       plainText = text,
+       plainTextFormat = format,
+       plainTextDelSp = delSp,
+       plainTextStyle = style;
 
   /// The raw HTML email body.
   final String html;
@@ -109,6 +167,27 @@ class HtmlEmailView extends StatefulWidget {
   /// Reads or resets the pinch zoom when [HtmlRenderConfig.zoom] is set.
   /// Without one, the view keeps its own and resets it for a new message.
   final HtmlZoomController? zoomController;
+
+  /// Reads and changes which folded sections are shown when
+  /// [HtmlRenderConfig.quotedText] is set. Without one, the view keeps its
+  /// own and clears it for a new message; a host controller keeps its
+  /// state (see [HtmlQuotedTextController]). A new controller instance
+  /// takes effect without rebuilding the message.
+  final HtmlQuotedTextController? quotedTextController;
+
+  /// The `text/plain` body rendered by [HtmlEmailView.plainText]; null for
+  /// an HTML view.
+  final String? plainText;
+
+  /// The `format` of [plainText] ([HtmlPlainTextFormat.fixed] for an HTML
+  /// view).
+  final HtmlPlainTextFormat plainTextFormat;
+
+  /// Whether [plainText] is `format=flowed; delsp=yes`.
+  final bool plainTextDelSp;
+
+  /// How [plainText] is presented.
+  final HtmlPlainTextStyle plainTextStyle;
 
   /// The number of message builds (style cascade plus widget tree) performed
   /// by all views since the program started. A diagnostic for tests and
@@ -172,6 +251,17 @@ class _LimitFailure extends _Failure {
     source,
     maxCharacters: maxCharacters,
   );
+}
+
+/// A plain-text body over a parse limit: its plain text is the text itself
+/// (at most the character limit of it).
+class _PlainTextLimitFailure extends _LimitFailure {
+  _PlainTextLimitFailure(super.exception, super.source, super.maxCharacters);
+
+  @override
+  String get plainText => source.length > maxCharacters
+      ? source.substring(0, maxCharacters)
+      : source;
 }
 
 class _ErrorFailure extends _Failure {
@@ -286,6 +376,97 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
   HtmlZoomController get _zoomController =>
       widget.zoomController ?? (_ownZoom ??= HtmlZoomController());
 
+  // --- Quoted text ---
+
+  HtmlQuotedTextController? _ownQuotes;
+
+  HtmlQuotedTextController get _quotedTextController =>
+      widget.quotedTextController ??
+      (_ownQuotes ??= HtmlQuotedTextController());
+
+  /// The folds of the message across builds.
+  late final _quotes = QuoteFoldHost(
+    onNeedsBuild: _rebuildForQuotes,
+    controller: () => _quotedTextController,
+    report: _report,
+  );
+
+  /// Builds the message again for a section expanded for the first time.
+  void _rebuildForQuotes() {
+    if (!mounted) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(_invalidate);
+      });
+      return;
+    }
+    setState(_invalidate);
+  }
+
+  /// The plain-text conversion [_parsed] was made with.
+  ({
+    String text,
+    HtmlPlainTextFormat format,
+    bool delSp,
+    HtmlPlainTextStyle style,
+    int maxCharacters,
+    int maxDomNodes,
+  })?
+  _plainTextKey;
+
+  /// Converts [HtmlEmailView.plainText] once per text, format, style and
+  /// limits.
+  ParsedEmail? _ensurePlainText(String text) {
+    final config = widget.config;
+    final key = (
+      text: text,
+      format: widget.plainTextFormat,
+      delSp: widget.plainTextDelSp,
+      style: widget.plainTextStyle,
+      maxCharacters: config.maxHtmlCharacters,
+      maxDomNodes: config.maxDomNodes,
+    );
+    if ((_parsed != null || _parseFailure != null) && _plainTextKey == key) {
+      return _parsed;
+    }
+    _plainTextKey = key;
+    _parsed = null;
+    _parseFailure = null;
+    // The HTML cache never holds a plain-text document.
+    _parsedSource = null;
+    final watch = _reports == null ? null : (Stopwatch()..start());
+    try {
+      _parsed = parsePlainTextEmail(
+        text,
+        format: key.format,
+        delSp: key.delSp,
+        style: key.style,
+        maxCharacters: key.maxCharacters,
+        maxDomNodes: key.maxDomNodes,
+      );
+    } on HtmlContentLimitException catch (exception, stack) {
+      _parseFailure = _PlainTextLimitFailure(
+        exception,
+        text,
+        config.maxHtmlCharacters,
+      );
+      _report(exception, stack, flutterError: false);
+    } catch (error, stack) {
+      _report(error, stack);
+      _parseFailure = _ErrorFailure(error, text);
+    }
+    if (watch != null) _reports?.parseTime = watch.elapsed;
+    return _parsed;
+  }
+
+  /// Whether [oldWidget] showed another plain-text message.
+  bool _plainTextChanged(HtmlEmailView oldWidget) =>
+      oldWidget.plainText != widget.plainText ||
+      oldWidget.plainTextFormat != widget.plainTextFormat ||
+      oldWidget.plainTextDelSp != widget.plainTextDelSp ||
+      oldWidget.plainTextStyle != widget.plainTextStyle;
+
   @override
   void initState() {
     super.initState();
@@ -321,6 +502,30 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       _reports?.newMessage();
       _imageReport = null;
     }
+    // A plain-text message is parsed again, and starts like any new one.
+    if (_plainTextChanged(oldWidget)) {
+      _parsed = null;
+      _parseFailure = null;
+      _plainTextKey = null;
+      _ownZoom?.reset();
+      _colorDecision = null;
+      _reports?.newMessage();
+      _imageReport = null;
+    }
+    // A new message starts with its sections folded (a host controller is
+    // the host's call); a new controller receives the current sections.
+    if (oldWidget.html != widget.html ||
+        !identical(oldWidget.document, widget.document) ||
+        _plainTextChanged(oldWidget)) {
+      _ownQuotes?.reset();
+      _quotes.reset();
+    }
+    if (!identical(
+      oldWidget.quotedTextController,
+      widget.quotedTextController,
+    )) {
+      _quotes.republish();
+    }
   }
 
   /// Whether the zoom controller re-evaluates the images' visibility.
@@ -337,6 +542,8 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     _disposeRecognizers();
     _canvasColor.dispose();
     _ownZoom?.dispose();
+    _quotes.dispose();
+    _ownQuotes?.dispose();
     super.dispose();
   }
 
@@ -421,6 +628,8 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
   // --- Parsing ---
 
   ParsedEmail? _ensureParsed() {
+    final plainText = widget.plainText;
+    if (plainText != null) return _ensurePlainText(plainText);
     final prepared = widget.document;
     if (prepared != null) {
       _parseFailure = null;
@@ -616,11 +825,18 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       config: config,
       child: HtmlImageRoot(
         scope: _images,
-        child: _DocumentLayout(
-          generation: _generation,
-          view: View.maybeOf(context),
-          builder: _layoutDocument,
-          onLayout: _reports == null ? null : _laidOut,
+        // The folds read the controller and the toggle builder here, so
+        // new ones reach them without a message build.
+        child: QuoteFoldScope(
+          host: _quotes,
+          controller: _quotedTextController,
+          toggleBuilder: config.quotedText?.toggleBuilder,
+          child: _DocumentLayout(
+            generation: _generation,
+            view: View.maybeOf(context),
+            builder: _layoutDocument,
+            onLayout: _reports == null ? null : _laidOut,
+          ),
         ),
       ),
     );
@@ -1267,6 +1483,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       imageScope: _images,
       baseUri: HtmlLinkScope.documentBaseUri(config, inputs.document),
       documentUri: config.baseUri,
+      quoteFolds: _quotes.bind(inputs.document),
     );
     final Widget root;
     try {

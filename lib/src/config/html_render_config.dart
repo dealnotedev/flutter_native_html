@@ -16,6 +16,7 @@ import 'html_image_report.dart';
 import 'html_image_resolver.dart';
 import 'html_svg.dart';
 import 'html_media_features.dart';
+import 'html_quoted_text_config.dart';
 
 /// Called when the user taps an `<a href>` or an auto-detected link. The
 /// widget never navigates on its own — the host app decides what to do with
@@ -337,6 +338,7 @@ class HtmlRenderConfig {
     this.enableTextSelection = true,
     this.selection,
     this.zoom,
+    this.quotedText,
     this.onError,
     this.onRenderReport,
     this.errorBuilder,
@@ -890,6 +892,20 @@ class HtmlRenderConfig {
   /// [HtmlEmailView.zoomController].
   final HtmlZoomConfig? zoom;
 
+  /// Folds quoted history (and optionally forwarded messages and
+  /// signatures) behind toggles, like Gmail's "trimmed content" (see
+  /// [HtmlQuotedTextConfig]). Null, the default, folds nothing: the message
+  /// renders as a browser renders it and no section is detected.
+  ///
+  /// The "collapseQuotes" switch is [HtmlQuotedTextConfig.collapse] and the
+  /// "quoteToggleBuilder" is [HtmlQuotedTextConfig.toggleBuilder]. Which
+  /// sections are shown is kept in [HtmlEmailView.quotedTextController].
+  /// A folded section that was never expanded is not built: its images are
+  /// not requested and the handlers of its elements are not called. Its
+  /// first expansion builds the message once more; later toggles only show
+  /// or hide it.
+  final HtmlQuotedTextConfig? quotedText;
+
   // --- Errors ---
 
   /// Receives exceptions caught while rendering (see [HtmlRenderErrorCallback]).
@@ -1048,6 +1064,8 @@ class HtmlRenderConfig {
     bool clearSelection = false,
     HtmlZoomConfig? zoom,
     bool clearZoom = false,
+    HtmlQuotedTextConfig? quotedText,
+    bool clearQuotedText = false,
     HtmlRenderErrorCallback? onError,
     bool clearOnError = false,
     HtmlRenderReportCallback? onRenderReport,
@@ -1209,6 +1227,7 @@ class HtmlRenderConfig {
       enableTextSelection: enableTextSelection ?? this.enableTextSelection,
       selection: pick(selection, this.selection, clearSelection),
       zoom: pick(zoom, this.zoom, clearZoom),
+      quotedText: pick(quotedText, this.quotedText, clearQuotedText),
       onError: pick(onError, this.onError, clearOnError),
       onRenderReport: pick(
         onRenderReport,
@@ -1311,6 +1330,7 @@ class HtmlRenderConfig {
         other.enableTextSelection == enableTextSelection &&
         other.selection == selection &&
         other.zoom == zoom &&
+        other.quotedText == quotedText &&
         (other.onError == null) == (onError == null) &&
         (other.onRenderReport == null) == (onRenderReport == null) &&
         (other.errorBuilder == null) == (errorBuilder == null) &&
@@ -1384,6 +1404,7 @@ class HtmlRenderConfig {
     enableTextSelection,
     selection,
     zoom,
+    quotedText,
     onError == null,
     onRenderReport == null,
     errorBuilder == null,

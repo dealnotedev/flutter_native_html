@@ -138,11 +138,34 @@ class HtmlSelectionDelegate extends StaticSelectionContainerDelegate {
         (a.top > b.top ? a.top : b.top);
     final shorter = a.height < b.height ? a.height : b.height;
     if (overlap > shorter / 2 && b.left >= a.right - 1) return '\t';
-    if (b.top >= a.bottom - 1 && b.top - a.bottom >= a.height / 2 - 0.01) {
+    if (b.top >= a.bottom - 1 &&
+        b.top - a.bottom - selectionGapBetween(a.bottom, b.top) >=
+            a.height / 2 - 0.01) {
       return '\n\n';
     }
     return '\n';
   }
+}
+
+/// The global vertical extents of rows that a copy does not count as space
+/// between blocks (the toggle rows of folded quotes, which stand for a
+/// block boundary, not a blank line). Each entry gives the extent while its
+/// row is laid out, or null. Internal to the package.
+final Set<Rect? Function()> selectionGapExtents = {};
+
+/// The height of the [selectionGapExtents] that lie between [top] and
+/// [bottom] (global coordinates). Internal to the package.
+double selectionGapBetween(double top, double bottom) {
+  if (selectionGapExtents.isEmpty) return 0;
+  var height = 0.0;
+  for (final extent in selectionGapExtents) {
+    final rect = extent();
+    if (rect == null) continue;
+    if (rect.top >= top - 1 && rect.bottom <= bottom + 1) {
+      height += rect.height;
+    }
+  }
+  return height;
 }
 
 /// Marks the text of [child] as run [index] of the lines of [paragraph],
