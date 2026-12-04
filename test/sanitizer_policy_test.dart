@@ -556,6 +556,60 @@ void main() {
       );
     });
 
+    test('a ; inside an escaped url() or an unclosed url() hides nothing', () {
+      String? styleOf(String style) => _parse(
+        '<div style="$style">x</div>',
+        sanitizer: const HtmlSanitizer.forSerialization(),
+      ).root.querySelector('div')!.attributes['style'];
+
+      for (final style in [
+        r'background:u\rl(&quot;https://t.example/a.gif?x=1;y&quot;)',
+        r"background:u\rl('https://t.example/a.gif?x=1;y')",
+        r'color:red;background:\75 rl(&quot;https://t.example/b.gif;z&quot;)',
+        "background:url('https://t.example/q.gif'",
+        'background:url(&quot;https://t.example/r.gif',
+        'background:url(https://t.example/s.gif',
+        "background:url('https://t.example/t.gif;u'",
+        'color:red;background-image:image-set(&quot;https://t.example/v.gif',
+        "background:url('https://t.example/w.gif;x');color:red",
+        "background:/*'*/url('https://t.example/y.gif')",
+        "background:src('https://t.example/z.gif')",
+      ]) {
+        expect(
+          styleOf(style) ?? '',
+          isNot(contains('t.example')),
+          reason: style,
+        );
+      }
+      expect(
+        styleOf(r"color:red;background:u\rl('https://t.example/a.gif;b')"),
+        'color:red',
+      );
+      expect(
+        styleOf(r"background:u\rl('https://t.example/a.gif;b');color:red"),
+        'color:red',
+      );
+      expect(
+        styleOf("background:url('https://t.example/w.gif;x');color:red"),
+        'background:none;color:red',
+      );
+      expect(
+        styleOf("color:red;background:url('https://t.example/q.gif'"),
+        'color:red;background:none',
+      );
+      // A string that only looks like a reference loads nothing.
+      expect(
+        styleOf("font-family:'url(x)';color:red"),
+        "font-family:'url(x)';color:red",
+      );
+      expect(
+        styleOf(
+          "background-image:image-set(url('cid:a') type('image/png') 1x)",
+        ),
+        "background-image:image-set(url('cid:a') type('image/png') 1x)",
+      );
+    });
+
     test('the default sanitizer stays render-safe only', () {
       final root = _parse(tracked).root;
       expect(root.querySelector('p')!.attributes['ping'], isNotNull);

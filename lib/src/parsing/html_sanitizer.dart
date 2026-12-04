@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../css/css_tokenizer.dart';
 import '../images/srcset.dart';
 import '../images/svg_sanitizer.dart';
 import 'media_fallback.dart';
@@ -504,52 +505,124 @@ class HtmlSanitizer {
       .map((candidate) => candidate.text)
       .join(', ');
 
-  static final _styleUrl = RegExp(
-    r'''url\(\s*(['"]?)(.*?)\1\s*\)''',
-    caseSensitive: false,
-  );
-
   /// [style] without image references other than `cid:` and `data:`
-  /// images: a `url()` becomes `none`, and so does an `image-set()`,
-  /// `-webkit-image-set()`, `image()` or `cross-fade()` that names a
-  /// foreign URL as a string. A declaration that hides a reference behind
-  /// CSS escapes (`u\rl(`, `\75 rl(`) is removed.
+  /// images: a `url()` or `src()` becomes `none`, and so does an
+  /// `image-set()`, `-webkit-image-set()`, `image()` or `cross-fade()` that
+  /// names a foreign URL. A declaration that hides a reference behind CSS
+  /// escapes (`u\rl(`, `\75 rl(`) is removed.
+  ///
+  /// The style is read with the CSS tokenizer, as a browser reads it:
+  /// escapes, comments and strings (a `;` inside a quoted URL) cannot hide
+  /// a reference, and one left unclosed at the end of the attribute counts,
+  /// since a browser closes it there.
   static String _stripForeignStyleUrls(String style) {
-    final cleaned = _stripImageReferences(style);
-    if (!cleaned.contains(r'\')) return cleaned;
-    return [
-      for (final declaration in cleaned.split(';'))
-        if (!declaration.contains(r'\') ||
-            _stripImageReferences(_unescapeCss(declaration)) ==
-                _unescapeCss(declaration))
-          declaration,
-    ].join(';');
+    final tokens = CssTokenList(style);
+    final buffer = StringBuffer();
+    var copied = 0;
+    int? separator;
+    var index = 0;
+    while (index < tokens.length) {
+      var end = index;
+      while (end < tokens.length &&
+          tokens[end].type != CssTokenType.semicolon) {
+        end = tokens.skip(end);
+      }
+      final references = <(int, int)>[];
+      _foreignReferences(tokens, index, end, references);
+      if (references.isNotEmpty) {
+        final start = tokens[index].start;
+        final stop = end < tokens.length ? tokens[end].start : style.length;
+        final hidden = references.any((reference) {
+          final opener = tokens[reference.$1];
+          return style.substring(opener.start, opener.end).contains(r'\');
+        });
+        if (hidden) {
+          // The declaration goes, with the `;` before it, or after it
+          // when it comes first.
+          if (separator != null && separator >= copied) {
+            buffer.write(style.substring(copied, separator));
+            copied = stop;
+          } else {
+            buffer.write(style.substring(copied, start));
+            copied = end < tokens.length ? tokens[end].end : stop;
+          }
+        } else {
+          buffer.write(style.substring(copied, start));
+          var from = start;
+          for (final (first, last) in references) {
+            buffer
+              ..write(style.substring(from, tokens[first].start))
+              ..write('none');
+            from = last < tokens.length ? tokens[last].end : style.length;
+          }
+          buffer.write(style.substring(from, stop));
+          copied = stop;
+        }
+      }
+      separator = end < tokens.length ? tokens[end].start : null;
+      index = end + 1;
+    }
+    if (copied == 0) return style;
+    buffer.write(style.substring(copied));
+    return buffer.toString();
   }
 
-  static String _stripImageReferences(String style) {
-    final cleaned = style.replaceAllMapped(
-      _styleUrl,
-      (match) => _harmlessImageUrl(match.group(2)!) ? match[0]! : 'none',
-    );
-    final buffer = StringBuffer();
-    var from = 0;
-    for (final match in _imageFunction.allMatches(cleaned)) {
-      if (match.start < from) continue;
-      final close = _closingParenthesis(cleaned, match.end);
-      final end = close < 0 ? cleaned.length : close + 1;
-      final inner = cleaned.substring(match.end, close < 0 ? end : close);
-      final foreign = _cssString
-          .allMatches(inner)
-          .any((string) => !_harmlessImageUrl(string.group(2)!));
-      if (!foreign) continue;
-      buffer
-        ..write(cleaned.substring(from, match.start))
-        ..write('none');
-      from = end;
+  /// Adds to [references] the foreign image references among the tokens
+  /// `[from, to)`, each as the indices of its first and last token.
+  static void _foreignReferences(
+    CssTokenList tokens,
+    int from,
+    int to,
+    List<(int, int)> references,
+  ) {
+    for (var i = from; i < to; i = tokens.skip(i)) {
+      final token = tokens[i];
+      switch (token.type) {
+        case CssTokenType.url:
+          if (!_harmlessImageUrl((token as CssUrlToken).value)) {
+            references.add((i, i));
+          }
+        case CssTokenType.badUrl:
+          references.add((i, i));
+        case CssTokenType.function:
+          final close = tokens.closeOf(i);
+          final name = cssAsciiLowerCase((token as CssFunctionToken).name);
+          if (_imageFunctions.contains(name)) {
+            if (_namesForeignUrl(tokens, i + 1, close)) {
+              references.add((i, close));
+            }
+          } else {
+            _foreignReferences(tokens, i + 1, close, references);
+          }
+        case CssTokenType.leftParen ||
+            CssTokenType.leftBracket ||
+            CssTokenType.leftBrace:
+          _foreignReferences(tokens, i + 1, tokens.closeOf(i), references);
+        default:
+          break;
+      }
     }
-    if (from == 0) return cleaned;
-    buffer.write(cleaned.substring(from));
-    return buffer.toString();
+  }
+
+  /// Whether the arguments `[from, to)` of an image function name a URL
+  /// other than a harmless one, as a string or `url()`. A `type()`
+  /// argument names a MIME type, not a URL.
+  static bool _namesForeignUrl(CssTokenList tokens, int from, int to) {
+    for (var i = from; i < to && i < tokens.length; i++) {
+      final token = tokens[i];
+      switch (token) {
+        case CssStringToken(:final value) || CssUrlToken(:final value):
+          if (!_harmlessImageUrl(value)) return true;
+        case CssFunctionToken(:final name)
+            when cssAsciiLowerCase(name) == 'type':
+          i = tokens.closeOf(i);
+        case CssSimpleToken(type: CssTokenType.badUrl):
+          return true;
+        default:
+          break;
+      }
+    }
+    return false;
   }
 
   static bool _harmlessImageUrl(String url) {
@@ -557,57 +630,18 @@ class HtmlSanitizer {
     return value.startsWith('cid:') || value.startsWith('data:image/');
   }
 
-  /// The image functions that take URLs as strings.
-  static final _imageFunction = RegExp(
-    r'(?<![\w-])(?:-webkit-)?(?:image-set|image|cross-fade)\(',
-    caseSensitive: false,
-  );
-
-  static final _cssString = RegExp(r'''(['"])(.*?)\1''');
-
-  static final _cssEscape = RegExp(
-    r'\\(?:([0-9a-fA-F]{1,6})[ \t\n\r\f]?|(.))',
-    dotAll: true,
-  );
-
-  /// The index of the `)` that closes the parenthesis opened just before
-  /// [start] in [text], skipping strings and nested parentheses; -1 when
-  /// it is not closed.
-  static int _closingParenthesis(String text, int start) {
-    var depth = 0;
-    int? quote;
-    for (var i = start; i < text.length; i++) {
-      final c = text.codeUnitAt(i);
-      if (quote != null) {
-        if (c == 0x5c) {
-          i++;
-        } else if (c == quote) {
-          quote = null;
-        }
-        continue;
-      }
-      if (c == 0x22 || c == 0x27) {
-        quote = c;
-      } else if (c == 0x28) {
-        depth++;
-      } else if (c == 0x29) {
-        if (depth == 0) return i;
-        depth--;
-      }
-    }
-    return -1;
-  }
-
-  /// [text] with its CSS escapes decoded (`\75 ` and `\u` both read `u`).
-  static String _unescapeCss(String text) =>
-      text.replaceAllMapped(_cssEscape, (match) {
-        final hex = match.group(1);
-        if (hex == null) return match.group(2)!;
-        final code = int.parse(hex, radix: 16);
-        return code == 0 || code > 0x10ffff || (code >= 0xd800 && code < 0xe000)
-            ? '\u{fffd}'
-            : String.fromCharCode(code);
-      });
+  /// The functions whose arguments name images: `url()` and `src()` take
+  /// one, the others take several as strings or `url()`.
+  static const _imageFunctions = {
+    'url',
+    'src',
+    'image-set',
+    '-webkit-image-set',
+    'image',
+    '-webkit-image',
+    'cross-fade',
+    '-webkit-cross-fade',
+  };
 
   /// Attributes kept by a serialize-safe sanitizer: presentational and
   /// structural HTML attributes, `aria-*` and `data-*`. URL-bearing ones
