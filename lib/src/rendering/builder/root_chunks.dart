@@ -30,6 +30,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../../config/html_image_request.dart' show HtmlImageKind;
 import '../../config/html_render_config.dart';
 import '../../css/css_length.dart';
 import '../../css/html_style.dart';
@@ -1084,9 +1085,11 @@ class HtmlRootChunkBuilder {
 
   /// Starts loading every image the whole message would request when
   /// built, without building it: the `<img>` elements of the rendered
-  /// subtree (built alone, as the image handler builds them) and the CSS
-  /// backgrounds of rendered boxes. Hidden subtrees and closed `<details>`
-  /// are skipped. Returns the recognizers the image builds created.
+  /// subtree (built alone, as the image handler builds them; the sanitizer
+  /// turned `<video poster>` into one), the CSS backgrounds of rendered
+  /// boxes and the `list-style-image` markers of list items. Hidden
+  /// subtrees and closed `<details>` are skipped. Returns the recognizers
+  /// the image builds created.
   List<GestureRecognizer> prefetchImages(dom.Element body) {
     final resolver = session.resolver;
     final before = session.recognizers.length;
@@ -1112,6 +1115,18 @@ class HtmlRootChunkBuilder {
           resolveUrl: (url) => session
               .resolveCssImageRequest(url, element: element, style: style)
               .provider,
+        );
+      }
+      // The list handler resolves a marker image whatever the visibility.
+      final marker = style.listStyleImage;
+      if (style.display == CssDisplay.listItem &&
+          marker != null &&
+          marker != 'none') {
+        session.resolveCssImageRequest(
+          marker,
+          kind: HtmlImageKind.listMarker,
+          element: element,
+          style: style,
         );
       }
       final inherited = style.inheritedOnly();

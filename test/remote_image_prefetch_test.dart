@@ -51,7 +51,8 @@ const _allowed = HtmlRenderConfig(
 );
 
 /// 200 paragraphs with an image at the top, in the middle, at the end and
-/// in a hidden block (never requested), plus a CSS background deep down.
+/// in a hidden block (never requested), plus a CSS background and a list
+/// marker image deep down.
 String _message(int port) {
   String img(String name) =>
       '<p><img src="http://127.0.0.1:$port/$name.png" width="20" '
@@ -64,7 +65,9 @@ String _message(int port) {
       parts.add(
         '<div style="display:none">${img('hidden')}</div>'
         '<div style="background:url(http://127.0.0.1:$port/bg.png);'
-        'height:30px">Banner</div>',
+        'height:30px">Banner</div>'
+        '<ul style="list-style-image:url(http://127.0.0.1:$port/marker.png)">'
+        '<li>Marked item</li></ul>',
       );
     }
   }
@@ -115,15 +118,16 @@ void main() {
     expect(SliverHtmlEmail.debugLastPlanChunks, greaterThan(100));
     // The images of chunks far below are not built...
     expect(find.textContaining('Paragraph 150 '), findsNothing);
-    await _settle(tester, () => server.paths.length >= 4);
+    await _settle(tester, () => server.paths.length >= 5);
     // ...but every image the whole message shows was requested, once.
     expect(server.paths.toSet(), {
       '/top.png',
       '/middle.png',
       '/end.png',
       '/bg.png',
+      '/marker.png',
     });
-    expect(server.paths, hasLength(4));
+    expect(server.paths, hasLength(5));
 
     // Scrolling through builds the chunks; their images use the bytes
     // already fetched.
@@ -141,7 +145,7 @@ void main() {
     final images = find.byType(RawImage).evaluate().toList();
     expect(images, isNotEmpty);
     expect((images.last.widget as RawImage).image, isNotNull);
-    expect(server.paths, hasLength(4));
+    expect(server.paths, hasLength(5));
     // Closes the shared client and its idle connections.
     debugResetHtmlImageNetwork();
   });
