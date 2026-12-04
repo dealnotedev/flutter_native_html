@@ -184,6 +184,54 @@ class SliverHtmlEmail extends StatefulWidget {
   State<SliverHtmlEmail> createState() => _SliverHtmlEmailState();
 }
 
+/// What a controller reaches through the state of a [SliverHtmlEmail]
+/// (`GlobalKey<State<SliverHtmlEmail>>.currentState`): the message and its
+/// chunks, for find, fragment navigation and the content size. Internal.
+///
+/// Find searches [document] (built or not); a match or a fragment target
+/// is shown with [revealNode], which builds the chunk that holds it (and
+/// the chunks its leading gap needs) and scrolls it into view.
+@internal
+abstract interface class HtmlSliverChunkAccess {
+  /// The message, once it is parsed or prepared (an unreached message has
+  /// none).
+  ParsedEmail? get document;
+
+  /// The chunks the message is built in now: 0 before it is shown, 1 for a
+  /// message built as one piece.
+  int get chunkCount;
+
+  /// The chunk that builds [node] of [document]; 0 for a message built as
+  /// one piece or not planned yet, null for a node that is not rendered.
+  int? chunkIndexOf(dom.Node node);
+
+  /// Lays chunk [index] out and scrolls the enclosing scroll view to show
+  /// it, aligned as [Scrollable.ensureVisible] aligns (0: its top at the
+  /// top of the viewport, 0.5: centred, 1: its bottom at the bottom), as
+  /// far as the scroll extent allows. Chunks before it whose extents were
+  /// estimated are laid out on the way, so the scroll offset is exact when
+  /// the future completes. Completes once the frames it needed were laid
+  /// out (in a test, pump until it completes).
+  Future<void> revealChunk(int index, {double alignment = 0});
+
+  /// Reveals the chunk of [node] ([chunkIndexOf]), planning the message
+  /// first when it was not. Completes with whether [node] is rendered.
+  Future<bool> revealNode(dom.Node node, {double alignment = 0});
+
+  /// The render box of chunk [index] while it is laid out (on screen, in
+  /// the cache extent or kept alive), else null.
+  RenderBox? chunkBox(int index);
+
+  /// The sliver's scroll extent: the message's height once it is laid out,
+  /// an estimate before (null before the first layout).
+  double? get scrollExtent;
+
+  /// Builds the message's chunks again (for example after the find
+  /// highlights changed): the message is planned again, reusing its
+  /// cascade.
+  void rebuildChunks();
+}
+
 typedef _Reach = ({double width, bool prepare, bool reached});
 
 /// One plan of the message: its build session, its chunks and the chunk
@@ -247,6 +295,17 @@ class _Plan {
     return extent / weight;
   }
 
+  /// The estimated start of chunk [index] within the message.
+  double startOf(int index) {
+    final per = _perWeight;
+    final end = math.min(index, plan.leaves.length);
+    var start = 0.0;
+    for (var i = 0; i < end; i++) {
+      start += extents[i] ?? (plan.leaves[i].weight + 1) * per;
+    }
+    return start;
+  }
+
   /// The chunk estimated at [offset] and its estimated start.
   (int, double) chunkAt(double offset) {
     final per = _perWeight;
@@ -262,7 +321,8 @@ class _Plan {
 }
 
 class _SliverHtmlEmailState extends State<SliverHtmlEmail>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver
+    implements HtmlSliverChunkAccess {
   late final _engine = HtmlDocumentEngine(
     config: () => widget.config,
     mounted: () => mounted,
@@ -518,8 +578,9 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     final callback = (_widgetInputs, reach);
     if (callback == _lastCallback) _engine.invalidate();
     _lastCallback = callback;
+    _shown = null;
     if (!reach.prepare) return const _Nothing();
-    final document = _document(context, reach.width);
+    final document = _lastDocument = _document(context, reach.width);
     if (!reach.reached) return const _Nothing();
     if (_pending) {
       final builder =
@@ -545,6 +606,7 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
         ),
       );
     }
+    _shown = document;
     final previous = _plan;
     _engine.update(
       context,
@@ -889,6 +951,124 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     _scheduleUsage();
   }
 
+  // --- Chunk access (controller) ---
+
+  /// The message last read by the layout callback.
+  ParsedEmail? _lastDocument;
+
+  /// The message built by the last layout callback (null while it shows
+  /// nothing, a placeholder or a failure).
+  ParsedEmail? _shown;
+
+  /// The chunk views inflated now, by index.
+  final _views = <int, _ChunkViewState>{};
+
+  _RenderDeferredMessage? get _sliver {
+    if (!mounted) return null;
+    final sliver = context.findRenderObject();
+    return sliver is _RenderDeferredMessage ? sliver : null;
+  }
+
+  @override
+  ParsedEmail? get document =>
+      _lastDocument ?? _source?.email ?? widget.prepared?.email;
+
+  @override
+  int get chunkCount {
+    if (_shown == null) return 0;
+    return _plan?.plan.length ?? 1;
+  }
+
+  @override
+  int? chunkIndexOf(dom.Node node) {
+    final root = document?.root;
+    if (root == null) return null;
+    if (!identical(_topOf(node), _topOf(root))) return null;
+    final plan = _plan;
+    if (plan == null) return 0;
+    return plan.plan.chunkIndexOf(node);
+  }
+
+  static dom.Node _topOf(dom.Node node) {
+    var top = node;
+    for (var parent = top.parent; parent != null; parent = parent.parent) {
+      top = parent;
+    }
+    return top;
+  }
+
+  @override
+  RenderBox? chunkBox(int index) {
+    final plan = _plan;
+    if (plan == null || plan.builder == null) {
+      if (index != 0 || _shown == null) return null;
+      final adapter = _sliver?.child;
+      final box = adapter is RenderSliverSingleBoxAdapter
+          ? adapter.child
+          : null;
+      return box != null && box.attached && box.hasSize ? box : null;
+    }
+    final view = _views[index];
+    if (view == null || !view.mounted) return null;
+    final box = view.context.findRenderObject();
+    return box is RenderBox && box.attached && box.hasSize ? box : null;
+  }
+
+  @override
+  double? get scrollExtent => _sliver?.geometry?.scrollExtent;
+
+  @override
+  void rebuildChunks() {
+    if (!mounted) return;
+    _engine.invalidate();
+    setState(() => _epoch++);
+  }
+
+  @override
+  Future<void> revealChunk(int index, {double alignment = 0}) async {
+    // Each round lays out the frame the scroll offset moved to; estimates
+    // before the chunk are replaced (and the offset corrected) on the way.
+    for (var round = 0; round < 8; round++) {
+      final sliver = _sliver;
+      if (!mounted || sliver == null || !sliver.attached) return;
+      final position = Scrollable.maybeOf(context)?.position;
+      final viewport = RenderAbstractViewport.maybeOf(sliver);
+      if (position == null || viewport == null) return;
+      final box = chunkBox(index);
+      final double target;
+      if (box != null) {
+        target = viewport.getOffsetToReveal(box, alignment).offset;
+      } else {
+        final start = viewport.getOffsetToReveal(sliver, 0).offset;
+        final plan = _plan;
+        final within = plan == null || plan.builder == null
+            ? 0.0
+            : plan.startOf(index);
+        target = start + within - alignment * position.viewportDimension;
+      }
+      final clamped = target
+          .clamp(position.minScrollExtent, position.maxScrollExtent)
+          .toDouble();
+      if (box != null && (clamped - position.pixels).abs() < 0.5) return;
+      position.jumpTo(clamped);
+      await SchedulerBinding.instance.endOfFrame;
+    }
+  }
+
+  @override
+  Future<bool> revealNode(dom.Node node, {double alignment = 0}) async {
+    for (var round = 0; round < 3; round++) {
+      final index = chunkIndexOf(node);
+      if (index == null) return false;
+      final planned = _plan;
+      await revealChunk(index, alignment: alignment);
+      if (!mounted) return false;
+      // Revealing an unplanned message planned it: find the chunk again.
+      if (identical(_plan, planned) && chunkBox(index) != null) return true;
+    }
+    return chunkIndexOf(node) != null;
+  }
+
   // --- Usage ---
 
   HtmlMemoryUsage? _usage;
@@ -1083,11 +1263,15 @@ class _ChunkViewState extends State<_ChunkView>
   void initState() {
     super.initState();
     widget.state._mountedChunk(widget.plan, index, true);
+    widget.state._views[index] = this;
     _visited = widget.state._admitVisited(this);
   }
 
   @override
   void dispose() {
+    if (identical(widget.state._views[index], this)) {
+      widget.state._views.remove(index);
+    }
     widget.state._visited.remove(this);
     widget.state._mountedChunk(widget.plan, index, false);
     super.dispose();

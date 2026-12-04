@@ -200,19 +200,37 @@ final class HtmlRootChunkPlan {
 
   /// The chunk that holds [node], or null when it is not rendered (hidden,
   /// outside the body).
+  ///
+  /// A frame's own element (or a node between its leaves) maps to the
+  /// frame's first chunk.
   int? chunkIndexOf(dom.Node node) {
     if (!chunked) return 0;
-    for (var i = 0; i < leaves.length; i++) {
-      for (final root in leaves[i].nodes) {
-        dom.Node? current = node;
-        while (current != null) {
-          if (identical(current, root)) return i;
-          current = current.parent;
-        }
-      }
+    final chunks = _chunkByNode;
+    for (dom.Node? current = node; current != null; current = current.parent) {
+      final index = chunks[current];
+      if (index != null) return index;
     }
     return null;
   }
+
+  /// The leaves' top nodes and the frames' elements, with their chunks.
+  late final Map<dom.Node, int> _chunkByNode = () {
+    final chunks = Map<dom.Node, int>.identity();
+    for (var i = 0; i < leaves.length; i++) {
+      for (final node in leaves[i].nodes) {
+        chunks[node] = i;
+      }
+    }
+    final pending = <HtmlChunkFrame>[?body];
+    while (pending.isNotEmpty) {
+      final frame = pending.removeLast();
+      if (frame.firstChunk >= 0) {
+        chunks.putIfAbsent(frame.element, () => frame.firstChunk);
+      }
+      pending.addAll(frame.items.whereType<HtmlChunkFrame>());
+    }
+    return chunks;
+  }();
 
   /// The deepest nesting of frames the planner expands.
   static const int maxFrameDepth = 16;

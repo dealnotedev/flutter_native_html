@@ -4,6 +4,8 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
+import 'package:flutter_native_html/src/widget/sliver_html_email.dart'
+    show HtmlSliverChunkAccess;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:html/dom.dart' as dom;
 
@@ -273,5 +275,92 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(SliverHtmlEmail.debugPlanCount, greaterThan(light));
+  });
+
+  /// Pumps frames until [future] completes.
+  Future<T> pumpUntil<T>(WidgetTester tester, Future<T> future) async {
+    var done = false;
+    future.whenComplete(() => done = true).ignore();
+    for (var i = 0; i < 40 && !done; i++) {
+      await tester.pump();
+    }
+    expect(done, isTrue);
+    return future;
+  }
+
+  testWidgets('a node deep in the message is found and revealed', (
+    tester,
+  ) async {
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      _thread(SliverHtmlEmail(html: _paragraphs(2000)), controller: controller),
+    );
+    final access = _state(tester) as HtmlSliverChunkAccess;
+    expect(access.chunkCount, 2000);
+    final paragraphs = access.document!.root.querySelectorAll('p');
+    final target = paragraphs[1500];
+    expect(access.chunkIndexOf(target), 1500);
+    // The text inside maps to its paragraph's chunk; a node of another
+    // document to none.
+    expect(access.chunkIndexOf(target.nodes.first), 1500);
+    expect(access.chunkIndexOf(dom.Element.tag('p')), isNull);
+    expect(access.chunkBox(1500), isNull);
+
+    expect(await pumpUntil(tester, access.revealNode(target)), isTrue);
+    final box = access.chunkBox(1500)!;
+    // Its top is at the top of the viewport.
+    expect(box.localToGlobal(Offset.zero).dy, closeTo(0, 0.5));
+    expect(find.textContaining('Paragraph 1500 '), findsOneWidget);
+    expect(find.textContaining('Paragraph 1400 '), findsNothing);
+    expect(access.scrollExtent, greaterThan(controller.offset));
+
+    // Centred, going back up.
+    await pumpUntil(tester, access.revealChunk(20, alignment: 0.5));
+    final centred = access.chunkBox(20)!;
+    // Centred as Scrollable.ensureVisible centres: half the space the
+    // 600 px viewport leaves around it above it.
+    expect(
+      centred.localToGlobal(Offset.zero).dy,
+      closeTo((600 - centred.size.height) / 2, 0.5),
+    );
+  });
+
+  testWidgets('an unreached message is reached by revealing it; a message '
+      'built in one piece is one chunk', (tester) async {
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    final key = GlobalKey<State<SliverHtmlEmail>>();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Material(
+          child: CustomScrollView(
+            controller: controller,
+            slivers: [
+              const SliverToBoxAdapter(child: SizedBox(height: 5000)),
+              SliverHtmlEmail(
+                key: key,
+                html: _paragraphs(5),
+                config: const HtmlRenderConfig(
+                  overflow: HtmlOverflowStrategy.fitToWidth,
+                ),
+              ),
+              const SliverToBoxAdapter(child: SizedBox(height: 1000)),
+            ],
+          ),
+        ),
+      ),
+    );
+    final access = key.currentState! as HtmlSliverChunkAccess;
+    // Not reached: not parsed, nothing to show.
+    expect(access.document, isNull);
+    expect(access.chunkCount, 0);
+    await pumpUntil(tester, access.revealChunk(0));
+    expect(access.chunkCount, 1);
+    final target = access.document!.root.querySelectorAll('p')[3];
+    expect(access.chunkIndexOf(target), 0);
+    final box = access.chunkBox(0)!;
+    expect(box.localToGlobal(Offset.zero).dy, closeTo(0, 0.5));
+    expect(find.textContaining('Paragraph 4 '), findsOneWidget);
   });
 }
