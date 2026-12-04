@@ -9,7 +9,9 @@ import 'package:flutter_test/flutter_test.dart';
 // Link activation (a tap, a click, a screen reader's tap) through
 // HtmlLinkCallbacks.onActivate, which reports whether the host handled
 // it; links into the message navigate through the view's fragment
-// navigator (installed by the controller; faked here).
+// navigator (the view's own, faked here through the debug override).
+// With followFragmentLinks: false, as in a browser that does not scroll,
+// links into the message reach onTap.
 
 class _FakeNavigator implements HtmlFragmentNavigator {
   final calls = <String>[];
@@ -165,14 +167,17 @@ void main() {
     expect(tapped.single.url, 'https://example.com/out');
   });
 
-  testWidgets('without a navigator onTap gets the fragment link', (
+  testWidgets('without following fragment links onTap gets them', (
     tester,
   ) async {
     final tapped = <HtmlLinkInfo>[];
     await _pump(
       tester,
       _toc,
-      HtmlRenderConfig(links: HtmlLinkCallbacks(onTap: tapped.add)),
+      HtmlRenderConfig(
+        links: HtmlLinkCallbacks(onTap: tapped.add),
+        followFragmentLinks: false,
+      ),
     );
     await _tapText(tester, 'Jump');
     expect(tapped.single.url, '#sec');
@@ -202,7 +207,10 @@ void main() {
       '<a href="#TOP">D</a> <a href="#missing">E</a> '
       '<a href="#caf%C3%A9">F</a> <a href="#%E0%A4">G</a></p>'
       '<div id="byid">x</div><a name="byname">y</a><p id="café">z</p>',
-      HtmlRenderConfig(links: HtmlLinkCallbacks(onTap: tapped.add)),
+      HtmlRenderConfig(
+        links: HtmlLinkCallbacks(onTap: tapped.add),
+        followFragmentLinks: false,
+      ),
     );
     for (final text in ['A', 'B', 'C', 'D', 'E', 'F', 'G']) {
       await _tapText(tester, text);
@@ -238,6 +246,7 @@ void main() {
       HtmlRenderConfig(
         baseUri: Uri.parse('https://mail.example/m/1'),
         links: HtmlLinkCallbacks(onTap: tapped.add),
+        followFragmentLinks: false,
       ),
     );
     await _tapText(tester, 'Here');

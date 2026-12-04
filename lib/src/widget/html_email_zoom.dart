@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show internal;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
@@ -8,6 +9,12 @@ import '../config/html_render_config.dart';
 
 /// Reads and resets the pinch-zoom state of an [HtmlEmailView] that has
 /// [HtmlRenderConfig.zoom] set. One controller drives one view.
+///
+/// The view uses [HtmlEmailView.zoomController] when it is set, else the
+/// `zoom` of its `HtmlEmailController`, else a controller of its own. A
+/// controller the host passes (directly or through an
+/// `HtmlEmailController`) is not reset for a new message; the view's own
+/// one is.
 class HtmlZoomController extends ChangeNotifier {
   HtmlZoomConfig? _config;
   double? _scale;
@@ -37,6 +44,26 @@ class HtmlZoomController extends ChangeNotifier {
     return config == null
         ? scale
         : scale.clamp(config.minScale, config.maxScale).toDouble();
+  }
+
+  /// The zoomed view this controller drives; null while there is none.
+  _HtmlEmailZoomState? _panner;
+
+  /// Pans the zoomed message to [offsetX] (clamped to the zoomed width),
+  /// over [duration] with [curve] (a jump for [Duration.zero]). Internal:
+  /// the view reveals find matches and fragment targets with it.
+  @internal
+  Future<void> panTo(
+    double offsetX, {
+    Duration duration = Duration.zero,
+    Curve curve = Curves.easeInOut,
+  }) {
+    final panner = _panner;
+    if (panner == null) {
+      _set(_scale, offsetX < 0 ? 0 : offsetX);
+      return Future.value();
+    }
+    return panner._panTo(offsetX, duration, curve);
   }
 
   void _set(double? scale, double offsetX) {
@@ -125,6 +152,25 @@ class _HtmlEmailZoomState extends State<HtmlEmailZoom>
     super.initState();
     _controller._configure(widget.config);
     _controller.addListener(_changed);
+    _controller._panner = this;
+  }
+
+  /// Pans to [offsetX] for a reveal (see [HtmlZoomController.panTo]).
+  Future<void> _panTo(double offsetX, Duration duration, Curve curve) {
+    final scale = _controller.scale;
+    final target = _clampOffset(offsetX, scale);
+    _cancelZoomFrame();
+    _fling.stop();
+    if (duration == Duration.zero || target == _controller.offsetX) {
+      _controller._set(scale, target);
+      return Future.value();
+    }
+    _flingScale = scale;
+    _fling.value = _controller.offsetX;
+    return _fling
+        .animateTo(target, duration: duration, curve: curve)
+        .orCancel
+        .then<void>((_) {}, onError: (Object _) {});
   }
 
   @override
@@ -134,6 +180,8 @@ class _HtmlEmailZoomState extends State<HtmlEmailZoom>
     if (!identical(old, _controller)) {
       old?.removeListener(_changed);
       _controller.addListener(_changed);
+      if (identical(old?._panner, this)) old!._panner = null;
+      _controller._panner = this;
     }
     if (!identical(old, _controller) || oldWidget.config != widget.config) {
       _cancelZoomFrame();
@@ -146,6 +194,7 @@ class _HtmlEmailZoomState extends State<HtmlEmailZoom>
   void dispose() {
     _cancelZoomFrame();
     _fling.dispose();
+    if (identical(_controller._panner, this)) _controller._panner = null;
     _controller.removeListener(_changed);
     _internal?.dispose();
     super.dispose();
@@ -356,6 +405,7 @@ class _HtmlEmailZoomState extends State<HtmlEmailZoom>
         scale: _controller.scale,
         offsetX: _controller.offsetX,
         onViewportChanged: _reconcileViewport,
+        onRevealPan: _panTo,
         // Zoom and pan frames only change the transform: the message's own
         // display list is recorded once and reused.
         child: RepaintBoundary(child: widget.child),
@@ -442,32 +492,137 @@ class _EmailZoomBox extends SingleChildRenderObjectWidget {
     required this.scale,
     required this.offsetX,
     required this.onViewportChanged,
+    required this.onRevealPan,
     super.child,
   });
 
   final double scale;
   final double offsetX;
   final VoidCallback onViewportChanged;
+  final _RevealPan onRevealPan;
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _RenderEmailZoom(scale, offsetX, onViewportChanged);
+      _RenderEmailZoom(scale, offsetX, onViewportChanged)
+        ..onRevealPan = onRevealPan;
 
   @override
   void updateRenderObject(BuildContext context, RenderObject renderObject) {
     (renderObject as _RenderEmailZoom)
       ..scale = scale
       ..offsetX = offsetX
-      ..onViewportChanged = onViewportChanged;
+      ..onViewportChanged = onViewportChanged
+      ..onRevealPan = onRevealPan;
   }
+}
+
+typedef _RevealPan =
+    Future<void> Function(double offsetX, Duration duration, Curve curve);
+
+/// The pinch-zoomed body of a view, as a reveal (a find match, a fragment
+/// target, `showOnScreen`) sees it. Internal.
+@internal
+abstract interface class HtmlZoomRevealBox implements RenderBox {
+  /// The zoom factor.
+  double get revealScale;
+
+  /// How far the zoomed body is panned from its left edge.
+  double get revealOffsetX;
+
+  /// Pans so that [rect] (in the coordinates of the unscaled body) shows:
+  /// not at all when it is fully visible, else centred ([center]) or with
+  /// its left edge at the view's left edge, clamped to the zoomed width.
+  /// Returns the new pan offset.
+  double revealHorizontally(
+    Rect rect, {
+    required bool center,
+    Duration duration = Duration.zero,
+    Curve curve = Curves.easeInOut,
+  });
 }
 
 /// Lays the body out at the host's width, paints it scaled and panned, and
 /// reports the scaled height so the host's scroll view grows with the zoom.
-class _RenderEmailZoom extends RenderProxyBox {
+class _RenderEmailZoom extends RenderProxyBox implements HtmlZoomRevealBox {
   _RenderEmailZoom(this._scale, this._offsetX, this.onViewportChanged);
 
   VoidCallback onViewportChanged;
+  _RevealPan? onRevealPan;
+
+  @override
+  double get revealScale => _scale;
+
+  @override
+  double get revealOffsetX => _paintOffset;
+
+  @override
+  double revealHorizontally(
+    Rect rect, {
+    required bool center,
+    Duration duration = Duration.zero,
+    Curve curve = Curves.easeInOut,
+  }) {
+    final current = _paintOffset;
+    if (!hasSize) return current;
+    final left = rect.left * _scale;
+    final right = rect.right * _scale;
+    final width = size.width;
+    if (left >= current - 0.5 && right <= current + width + 0.5) {
+      return current;
+    }
+    final wanted = center ? (left + right) / 2 - width / 2 : left;
+    final target = wanted.clamp(0.0, maxOffsetAtScale(_scale)).toDouble();
+    if (target != current) onRevealPan?.call(target, duration, curve);
+    return target;
+  }
+
+  /// Pans to show the requested rect inside the zoomed body (keyboard
+  /// focus, accessibility), then asks the ancestors to show it where it
+  /// lands.
+  @override
+  void showOnScreen({
+    RenderObject? descendant,
+    Rect? rect,
+    Duration duration = Duration.zero,
+    Curve curve = Curves.ease,
+  }) {
+    final child = this.child;
+    if (descendant == null ||
+        identical(descendant, this) ||
+        child == null ||
+        !hasSize) {
+      super.showOnScreen(
+        descendant: descendant,
+        rect: rect,
+        duration: duration,
+        curve: curve,
+      );
+      return;
+    }
+    final local = MatrixUtils.transformRect(
+      descendant.getTransformTo(child),
+      rect ?? descendant.paintBounds,
+    );
+    final offset = revealHorizontally(
+      local,
+      center: false,
+      duration: duration,
+      curve: curve,
+    );
+    final shown = Rect.fromLTRB(
+      local.left * _scale - offset,
+      local.top * _scale,
+      local.right * _scale - offset,
+      local.bottom * _scale,
+    );
+    super.showOnScreen(
+      descendant: this,
+      rect: shown,
+      duration: duration,
+      curve: curve,
+    );
+  }
+
   bool _reconcileScheduled = false;
 
   double _scale;

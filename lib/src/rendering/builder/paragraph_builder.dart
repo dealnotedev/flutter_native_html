@@ -64,6 +64,13 @@ class ParagraphAssembler {
   /// The widget for one run of inline results, or null when the run creates
   /// no line box (it is empty or only collapsible white space).
   Widget? build(List<InlineResult> buffer) {
+    final paragraph = _build(buffer);
+    // Inline fragment targets are recorded as their paragraph.
+    session.fragmentTargets?.paragraphBuilt(buffer, paragraph);
+    return paragraph;
+  }
+
+  Widget? _build(List<InlineResult> buffer) {
     final preserveWs = preserveWhitespace;
     // Generic inline elements are represented by nested TextSpans. An empty
     // formatting node such as `<em></em>` therefore still reaches this

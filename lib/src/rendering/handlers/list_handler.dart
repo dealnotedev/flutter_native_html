@@ -16,6 +16,7 @@ import '../layout/dry_baseline.dart';
 import '../layout/list_item.dart';
 import '../text_wrapping.dart';
 import 'list_item_ordinals.dart';
+import '../../widget/controller/find_exclusion.dart';
 
 /// Renders lists (`<ul>`, `<ol>`, `<menu>`, `<dir>`) and list items: `<li>`
 /// and any element of `display: list-item`.
@@ -245,17 +246,20 @@ class _ItemMarker {
     final rtl = style.textDirection == TextDirection.rtl;
     final Widget fallback = switch (kind) {
       null => const SizedBox.shrink(),
+      // Neither copied nor found: the marker is not the message's text.
       CssTextMarker(:final text) => SelectionContainer.disabled(
-        child: Text(
-          text,
-          style: _markerTextStyle(style),
-          strutStyle: strutFor(style, TextLeadingDistribution.even),
-          textHeightBehavior: const TextHeightBehavior(
-            leadingDistribution: TextLeadingDistribution.even,
+        child: HtmlFindExclusion(
+          child: Text(
+            text,
+            style: _markerTextStyle(style),
+            strutStyle: strutFor(style, TextLeadingDistribution.even),
+            textHeightBehavior: const TextHeightBehavior(
+              leadingDistribution: TextLeadingDistribution.even,
+            ),
+            textDirection: style.textDirection ?? TextDirection.ltr,
+            softWrap: false,
+            maxLines: 1,
           ),
-          textDirection: style.textDirection ?? TextDirection.ltr,
-          softWrap: false,
-          maxLines: 1,
         ),
       ),
       CssSymbolMarker(:final symbol) => _SymbolMarker(

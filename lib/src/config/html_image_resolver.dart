@@ -121,6 +121,17 @@ abstract class HtmlImageResolver {
   /// [HtmlImageResolverDocumentScope.forDocument]). False by default: a
   /// custom resolver may answer differently for equal requests.
   bool get cachesResolutions => false;
+
+  /// The resolver to use once the reader agreed to load this message's
+  /// remote images (`HtmlEmailController.loadRemoteImages`), or null (the
+  /// default) when this resolver cannot load them.
+  ///
+  /// [DefaultHtmlImageResolver] returns a copy that allows remote images
+  /// and keeps every other rule of its policy (https only, blocked hosts,
+  /// private networks, trackers, the proxy and the byte cache). A custom
+  /// resolver that wraps another one can forward to it; one that never
+  /// loads remote images keeps the default.
+  HtmlImageResolver? allowingRemoteImages() => null;
 }
 
 /// Document-local resolvers.
@@ -233,6 +244,7 @@ class DefaultHtmlImageResolver extends HtmlImageResolver {
   /// [HtmlRemoteImageMode.allow], keeping every other rule (https only,
   /// blocked hosts, private networks, trackers, the proxy and the byte
   /// cache).
+  @override
   DefaultHtmlImageResolver allowingRemoteImages() => copyWith(
     allowRemoteImages: true,
     remoteImages: effectiveRemoteImages.copyWith(

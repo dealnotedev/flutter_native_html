@@ -95,6 +95,10 @@ typedef HtmlErrorWidgetBuilder =
 typedef HtmlContentLimitBuilder =
     Widget Function(BuildContext context, HtmlContentLimitException exception);
 
+/// Called with the size the message lays out at (see
+/// [HtmlRenderConfig.onContentSizeChanged]).
+typedef HtmlContentSizeCallback = void Function(Size size);
+
 /// How the message body responds to the application's appearance.
 enum HtmlEmailColorMode {
   /// Use author dark styles, adapt simple text mail, preserve complex mail.
@@ -143,6 +147,37 @@ enum HtmlOverflowStrategy {
   /// Lay the message out at the view's width and let the user pan
   /// horizontally across content that overflows it.
   horizontalScroll,
+
+  /// Lay the message out at the view's width and clip it to the view, like
+  /// [clip], but let the block-level boxes whose content is wider than the
+  /// space they get scroll horizontally on their own, as a browser's
+  /// `overflow-x: auto` boxes do.
+  ///
+  /// The candidates are `<pre>` and blocks whose computed `white-space` is
+  /// `pre` or `nowrap`, tables (`<table>`, `display: table`), blocks with an
+  /// authored `overflow-x` (or `overflow`) of `auto` or `scroll`, and
+  /// blocks with a fixed pixel width. A candidate lays its content out at
+  /// the larger of the space it gets, its content's min-content width and
+  /// its declared fixed width, and counts as zero wide for the boxes around
+  /// it, so they keep the width they have under [clip]: a wide `<pre>`
+  /// inside a 100% wrapper table scrolls alone, and the innermost
+  /// overflowing box is the one that scrolls. Floats, flex columns and
+  /// inline tables are not candidates, and margins stay outside the
+  /// scroller (margin collapsing is unchanged).
+  ///
+  /// A candidate whose content fits lays out exactly as under [clip] and
+  /// claims no gestures, so a host `PageView` swipe across it still pages.
+  /// One that overflows pans with the devices the ambient `ScrollBehavior`
+  /// lets drag (touch, stylus and trackpad by default; a mouse drag still
+  /// selects text) and with horizontal wheel or trackpad scrolling. When a
+  /// block scroller reaches its edge, the drag does not continue into the
+  /// pinch-zoom pan or a host pager. Selection, copying, links and
+  /// `HtmlEmailController.find` (which scrolls a match into view) work
+  /// inside block scrollers.
+  ///
+  /// The clip is extended vertically by the ink of inline boxes, like
+  /// [clip]'s.
+  scrollableBlocks,
 }
 
 /// Pinch-to-zoom of the message body (see [HtmlRenderConfig.zoom]).
@@ -251,7 +286,7 @@ class HtmlSelectionConfig {
 /// [onImageLongPress], [onImageSecondaryTap], [onImageError],
 /// [onImageReport], [blockedImageInfoBuilder], [imageErrorBuilder],
 /// [imageLoadingBuilder], [svgBuilder], [onColorDecision],
-/// [onError], [onRenderReport], [errorBuilder],
+/// [onError], [onRenderReport], [onContentSizeChanged], [errorBuilder],
 /// [contentLimitBuilder], the selection callbacks and the deprecated
 /// [onLinkTap], [onImageTap] and [blockedImageBuilder]) are compared by
 /// presence only, so a new closure never rebuilds the message: the view
@@ -274,6 +309,7 @@ class HtmlRenderConfig {
     @Deprecated('Use links: HtmlLinkCallbacks(onTap: ...) instead.')
     this.onLinkTap,
     this.linkHitArea = HtmlLinkHitArea.borderBox,
+    this.followFragmentLinks = true,
     this.baseUri,
     this.onImageInfoTap,
     @Deprecated(
@@ -339,6 +375,7 @@ class HtmlRenderConfig {
     this.zoom,
     this.onError,
     this.onRenderReport,
+    this.onContentSizeChanged,
     this.errorBuilder,
     this.contentLimitBuilder,
     this.contentLimitMessage = 'Email content is too large to render.',
@@ -447,6 +484,25 @@ class HtmlRenderConfig {
   /// Before this option, button cells were always tappable across the
   /// cell; set [HtmlLinkHitArea.buttonCells] to keep that.
   final HtmlLinkHitArea linkHitArea;
+
+  /// Whether a tap on a link into the message (`<a href="#section">`, see
+  /// [HtmlLinkInfo.fragment]) scrolls the view to its target, as a browser
+  /// does. True by default.
+  ///
+  /// When true and the fragment names an element the message renders (an
+  /// `id`, else an `<a name>`; `''` and `top` mean the top of the message),
+  /// the view scrolls there and neither [HtmlLinkCallbacks.onTap] nor the
+  /// deprecated [onLinkTap] is called; such links are tappable (with a
+  /// click cursor) even when the host set no link callbacks. A fragment
+  /// without a rendered target reaches the host as before. Long presses,
+  /// secondary clicks and hovering are unchanged. With
+  /// [HtmlLinkCallbacks.onActivate], the host decides first and a `false`
+  /// result scrolls.
+  ///
+  /// False leaves every fragment tap to the host, which may still scroll
+  /// with `HtmlEmailController.scrollToFragment`. Navigation only scrolls:
+  /// it never calls the host or opens a URL. Compared by value.
+  final bool followFragmentLinks;
 
   /// The message's own URL, such as the MIME part's `Content-Location` or
   /// `Content-Base`; null (the default) when it has none.
@@ -925,6 +981,24 @@ class HtmlRenderConfig {
   /// ```
   final HtmlRenderReportCallback? onRenderReport;
 
+  /// Called after a frame in which the size the view lays its content out
+  /// at changed: first after the first layout, then when a width change,
+  /// an image that resizes the message or an expanded quote changes it.
+  /// Never called for an equal size or for a pinch zoom (the size is the
+  /// one at zoom scale 1), and never during build, layout or paint, so it
+  /// may call `setState`.
+  ///
+  /// The size is the one [HtmlRenderReport.contentSize] reports: the
+  /// message after `HtmlOverflowStrategy.fitToWidth` scaling, without
+  /// [fallbackHorizontalPadding]; content panned sideways by
+  /// `HtmlOverflowStrategy.horizontalScroll` or a block scroller is not
+  /// counted. The error and content-limit fallbacks report their own size.
+  /// `HtmlEmailController.contentSize` holds the same value.
+  ///
+  /// Read when it is called and compared by presence only, like the other
+  /// callbacks: a new closure never rebuilds the message.
+  final HtmlContentSizeCallback? onContentSizeChanged;
+
   /// Builds the replacement for a message that failed to render. Null shows
   /// the message's plain text.
   final HtmlErrorWidgetBuilder? errorBuilder;
@@ -964,6 +1038,7 @@ class HtmlRenderConfig {
     HtmlLinkTapCallback? onLinkTap,
     bool clearOnLinkTap = false,
     HtmlLinkHitArea? linkHitArea,
+    bool? followFragmentLinks,
     Uri? baseUri,
     bool clearBaseUri = false,
     HtmlImageInfoTapCallback? onImageInfoTap,
@@ -1052,6 +1127,8 @@ class HtmlRenderConfig {
     bool clearOnError = false,
     HtmlRenderReportCallback? onRenderReport,
     bool clearOnRenderReport = false,
+    HtmlContentSizeCallback? onContentSizeChanged,
+    bool clearOnContentSizeChanged = false,
     HtmlErrorWidgetBuilder? errorBuilder,
     bool clearErrorBuilder = false,
     HtmlContentLimitBuilder? contentLimitBuilder,
@@ -1078,6 +1155,7 @@ class HtmlRenderConfig {
       // ignore: deprecated_member_use_from_same_package
       onLinkTap: pick(onLinkTap, this.onLinkTap, clearOnLinkTap),
       linkHitArea: linkHitArea ?? this.linkHitArea,
+      followFragmentLinks: followFragmentLinks ?? this.followFragmentLinks,
       baseUri: pick(baseUri, this.baseUri, clearBaseUri),
       onImageInfoTap: pick(
         onImageInfoTap,
@@ -1215,6 +1293,11 @@ class HtmlRenderConfig {
         this.onRenderReport,
         clearOnRenderReport,
       ),
+      onContentSizeChanged: pick(
+        onContentSizeChanged,
+        this.onContentSizeChanged,
+        clearOnContentSizeChanged,
+      ),
       errorBuilder: pick(errorBuilder, this.errorBuilder, clearErrorBuilder),
       contentLimitBuilder: pick(
         contentLimitBuilder,
@@ -1255,6 +1338,7 @@ class HtmlRenderConfig {
         // ignore: deprecated_member_use_from_same_package
         (other.onLinkTap == null) == (onLinkTap == null) &&
         other.linkHitArea == linkHitArea &&
+        other.followFragmentLinks == followFragmentLinks &&
         other.baseUri == baseUri &&
         (other.onImageInfoTap == null) == (onImageInfoTap == null) &&
         // ignore: deprecated_member_use_from_same_package
@@ -1313,6 +1397,8 @@ class HtmlRenderConfig {
         other.zoom == zoom &&
         (other.onError == null) == (onError == null) &&
         (other.onRenderReport == null) == (onRenderReport == null) &&
+        (other.onContentSizeChanged == null) ==
+            (onContentSizeChanged == null) &&
         (other.errorBuilder == null) == (errorBuilder == null) &&
         (other.contentLimitBuilder == null) == (contentLimitBuilder == null) &&
         other.contentLimitMessage == contentLimitMessage;
@@ -1328,6 +1414,7 @@ class HtmlRenderConfig {
     // ignore: deprecated_member_use_from_same_package
     onLinkTap == null,
     linkHitArea,
+    followFragmentLinks,
     baseUri,
     onImageInfoTap == null,
     // ignore: deprecated_member_use_from_same_package
@@ -1386,6 +1473,7 @@ class HtmlRenderConfig {
     zoom,
     onError == null,
     onRenderReport == null,
+    onContentSizeChanged == null,
     errorBuilder == null,
     contentLimitBuilder == null,
     contentLimitMessage,

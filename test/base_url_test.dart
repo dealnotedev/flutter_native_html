@@ -27,6 +27,9 @@ Future<HtmlLinkInfo> _tapLink(
             config: HtmlRenderConfig(
               baseUri: baseUri,
               links: HtmlLinkCallbacks(onTap: _taps.add),
+              // These tests read how links are described: links into the
+              // message reach onTap instead of scrolling.
+              followFragmentLinks: false,
             ),
           ),
         ),

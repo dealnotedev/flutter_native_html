@@ -91,9 +91,11 @@ class TreeWalk {
           )
         : withVerticalMargins(content, top: insideTop, bottom: insideBottom);
     final box = session.boxes.decorate(content, style, verticalMargins: false);
-    return session.positions.closeRoot(
+    final root = session.positions.closeRoot(
       withVerticalMargins(box, top: outsideTop, bottom: outsideBottom),
     );
+    session.fragmentTargets?.finish(root);
+    return root;
   }
 
   /// Builds all child nodes of [element] into a flat result list. [inherited]
@@ -195,12 +197,15 @@ class TreeWalk {
       final linkify =
           session.config.autoLinkify &&
           !session.facts.insideAnchor(node.parent);
-      return session.inline.buildText(
+      final fragments = session.fragmentTargets?..enter(node);
+      final text = session.inline.buildText(
         node.text,
         inherited,
         node.parent,
         linkify: linkify,
       );
+      fragments?.built(node, text);
+      return text;
     }
     if (node is dom.Element) {
       final style = resolvedStyle ?? session.resolver.resolve(node, inherited);
@@ -210,7 +215,11 @@ class TreeWalk {
         style,
         formattingRoot: formattingRoot,
       );
-      return buildElement(node, ctx);
+      // Fragment targets record what they were rendered as.
+      final fragments = session.fragmentTargets?..enter(node);
+      final built = buildElement(node, ctx);
+      fragments?.built(node, built);
+      return built;
     }
     return const [];
   }
