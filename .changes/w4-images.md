@@ -26,8 +26,14 @@
   the first host), never `Referer`, cookies or `Accept-Language`. Redirects
   are followed by hand (at most `maxRedirects`, never `https` to `http`,
   every hop checked again), each host is resolved once and refused when any
-  address is non-public, and the connection is pinned to the vetted address
-  so a DNS rebinding cannot reach the local network. `idleTimeout` replaces
+  address is non-public, and the connection is pinned to the vetted
+  addresses (tried in turn, a new attempt after 250 ms, so a broken IPv6
+  route falls back to IPv4) so a DNS rebinding cannot reach the local
+  network; the lookup counts against `connectionTimeout`, and pinned TLS
+  verifies against `SecurityContext.defaultContext`. The URL rewriter's
+  own endpoint is connected by name, so the app's `HttpOverrides`
+  (`SecurityContext`, `badCertificateCallback`) apply to its proxy.
+  `idleTimeout` replaces
   the 20 s total deadline, so large images on slow links finish. Every
   allowed image is downloaded when the message opens, wherever it is (lazy
   downloads would tell the sender how far the message was read); disposing
@@ -129,7 +135,8 @@
   painting nothing) in every placeholder mode.
 - Remote image failures are `HtmlImageLoadException`
   (`HtmlImageLoadFailure`) instead of `NetworkImageLoadException` or
-  `FormatException`.
+  `FormatException`: connect and lookup timeouts are `timedOut`, DNS,
+  refused, reset and TLS failures `connectionFailed`.
 - An image that fails to load with a declared height shows a broken-image
   tile with its alt text in its box (an empty box for `alt=""`, nothing at
   2 px or less) unless `imageErrorBuilder` is set; images without a declared

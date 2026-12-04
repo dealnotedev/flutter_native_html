@@ -127,6 +127,11 @@ enum HtmlImageLoadFailure {
 
   /// The bytes are not an image the platform can decode.
   undecodable,
+
+  /// The connection failed: the host name did not resolve, the connection
+  /// was refused or reset, or the TLS handshake failed
+  /// ([HtmlImageLoadException.message] has the details).
+  connectionFailed,
 }
 
 /// A remote image that could not be loaded. Every network failure of the

@@ -70,6 +70,15 @@ EwPJyV+WBfpvKqiVvMrPw1yy
 /// answers every request with 400).
 class _RealHttp extends HttpOverrides {}
 
+/// Real sockets, and every certificate accepted: an app that trusts its
+/// own image proxy's certificate.
+class _TrustingHttp extends HttpOverrides {
+  @override
+  HttpClient createHttpClient(SecurityContext? context) =>
+      super.createHttpClient(context)
+        ..badCertificateCallback = (certificate, host, port) => true;
+}
+
 /// A loopback server answering with [handler]. Records every request.
 class _Server {
   _Server._(this.server, this.handler);
@@ -401,7 +410,7 @@ void main() {
       }
     });
 
-    test('a proxy endpoint is pinned to its vetted address over TLS, and '
+    test('a proxy endpoint is connected with the app\'s TLS settings, and '
         'its redirects are checked', () async {
       final serverContext = SecurityContext()
         ..useCertificateChainBytes(_certPem.codeUnits)
@@ -429,19 +438,18 @@ void main() {
         await request.response.close();
       }, context: serverContext);
       addTearDown(server.close);
-      debugHtmlImageSecurityContext = SecurityContext(withTrustedRoots: false)
-        ..setTrustedCertificatesBytes(_certPem.codeUnits);
+      // The app trusts its proxy's self-signed certificate through
+      // HttpOverrides, as hosts whose proxy uses a private CA do.
+      HttpOverrides.global = _TrustingHttp();
       final looked = <String>[];
       debugHtmlImageLookup = (host) async {
         looked.add(host);
-        return host == 'proxy.example.test'
-            ? [InternetAddress.loopbackIPv4]
-            : [InternetAddress('93.184.216.34')];
+        return [InternetAddress('93.184.216.34')];
       };
       final resolver = DefaultHtmlImageResolver(
         remoteImages: HtmlRemoteImagePolicy.allowAll.copyWith(
           urlRewriter: HtmlImageProxy(
-            Uri.parse('https://proxy.example.test:${server.port}/img'),
+            Uri.parse('https://127.0.0.1:${server.port}/img'),
           ),
         ),
       );
@@ -453,8 +461,8 @@ void main() {
 
       final ok = await remote('https://cdn.example.com/a.png').loadEncoded();
       expect(ok.bytes, _png);
-      // Only the proxy was resolved and contacted, never the image's host.
-      expect(looked, ['proxy.example.test']);
+      // Only the proxy was contacted, never the image's host.
+      expect(looked, isEmpty);
       expect(
         server.requests.single.uri.queryParameters['url'],
         'https://cdn.example.com/a.png',
@@ -471,7 +479,111 @@ void main() {
           HtmlImageBlockReason.privateNetwork,
         ),
       );
-      expect(looked.toSet(), {'proxy.example.test'});
+      expect(looked, isEmpty);
+    });
+  });
+
+  group('connections', () {
+    test('every resolved address is tried in turn', () async {
+      final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(server.close);
+      server.listen((socket) => socket.destroy());
+      // ::1 refuses (the server listens on IPv4 only); 127.0.0.1 accepts.
+      final socket = await debugHtmlImageConnectAny([
+        InternetAddress.loopbackIPv6,
+        InternetAddress.loopbackIPv4,
+      ], server.port);
+      expect(socket.remoteAddress, InternetAddress.loopbackIPv4);
+      socket.destroy();
+    });
+
+    test('a hanging first address does not hold the connection', () async {
+      final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(server.close);
+      server.listen((socket) => socket.destroy());
+      final watch = Stopwatch()..start();
+      // A non-routable address never answers.
+      final socket = await debugHtmlImageConnectAny([
+        InternetAddress('10.255.255.1'),
+        InternetAddress.loopbackIPv4,
+      ], server.port).timeout(const Duration(seconds: 5));
+      expect(socket.remoteAddress, InternetAddress.loopbackIPv4);
+      expect(watch.elapsedMilliseconds, lessThan(3000));
+      socket.destroy();
+    });
+
+    test('a slow host lookup counts against the connection timeout', () async {
+      debugHtmlImageLookup = (host) async {
+        await Future<void>.delayed(const Duration(seconds: 4));
+        return [InternetAddress('93.184.216.34')];
+      };
+      final watch = Stopwatch()..start();
+      await expectLater(
+        _fetch(
+          Uri.parse('https://images.example.com/a.png'),
+          HtmlImageTransport.of(
+            HtmlRemoteImagePolicy.allowAll.copyWith(
+              connectionTimeout: const Duration(seconds: 1),
+            ),
+          ),
+        ),
+        _fails(HtmlImageLoadFailure.timedOut),
+      );
+      expect(watch.elapsedMilliseconds, lessThan(3000));
+    });
+
+    test('network failures are HtmlImageLoadExceptions', () async {
+      debugHtmlImageLookup = (host) async =>
+          throw SocketException('Failed host lookup: $host');
+      await expectLater(
+        _fetch(
+          Uri.parse('https://nx.test/a.png'),
+          HtmlImageTransport.of(HtmlRemoteImagePolicy.allowAll),
+        ),
+        _fails(HtmlImageLoadFailure.connectionFailed),
+      );
+      // A refused connection.
+      final closed = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final port = closed.port;
+      await closed.close();
+      await expectLater(
+        _fetch(Uri.parse('http://127.0.0.1:$port/a.png'), _loopback()),
+        _fails(HtmlImageLoadFailure.connectionFailed),
+      );
+      // A TLS failure (an untrusted self-signed certificate).
+      final serverContext = SecurityContext()
+        ..useCertificateChainBytes(_certPem.codeUnits)
+        ..usePrivateKeyBytes(_keyPem.codeUnits);
+      final server = await _Server.start(
+        (request, server) => _sendPng(request),
+        context: serverContext,
+      );
+      addTearDown(server.close);
+      await expectLater(
+        _fetch(
+          Uri.parse('https://127.0.0.1:${server.port}/a.png'),
+          _loopback(),
+        ),
+        _fails(HtmlImageLoadFailure.connectionFailed),
+      );
+    });
+
+    test('a connect timeout is timedOut', () async {
+      final watch = Stopwatch()..start();
+      await expectLater(
+        _fetch(
+          Uri.parse('http://10.255.255.1/a.png'),
+          HtmlImageTransport.of(
+            const HtmlRemoteImagePolicy(
+              mode: HtmlRemoteImageMode.allow,
+              blockPrivateNetworks: false,
+              connectionTimeout: Duration(seconds: 1),
+            ),
+          ),
+        ),
+        _fails(HtmlImageLoadFailure.timedOut),
+      );
+      expect(watch.elapsedMilliseconds, lessThan(4000));
     });
   });
 

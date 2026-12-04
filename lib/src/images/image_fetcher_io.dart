@@ -27,6 +27,14 @@ HtmlImageLookup debugHtmlImageLookup = _systemLookup;
 @visibleForTesting
 SecurityContext? debugHtmlImageSecurityContext;
 
+/// Connects to the first of [targets] that accepts a connection on [port],
+/// as the transport's vetted connections do. For tests.
+@visibleForTesting
+Future<Socket> debugHtmlImageConnectAny(
+  List<InternetAddress> targets,
+  int port,
+) => _ConnectAttempt(targets, port).socket;
+
 /// Closes the shared clients and clears the transport's queues and caches.
 @visibleForTesting
 void debugResetHtmlImageNetwork() {
@@ -129,10 +137,28 @@ class _Entry {
 }
 
 class _Client {
-  _Client(this.key, this.http);
+  _Client(this.key, this.http, this._newDirect);
 
   final _ClientKey key;
+
+  /// The client of every request (its connections are vetted when private
+  /// networks are blocked).
   final HttpClient http;
+
+  final HttpClient Function() _newDirect;
+
+  /// The client of first requests to the transport's exempt host (the
+  /// image proxy the host app chose): connected by name like any
+  /// `HttpClient`, so the app's `HttpOverrides` (its `SecurityContext` and
+  /// `badCertificateCallback`) apply to it.
+  HttpClient get direct => _direct ??= _newDirect();
+  HttpClient? _direct;
+
+  void close({bool force = false}) {
+    http.close(force: force);
+    _direct?.close(force: force);
+  }
+
   final queue = Queue<_Entry>();
   final priority = Queue<_Entry>();
   int active = 0;
@@ -162,7 +188,7 @@ class _HtmlImageNetwork {
     _scopes.clear();
     for (final client in _clients.values) {
       client.idle?.cancel();
-      client.http.close(force: true);
+      client.close(force: true);
     }
     _clients.clear();
     _peakActive = 0;
@@ -298,45 +324,67 @@ class _HtmlImageNetwork {
       transport.blockPrivateNetworks,
       transport.blockPrivateNetworks ? transport.exemptHost : null,
     );
-    return _clients[key] ??= _Client(key, _newClient(transport));
+    return _clients[key] ??= _Client(
+      key,
+      _newClient(transport, vetted: transport.blockPrivateNetworks),
+      () => _newClient(transport, vetted: false),
+    );
   }
 
-  HttpClient _newClient(HtmlImageTransport transport) {
+  HttpClient _newClient(HtmlImageTransport transport, {required bool vetted}) {
     final http = HttpClient()
       ..userAgent = transport.userAgent
       ..connectionTimeout = transport.connectionTimeout
       ..maxConnectionsPerHost = transport.maxConnectionsPerHost
       ..autoUncompress = true;
-    if (transport.blockPrivateNetworks) {
+    if (vetted) {
       http
         ..findProxy = ((_) => 'DIRECT')
-        ..connectionFactory = (url, proxyHost, proxyPort) =>
-            _vettedConnection(url, transport.exemptHost);
+        ..connectionFactory = (url, proxyHost, proxyPort) => _vettedConnection(
+          url,
+          transport.exemptHost,
+          transport.connectionTimeout,
+        );
     }
     return http;
   }
 
   /// Connects to a vetted address of [url]'s host: every resolved address
-  /// must be public, and the socket is opened to the address that was
+  /// must be public, and the socket is opened to an address that was
   /// checked, so a DNS answer cannot change between the check and the
-  /// connection. TLS is verified against the URL's host.
+  /// connection. The addresses are tried in order, a new attempt starting
+  /// when the previous one failed or has not connected within 250 ms (as
+  /// `Socket.connect` by name does), so a host whose first address is
+  /// unreachable (a broken IPv6 route) still loads. The lookup counts
+  /// against [timeout]. TLS is verified against the URL's host with
+  /// `SecurityContext.defaultContext`.
   ///
   /// [exemptHost] (the URL rewriter's endpoint, which the host app chose) is
   /// not checked.
   static Future<ConnectionTask<Socket>> _vettedConnection(
     Uri url,
     String? exemptHost,
+    Duration? timeout,
   ) async {
     final host = htmlNormalizeHost(url.host);
     final exempt = exemptHost != null && host == exemptHost;
-    final InternetAddress target;
+    final List<InternetAddress> targets;
     final literal = htmlIpLiteral(host);
     if (literal != null) {
       if (!exempt && htmlIsNonPublicAddress(literal)) throw _private(url);
-      target = InternetAddress.fromRawAddress(Uint8List.fromList(literal));
+      targets = [InternetAddress.fromRawAddress(Uint8List.fromList(literal))];
     } else {
       if (!exempt && htmlIsLocalHostName(host)) throw _private(url);
-      final addresses = await debugHtmlImageLookup(url.host);
+      final lookup = debugHtmlImageLookup(url.host);
+      final addresses = timeout == null
+          ? await lookup
+          : await lookup.timeout(
+              timeout,
+              onTimeout: () => throw SocketException(
+                'HTTP connection timed out after $timeout (host lookup of '
+                '${url.host})',
+              ),
+            );
       if (addresses.isEmpty) {
         throw SocketException('No address for ${url.host}');
       }
@@ -344,18 +392,21 @@ class _HtmlImageNetwork {
           addresses.any((a) => htmlIsNonPublicAddress(a.rawAddress))) {
         throw _private(url);
       }
-      target = addresses.first;
+      targets = addresses;
     }
-    final task = await Socket.startConnect(target, url.port);
-    if (url.scheme != 'https') return task;
-    final secured = task.socket.then(
+    final attempt = _ConnectAttempt(targets, url.port);
+    final connected = attempt.socket;
+    if (url.scheme != 'https') {
+      return ConnectionTask.fromSocket(connected, attempt.cancel);
+    }
+    final secured = connected.then(
       (socket) => SecureSocket.secure(
         socket,
         host: url.host,
         context: debugHtmlImageSecurityContext,
       ),
     );
-    return ConnectionTask.fromSocket(secured, task.cancel);
+    return ConnectionTask.fromSocket(secured, attempt.cancel);
   }
 
   static HtmlImageLoadException _private(Uri url) => HtmlImageLoadException(
@@ -402,7 +453,7 @@ class _HtmlImageNetwork {
         return;
       }
       _clients.remove(client.key);
-      client.http.close();
+      client.close();
     });
   }
 
@@ -424,7 +475,15 @@ class _HtmlImageNetwork {
     try {
       for (var hop = 0; ; hop++) {
         _checkHop(current, transport, first: hop == 0);
-        final request = await client.http.getUrl(current);
+        // The host app's own image proxy is connected by name (it is not
+        // vetted), so the app's TLS configuration applies to it.
+        final direct =
+            hop == 0 &&
+            transport.blockPrivateNetworks &&
+            transport.exemptHost != null &&
+            htmlNormalizeHost(current.host) == transport.exemptHost;
+        final http = direct ? client.direct : client.http;
+        final request = await http.getUrl(current);
         if (entry.cancelled) {
           request.abort(const HtmlImageFetchCancelled());
           return;
@@ -549,13 +608,35 @@ class _HtmlImageNetwork {
       if (entry.cancelled) return;
       // A refusal raised inside the connection factory arrives wrapped.
       final blocked = _unwrapBlocked(error);
-      _finish(entry, error: blocked ?? error, stack: stack);
+      _finish(
+        entry,
+        error: blocked ?? _networkFailure(error, current),
+        stack: stack,
+      );
     } finally {
       entry
         ..request = null
         ..subscription = null
         ..abortBody = null;
     }
+  }
+
+  /// [error] (a socket, TLS or HTTP failure) as the
+  /// [HtmlImageLoadException] every network failure is: a connect or
+  /// lookup timeout is [HtmlImageLoadFailure.timedOut], anything else
+  /// [HtmlImageLoadFailure.connectionFailed].
+  static HtmlImageLoadException _networkFailure(Object error, Uri uri) {
+    if (error is HtmlImageLoadException) return error;
+    final timedOut =
+        error is TimeoutException ||
+        (error is SocketException && '$error'.contains('timed out'));
+    return HtmlImageLoadException(
+      timedOut
+          ? HtmlImageLoadFailure.timedOut
+          : HtmlImageLoadFailure.connectionFailed,
+      uri: uri,
+      message: '$error',
+    );
   }
 
   static HtmlImageLoadException? _unwrapBlocked(Object error) {
@@ -685,5 +766,82 @@ class _HtmlImageNetwork {
     unawaited(
       cache.write(entry.uri, bytes, maxAge: maxAge).catchError((Object _) {}),
     );
+  }
+}
+
+/// Connects to the first of [targets] that accepts a connection on [port].
+/// An attempt starts when the previous one failed or has not connected
+/// within [stagger]; the first socket wins and the other attempts are
+/// cancelled.
+class _ConnectAttempt {
+  _ConnectAttempt(this.targets, this.port) {
+    _next();
+  }
+
+  static const stagger = Duration(milliseconds: 250);
+
+  final List<InternetAddress> targets;
+  final int port;
+  final _completer = Completer<Socket>();
+  final _tasks = <ConnectionTask<Socket>>[];
+  Timer? _timer;
+  var _started = 0;
+  var _failed = 0;
+  Object? _error;
+  StackTrace? _stack;
+
+  /// The connected socket.
+  Future<Socket> get socket => _completer.future;
+
+  bool get _done => _completer.isCompleted;
+
+  void _next() {
+    _timer?.cancel();
+    if (_done || _started >= targets.length) return;
+    final target = targets[_started++];
+    if (_started < targets.length) _timer = Timer(stagger, _next);
+    Socket.startConnect(target, port).then((task) {
+      if (_done) {
+        task.cancel();
+        return;
+      }
+      _tasks.add(task);
+      task.socket.then((socket) {
+        if (_done) {
+          socket.destroy();
+          return;
+        }
+        _timer?.cancel();
+        for (final other in _tasks) {
+          if (!identical(other, task)) other.cancel();
+        }
+        _completer.complete(socket);
+      }, onError: _failure);
+    }, onError: _failure);
+  }
+
+  void _failure(Object error, StackTrace stack) {
+    _failed++;
+    _error ??= error;
+    _stack ??= stack;
+    if (_done) return;
+    if (_failed >= targets.length) {
+      _timer?.cancel();
+      _completer.completeError(_error!, _stack);
+    } else if (_failed >= _started) {
+      // Every attempt so far failed: start the next one now.
+      _next();
+    }
+  }
+
+  /// Cancels every attempt.
+  void cancel() {
+    _timer?.cancel();
+    for (final task in _tasks) {
+      task.cancel();
+    }
+    if (!_done) {
+      _completer.completeError(const SocketException('Connection cancelled'));
+    }
   }
 }
