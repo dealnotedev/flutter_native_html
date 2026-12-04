@@ -394,6 +394,33 @@ void main() {
       expect(passed, plain);
     });
 
+    testWidgets('a wrapped flex or grid item keeps its box', (tester) async {
+      for (final (html, texts) in [
+        (
+          '<div style="display:flex"><div class="gmail_quote" style="padding:'
+              '10px;margin:5px;background:#eee;border:2px solid red">Quote'
+              '</div><div>Beside</div></div><p>After</p>',
+          ['Quote', 'Beside', 'After'],
+        ),
+        (
+          '<div style="display:grid;grid-template-columns:1fr 1fr"><div '
+              'class="gmail_quote" style="padding:10px;background:#eee">G1</div>'
+              '<div>G2</div></div><p>After</p>',
+          ['G1', 'G2', 'After'],
+        ),
+      ]) {
+        final plain = await _layout(tester, html, texts);
+        final wrapped = await _layout(
+          tester,
+          html,
+          texts,
+          handlers: const [_WrapQuote(ValueKey('quote'))],
+        );
+        expect(wrapped, plain, reason: html);
+        expect(find.byKey(const ValueKey('quote')), findsOneWidget);
+      }
+    });
+
     testWidgets('buildDefault on a link keeps it tappable', (tester) async {
       final taps = <HtmlLinkInfo>[];
       await _pump(

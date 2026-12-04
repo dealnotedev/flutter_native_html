@@ -73,8 +73,10 @@ class HtmlRenderContext {
   final HtmlElementHandler? handler;
 
   /// Whether the element's box is laid out by its parent (a table cell, row
-  /// or caption, a flex item): the default rendering of a host handler is
-  /// then the element's content.
+  /// or caption): the default rendering of a host handler is then the
+  /// element's content. A flex or grid item's default rendering is the
+  /// whole element, box included: its container leaves a handled item's
+  /// box to the handler.
   @internal
   final bool parentLaysOut;
 

@@ -251,8 +251,10 @@ class TreeWalk {
         () => handler != null
             ? handler.build(
                 element,
-                // A flex or grid item's box is laid out by its container.
-                ctx.forHandler(handler, parentLaysOut: ctx.formattingRoot),
+                // A flex or grid item a host handler renders draws its
+                // whole box (its container skips the item's box style and
+                // margins), so its default rendering is the whole element.
+                ctx.forHandler(handler),
               )
             : buildGeneric(element, ctx),
       ),
