@@ -138,6 +138,17 @@
   sends the app's origin as `Referer` unless the page sets
   `<meta name="referrer" content="no-referrer">`.
 
+#### Not in this wave
+
+- Web fonts through a host font loader (css-g10): `@font-face`, `@import`
+  and `<link>` fonts are still skipped (privacy), and there is no
+  `fontLoader` or `HtmlFontRequest` yet, so brand fonts fall back to the
+  platform's faces. It is planned for wave 5 (fonts and text metrics): a
+  host callback that is asked for an author font family and its `src`
+  URLs, under the remote image policy's decisions (consent, blocked and
+  private hosts, the URL rewriter), and returns font bytes the view
+  registers with a `FontLoader` scoped to the message.
+
 #### Breaking changes
 
 - Sanitizer defaults: inline `<svg>` becomes an `<img>` with a `data:` SVG
