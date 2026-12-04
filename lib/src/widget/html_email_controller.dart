@@ -11,6 +11,7 @@ import 'controller/find_highlight.dart';
 import 'controller/find_text.dart';
 import 'controller/reveal.dart';
 import 'html_email_zoom.dart';
+import 'html_quoted_text_controller.dart';
 
 /// The outcome of a find in a message (see [HtmlEmailController.find]).
 @immutable
@@ -264,18 +265,23 @@ abstract interface class HtmlEmailControllerClient {
 ///   );
 /// ```
 class HtmlEmailController extends ChangeNotifier {
-  /// Creates a controller. Without [zoom], the controller creates (and
-  /// disposes) a zoom controller of its own; a [zoom] passed in is the
-  /// host's to dispose.
+  /// Creates a controller. Without [zoom] or [quotedText], the controller
+  /// creates (and disposes) one of its own; one passed in is the host's to
+  /// dispose.
   HtmlEmailController({
     HtmlZoomController? zoom,
+    HtmlQuotedTextController? quotedText,
     HtmlFindHighlightStyle highlightStyle = const HtmlFindHighlightStyle(),
   }) : _zoom = zoom ?? HtmlZoomController(),
        _ownsZoom = zoom == null,
+       _quotedText = quotedText ?? HtmlQuotedTextController(),
+       _ownsQuotedText = quotedText == null,
        _highlights = HtmlFindHighlights(highlightStyle);
 
   final HtmlZoomController _zoom;
   final bool _ownsZoom;
+  final HtmlQuotedTextController _quotedText;
+  final bool _ownsQuotedText;
   final HtmlFindHighlights _highlights;
   HtmlEmailControllerClient? _client;
   bool _disposed = false;
@@ -288,6 +294,18 @@ class HtmlEmailController extends ChangeNotifier {
   /// takes precedence. Like a host zoom controller, it is not reset for a
   /// new message.
   HtmlZoomController get zoom => _zoom;
+
+  /// Which folded sections (quoted history, forwarded messages,
+  /// signatures) of the view are shown, when its configuration folds them
+  /// (`HtmlRenderConfig.quotedText`). An
+  /// `HtmlEmailView.quotedTextController` takes precedence. Like a host
+  /// quoted-text controller, it keeps its state for the document shown and
+  /// drops it for another one.
+  ///
+  /// [find] and [scrollToFragment] see only the sections shown: to reach
+  /// text in a folded one, [HtmlQuotedTextController.expand] it and wait
+  /// for the next frame (the first expansion builds the message again).
+  HtmlQuotedTextController get quotedText => _quotedText;
 
   // --- Find ---
 
@@ -682,7 +700,8 @@ class HtmlEmailController extends ChangeNotifier {
 
   /// The message's plain text (`extractHtmlPlainText` of the message
   /// shown, the same as `HtmlEmailAnalysis.plainText`), also with
-  /// selection disabled; computed once per message. A message that could
+  /// selection disabled; computed once per message. A plain-text view
+  /// (`HtmlEmailView.plainText`) gives its text as passed. A message that could
   /// not be rendered gives the plain text its fallback shows. Detached, it
   /// is `''`.
   String get plainText => _client?.plainText ?? '';
@@ -898,6 +917,7 @@ class HtmlEmailController extends ChangeNotifier {
     _highlights.dispose();
     _contentSize.dispose();
     if (_ownsZoom) _zoom.dispose();
+    if (_ownsQuotedText) _quotedText.dispose();
     super.dispose();
   }
 }

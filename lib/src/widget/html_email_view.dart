@@ -205,10 +205,11 @@ class HtmlEmailView extends StatefulWidget {
   final HtmlEmailController? controller;
 
   /// Reads and changes which folded sections are shown when
-  /// [HtmlRenderConfig.quotedText] is set. Without one, the view keeps its
-  /// own and clears it for a new message; a host controller keeps its
-  /// state (see [HtmlQuotedTextController]). A new controller instance
-  /// takes effect without rebuilding the message.
+  /// [HtmlRenderConfig.quotedText] is set. Without one, the view uses
+  /// [controller]'s `quotedText`, else keeps its own and clears it for a
+  /// new message; a host controller keeps its state (see
+  /// [HtmlQuotedTextController]). A new controller instance takes effect
+  /// without rebuilding the message.
   final HtmlQuotedTextController? quotedTextController;
 
   /// The `text/plain` body rendered by [HtmlEmailView.plainText]; null for
@@ -422,9 +423,13 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
 
   HtmlQuotedTextController? _ownQuotes;
 
+  /// The host's quoted-text controller: [HtmlEmailView.quotedTextController],
+  /// else the one of [HtmlEmailView.controller].
+  static HtmlQuotedTextController? _hostQuotes(HtmlEmailView widget) =>
+      widget.quotedTextController ?? widget.controller?.quotedText;
+
   HtmlQuotedTextController get _quotedTextController =>
-      widget.quotedTextController ??
-      (_ownQuotes ??= HtmlQuotedTextController());
+      _hostQuotes(widget) ?? (_ownQuotes ??= HtmlQuotedTextController());
 
   /// The folds of the message across builds.
   late final _quotes = QuoteFoldHost(
@@ -582,10 +587,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
       _ownQuotes?.reset();
       _quotes.reset();
     }
-    if (!identical(
-      oldWidget.quotedTextController,
-      widget.quotedTextController,
-    )) {
+    if (!identical(_hostQuotes(oldWidget), _hostQuotes(widget))) {
       _quotes.republish();
     }
   }
@@ -2093,6 +2095,9 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
       case null:
         break;
     }
+    // A plain-text message is its own plain text.
+    final source = widget.plainText;
+    if (source != null) return source;
     final document = widget.document ?? _inputs?.document ?? _parsed;
     if (document == null) return '';
     if (identical(_plainTextSource, document) && _plainText != null) {

@@ -25,6 +25,7 @@ import '../../css/css_length.dart';
 import '../../css/css_values.dart';
 import '../../css/html_style.dart';
 import '../../plain_text/plain_text_document.dart';
+import '../../widget/controller/find_exclusion.dart';
 import '../../widget/html_quote_toggle.dart';
 import '../../widget/html_quoted_text_controller.dart';
 import '../../widget/quote_fold_scope.dart';
@@ -870,16 +871,19 @@ class _QuoteFoldState extends State<QuoteFold> {
       textDirection: widget.textDirection,
     );
     final row = _SelectionGap(
-      child: SelectionContainer.disabled(
-        child: Directionality(
-          textDirection: widget.textDirection,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              minHeight: HtmlQuoteToggle.rowHeight,
-            ),
-            child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: Builder(builder: (context) => _toggleFor(context, info)),
+      // The toggle's label is not the message's text: finds skip it.
+      child: HtmlFindExclusion(
+        child: SelectionContainer.disabled(
+          child: Directionality(
+            textDirection: widget.textDirection,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                minHeight: HtmlQuoteToggle.rowHeight,
+              ),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Builder(builder: (context) => _toggleFor(context, info)),
+              ),
             ),
           ),
         ),
