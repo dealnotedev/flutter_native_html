@@ -9,6 +9,7 @@ import 'package:flutter/painting.dart';
 
 import '../../css/css_background_values.dart';
 import '../../css/html_style.dart';
+import '../../images/image_view_scope.dart';
 import 'box_geometry.dart';
 import 'css_background_painter.dart';
 import 'css_border_painter.dart';
@@ -67,7 +68,13 @@ class CssBoxDecoration extends BoxDecoration {
     this.shadows = const [],
     this.contentInsets = EdgeInsets.zero,
     this.pauseHiddenAnimations = true,
+    this.imageScope,
   });
+
+  /// The images of the view the box is in: a background image that fails
+  /// registers there, so `HtmlEmailController.retryFailedImages` requests
+  /// it again. Null outside a view.
+  final HtmlImageViewScope? imageScope;
 
   /// The borders as CSS describes them; null for none.
   final CssBorders? cssBorders;
@@ -121,7 +128,8 @@ class CssBoxDecoration extends BoxDecoration {
       other.colorClip == colorClip &&
       listEquals(other.shadows, shadows) &&
       other.contentInsets == contentInsets &&
-      other.pauseHiddenAnimations == pauseHiddenAnimations;
+      other.pauseHiddenAnimations == pauseHiddenAnimations &&
+      identical(other.imageScope, imageScope);
 
   @override
   int get hashCode => Object.hash(
@@ -193,12 +201,55 @@ class _LayerImage {
   }
 }
 
-class _CssBoxPainter extends BoxPainter {
+class _CssBoxPainter extends BoxPainter implements HtmlImageSlotHandle {
   _CssBoxPainter(this.decoration, super.onChanged);
 
   final CssBoxDecoration decoration;
   final Map<ImageProvider, _LayerImage> _images = {};
   bool _disposed = false;
+
+  /// Whether this painter is registered with the view as having a failed
+  /// image.
+  bool _registered = false;
+
+  // --- The view's requests (a failed background image) ---
+
+  /// Requests the failed background images again at once: their cache
+  /// entries are evicted and they are resolved anew when the box paints.
+  @override
+  bool retryIfFailed() {
+    final failed = [
+      for (final entry in _images.values)
+        if (entry.failed) entry,
+    ];
+    _unregister();
+    if (failed.isEmpty || _disposed) return false;
+    final cache = PaintingBinding.instance.imageCache;
+    for (final entry in failed) {
+      _images.remove(entry.provider);
+      entry.provider
+          .obtainKey(ImageConfiguration.empty)
+          .then<void>((key) => cache.evict(key), onError: (Object _) {});
+      entry.dispose();
+    }
+    onChanged?.call();
+    return true;
+  }
+
+  @override
+  void setReleased(bool release) {}
+
+  @override
+  int get decodedBytes => 0;
+
+  @override
+  bool get defersDecode => false;
+
+  void _unregister() {
+    if (!_registered) return;
+    _registered = false;
+    decoration.imageScope?.detach(this);
+  }
 
   ImageInfo? _image(ImageProvider provider, ImageConfiguration configuration) {
     final entry = _images[provider] ??= _LayerImage(provider);
@@ -244,6 +295,11 @@ class _CssBoxPainter extends BoxPainter {
       onError: (error, stack) {
         entry.failed = true;
         entry.stopListening();
+        final scope = decoration.imageScope;
+        if (!_disposed && !_registered && scope != null && !scope.disposed) {
+          _registered = true;
+          scope.attach(this);
+        }
       },
     );
     entry.listener = listener;
@@ -321,10 +377,83 @@ class _CssBoxPainter extends BoxPainter {
   @override
   void dispose() {
     _disposed = true;
+    _unregister();
     for (final entry in _images.values) {
       entry.dispose();
     }
     _images.clear();
+    super.dispose();
+  }
+}
+
+/// The decoration of a box with a remote background image blocked for
+/// privacy: [blocked] (what the box shows without it) until the reader
+/// agrees to load the message's remote images ([consent]), then [loaded]
+/// (the same box with the image), switched in place without rebuilding the
+/// message. Internal.
+///
+/// Its layout is always [blocked]'s ([padding]); [loaded] is not painted,
+/// and its images not resolved, before consent.
+class HtmlConsentDecoration extends Decoration {
+  /// Paints [blocked], or [loaded] once [consent] is true.
+  const HtmlConsentDecoration({
+    required this.blocked,
+    required this.loaded,
+    required this.consent,
+  });
+
+  /// The decoration without the blocked images.
+  final Decoration blocked;
+
+  /// The decoration with them.
+  final Decoration loaded;
+
+  /// Whether the reader agreed.
+  final ValueListenable<bool> consent;
+
+  @override
+  EdgeInsetsGeometry get padding => blocked.padding;
+
+  @override
+  bool get isComplex => true;
+
+  @override
+  bool hitTest(Size size, Offset position, {TextDirection? textDirection}) =>
+      blocked.hitTest(size, position, textDirection: textDirection);
+
+  @override
+  Path getClipPath(Rect rect, TextDirection textDirection) =>
+      blocked.getClipPath(rect, textDirection);
+
+  @override
+  BoxPainter createBoxPainter([VoidCallback? onChanged]) =>
+      _ConsentBoxPainter(this, onChanged);
+}
+
+class _ConsentBoxPainter extends BoxPainter {
+  _ConsentBoxPainter(this.decoration, super.onChanged) {
+    decoration.consent.addListener(_changed);
+  }
+
+  final HtmlConsentDecoration decoration;
+  BoxPainter? _blocked;
+  BoxPainter? _loaded;
+
+  void _changed() => onChanged?.call();
+
+  @override
+  void paint(Canvas canvas, Offset offset, ImageConfiguration configuration) {
+    final painter = decoration.consent.value
+        ? (_loaded ??= decoration.loaded.createBoxPainter(_changed))
+        : (_blocked ??= decoration.blocked.createBoxPainter(_changed));
+    painter.paint(canvas, offset, configuration);
+  }
+
+  @override
+  void dispose() {
+    decoration.consent.removeListener(_changed);
+    _blocked?.dispose();
+    _loaded?.dispose();
     super.dispose();
   }
 }

@@ -7,6 +7,7 @@ import '../handlers/list_handler.dart';
 import '../html_build_result.dart';
 import '../html_render_context.dart';
 import '../layout/block_column.dart';
+import '../layout/block_overflow_scroll.dart';
 import '../layout/intrinsic_sizing.dart';
 import 'box_decoration.dart';
 import 'build_session.dart';
@@ -219,6 +220,10 @@ class TreeWalk {
       final fragments = session.fragmentTargets?..enter(node);
       final built = buildElement(node, ctx);
       fragments?.built(node, built);
+      // HtmlOverflowStrategy.scrollableBlocks: wide blocks scroll alone.
+      if (session.scrollableBlocks) {
+        return wrapScrollableBlocks(node, ctx, built);
+      }
       return built;
     }
     return const [];

@@ -52,6 +52,7 @@ import '../rendering/layout/layout_nesting.dart';
 import 'controller/content_size.dart';
 import 'controller/find_highlight.dart';
 import 'controller/fragment_navigation.dart';
+import 'controller/image_consent.dart';
 import 'controller/reveal.dart';
 import 'fallback_horizontal_padding.dart';
 import 'fit_to_width.dart';
@@ -400,6 +401,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
   @override
   void dispose() {
     widget.controller?.detach(this);
+    _consent.dispose();
     _reports?.dispose();
     WidgetsBinding.instance.removeObserver(_memoryObserver);
     if (_zoomListened) {
@@ -692,19 +694,24 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
       config: config,
       child: HtmlImageRoot(
         scope: _images,
-        // Find highlights, painted in the message's coordinates outside
-        // its repaint boundary (always present, so attaching a controller
-        // never rebuilds the message).
-        child: HtmlFindHighlightLayer(
-          key: _findLayerKey,
-          highlights: widget.controller?.highlights,
-          canvasColor: _canvasColor,
-          onScrollNotification: _revealScrollables.note,
-          child: _DocumentLayout(
-            generation: _generation,
-            view: View.maybeOf(context),
-            builder: _layoutDocument,
-            onLayout: _laidOut,
+        // The consent to the message's remote images, which its blocked
+        // images switch on in place.
+        child: HtmlImageConsentScope(
+          consent: _consent,
+          // Find highlights, painted in the message's coordinates outside
+          // its repaint boundary (always present, so attaching a controller
+          // never rebuilds the message).
+          child: HtmlFindHighlightLayer(
+            key: _findLayerKey,
+            highlights: widget.controller?.highlights,
+            canvasColor: _canvasColor,
+            onScrollNotification: _revealScrollables.note,
+            child: _DocumentLayout(
+              generation: _generation,
+              view: View.maybeOf(context),
+              builder: _layoutDocument,
+              onLayout: _laidOut,
+            ),
           ),
         ),
       ),
@@ -1263,7 +1270,9 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
     RenderDiagnostics? diagnostics,
   }) {
     HtmlEmailView._documentBuildCount++;
-    final config = inputs.config;
+    // After the reader's consent, the message's images use the consenting
+    // resolver (also for the colour policy's background probe).
+    final config = _withImageConsent(inputs.config);
     final media = _media!.copyWith(width: width);
     // The image requests of this build replace the previous build's.
     _images.beginBuild(inputs.document);
@@ -1369,6 +1378,10 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
     tree.session.fragmentTargets = _fragments = HtmlFragmentRegistry.forRoot(
       parsed.root,
     );
+    // Blocked images note what the reader's consent would show.
+    _consent.beginBuild(config.imageResolver);
+    tree.session.scrollableBlocks =
+        config.overflow == HtmlOverflowStrategy.scrollableBlocks;
     final Widget root;
     try {
       root = tree.buildRoot(parsed.root);
@@ -1433,6 +1446,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
       if (background != null) canvas = Color.alphaBlend(background, canvas);
     }
     _canvasColor.value = canvas;
+    _consent.adapted = colors.adapt;
     final decision = colors.decision(canvasColor: canvas);
     _reportColorDecision(decision);
     diagnostics?.colorDecision = decision;
@@ -1507,6 +1521,17 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
   void _newMessageForController() {
     _plainText = null;
     _plainTextSource = null;
+    // Consent is per message.
+    _consent.withdraw();
+  }
+
+  /// The reader's consent to this message's remote images.
+  final _consent = HtmlImageConsent();
+
+  /// [config] with the consenting resolver once the reader agreed.
+  HtmlRenderConfig _withImageConsent(HtmlRenderConfig config) {
+    final resolver = _consent.resolver;
+    return resolver == null ? config : config.copyWith(imageResolver: resolver);
   }
 
   @override
@@ -1854,10 +1879,28 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
   // Images.
 
   @override
-  bool loadRemoteImages({required bool includeTrackers}) => false;
+  bool loadRemoteImages({required bool includeTrackers}) {
+    if (!mounted || _consent.granted) return false;
+    final resolver = widget.config.imageResolver.allowingRemoteImages();
+    if (resolver == null) return false;
+    // A message whose surfaces were adapted to a dark theme depends on
+    // which backgrounds paint, and a hidden placeholder has no box to
+    // switch: those are built once more, with the consenting resolver.
+    final rebuild =
+        _consent.needsRebuild ||
+        (_consent.adapted && _consent.deferredBackgrounds > 0);
+    _consent.grant(resolver, includeTrackers: includeTrackers);
+    // Every image the reader allowed starts loading now, wherever it is.
+    for (final provider in _consent.deferred) {
+      _images.prefetch(provider);
+    }
+    if (rebuild) setState(_invalidate);
+    widget.controller?.handleImagesChanged();
+    return true;
+  }
 
   @override
-  bool get remoteImagesLoaded => false;
+  bool get remoteImagesLoaded => _consent.granted;
 
   // Capture.
 

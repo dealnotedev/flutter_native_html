@@ -1,8 +1,11 @@
 import 'package:flutter/widgets.dart';
 
+import '../../config/html_image_request.dart';
+import '../../config/html_image_resolver.dart';
 import '../../css/css_background_values.dart';
 import '../../css/css_length.dart';
 import '../../css/html_style.dart';
+import '../../widget/controller/image_consent.dart';
 import '../css_background.dart';
 import '../css_border_decoration.dart';
 import '../css_border_radius.dart';
@@ -127,6 +130,10 @@ class BoxDecorator {
         !percentFunctions.isEmpty;
 
     final requestedRadius = cssBorderRadius(style);
+    // The provider each image URL gets once the reader agrees to load the
+    // message's remote images (in place, see [_consentDecoration]).
+    final consentProviders = <String, ImageProvider?>{};
+    var consentLayers = false;
     // Everything a plain BoxDecoration cannot paint goes through the CSS
     // decoration: background layers (gradients, images), box shadows,
     // borders other than solid, a background colour clipped to an inner
@@ -138,13 +145,15 @@ class BoxDecorator {
             resolveUrl: (url) {
               // The request the dark-mode probe made for the element.
               final source = session.sourceStyleOf(style);
-              return session
-                  .resolveCssImageRequest(
-                    url,
-                    element: session.elementOfStyle(source),
-                    style: source,
-                  )
-                  .provider;
+              final resolution = session.resolveCssImageRequest(
+                url,
+                element: session.elementOfStyle(source),
+                style: source,
+              );
+              final consenting = _consentingBackground(url, source, resolution);
+              consentProviders[url] = resolution.provider ?? consenting;
+              if (consenting != null) consentLayers = true;
+              return resolution.provider;
             },
           );
     final shadows = hidden
@@ -218,12 +227,37 @@ class BoxDecorator {
             shadows: shadows,
             contentInsets: fixedPadding ?? EdgeInsets.zero,
             pauseHiddenAnimations: session.config.pauseOffscreenImageAnimations,
+            imageScope: session.imageScope,
           )
         : BoxDecoration(
             color: background,
             border: hidden ? _invisibleBorder(border) : border,
             borderRadius: radius,
           );
+    // A blocked remote background is painted in place once the reader
+    // agrees: the decoration switches to the one with its image.
+    final consentDecoration = consentLayers
+        ? _consentDecoration(
+            decoration,
+            CssBoxDecoration(
+              color: background,
+              border: border,
+              borderRadius: requestedRadius,
+              cssBorders: style.borders,
+              layers: cssPaintLayers(
+                style,
+                resolveUrl: (url) => consentProviders[url],
+              ),
+              colorClip: colorClip,
+              shadows: shadows,
+              contentInsets: fixedPadding ?? EdgeInsets.zero,
+              pauseHiddenAnimations:
+                  session.config.pauseOffscreenImageAnimations,
+              imageScope: session.imageScope,
+            ),
+            consentProviders.values,
+          )
+        : null;
     final horizontalBoxExtra = style.boxSizing == CssBoxSizing.borderBox
         ? 0.0
         : (fixedPadding?.horizontal ?? 0) + borderExtent(style.borders, true);
@@ -347,7 +381,7 @@ class BoxDecorator {
       padding: containerPadding,
       width: width,
       height: height,
-      decoration: decoration,
+      decoration: consentDecoration ?? decoration,
       foregroundDecoration: outline == null
           ? null
           : CssOutlineDecoration(
@@ -503,6 +537,55 @@ class BoxDecorator {
     // Its flow paints a box with an outline after the boxes around it.
     if (outline != null && !inline) result = CssOutlineLayer(child: result);
     return result;
+  }
+
+  /// The provider a blocked remote background [url] of the box styled
+  /// [source] gets once the reader agrees to load the message's remote
+  /// images; null when [resolution] is not such a block or the view offers
+  /// no consent. Resolving decides policy only: nothing is loaded.
+  ImageProvider? _consentingBackground(
+    String url,
+    HtmlStyle source,
+    HtmlImageResolution resolution,
+  ) {
+    if (!resolution.blockedRemote ||
+        resolution.blockReason == HtmlImageBlockReason.tracker) {
+      return null;
+    }
+    final consent = HtmlImageConsentScope.peek(session.buildContext);
+    if (consent == null || consent.granted) return null;
+    return consent
+        .consentingResolution(
+          session.cssImageRequest(
+            url,
+            element: session.elementOfStyle(source),
+            style: source,
+          ),
+        )
+        ?.provider;
+  }
+
+  /// [blocked] switching to [loaded] when the reader agrees to load the
+  /// message's remote images; null (consent then rebuilds the message)
+  /// when the box has no decoration to switch.
+  Decoration? _consentDecoration(
+    Decoration? blocked,
+    Decoration loaded,
+    Iterable<ImageProvider?> providers,
+  ) {
+    final consent = HtmlImageConsentScope.peek(session.buildContext);
+    if (consent == null) return null;
+    if (blocked == null) {
+      consent.needsRebuild = true;
+      return null;
+    }
+    consent.deferredBackgrounds++;
+    consent.deferred.addAll(providers.whereType<ImageProvider>());
+    return HtmlConsentDecoration(
+      blocked: blocked,
+      loaded: loaded,
+      consent: consent,
+    );
   }
 
   static bool _canRoundBorder(Border border) {

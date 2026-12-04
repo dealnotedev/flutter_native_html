@@ -116,9 +116,10 @@ class FlakyImageProvider extends ImageProvider<FlakyImageProvider> {
 
 /// A resolver for `https://` sources that blocks them (like the default
 /// privacy policy) and whose [allowingRemoteImages] serves each one as a
-/// [CountingImageProvider] named after its URL. Sizes of at most 2px are
-/// trackers, blocked with [HtmlImageBlockReason.tracker] even after
-/// consent. [cssProvider] serves `bg:` sources (CSS backgrounds) as given.
+/// [CountingImageProvider] named after its URL. Sources under `/flaky/`
+/// (and `flaky:` CSS images) are [FlakyImageProvider]s, always allowed.
+/// Images of at most 2px on their declared sides are trackers, blocked
+/// with [HtmlImageBlockReason.tracker] even after consent.
 class FakeRemoteResolver extends HtmlImageResolver {
   const FakeRemoteResolver({this.allowed = false, this.consent = true});
 
@@ -135,7 +136,7 @@ class FakeRemoteResolver extends HtmlImageResolver {
   @override
   HtmlImageResolution resolveRequest(HtmlImageRequest request) {
     final src = request.src;
-    if (src.startsWith('flaky:')) {
+    if (src.startsWith('flaky:') || src.contains('/flaky/')) {
       return HtmlImageResolution.image(FlakyImageProvider(src));
     }
     if (!src.startsWith('https://')) {
