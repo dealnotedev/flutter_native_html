@@ -159,6 +159,44 @@ void main() {
     );
   });
 
+  testWidgets('translucent over a dark section or theme of the message', (
+    tester,
+  ) async {
+    for (final html in [
+      '<body style="background:#000000;color:#ffffff;margin:0">'
+          '<p>alpha beta alpha</p></body>',
+      '<table width="100%" bgcolor="#111111"><tr><td style="color:#fff">'
+          'alpha beta alpha</td></tr></table>',
+    ]) {
+      await tester.pumpWidget(_list(html, controller));
+      await tester.pump();
+      await _find(tester, controller, 'alpha');
+      final layer = _highlightLayer(tester);
+      expect(
+        layer,
+        _highlight(
+          const Color(0xFFFF9632).withValues(alpha: 0.55),
+          multiply: false,
+        ),
+        reason: html,
+      );
+    }
+    // Dark text in the same message keeps the multiplied box.
+    await tester.pumpWidget(
+      _list(
+        '<p>alpha</p><table width="100%" bgcolor="#111111"><tr>'
+        '<td style="color:#fff">beta</td></tr></table>',
+        controller,
+      ),
+    );
+    await tester.pump();
+    await _find(tester, controller, 'alpha');
+    expect(
+      _highlightLayer(tester),
+      _highlight(const Color(0xFFFF9632), multiply: true),
+    );
+  });
+
   testWidgets('highlights follow an image above them that loads', (
     tester,
   ) async {

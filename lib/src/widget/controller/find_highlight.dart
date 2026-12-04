@@ -323,28 +323,79 @@ class RenderFindHighlightLayer extends RenderProxyBox {
     final all = _allRects();
     final style = highlights.style;
     final canvasColor = _canvasColor.value ?? const Color(0xFFFFFFFF);
-    final light = canvasColor.computeLuminance() >= 0.5;
-    // On a light canvas the colours multiply with the text, which stays
+    final lightCanvas = canvasColor.computeLuminance() >= 0.5;
+    // On a light backdrop the colours multiply with the text, which stays
     // dark on the yellow or orange box (as Chrome shows it); on a dark one
-    // they are translucent, so light text stays readable.
-    final match = Paint()
-      ..color = light
-          ? style.matchColor
-          : style.matchColor.withValues(alpha: 0.4)
+    // (a dark canvas, or a dark section or theme of the message, told by
+    // its light text) multiplying would hide the box, so it is
+    // translucent and the light text stays readable.
+    Paint paintFor(Color color, double darkAlpha, bool light) => Paint()
+      ..color = light ? color : color.withValues(alpha: darkAlpha)
       ..blendMode = light ? BlendMode.multiply : BlendMode.srcOver;
-    final current = Paint()
-      ..color = light
-          ? style.currentMatchColor
-          : style.currentMatchColor.withValues(alpha: 0.55)
-      ..blendMode = light ? BlendMode.multiply : BlendMode.srcOver;
+    final paints = <bool, (Paint, Paint)>{};
+    final matches = highlights.matches;
     final canvas = context.canvas;
     for (var i = 0; i < all.length; i++) {
+      if (all[i].isEmpty) continue;
+      final light = i < matches.length
+          ? _onLightBackdrop(matches[i], lightCanvas)
+          : lightCanvas;
+      final (match, current) = paints[light] ??= (
+        paintFor(style.matchColor, 0.4, light),
+        paintFor(style.currentMatchColor, 0.55, light),
+      );
       final paint = i == highlights.current ? current : match;
       for (final rect in all[i]) {
         canvas.drawRect(rect.shift(offset), paint);
       }
     }
     _scheduleCheck();
+  }
+
+  /// Whether [match] sits on a light backdrop: its text is dark. Light
+  /// text means a dark backdrop (a dark section on a light canvas, an
+  /// author's dark theme). Without a text colour, [lightCanvas] decides.
+  static bool _onLightBackdrop(FindMatch match, bool lightCanvas) {
+    final color = _colorAt(match.paragraph.text, match.start);
+    if (color == null || color.a < 0.5) return lightCanvas;
+    return color.computeLuminance() < 0.5;
+  }
+
+  /// The colour of the text at [offset] in [span] (inherited from the
+  /// enclosing spans), or null.
+  static Color? _colorAt(InlineSpan span, int offset) {
+    var position = 0;
+    Color? found;
+    var done = false;
+    void visit(InlineSpan span, Color? inherited) {
+      if (done) return;
+      final color = span.style?.color ?? inherited;
+      if (span is TextSpan) {
+        final text = span.text;
+        if (text != null) {
+          if (offset < position + text.length) {
+            found = color;
+            done = true;
+            return;
+          }
+          position += text.length;
+        }
+        for (final child in span.children ?? const <InlineSpan>[]) {
+          visit(child, color);
+          if (done) return;
+        }
+      } else if (span is PlaceholderSpan) {
+        if (offset == position) {
+          found = color;
+          done = true;
+          return;
+        }
+        position += 1;
+      }
+    }
+
+    visit(span, null);
+    return found;
   }
 
   bool _checkScheduled = false;
