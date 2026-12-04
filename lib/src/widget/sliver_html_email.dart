@@ -1,0 +1,1195 @@
+import 'dart:developer' as developer;
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/widgets.dart';
+
+import '../analysis/html_document_insets.dart';
+import '../analysis/media_breakpoints.dart';
+import '../config/html_memory_budget.dart';
+import '../config/html_render_config.dart';
+import '../css/email_color_transform.dart';
+import '../css/style_resolver.dart';
+import '../images/image_visibility.dart';
+import '../parsing/html_email_parser.dart';
+import '../preparation/prepare_html_email.dart';
+import '../preparation/prewarmed_cascade.dart';
+import '../rendering/builder/root_chunks.dart';
+import '../rendering/layout/inline_selection.dart';
+import '../rendering/text_wrapping.dart' show withoutSelectionFillers;
+import 'fallback_horizontal_padding.dart';
+import 'html_document_engine.dart';
+import 'html_email_source.dart';
+import 'html_ink_overflow.dart';
+
+/// Which chunks of a [SliverHtmlEmail] stay alive when they leave the
+/// scroll view's cache extent.
+enum HtmlSliverKeepAlive {
+  /// Chunks that leave the cache extent are disposed, and inflated again
+  /// from the remembered chunk widgets when they come back.
+  none,
+
+  /// Chunks that were shown stay alive (laid out), up to
+  /// `HtmlMemoryBudget.maxAliveChunks`; the ones farthest from the
+  /// viewport are released first.
+  visited,
+}
+
+/// An HTML email body as a sliver, for long messages and threads in a
+/// [CustomScrollView] (or the body of a [NestedScrollView]), scrolling
+/// down.
+///
+/// The message is split into chunks (runs of the body's blocks, inside the
+/// boxes around them) that are built as they come near the viewport, so a
+/// very long message opens as fast as its first screen. Every line, image
+/// and box sits where `HtmlEmailView` would put it, at any width, and the
+/// total extent is the same. Messages that cannot be split (floats or
+/// positioned boxes, an `overflow` other than clip, fallback gutters,
+/// negative margins, a selector budget that ran out) are one chunk built
+/// exactly like `HtmlEmailView`.
+///
+/// A message that lies beyond the cache region neither parses nor plans:
+/// it reports [estimatedExtent] (or an estimate from the text length and
+/// the width, at least one line), starts preparing once it is within one
+/// viewport of the cache region, and builds once it enters it. When its
+/// real extent replaces the estimate while it starts above the viewport,
+/// the scroll offset is corrected so the visible content does not move.
+/// Unreached messages load nothing, so they make no remote requests: a
+/// sender cannot tell whether the reader scrolled to their message.
+///
+/// Remote images: with remote images allowed, a planned message requests
+/// every remote image the whole message would request, at once, through
+/// the package's image pipeline, so the moment of a request never depends
+/// on scrolling inside the message (images decode as their chunks are
+/// built). Images of a custom resolver's providers are requested as their
+/// chunks are built.
+///
+/// Text selection: the sliver creates no selection area. Wrap the scroll
+/// view in a [SelectionArea] (or a [SelectableRegion]); the message's
+/// copied text is then structured as `HtmlEmailView`'s. With selection
+/// disabled ([HtmlRenderConfig.selection]) the message is not selectable.
+/// A chunk that holds part of the selection, or the focus, stays alive.
+///
+/// ```dart
+/// SelectionArea(
+///   child: CustomScrollView(
+///     slivers: [
+///       for (final message in thread) ...[
+///         SliverToBoxAdapter(child: MessageHeader(message)),
+///         SliverHtmlEmail.prepared(
+///           prepared: message.prepared,
+///           config: config,
+///         ),
+///       ],
+///     ],
+///   ),
+/// )
+/// ```
+///
+/// Differences from `HtmlEmailView`: [HtmlRenderConfig.zoom] is ignored
+/// (use `HtmlEmailView` for pinch zoom), [HtmlRenderConfig.onRenderReport]
+/// is not called, and the default [HtmlRenderConfig.memoryBudget] is
+/// `HtmlMemoryBudget()`. The canvas colour is painted once behind the
+/// whole sliver. Chunks that are not built are not in the semantics tree.
+class SliverHtmlEmail extends StatefulWidget {
+  /// Renders the raw HTML email body [html].
+  const SliverHtmlEmail({
+    super.key,
+    required String this.html,
+    this.config = const HtmlRenderConfig(),
+    this.keepAlive = HtmlSliverKeepAlive.none,
+    this.estimatedExtent,
+  }) : prepared = null,
+       future = null,
+       placeholderBuilder = null;
+
+  /// Renders a message prepared ahead ([prepareHtmlEmail]); see
+  /// `HtmlEmailView.prepared`.
+  const SliverHtmlEmail.prepared({
+    super.key,
+    required PreparedHtmlEmail this.prepared,
+    this.config = const HtmlRenderConfig(),
+    this.keepAlive = HtmlSliverKeepAlive.none,
+    this.estimatedExtent,
+  }) : html = null,
+       future = null,
+       placeholderBuilder = null;
+
+  /// Renders the message [future] completes with, showing
+  /// [placeholderBuilder] meanwhile; see `HtmlEmailView.future`.
+  const SliverHtmlEmail.future({
+    super.key,
+    required Future<PreparedHtmlEmail> this.future,
+    this.placeholderBuilder,
+    this.config = const HtmlRenderConfig(),
+    this.keepAlive = HtmlSliverKeepAlive.none,
+    this.estimatedExtent,
+  }) : html = null,
+       prepared = null;
+
+  /// The raw HTML of [SliverHtmlEmail.new].
+  final String? html;
+
+  /// The message of [SliverHtmlEmail.prepared].
+  final PreparedHtmlEmail? prepared;
+
+  /// The message of [SliverHtmlEmail.future].
+  final Future<PreparedHtmlEmail>? future;
+
+  /// What [SliverHtmlEmail.future] shows while pending (nothing by
+  /// default).
+  final WidgetBuilder? placeholderBuilder;
+
+  /// The rendering configuration. [HtmlRenderConfig.zoom] is ignored.
+  final HtmlRenderConfig config;
+
+  /// Which chunks stay alive off screen.
+  final HtmlSliverKeepAlive keepAlive;
+
+  /// The extent the message reports before it is built (null: an estimate
+  /// from its text length and the width).
+  final double? estimatedExtent;
+
+  /// The number of message plans made by all slivers.
+  @visibleForTesting
+  static int get debugPlanCount => _planCount;
+  static int _planCount = 0;
+
+  /// The number of chunks built by all slivers (counting rebuilds).
+  @visibleForTesting
+  static int get debugChunkBuildCount => _chunkBuildCount;
+  static int _chunkBuildCount = 0;
+
+  /// The number of chunks of the last plan made by any sliver (1 for a
+  /// message built as one chunk).
+  @visibleForTesting
+  static int get debugLastPlanChunks => _lastPlanChunks;
+  static int _lastPlanChunks = 0;
+
+  @override
+  State<SliverHtmlEmail> createState() => _SliverHtmlEmailState();
+}
+
+typedef _Reach = ({double width, bool prepare, bool reached});
+
+/// One plan of the message: its build session, its chunks and the chunk
+/// widgets remembered.
+class _Plan {
+  _Plan({
+    required this.generation,
+    required this.width,
+    required this.media,
+    required this.session,
+    required this.plan,
+    required this.builder,
+  });
+
+  final int generation;
+  double width;
+  final HtmlMediaSignature media;
+  final HtmlDocumentSession? session;
+  final HtmlRootChunkPlan plan;
+  final HtmlRootChunkBuilder? builder;
+  late Widget content;
+
+  /// Built chunk widgets, least recently used first.
+  final cache = <int, Widget>{};
+
+  /// Chunks inflated now.
+  final mounted = <int>{};
+
+  /// Laid-out extents of the chunks, for estimates.
+  final extents = <int, double>{};
+
+  bool get widthDependent => session?.widthDependent ?? true;
+}
+
+class _SliverHtmlEmailState extends State<SliverHtmlEmail>
+    with WidgetsBindingObserver {
+  late final _engine = HtmlDocumentEngine(
+    config: () => widget.config,
+    mounted: () => mounted,
+  );
+  HtmlEmailSourceLoader? _source;
+  _Plan? _plan;
+  int _epoch = 0;
+
+  /// The single-chunk build, cached as the view caches it.
+  ({
+    Widget widget,
+    int generation,
+    double width,
+    HtmlMediaSignature media,
+    bool widthDependent,
+  })?
+  _whole;
+  HtmlInsetsEstimator? _estimator;
+
+  HtmlMemoryBudget get _budget =>
+      widget.config.memoryBudget ?? const HtmlMemoryBudget();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didUpdateWidget(covariant SliverHtmlEmail oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final config = widget.config;
+    final oldConfig = oldWidget.config;
+    if (oldConfig.sanitizer != config.sanitizer ||
+        oldConfig.maxHtmlCharacters != config.maxHtmlCharacters ||
+        oldConfig.maxDomNodes != config.maxDomNodes ||
+        oldConfig.maxCssCharacters != config.maxCssCharacters ||
+        oldConfig.maxCssRules != config.maxCssRules ||
+        oldConfig.maxDomDepth != config.maxDomDepth ||
+        oldConfig.maxDataUriCharacters != config.maxDataUriCharacters) {
+      _engine.forgetParse();
+    }
+    if (oldWidget.html != widget.html ||
+        !identical(oldWidget.prepared, widget.prepared) ||
+        !identical(oldWidget.future, widget.future)) {
+      _engine.newMessage();
+      _epoch++;
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _source?.dispose();
+    _dropPlan();
+    _engine.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    _engine.images.didHaveMemoryPressure();
+    if (!_budget.releaseOnMemoryPressure) return;
+    final plan = _plan;
+    if (plan == null) return;
+    for (final index in List.of(plan.cache.keys)) {
+      if (!plan.mounted.contains(index)) _evict(plan, index);
+    }
+    final builder = plan.builder;
+    if (builder != null) {
+      for (var i = 0; i < plan.plan.length; i++) {
+        if (!plan.mounted.contains(i) && builder.isBuilt(i)) {
+          _disposeAll(builder.release(i));
+        }
+      }
+    }
+    _scheduleUsage();
+  }
+
+  // --- Source ---
+
+  void _sourceChanged() {
+    if (!mounted) return;
+    setState(() => _epoch++);
+  }
+
+  /// The message, once available; starts its preparation.
+  ParsedEmail? _document(BuildContext context, double width) {
+    final config = widget.config;
+    if (widget.prepared != null || widget.future != null) {
+      final source = _source ??= HtmlEmailSourceLoader(
+        onChanged: _sourceChanged,
+      );
+      if (widget.prepared case final prepared?) {
+        source.usePrepared(prepared);
+      } else {
+        source.useFuture(widget.future!);
+      }
+      return source.email;
+    }
+    final html = widget.html!;
+    if (preparesInBackground(html, config)) {
+      final source = _source ??= HtmlEmailSourceLoader(
+        onChanged: _sourceChanged,
+      );
+      source.prepareInBackground(
+        backgroundPreparationKey(html, config),
+        html,
+        config: config,
+        hints: HtmlPreparationHints.of(context, config: config, width: width),
+        timeout: config.preparation!.timeout,
+      );
+      return source.email;
+    }
+    _source?.clear();
+    return _engine.parse(html);
+  }
+
+  HtmlDocumentFailure? _failure() {
+    final source = _source;
+    if (source != null && source.isActive) {
+      final error = source.error;
+      if (error == null) return null;
+      return switch (error) {
+        HtmlContentLimitException() => HtmlDocumentLimitFailure(
+          error,
+          widget.html ?? '',
+          widget.config.maxHtmlCharacters,
+        ),
+        HtmlPreparationException(:final error, :final plainText) =>
+          HtmlDocumentErrorFailure(error, plainText),
+        _ => HtmlDocumentErrorFailure(error, ''),
+      };
+    }
+    return _engine.parseFailure;
+  }
+
+  bool get _pending => _source?.isActive == true && _source!.isPending;
+
+  // --- Estimates ---
+
+  double _estimate(double width) {
+    final declared = widget.estimatedExtent;
+    if (declared != null) return declared;
+    final config = widget.config;
+    final line = config.baseFontSize * (config.defaultLineHeight ?? 1.4);
+    final email = _source?.email ?? widget.prepared?.email;
+    final characters = email != null
+        ? email.root.text.length
+        : (widget.html?.length ?? 0) ~/ 3;
+    final perLine = math.max(1.0, width / (config.baseFontSize * 0.5));
+    return math.max(line, (characters / perLine).ceil() * line);
+  }
+
+  // --- Build ---
+
+  @override
+  Widget build(BuildContext context) => _DeferredMessage(
+    estimate: _estimate,
+    epoch: () => _epoch,
+    builder: _layout,
+  );
+
+  Widget _layout(BuildContext context, _Reach reach) {
+    if (!reach.prepare) return const _Nothing();
+    final document = _document(context, reach.width);
+    if (!reach.reached) return const _Nothing();
+    if (_pending) {
+      final builder =
+          widget.placeholderBuilder ??
+          widget.config.preparation?.placeholderBuilder;
+      _dropPlan();
+      return SliverToBoxAdapter(
+        child: builder == null ? const SizedBox.shrink() : builder(context),
+      );
+    }
+    if (_source?.takeErrorToReport() case (final error, final stack)) {
+      _engine.report_(error, stack, flutterError: false);
+    }
+    final failure = _failure();
+    if (document == null || failure != null) {
+      _dropPlan();
+      _engine.images.beginBuild();
+      return SliverToBoxAdapter(
+        child: _engine.failureWidget(
+          context,
+          failure ?? const HtmlDocumentErrorFailure('No message to render', ''),
+          withSelection: (child) => _selectable(context, child),
+        ),
+      );
+    }
+    final previous = _plan;
+    _engine.update(
+      context,
+      document,
+      builtWidth: previous?.width ?? _whole?.width,
+      builtMedia: previous?.media ?? _whole?.media,
+    );
+    final config = widget.config;
+    Widget content;
+    if (config.overflow != HtmlOverflowStrategy.clip ||
+        config.fallbackHorizontalPadding > 0) {
+      _dropPlan();
+      content = _singleChunk(context);
+    } else {
+      content = _chunked(context, reach.width);
+    }
+    content = HtmlDocumentHostBuilders(config: config, child: content);
+    return Directionality(
+      textDirection: config.effectiveDocumentDirection,
+      child: content,
+    );
+  }
+
+  // --- One chunk, built like the view ---
+
+  Widget _singleChunk(BuildContext context) {
+    final config = widget.config;
+    final inputs = _engine.inputs!;
+    Widget body = HtmlImageRoot(
+      scope: _engine.images,
+      child: LayoutBuilder(
+        builder: (context, constraints) =>
+            _wholeAt(context, constraints.maxWidth),
+      ),
+    );
+    if (config.fallbackHorizontalPadding > 0) {
+      final estimator = _estimator ??= HtmlInsetsEstimator(
+        inputs.document,
+        config: config,
+        textDirection: config.effectiveDocumentDirection,
+        brightness: inputs.brightness ?? Brightness.light,
+        media: _engine.media,
+      );
+      body = HtmlFallbackHorizontalPadding(
+        padding: config.fallbackHorizontalPadding,
+        estimateInsets: estimator.gutterEstimate,
+        decisionKey: estimator,
+        canvasColor: _engine.canvasColor,
+        child: body,
+      );
+    }
+    body = _selectable(context, body);
+    if (config.overflow != HtmlOverflowStrategy.horizontalScroll) {
+      body = HtmlInkOverflowScope(child: body);
+    }
+    return SliverToBoxAdapter(child: body);
+  }
+
+  Widget _wholeAt(BuildContext context, double width) {
+    final generation = _engine.generation;
+    final media = _engine.signatureAt(width);
+    final cached = _whole;
+    if (cached != null && cached.generation == generation) {
+      if (cached.width == width ||
+          (!cached.widthDependent &&
+              width.isFinite &&
+              cached.width.isFinite &&
+              media == cached.media)) {
+        return cached.widget;
+      }
+    }
+    SliverHtmlEmail._planCount++;
+    final built = _engine.buildWhole(context, width);
+    _whole = (
+      widget: built.widget,
+      generation: generation,
+      width: width,
+      media: media,
+      widthDependent: built.session?.widthDependent ?? true,
+    );
+    return built.widget;
+  }
+
+  /// [child] made selectable as the view's text (structured copy), or not
+  /// selectable when selection is disabled.
+  Widget _selectable(BuildContext context, Widget child) {
+    if (!widget.config.effectiveSelection.enabled) {
+      return SelectionContainer.disabled(child: child);
+    }
+    return HtmlSelectionStructure(child: child);
+  }
+
+  // --- Chunks ---
+
+  void _dropPlan() {
+    final plan = _plan;
+    if (plan == null) return;
+    _plan = null;
+    for (final index in List.of(plan.cache.keys)) {
+      _evict(plan, index);
+    }
+    final builder = plan.builder;
+    if (builder != null) {
+      for (var i = 0; i < plan.plan.length; i++) {
+        _disposeAll(builder.release(i));
+      }
+    }
+    _engine.disposeRecognizers(plan);
+  }
+
+  void _disposeAll(List<GestureRecognizer> recognizers) {
+    for (final recognizer in recognizers) {
+      recognizer.dispose();
+    }
+  }
+
+  Widget _chunked(BuildContext context, double width) {
+    final generation = _engine.generation;
+    final media = _engine.signatureAt(width);
+    final cached = _plan;
+    if (cached != null && cached.generation == generation) {
+      if (cached.width == width ||
+          (!cached.widthDependent && media == cached.media)) {
+        cached.width = width;
+        return cached.content;
+      }
+    }
+    _dropPlan();
+    final task = developer.TimelineTask()..start('HtmlEmail plan');
+    try {
+      return _newPlan(context, width, generation, media).content;
+    } finally {
+      task.finish();
+    }
+  }
+
+  _Plan _newPlan(
+    BuildContext context,
+    double width,
+    int generation,
+    HtmlMediaSignature media,
+  ) {
+    SliverHtmlEmail._planCount++;
+    final session = _engine.openSession(context, width);
+    final exhausted = !_completeCascade(session);
+    HtmlRootChunkPlan chunks;
+    try {
+      chunks = session.tree.buildRootChunks(
+        session.parsed.root,
+        budgetExhausted: exhausted,
+      );
+    } catch (error, stack) {
+      _engine.report_(error, stack);
+      chunks = HtmlRootChunkPlan.single(HtmlSingleChunkReason.notAFrame);
+    }
+    _engine.finishSession(session);
+    final builder = chunks.chunked
+        ? (HtmlRootChunkBuilder(chunks, session.tree.session)
+            ..onLeafBuilt = (_) => _chunkBuilt())
+        : null;
+    SliverHtmlEmail._lastPlanChunks = chunks.length;
+    final plan = _plan = _Plan(
+      generation: generation,
+      width: width,
+      media: media,
+      session: session,
+      plan: chunks,
+      builder: builder,
+    );
+    if (builder == null) {
+      // One chunk: the whole message, exactly as the view builds it.
+      plan.content = _singleChunk(context);
+      _scheduleUsage();
+      return plan;
+    }
+    try {
+      _engine.keepRecognizers(
+        plan,
+        builder.prefetchImages(session.parsed.root),
+      );
+    } catch (error, stack) {
+      _engine.report_(error, stack);
+    }
+    plan.content = DecoratedSliver(
+      decoration: BoxDecoration(color: session.canvas),
+      sliver: _ChunkList(
+        delegate: _ChunkDelegate(this, plan),
+        extents: plan.extents,
+      ),
+    );
+    _scheduleUsage();
+    return plan;
+  }
+
+  /// Completes the cascade of [session] in document order into a private
+  /// snapshot, adopted when complete (a prepared one is used when its key
+  /// matches). Returns false when the selector budget ran out.
+  bool _completeCascade(HtmlDocumentSession session) {
+    final stylesheet = session.parsed.stylesheet;
+    if (stylesheet.isEmpty) return true;
+    final resolver = session.resolver;
+    final emulated = session.colors.adapt;
+    final environment = resolver.mediaEnvironment;
+    final signature = HtmlMediaBreakpoints.of(
+      stylesheet,
+    ).signature(environment);
+    for (final cascade
+        in widget.prepared?.cascades ??
+            _source?.prepared?.cascades ??
+            const <CascadeSnapshotData>[]) {
+      if (cascade.signature == signature &&
+          cascade.brightness == resolver.brightness &&
+          cascade.emulated == emulated) {
+        return true;
+      }
+    }
+    final pass = CascadeSnapshotPass(
+      stylesheet: stylesheet,
+      media: environment,
+      brightness: resolver.brightness,
+      emulated: emulated,
+      maxVisits: widget.config.maxCssMatchVisits,
+      userStyles: session.userStyles,
+      documentColorScheme: session.parsed.colorScheme,
+      emulatedAttributes: EmailColorTransform.clientDarkMarkers,
+    );
+    for (final element in cascadeElementsOf(session.parsed)) {
+      if (!pass.add(element)) return false;
+    }
+    pass.finish()?.adoptInto(stylesheet);
+    return true;
+  }
+
+  void _chunkBuilt() => SliverHtmlEmail._chunkBuildCount++;
+
+  void _evict(_Plan plan, int index) {
+    plan.cache.remove(index);
+    final builder = plan.builder;
+    if (builder != null) _disposeAll(builder.release(index));
+  }
+
+  /// The widget of chunk [index] of [plan], remembered (LRU).
+  Widget _chunkWidget(_Plan plan, int index) {
+    final known = plan.cache.remove(index);
+    if (known != null) {
+      plan.cache[index] = known;
+      return known;
+    }
+    final task = developer.TimelineTask()
+      ..start('HtmlEmail chunk', arguments: {'index': index});
+    Widget built;
+    try {
+      built = plan.builder!.buildChunk(index);
+    } catch (error, stack) {
+      _engine.report_(error, stack);
+      built = const SizedBox.shrink();
+    } finally {
+      task.finish();
+    }
+    plan.cache[index] = built;
+    final limit = _budget.maxCachedChunks;
+    if (plan.cache.length > limit) {
+      for (final old in List.of(plan.cache.keys)) {
+        if (plan.cache.length <= limit) break;
+        if (old == index || plan.mounted.contains(old)) continue;
+        _evict(plan, old);
+      }
+    }
+    _scheduleUsage();
+    return built;
+  }
+
+  // --- Keep-alive ---
+
+  final _visited = <_ChunkViewState>{};
+  final _selections = <int, _ChunkSelectionDelegate>{};
+
+  /// A visited chunk asks to stay alive; the ones farthest from [state]
+  /// are released when over the budget.
+  bool _admitVisited(_ChunkViewState state) {
+    if (widget.keepAlive != HtmlSliverKeepAlive.visited) return false;
+    _visited.add(state);
+    final max = _budget.maxAliveChunks;
+    while (_visited.length > max) {
+      _ChunkViewState? farthest;
+      for (final other in _visited) {
+        if (farthest == null ||
+            (other.index - state.index).abs() >
+                (farthest.index - state.index).abs()) {
+          farthest = other;
+        }
+      }
+      _visited.remove(farthest);
+      farthest!.releaseVisited();
+      if (identical(farthest, state)) return false;
+    }
+    return true;
+  }
+
+  void _mountedChunk(_Plan plan, int index, bool mounted) {
+    if (mounted) {
+      plan.mounted.add(index);
+    } else {
+      plan.mounted.remove(index);
+    }
+    _scheduleUsage();
+  }
+
+  // --- Usage ---
+
+  HtmlMemoryUsage? _usage;
+  bool _usageScheduled = false;
+
+  HtmlMemoryUsage get debugUsage {
+    final plan = _plan;
+    return HtmlMemoryUsage(
+      chunks: plan?.plan.length ?? 1,
+      builtChunks: plan?.builder?.leafBuilds ?? (plan == null ? 0 : 1),
+      cachedChunks: plan?.cache.length ?? 0,
+      aliveChunks: plan?.mounted.length ?? 0,
+    );
+  }
+
+  void _scheduleUsage() {
+    if (_usageScheduled || widget.config.memoryBudget?.onUsage == null) {
+      return;
+    }
+    _usageScheduled = true;
+    SchedulerBinding.instance
+      ..addPostFrameCallback((_) {
+        _usageScheduled = false;
+        if (!mounted) return;
+        final usage = debugUsage;
+        if (usage == _usage) return;
+        _usage = usage;
+        try {
+          widget.config.memoryBudget?.onUsage?.call(usage);
+        } catch (error, stack) {
+          _engine.report_(error, stack);
+        }
+      })
+      ..ensureVisualUpdate();
+  }
+}
+
+/// A sliver that takes no space.
+class _Nothing extends StatelessWidget {
+  const _Nothing();
+
+  @override
+  Widget build(BuildContext context) =>
+      const SliverToBoxAdapter(child: SizedBox.shrink());
+}
+
+// --- Chunk list ---
+
+class _ChunkDelegate extends SliverChildBuilderDelegate {
+  _ChunkDelegate(this.state, this.plan)
+    : super(
+        (context, index) => _ChunkView(
+          key: ValueKey(index),
+          state: state,
+          plan: plan,
+          index: index,
+        ),
+        childCount: plan.plan.length,
+        addRepaintBoundaries: true,
+        addAutomaticKeepAlives: true,
+        addSemanticIndexes: true,
+      );
+
+  final _SliverHtmlEmailState state;
+  final _Plan plan;
+
+  @override
+  bool shouldRebuild(covariant _ChunkDelegate oldDelegate) =>
+      !identical(oldDelegate.plan, plan);
+
+  @override
+  double? estimateMaxScrollOffset(
+    int firstIndex,
+    int lastIndex,
+    double leadingScrollOffset,
+    double trailingScrollOffset,
+  ) {
+    final leaves = plan.plan.leaves;
+    if (leaves.isEmpty) return null;
+    // The laid-out chunks, and the others in proportion to their content.
+    var knownExtent = 0.0;
+    var knownWeight = 0;
+    for (final MapEntry(key: index, value: extent) in plan.extents.entries) {
+      knownExtent += extent;
+      knownWeight += leaves[index].weight + 1;
+    }
+    final perWeight = knownWeight == 0 ? 1.0 : knownExtent / knownWeight;
+    var total = trailingScrollOffset;
+    for (var i = lastIndex + 1; i < leaves.length; i++) {
+      total += plan.extents[i] ?? (leaves[i].weight + 1) * perWeight;
+    }
+    return total;
+  }
+}
+
+/// A [SliverList] that remembers the extents of its laid-out chunks.
+class _ChunkList extends SliverList {
+  const _ChunkList({required super.delegate, required this.extents});
+
+  final Map<int, double> extents;
+
+  @override
+  RenderSliverList createRenderObject(BuildContext context) {
+    final element = context as SliverMultiBoxAdaptorElement;
+    return _RenderChunkList(childManager: element, extents: extents);
+  }
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderChunkList renderObject) {
+    renderObject.extents = extents;
+  }
+}
+
+class _RenderChunkList extends RenderSliverList {
+  _RenderChunkList({required super.childManager, required this.extents});
+
+  Map<int, double> extents;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    var child = firstChild;
+    while (child != null) {
+      extents[indexOf(child)] = paintExtentOf(child);
+      child = childAfter(child);
+    }
+  }
+}
+
+// --- One chunk ---
+
+class _ChunkView extends StatefulWidget {
+  const _ChunkView({
+    super.key,
+    required this.state,
+    required this.plan,
+    required this.index,
+  });
+
+  final _SliverHtmlEmailState state;
+  final _Plan plan;
+  final int index;
+
+  @override
+  State<_ChunkView> createState() => _ChunkViewState();
+}
+
+class _ChunkViewState extends State<_ChunkView>
+    with AutomaticKeepAliveClientMixin {
+  int get index => widget.index;
+  bool _visited = false;
+  bool _selected = false;
+  bool _focused = false;
+
+  @override
+  bool get wantKeepAlive => _visited || _selected || _focused;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.state._mountedChunk(widget.plan, index, true);
+    _visited = widget.state._admitVisited(this);
+  }
+
+  @override
+  void dispose() {
+    widget.state._visited.remove(this);
+    widget.state._mountedChunk(widget.plan, index, false);
+    super.dispose();
+  }
+
+  void releaseVisited() {
+    if (!_visited) return;
+    _visited = false;
+    if (mounted) updateKeepAlive();
+  }
+
+  void _selectionChanged(bool selected) {
+    if (selected == _selected) return;
+    _selected = selected;
+    updateKeepAlive();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final state = widget.state;
+    Widget chunk = ClipRect(
+      clipper: const _HorizontalClip(),
+      child: state._chunkWidget(widget.plan, index),
+    );
+    if (!state.widget.config.effectiveSelection.enabled) {
+      chunk = SelectionContainer.disabled(child: chunk);
+    } else {
+      chunk = _ChunkSelection(
+        state: state,
+        index: index,
+        onSelected: _selectionChanged,
+        child: chunk,
+      );
+    }
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onFocusChange: (focused) {
+        if (focused == _focused) return;
+        _focused = focused;
+        updateKeepAlive();
+      },
+      child: chunk,
+    );
+  }
+}
+
+/// Clips horizontally only: a chunk's content may paint above and below
+/// it (into its neighbours, as in the whole message).
+class _HorizontalClip extends CustomClipper<Rect> {
+  const _HorizontalClip();
+
+  @override
+  Rect getClip(Size size) =>
+      Rect.fromLTRB(0, -size.height - 1e5, size.width, 2 * size.height + 1e5);
+
+  @override
+  bool shouldReclip(covariant _HorizontalClip oldClipper) => false;
+}
+
+// --- Selection across chunks ---
+
+class _ChunkSelection extends StatefulWidget {
+  const _ChunkSelection({
+    required this.state,
+    required this.index,
+    required this.onSelected,
+    required this.child,
+  });
+
+  final _SliverHtmlEmailState state;
+  final int index;
+  final ValueChanged<bool> onSelected;
+  final Widget child;
+
+  @override
+  State<_ChunkSelection> createState() => _ChunkSelectionState();
+}
+
+class _ChunkSelectionState extends State<_ChunkSelection> {
+  late final _delegate = _ChunkSelectionDelegate(widget.state, widget.index)
+    ..addListener(_changed);
+
+  void _changed() => widget.onSelected(_delegate.value.hasSelection);
+
+  @override
+  void initState() {
+    super.initState();
+    widget.state._selections[widget.index] = _delegate;
+  }
+
+  @override
+  void dispose() {
+    if (identical(widget.state._selections[widget.index], _delegate)) {
+      widget.state._selections.remove(widget.index);
+    }
+    _delegate
+      ..removeListener(_changed)
+      ..dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (SelectionContainer.maybeOf(context) == null) return widget.child;
+    return SelectionContainer(delegate: _delegate, child: widget.child);
+  }
+}
+
+/// [HtmlSelectionDelegate] for one chunk: its copied text starts with the
+/// separator the whole message would put between the text of the chunk
+/// before and its own.
+class _ChunkSelectionDelegate extends HtmlSelectionDelegate {
+  _ChunkSelectionDelegate(this.state, this.index);
+
+  final _SliverHtmlEmailState state;
+  final int index;
+
+  /// The first or last selectable with selected text, and that text.
+  (Selectable, String)? _edge({required bool first}) {
+    final list = first ? selectables : selectables.reversed;
+    for (final selectable in list) {
+      final content = selectable.getSelectedContent();
+      if (content == null) continue;
+      final text = withoutSelectionFillers(content.plainText);
+      if (text.isNotEmpty) return (selectable, text);
+    }
+    return null;
+  }
+
+  String? _ownText() => super.getSelectedContent()?.plainText;
+
+  @override
+  SelectedContent? getSelectedContent() {
+    final own = super.getSelectedContent();
+    if (own == null || own.plainText.isEmpty) return own;
+    for (var i = index - 1; i >= 0; i--) {
+      final previous = state._selections[i];
+      if (previous == null) break;
+      final previousText = previous._ownText();
+      if (previousText == null || previousText.isEmpty) continue;
+      final before = previous._edge(first: false);
+      final after = _edge(first: true);
+      if (before == null || after == null) break;
+      var separator = HtmlSelectionDelegate.separatorBetween(
+        before.$1,
+        after.$1,
+      );
+      if (separator == '\t' &&
+          (before.$2.contains('\n') || after.$2.contains('\n'))) {
+        separator = before.$2.contains('\n\n') || after.$2.contains('\n\n')
+            ? '\n\n'
+            : '\n';
+      }
+      if (separator.startsWith('\n') && previousText.endsWith('\n')) {
+        separator = separator.substring(1);
+      }
+      return SelectedContent(plainText: '$separator${own.plainText}');
+    }
+    return own;
+  }
+}
+
+// --- Message-level deferral ---
+
+class _DeferredMessage extends AbstractLayoutBuilder<_Reach> {
+  const _DeferredMessage({
+    required this.estimate,
+    required this.epoch,
+    required this.builder,
+  });
+
+  final double Function(double width) estimate;
+  final int Function() epoch;
+
+  @override
+  final Widget Function(BuildContext context, _Reach reach) builder;
+
+  @override
+  _RenderDeferredMessage createRenderObject(BuildContext context) =>
+      _RenderDeferredMessage(estimate, epoch);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderDeferredMessage renderObject,
+  ) {
+    renderObject
+      ..estimate = estimate
+      ..epoch = epoch;
+  }
+}
+
+class _RenderDeferredMessage extends RenderSliver
+    with
+        RenderObjectWithChildMixin<RenderSliver>,
+        RenderObjectWithLayoutCallbackMixin,
+        RenderAbstractLayoutBuilderMixin<_Reach, RenderSliver> {
+  _RenderDeferredMessage(this.estimate, this.epoch);
+
+  double Function(double width) estimate;
+  int Function() epoch;
+
+  bool _reached = false;
+  bool _prepare = false;
+  double? _lastExtent;
+  int? _epochSeen;
+
+  @override
+  _Reach get layoutInfo => (
+    width: constraints.crossAxisExtent,
+    prepare: _prepare,
+    reached: _reached,
+  );
+
+  @override
+  void setupParentData(RenderObject child) {
+    if (child.parentData is! SliverPhysicalParentData) {
+      child.parentData = SliverPhysicalParentData();
+    }
+  }
+
+  /// Whether the sliver lies within one viewport of the cache region.
+  bool _near(SliverConstraints c, double extent) {
+    if (c.remainingCacheExtent > 0) {
+      return c.scrollOffset + c.cacheOrigin - c.viewportMainAxisExtent < extent;
+    }
+    // After the cache region: how far after the viewport the message
+    // starts, against the default cache extent plus one viewport.
+    final viewport = RenderAbstractViewport.maybeOf(this);
+    if (viewport is! RenderViewportBase) return false;
+    final pixels = viewport.offset.hasPixels ? viewport.offset.pixels : 0.0;
+    final start = c.precedingScrollExtent;
+    return start - (pixels + c.viewportMainAxisExtent) <=
+        RenderAbstractViewport.defaultCacheExtent + c.viewportMainAxisExtent;
+  }
+
+  @override
+  void performLayout() {
+    final c = constraints;
+    final estimate = _lastExtent ?? this.estimate(c.crossAxisExtent);
+    if (!_reached &&
+        c.remainingCacheExtent > 0 &&
+        c.scrollOffset + c.cacheOrigin < estimate) {
+      _reached = true;
+    }
+    if (!_prepare) _prepare = _reached || _near(c, estimate);
+    runLayoutCallback();
+    final child = this.child;
+    if (!_reached || child == null) {
+      geometry = _estimated(c, estimate);
+      return;
+    }
+    child.layout(c, parentUsesSize: true);
+    final g = child.geometry!;
+    if (g.scrollOffsetCorrection != null) {
+      geometry = g;
+      return;
+    }
+    final epoch = this.epoch();
+    final changed = epoch != _epochSeen;
+    _epochSeen = epoch;
+    final previous = _lastExtent ?? estimate;
+    _lastExtent = g.scrollExtent;
+    if (changed &&
+        c.scrollOffset > 0 &&
+        (g.scrollExtent - previous).abs() > precisionErrorTolerance) {
+      // The real extent replaces the estimate above the viewport: keep the
+      // content after the message where it is.
+      geometry = SliverGeometry(
+        scrollOffsetCorrection: g.scrollExtent - previous,
+      );
+      return;
+    }
+    geometry = g;
+  }
+
+  SliverGeometry _estimated(SliverConstraints c, double extent) {
+    final paintExtent = calculatePaintOffset(c, from: 0, to: extent);
+    final cacheExtent = calculateCacheOffset(c, from: 0, to: extent);
+    return SliverGeometry(
+      scrollExtent: extent,
+      paintExtent: paintExtent,
+      cacheExtent: cacheExtent,
+      maxPaintExtent: extent,
+      hasVisualOverflow: false,
+    );
+  }
+
+  bool get _childLaidOut => _reached && child?.geometry != null;
+
+  @override
+  double childMainAxisPosition(RenderObject child) => 0;
+
+  @override
+  void applyPaintTransform(RenderObject child, Matrix4 transform) {}
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (_childLaidOut && child!.geometry!.visible) {
+      context.paintChild(child!, offset);
+    }
+  }
+
+  @override
+  bool hitTestChildren(
+    SliverHitTestResult result, {
+    required double mainAxisPosition,
+    required double crossAxisPosition,
+  }) =>
+      _childLaidOut &&
+      child!.geometry!.hitTestExtent > 0 &&
+      child!.hitTest(
+        result,
+        mainAxisPosition: mainAxisPosition,
+        crossAxisPosition: crossAxisPosition,
+      );
+}

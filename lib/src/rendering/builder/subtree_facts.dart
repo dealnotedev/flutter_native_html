@@ -24,6 +24,7 @@ class ElementFacts {
     required this.hasFloat,
     required this.hasLink,
     required this.hasPercentWidth,
+    this.hasPositioned = false,
   });
 
   /// The facts of a `display:none` element.
@@ -73,6 +74,11 @@ class ElementFacts {
   /// Whether an element of the subtree has a percentage width, min-width or
   /// max-width.
   final bool hasPercentWidth;
+
+  /// Whether the subtree contains a box whose computed `position` is not
+  /// `static` (relative, sticky, absolute or fixed): positioned boxes, like
+  /// floats, switch the build to float flows.
+  final bool hasPositioned;
 
   /// Whether the subtree has text that is not collapsible white space.
   bool get hasVisibleText => textLength > 0;
@@ -166,6 +172,16 @@ class SubtreeFacts {
         style.width?.unit == CssLengthUnit.percent ||
         style.minWidth?.unit == CssLengthUnit.percent ||
         style.maxWidth?.unit == CssLengthUnit.percent;
+    final position = session.resolver
+        .computedDeclarationsFor(element)['position']
+        ?.trim()
+        .toLowerCase();
+    var hasPositioned =
+        position != null &&
+        position != 'static' &&
+        position != 'initial' &&
+        position != 'unset' &&
+        position != 'revert';
     for (final node in element.nodes) {
       if (node is dom.Text) {
         final text = node.text;
@@ -183,6 +199,7 @@ class SubtreeFacts {
         hasFloat = hasFloat || child.hasFloat;
         hasLink = hasLink || child.hasLink;
         hasPercentWidth = hasPercentWidth || child.hasPercentWidth;
+        hasPositioned = hasPositioned || child.hasPositioned;
       }
     }
     final blockLevel =
@@ -208,6 +225,7 @@ class SubtreeFacts {
       hasFloat: hasFloat,
       hasLink: hasLink,
       hasPercentWidth: hasPercentWidth,
+      hasPositioned: hasPositioned,
     );
   }
 

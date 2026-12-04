@@ -358,6 +358,11 @@ class PreparedHtmlEmail {
   /// The prewarmed cascades. Internal, for tests.
   @visibleForTesting
   List<CascadeSnapshotData> get debugCascades => _cascades;
+
+  /// The prewarmed cascades. Internal: the sliver checks whether one
+  /// matches its build.
+  @internal
+  List<CascadeSnapshotData> get cascades => _cascades;
 }
 
 /// The cascades to prewarm for [hints] under [config]; none when a host
