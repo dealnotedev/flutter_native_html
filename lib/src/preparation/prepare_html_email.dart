@@ -405,13 +405,16 @@ PreparationRequest _requestOf(
     variants: variants,
     userStyleSheet: config.userStyleSheet,
     analyze: analyze,
-    analysisOptions: analysisOptions,
-    baseFontSize: config.baseFontSize,
-    autoLinkify: config.autoLinkify,
-    linkDetector: config.linkDetector,
-    mediaFeatures: config.mediaFeatures,
-    documentDirection: config.documentDirection,
-    baseUri: config.baseUri,
+    // The analysis inputs cross only for an analysis: a host link detector
+    // holding a port, say, would otherwise keep every parse off the
+    // background isolate although the parse never uses it.
+    analysisOptions: analyze ? analysisOptions : const HtmlAnalysisOptions(),
+    baseFontSize: analyze ? config.baseFontSize : 14,
+    autoLinkify: analyze ? config.autoLinkify : true,
+    linkDetector: analyze ? config.linkDetector : null,
+    mediaFeatures: analyze ? config.mediaFeatures : null,
+    documentDirection: analyze ? config.documentDirection : null,
+    baseUri: analyze ? config.baseUri : null,
   );
 }
 

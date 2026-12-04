@@ -27,6 +27,13 @@ class _PortSanitizer extends HtmlSanitizer {
   final ReceivePort port;
 }
 
+/// A link detector whose state cannot be sent to another isolate.
+class _PortDetector extends DefaultHtmlLinkDetector {
+  // ignore: prefer_const_constructors_in_immutables
+  _PortDetector(this.port);
+  final ReceivePort port;
+}
+
 /// A sanitizer that fails.
 class _FailingSanitizer extends HtmlSanitizer {
   const _FailingSanitizer();
@@ -323,6 +330,27 @@ void main() {
         prepared.email.root.outerHtml,
         HtmlEmailParser.fromConfig(config).parse(html).root.outerHtml,
       );
+      await _expectIdle();
+    });
+  });
+
+  testWidgets('an unsendable link detector does not keep a parse off the '
+      'background isolate', (tester) async {
+    await tester.runAsync(() async {
+      final port = ReceivePort();
+      addTearDown(port.close);
+      final config = HtmlRenderConfig(linkDetector: _PortDetector(port));
+      const html = '<p>Visit https://example.com today</p>';
+      final prepared = await prepareHtmlEmail(html, config: config);
+      expect(prepared.stats.backgroundIsolate, isTrue);
+      // An analysis uses the detector: it runs where the detector is.
+      final analysed = await prepareHtmlEmail(
+        html,
+        config: config,
+        analyze: true,
+      );
+      expect(analysed.stats.backgroundIsolate, isFalse);
+      expect(analysed.analysis!.links, hasLength(1));
       await _expectIdle();
     });
   });

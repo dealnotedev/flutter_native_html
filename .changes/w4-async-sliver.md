@@ -123,3 +123,10 @@
   time, with `observed` and `allowed` in milliseconds; its message is
   "Preparation time limit exceeded"). Exhaustive `switch`es over
   `HtmlContentLimit` need three more cases.
+
+#### Fixed after integration
+
+- A preparation without `analyze` sends none of the analysis inputs
+  (`linkDetector`, `autoLinkify`, `baseUri` and the rest) to the worker: a
+  host link detector holding unsendable state no longer moves every
+  preparation to the calling isolate.
