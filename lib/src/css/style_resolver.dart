@@ -1,5 +1,6 @@
 import 'dart:collection';
 
+import 'package:flutter/foundation.dart' show internal;
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
@@ -2178,13 +2179,16 @@ final class _Resolved {
 /// the same colour scheme. A rebuild at another width inside a breakpoint
 /// interval reuses the whole cascade instead of matching selectors again.
 final class _CascadeSnapshot {
-  _CascadeSnapshot({this.emulated = false});
+  _CascadeSnapshot({
+    this.emulated = false,
+    HashMap<dom.Element, CssDecls>? declarations,
+  }) : declarations = declarations ?? HashMap<dom.Element, CssDecls>.identity();
 
   /// Whether the cascade sees emulated client attributes
   /// ([CssMatchContext.emulatedRootAttributes]).
   final bool emulated;
 
-  final declarations = HashMap<dom.Element, CssDecls>.identity();
+  final HashMap<dom.Element, CssDecls> declarations;
 
   /// The budget error of the build that ran out of selector matches, if one
   /// did: later resolvers match no further elements.
@@ -2223,4 +2227,175 @@ final class _CascadeSnapshot {
     store.add((signature, brightness, snapshot));
     return snapshot;
   }
+
+  /// Adds the complete cascade [data] to the snapshots of [stylesheet],
+  /// unless one for the same interval, scheme and emulation exists (it
+  /// wins). The limit of [_intervalsPerStylesheet] applies.
+  static bool adopt(CssStylesheet stylesheet, CascadeSnapshotData data) {
+    if (stylesheet.isEmpty) return false;
+    final store = _stores[stylesheet] ??= [];
+    for (final (known, scheme, snapshot) in store) {
+      if (scheme == data.brightness &&
+          known == data.signature &&
+          snapshot.emulated == data.emulated) {
+        return false;
+      }
+    }
+    if (store.length >= _intervalsPerStylesheet) store.removeAt(0);
+    store.add((
+      data.signature,
+      data.brightness,
+      _CascadeSnapshot(
+        emulated: data.emulated,
+        declarations: data._declarations,
+      ),
+    ));
+    return true;
+  }
+}
+
+// --- Cascade snapshots computed ahead of a build ---
+
+/// The complete author cascade of one document in one media interval,
+/// colour scheme and client-marker emulation, computed ahead of a build
+/// (`prepareHtmlEmail`) by a [CascadeSnapshotPass] and adopted into the
+/// snapshots resolvers share ([adoptInto]). Plain data: it can be returned
+/// from an isolate, its map keyed by the identity of the document's
+/// elements. Internal to the package.
+@internal
+final class CascadeSnapshotData {
+  CascadeSnapshotData._(
+    this.signature,
+    this.brightness,
+    this.emulated,
+    this._declarations,
+  );
+
+  /// The `@media` results of the interval
+  /// ([HtmlMediaBreakpoints.signature]).
+  final HtmlMediaSignature signature;
+
+  /// The `prefers-color-scheme` the cascade was computed in.
+  final Brightness brightness;
+
+  /// Whether the client dark-mode markers were emulated on the root
+  /// ([EmailColorTransform.clientDarkMarkers]).
+  final bool emulated;
+
+  final HashMap<dom.Element, CssDecls> _declarations;
+
+  /// The number of elements with declarations in the snapshot.
+  int get length => _declarations.length;
+
+  /// The stylesheet declarations of [element] in this snapshot, if known.
+  CssDecls? operator [](dom.Element element) => _declarations[element];
+
+  /// The same declarations under another [emulated] flag: for a stylesheet
+  /// whose selectors never test the emulated markers, the two cascades are
+  /// one.
+  CascadeSnapshotData withEmulated(bool emulated) => emulated == this.emulated
+      ? this
+      : CascadeSnapshotData._(signature, brightness, emulated, _declarations);
+
+  /// Adds this snapshot to the cascades the resolvers of [stylesheet]
+  /// share. A snapshot already there for the same key wins. Returns
+  /// whether this one was added.
+  bool adoptInto(CssStylesheet stylesheet) =>
+      _CascadeSnapshot.adopt(stylesheet, this);
+}
+
+/// Computes a complete [CascadeSnapshotData] element by element, through
+/// the resolver's own matching path (sibling sharing included), into a
+/// private snapshot that no resolver sees until it is complete and
+/// adopted. A pass that exhausts its selector budget gives nothing
+/// ([finish] returns null), so no partial cascade is ever shared.
+/// Internal to the package.
+@internal
+final class CascadeSnapshotPass {
+  /// A pass over the elements of a document styled by [stylesheet] at the
+  /// width of [media], in [brightness], with the client markers emulated
+  /// when [emulated], within [maxVisits] selector-match steps.
+  CascadeSnapshotPass({
+    required this.stylesheet,
+    required CssMediaEnvironment media,
+    required this.brightness,
+    required this.emulated,
+    required int maxVisits,
+    CssUserStyles? userStyles,
+    String? documentColorScheme,
+    required Set<String> emulatedAttributes,
+  }) : _resolver = _SnapshotResolver(
+         stylesheet: stylesheet,
+         rootStyle: const HtmlStyle(fontSize: StyleResolver.mediumFontSize),
+         availableWidth: media.width,
+         brightness: brightness,
+         matchContext: CssMatchContext(
+           maxVisits: maxVisits,
+           emulatedRootAttributes: emulated ? emulatedAttributes : const {},
+         ),
+         media: media,
+         userStyles: userStyles,
+         documentColorScheme: documentColorScheme,
+         snapshot: _CascadeSnapshot(emulated: emulated),
+       );
+
+  /// The stylesheet whose cascade is computed.
+  final CssStylesheet stylesheet;
+
+  /// The colour scheme of the cascade.
+  final Brightness brightness;
+
+  /// Whether the client markers are emulated.
+  final bool emulated;
+
+  final _SnapshotResolver _resolver;
+
+  /// Whether the selector budget ran out: the pass gives no snapshot.
+  bool get exhausted => _resolver.matchLimitReached != null;
+
+  /// The selector matches the pass made so far.
+  int get selectorMatches => _resolver.stats.selectorMatches;
+
+  /// Matches [element]'s selectors (once). Returns false once the budget
+  /// is exhausted.
+  bool add(dom.Element element) {
+    if (exhausted) return false;
+    _resolver.sheetDeclarationsFor(element);
+    return !exhausted;
+  }
+
+  /// The complete snapshot, or null when the budget ran out or the width
+  /// is unbounded.
+  CascadeSnapshotData? finish() {
+    final snapshot = _resolver._snapshot;
+    if (exhausted || snapshot == null) return null;
+    final environment = _resolver.mediaEnvironment;
+    if (!environment.width.isFinite) return null;
+    return CascadeSnapshotData._(
+      HtmlMediaBreakpoints.of(stylesheet).signature(environment),
+      brightness,
+      emulated,
+      snapshot.declarations,
+    );
+  }
+}
+
+/// A resolver whose shared cascade is a private snapshot of its own.
+class _SnapshotResolver extends StyleResolver {
+  _SnapshotResolver({
+    required super.stylesheet,
+    required super.rootStyle,
+    required super.availableWidth,
+    required super.brightness,
+    required super.matchContext,
+    required super.media,
+    super.userStyles,
+    super.documentColorScheme,
+    required _CascadeSnapshot snapshot,
+  }) : _privateSnapshot = snapshot;
+
+  final _CascadeSnapshot _privateSnapshot;
+
+  @override
+  _CascadeSnapshot? get _snapshot => _privateSnapshot;
 }

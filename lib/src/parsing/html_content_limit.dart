@@ -35,6 +35,11 @@ enum HtmlContentLimit {
   /// block flow, and the limit is reported as applied
   /// (`HtmlRenderReport.limitsApplied`).
   layoutNesting,
+
+  /// Time a background preparation may take (`prepareHtmlEmail`'s
+  /// `timeout`, `HtmlPreparationConfig.timeout`), in milliseconds, counted
+  /// from the moment a worker starts the job.
+  preparationTime,
 }
 
 /// Thrown when an email exceeds one of the configured content limits.
@@ -76,6 +81,7 @@ class HtmlContentLimitException implements Exception {
         'Box nesting limit reached; boxes rendered flat',
       HtmlContentLimit.layoutNesting =>
         'Layout nesting limit reached; containers rendered as block flow',
+      HtmlContentLimit.preparationTime => 'Preparation time limit exceeded',
     };
     return '$what ($observed > $allowed)';
   }

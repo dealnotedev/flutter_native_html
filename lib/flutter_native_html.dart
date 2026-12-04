@@ -22,6 +22,8 @@ library;
 export 'src/widget/html_email_view.dart';
 export 'src/widget/html_email_controller.dart'
     show HtmlEmailController, HtmlFindHighlightStyle, HtmlFindResult;
+export 'src/widget/sliver_html_email.dart'
+    show HtmlEmailScrollView, HtmlSliverKeepAlive, SliverHtmlEmail;
 export 'src/widget/html_email_zoom.dart' show HtmlEmailZoom, HtmlZoomController;
 export 'src/widget/html_quote_toggle.dart'
     show HtmlQuoteToggle, HtmlQuoteToggleInfo;
@@ -33,6 +35,11 @@ export 'src/config/html_quoted_text_config.dart'
     show HtmlQuoteCollapse, HtmlQuotedTextConfig, HtmlQuoteToggleBuilder;
 export 'src/plain_text/html_plain_text.dart'
     show HtmlPlainTextFormat, HtmlPlainTextStyle, parsePlainTextEmail;
+
+// Preparation ahead of rendering (background isolates, prewarmed cascade)
+export 'src/preparation/prepare_html_email.dart';
+export 'src/config/html_preparation_config.dart';
+export 'src/config/html_memory_budget.dart';
 
 // Configuration & policies
 export 'src/config/html_render_config.dart';

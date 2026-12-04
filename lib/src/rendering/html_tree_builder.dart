@@ -11,6 +11,7 @@ import '../css/html_style.dart';
 import '../css/style_resolver.dart';
 import '../widget/quote_fold_scope.dart';
 import 'builder/build_session.dart';
+import 'builder/root_chunks.dart';
 import 'element_handler.dart';
 import 'html_build_result.dart';
 import 'html_render_context.dart';
@@ -185,6 +186,17 @@ class HtmlTreeBuilder {
   /// Builds the full body element into a single block widget.
   @internal
   Widget buildRoot(dom.Element body) => _session.walk.buildRoot(body);
+
+  /// Plans the body element as chunks that a sliver builds one at a time
+  /// ([HtmlRootChunkBuilder]); a single-chunk plan is built with
+  /// [buildRoot]. [budgetExhausted] says the cascade could not be
+  /// completed within the selector budget.
+  @internal
+  HtmlRootChunkPlan buildRootChunks(
+    dom.Element body, {
+    bool budgetExhausted = false,
+  }) =>
+      HtmlRootChunkPlan.plan(_session, body, budgetExhausted: budgetExhausted);
 
   // --- Recursion ---
 

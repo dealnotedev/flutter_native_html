@@ -42,6 +42,7 @@ import '../images/image_view_scope.dart';
 import '../images/image_visibility.dart';
 import '../parsing/html_email_parser.dart';
 import '../plain_text/html_plain_text.dart';
+import '../preparation/prepare_html_email.dart';
 import '../rendering/fragment_targets.dart';
 import '../rendering/html_link_info.dart';
 import '../rendering/builder/fragment_registry.dart';
@@ -60,6 +61,7 @@ import 'controller/reveal.dart';
 import 'fallback_horizontal_padding.dart';
 import 'fit_to_width.dart';
 import 'html_email_controller.dart';
+import 'html_email_source.dart';
 import 'html_email_zoom.dart';
 import 'html_ink_overflow.dart';
 import 'html_quoted_text_controller.dart';
@@ -114,6 +116,9 @@ class HtmlEmailView extends StatefulWidget {
     this.controller,
     this.quotedTextController,
   }) : document = null,
+       prepared = null,
+       future = null,
+       placeholderBuilder = null,
        plainText = null,
        plainTextFormat = HtmlPlainTextFormat.fixed,
        plainTextDelSp = false,
@@ -125,6 +130,8 @@ class HtmlEmailView extends StatefulWidget {
   /// Parsing limits and sanitization are applied by [HtmlEmailParser], not
   /// repeated from [config]. Treat the document DOM as immutable after parsing;
   /// prepare a new document when changing content or its sanitization policy.
+  /// [HtmlEmailView.prepared] also takes a message whose CSS cascade was
+  /// computed ahead (on a background isolate, [prepareHtmlEmail]).
   const HtmlEmailView.document({
     super.key,
     required this.document,
@@ -133,6 +140,9 @@ class HtmlEmailView extends StatefulWidget {
     this.controller,
     this.quotedTextController,
   }) : html = '',
+       prepared = null,
+       future = null,
+       placeholderBuilder = null,
        plainText = null,
        plainTextFormat = HtmlPlainTextFormat.fixed,
        plainTextDelSp = false,
@@ -179,16 +189,92 @@ class HtmlEmailView extends StatefulWidget {
     this.quotedTextController,
   }) : html = '',
        document = null,
+       prepared = null,
+       future = null,
+       placeholderBuilder = null,
        plainText = text,
        plainTextFormat = format,
        plainTextDelSp = delSp,
        plainTextStyle = style;
+
+  /// Renders a message prepared ahead of the build ([prepareHtmlEmail],
+  /// [prepareHtmlEmailSync] or [PreparedHtmlEmail.fromParsed]).
+  ///
+  /// Like [HtmlEmailView.document], it compares [prepared] by identity and
+  /// does not apply [config]'s sanitizer or parse limits again (the
+  /// preparation did). A cascade computed with matching
+  /// [HtmlPreparationHints] is adopted, so the first build matches no
+  /// selector; otherwise the build matches them as usual. The output is the
+  /// same as [HtmlEmailView] given the message's HTML and [config].
+  const HtmlEmailView.prepared({
+    super.key,
+    required PreparedHtmlEmail this.prepared,
+    this.config = const HtmlRenderConfig(),
+    this.zoomController,
+    this.controller,
+    this.quotedTextController,
+  }) : html = '',
+       document = null,
+       future = null,
+       placeholderBuilder = null,
+       plainText = null,
+       plainTextFormat = HtmlPlainTextFormat.fixed,
+       plainTextDelSp = false,
+       plainTextStyle = const HtmlPlainTextStyle();
+
+  /// Renders the message [future] completes with, like a `FutureBuilder`.
+  ///
+  /// Create the future outside `build` (for example in `initState`, a
+  /// controller or a provider): a new future (compared by identity) is a
+  /// new message, so a future created in `build` would start the work and
+  /// show the placeholder in every frame.
+  ///
+  /// While it is pending the view shows [placeholderBuilder] (nothing by
+  /// default), without the zoom, selection or padding wrappers. A
+  /// `SynchronousFuture` renders in the first frame. A new future shows the
+  /// placeholder again, never the previous message, and results of
+  /// superseded futures (or arriving after the view is disposed) are
+  /// ignored.
+  ///
+  /// Errors: an [HtmlContentLimitException] shows
+  /// [HtmlRenderConfig.contentLimitBuilder] or
+  /// [HtmlRenderConfig.contentLimitMessage]; an [HtmlPreparationException]
+  /// goes to [HtmlRenderConfig.onError] and shows
+  /// [HtmlRenderConfig.errorBuilder] with its error and plain text (or the
+  /// plain text); an [HtmlPreparationCancelledException] keeps the
+  /// placeholder and reports nothing; any other error goes to
+  /// [HtmlRenderConfig.onError] and shows the error builder with no text.
+  const HtmlEmailView.future({
+    super.key,
+    required Future<PreparedHtmlEmail> this.future,
+    this.config = const HtmlRenderConfig(),
+    this.zoomController,
+    this.controller,
+    this.quotedTextController,
+    this.placeholderBuilder,
+  }) : html = '',
+       document = null,
+       prepared = null,
+       plainText = null,
+       plainTextFormat = HtmlPlainTextFormat.fixed,
+       plainTextDelSp = false,
+       plainTextStyle = const HtmlPlainTextStyle();
 
   /// The raw HTML email body.
   final String html;
 
   /// The prepared document rendered by [HtmlEmailView.document].
   final ParsedEmail? document;
+
+  /// The prepared message rendered by [HtmlEmailView.prepared].
+  final PreparedHtmlEmail? prepared;
+
+  /// The future message rendered by [HtmlEmailView.future].
+  final Future<PreparedHtmlEmail>? future;
+
+  /// What [HtmlEmailView.future] shows while its future is pending. Null
+  /// shows nothing.
+  final WidgetBuilder? placeholderBuilder;
 
   /// Rendering configuration (image policy, link handling, styling, custom
   /// handlers). Defaults to the privacy-first configuration.
@@ -232,6 +318,14 @@ class HtmlEmailView extends StatefulWidget {
   @visibleForTesting
   static int get debugDocumentBuildCount => _documentBuildCount;
   static int _documentBuildCount = 0;
+
+  /// The counters of the style resolver of the last message build by any
+  /// view: `selectorMatches` is 0 when the build adopted a prepared
+  /// cascade. A diagnostic for tests.
+  @visibleForTesting
+  static StyleResolverStats? get debugLastResolverStats =>
+      _debugLastResolverStats;
+  static StyleResolverStats? _debugLastResolverStats;
 
   @override
   State<HtmlEmailView> createState() => _HtmlEmailViewState();
@@ -522,6 +616,16 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
     _attachController(widget.controller);
   }
 
+  /// Whether the widget shows another message than [oldWidget] did: new
+  /// HTML, a new `text/plain` body (text, format, delSp or style), or
+  /// another document, prepared message or future (compared by identity).
+  bool _isNewMessage(HtmlEmailView oldWidget) =>
+      oldWidget.html != widget.html ||
+      !identical(oldWidget.document, widget.document) ||
+      !identical(oldWidget.prepared, widget.prepared) ||
+      !identical(oldWidget.future, widget.future) ||
+      _plainTextChanged(oldWidget);
+
   @override
   void didUpdateWidget(covariant HtmlEmailView oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -540,9 +644,8 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
       oldWidget.controller?.detach(this);
       _attachController(widget.controller);
     }
-    if (oldWidget.html != widget.html ||
-        !identical(oldWidget.document, widget.document) ||
-        _plainTextChanged(oldWidget)) {
+    final newMessage = _isNewMessage(oldWidget);
+    if (newMessage) {
       // Per-message controller state: the find, the consent, the targets.
       widget.controller?.handleNewMessage();
       _newMessageForController();
@@ -560,33 +663,26 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
       _parsed = null; // re-parse on next build
       _parseFailure = null;
     }
-    // A new message starts unzoomed (a host controller is the host's call),
-    // and its colour decision is reported even when it equals the last.
-    if (oldWidget.html != widget.html ||
-        !identical(oldWidget.document, widget.document)) {
-      _ownZoom?.reset();
-      _colorDecision = null;
-      _reports?.newMessage();
-      _imageReport = null;
-    }
-    // A plain-text message is parsed again, and starts like any new one.
+    // A plain-text message is parsed again.
     if (_plainTextChanged(oldWidget)) {
       _parsed = null;
       _parseFailure = null;
       _plainTextKey = null;
+    }
+    if (newMessage) {
+      // A new message starts unzoomed (a host controller is the host's
+      // call), and its colour decision is reported even when it equals the
+      // last.
       _ownZoom?.reset();
       _colorDecision = null;
       _reports?.newMessage();
       _imageReport = null;
-    }
-    // A new message starts with its sections folded (a host controller is
-    // the host's call); a new controller receives the current sections.
-    if (oldWidget.html != widget.html ||
-        !identical(oldWidget.document, widget.document) ||
-        _plainTextChanged(oldWidget)) {
+      // It starts with its sections folded (a host controller is the
+      // host's call).
       _ownQuotes?.reset();
       _quotes.reset();
     }
+    // A new quoted-text controller receives the current sections.
     if (!identical(_hostQuotes(oldWidget), _hostQuotes(widget))) {
       _quotes.republish();
     }
@@ -613,6 +709,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
   void dispose() {
     widget.controller?.detach(this);
     _consent.dispose();
+    _source?.dispose();
     _reports?.dispose();
     WidgetsBinding.instance.removeObserver(_memoryObserver);
     if (_zoomListened) {
@@ -708,6 +805,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
   // --- Parsing ---
 
   ParsedEmail? _ensureParsed() {
+    if (_sourceActive) return _sourceDocument();
     final plainText = widget.plainText;
     if (plainText != null) return _ensurePlainText(plainText);
     final prepared = widget.document;
@@ -757,6 +855,105 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
     }
     if (watch != null) _reports?.parseTime = watch.elapsed;
     return _parsed;
+  }
+
+  // --- Prepared, future and background sources ---
+
+  /// The prepared, future or background source of the message; null while
+  /// the view parses its HTML itself.
+  HtmlEmailSourceLoader? _source;
+
+  /// Whether this build shows [_source]'s message.
+  bool _sourceActive = false;
+
+  /// The failure of [_source]'s message, made once per error.
+  (Object, _Failure)? _sourceFailure;
+
+  void _sourceChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// Updates [_source] from the widget and returns the placeholder while
+  /// its message is pending (null when the view builds a message).
+  Widget? _buildSource(BuildContext context) {
+    final config = widget.config;
+    final background =
+        widget.document == null &&
+        widget.prepared == null &&
+        widget.future == null &&
+        widget.plainText == null &&
+        preparesInBackground(widget.html, config);
+    if (widget.prepared == null && widget.future == null && !background) {
+      _source?.clear();
+      _sourceActive = false;
+      return null;
+    }
+    final source = _source ??= HtmlEmailSourceLoader(onChanged: _sourceChanged);
+    WidgetBuilder? placeholder = widget.placeholderBuilder;
+    if (widget.prepared case final prepared?) {
+      source.usePrepared(prepared);
+    } else if (widget.future case final future?) {
+      source.useFuture(future);
+    } else {
+      final built = _document?.width;
+      source.prepareInBackground(
+        backgroundPreparationKey(widget.html, config),
+        widget.html,
+        config: config,
+        hints: HtmlPreparationHints.of(
+          context,
+          config: config,
+          width: built != null && built.isFinite && built > 0 ? built : null,
+        ),
+        timeout: config.preparation!.timeout,
+      );
+      placeholder = config.preparation!.placeholderBuilder;
+    }
+    _sourceActive = true;
+    if (source.isPending) {
+      // The message shown next is a new build.
+      _invalidate();
+      return placeholder == null
+          ? const SizedBox.shrink()
+          : placeholder(context);
+    }
+    if (source.takeErrorToReport() case (final error, final stack)) {
+      // Rejections and preparation failures are expected input: onError.
+      _report(error, stack, flutterError: false);
+    }
+    return null;
+  }
+
+  /// The message of [_source], with its failure in [_parseFailure].
+  ParsedEmail? _sourceDocument() {
+    final source = _source!;
+    final error = source.error;
+    if (error == null) {
+      _parseFailure = null;
+      _sourceFailure = null;
+      return source.email;
+    }
+    final known = _sourceFailure;
+    if (known != null && identical(known.$1, error)) {
+      _parseFailure = known.$2;
+      return null;
+    }
+    final config = widget.config;
+    final failure = switch (error) {
+      HtmlContentLimitException() => _LimitFailure(
+        error,
+        widget.prepared == null && widget.future == null ? widget.html : '',
+        config.maxHtmlCharacters,
+      ),
+      HtmlPreparationException(:final error, :final plainText) => _ErrorFailure(
+        error,
+        plainText,
+      ),
+      _ => _ErrorFailure(error, ''),
+    };
+    _sourceFailure = (error, failure);
+    _parseFailure = failure;
+    return null;
   }
 
   // --- Inputs ---
@@ -843,6 +1040,8 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
 
   @override
   Widget build(BuildContext context) {
+    final placeholder = _buildSource(context);
+    if (placeholder != null) return placeholder;
     if (widget.config.onRenderReport != null) {
       _reports ??= RenderReportRecorder(
         _deliverReport,
@@ -1585,6 +1784,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
       documentColorScheme: parsed.colorScheme,
       userStyles: userStyles,
     );
+    HtmlEmailView._debugLastResolverStats = resolver.stats;
 
     final tree = builder = HtmlTreeBuilder(
       config: _builderConfig(config),
