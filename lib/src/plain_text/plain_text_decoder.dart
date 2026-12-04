@@ -93,7 +93,8 @@ String normalizePlainTextBody(String text) {
 /// leading `>`; one space after them is stuffing and is removed (also at
 /// depth 0, which unstuffs `' From'` and `' >'`); a line ending in a space
 /// is flowed (a soft line break), except the signature separator `'-- '`,
-/// and joins the next line of the same depth into one paragraph. With
+/// and joins the next line of the same depth into one paragraph (a
+/// signature separator always starts a line of its own). With
 /// [delSp] exactly one trailing space of each flowed line is deleted when
 /// joining, so CJK text and long URLs rejoin without a space. A flowed line
 /// followed by a line of another depth, or by the end of the body, is
@@ -132,26 +133,28 @@ List<PlainTextLine> decodePlainText(
         PlainTextLine(clamp(depths[i]), contents[i]),
     ];
   }
+  // Whether line [index] is flowed and continues on the next line: one of
+  // the same depth that is not a signature separator (which always starts
+  // a line of its own).
+  bool joinsNext(int index) =>
+      _isFlowed(contents[index]) &&
+      index + 1 < contents.length &&
+      depths[index + 1] == depths[index] &&
+      contents[index + 1] != '-- ';
   final lines = <PlainTextLine>[];
   var i = 0;
   while (i < contents.length) {
     final depth = depths[i];
     var physical = 1;
     var current = contents[i];
-    if (!_isFlowed(current) ||
-        i + 1 >= contents.length ||
-        depths[i + 1] != depth) {
+    if (!joinsNext(i)) {
       lines.add(PlainTextLine(clamp(depth), current));
       i++;
       continue;
     }
     final paragraph = StringBuffer();
     while (true) {
-      final joins =
-          _isFlowed(current) &&
-          i + 1 < contents.length &&
-          depths[i + 1] == depth;
-      if (!joins) {
+      if (!joinsNext(i)) {
         paragraph.write(current);
         i++;
         break;

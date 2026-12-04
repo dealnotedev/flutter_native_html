@@ -79,7 +79,7 @@ void main() {
     );
     expect(
       tester.getSemantics(_toggle),
-      containsSemantics(
+      isSemantics(
         label: 'Show quoted text',
         isButton: true,
         hasExpandedState: true,
@@ -93,7 +93,7 @@ void main() {
     await tester.pump();
     expect(
       tester.getSemantics(_toggle),
-      containsSemantics(
+      isSemantics(
         label: 'Hide quoted text',
         isButton: true,
         hasExpandedState: true,
