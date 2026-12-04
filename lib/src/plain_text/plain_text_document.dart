@@ -125,7 +125,7 @@ String plainTextStylesheet(HtmlPlainTextStyle style) {
 String _cssNumber(double value) {
   if (!value.isFinite || value <= 0) return '0';
   final fixed = value.toStringAsFixed(3);
-  // Trim trailing zeros: `2.000` â†’ `2`, `0.600` â†’ `0.6`.
+  // Trim trailing zeros: `2.000` → `2`, `0.600` → `0.6`.
   var end = fixed.length;
   while (end > 0 && fixed.codeUnitAt(end - 1) == 0x30) {
     end--;

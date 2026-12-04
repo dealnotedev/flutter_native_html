@@ -220,6 +220,9 @@ PlainTextStructure findPlainTextStructure(
       if (depth == 0 && nextDepth >= 1) break;
       end = next;
       if (!lines[next].isEmpty) nonEmpty++;
+      // A loose separator with too long a signature is no separator: stop
+      // here, so a body of many `--` lines stays linear.
+      if (loose && !strict && nonEmpty > _maxLooseSignatureLines) break;
     }
     if (loose && !strict && nonEmpty > _maxLooseSignatureLines) continue;
     for (var k = s; k <= end; k++) {

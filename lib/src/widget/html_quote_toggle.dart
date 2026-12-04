@@ -77,7 +77,7 @@ class HtmlQuoteToggleInfo {
       '${expanded ? 'expanded' : 'collapsed'}, "$label")';
 }
 
-/// The default toggle of a folded section, after Gmail's "â€¢â€¢â€¢": a rounded
+/// The default toggle of a folded section, after Gmail's "•••": a rounded
 /// pill with three dots, kept above the section while it is shown.
 ///
 /// The pill is 36x18 logical pixels (radius 9) with three 3.5px dots, drawn
@@ -181,7 +181,7 @@ class _HtmlQuoteToggleState extends State<HtmlQuoteToggle> {
   }
 }
 
-/// Paints the "â€¢â€¢â€¢" pill.
+/// Paints the "•••" pill.
 class _PillPainter extends CustomPainter {
   _PillPainter({
     required this.textColor,

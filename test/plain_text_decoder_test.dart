@@ -300,6 +300,28 @@ void main() {
     expect(watch.elapsedMilliseconds, lessThan(300));
   });
 
+  test('50,000 fixed lines with loose -- separators stay linear', () {
+    // Every `--` line has more than 15 non-empty lines after it, so none
+    // is a separator; each used to scan to the end of the body.
+    final body = [
+      for (var i = 0; i < 25000; i++) ...['--', 'line $i'],
+    ].join('\n');
+    final lines = decodePlainText(body, flowed: false);
+    final watch = Stopwatch()..start();
+    final structure = findPlainTextStructure(lines, flowed: false);
+    watch.stop();
+    // Only the last `--` lines have a short enough signature.
+    expect(structure.sections.single.first, 49984);
+    expect(watch.elapsedMilliseconds, lessThan(300));
+    // The first `--` with at most 15 lines after it starts a signature.
+    final tail = findPlainTextStructure(
+      decodePlainText('${'--\nx\n' * 100}--\nBob', flowed: false),
+      flowed: false,
+    );
+    expect(tail.sections.single.kind, HtmlMessageSectionKind.signature);
+    expect(tail.sections.single.first, 186);
+  });
+
   group('HtmlPlainTextFormat.fromContentType', () {
     test('reads format and delsp of text/plain', () {
       expect(

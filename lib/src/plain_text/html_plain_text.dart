@@ -156,7 +156,7 @@ class HtmlPlainTextStyle {
        assert(signatureOpacity >= 0 && signatureOpacity <= 1),
        assert(tabSize >= 1);
 
-  /// The bar colours of quote levels 1, 2, 3, â€¦ on a light canvas, reused
+  /// The bar colours of quote levels 1, 2, 3, … on a light canvas, reused
   /// in turn for deeper levels: blue, green, orange, purple and red.
   static const List<Color> defaultQuoteBarColors = [
     Color(0xFF1A73E8),
@@ -297,7 +297,7 @@ class HtmlPlainTextStyle {
 ///
 /// The document records its quoted, forwarded and signature sections
 /// exactly, so [HtmlRenderConfig.quotedText] folds them without heuristics:
-/// a reply such as `Thanks!\n\nOn â€¦ wrote:\n> â€¦` shows `Thanks!` and a
+/// a reply such as `Thanks!\n\nOn … wrote:\n> …` shows `Thanks!` and a
 /// toggle. Keep the returned instance: a copy into another [ParsedEmail]
 /// loses those sections.
 ///
