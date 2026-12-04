@@ -6,6 +6,8 @@ import 'package:flutter/widgets.dart';
 import '../../css/css_length.dart';
 import '../../css/css_values.dart';
 import '../../css/html_style.dart';
+import '../html_build_result.dart' show InlineSpacerSpan;
+import '../link_detector.dart' show stripInvisibleBreaks;
 import '../link_gestures.dart';
 import 'css_flex_box.dart';
 import 'dry_baseline.dart';
@@ -154,6 +156,7 @@ class CssInlineBlockBaseline extends SingleChildRenderObjectWidget {
         clipsOverflow: clipsOverflow,
         dryDescent: dryDescent,
         lineAlign: lineAlign,
+        textFragment: textFragment,
       );
 
   @override
@@ -165,7 +168,8 @@ class CssInlineBlockBaseline extends SingleChildRenderObjectWidget {
       ..shift = shift
       ..clipsOverflow = clipsOverflow
       ..dryDescent = dryDescent
-      ..lineAlign = lineAlign;
+      ..lineAlign = lineAlign
+      ..textFragment = textFragment;
   }
 }
 
@@ -177,7 +181,12 @@ class RenderCssInlineBlockBaseline extends RenderProxyBox {
     required this._clipsOverflow,
     this._dryDescent,
     this._lineAlign,
+    this.textFragment = false,
   });
+
+  /// See [CssInlineBlockBaseline.textFragment]: a find reads its text on
+  /// as the paragraph's own.
+  bool textFragment;
 
   CssLineAlign? _lineAlign;
 
@@ -478,6 +487,60 @@ double? cssLastLineBaseline(RenderBox box, TextBaseline baseline) {
 /// Whether [style] clips the overflow of its box, which makes an
 /// inline-block's baseline its bottom margin edge.
 bool clipsInlineOverflow(HtmlStyle style) => style.overflowHidden == true;
+
+/// A box of plain text ([CssInlineBlockBaseline.textFragment]) whose text
+/// screen readers read as [label] in its paragraph's line
+/// ([textFragmentLabel]).
+class TextFragmentSpan extends WidgetSpan {
+  /// A box of text reading [label].
+  const TextFragmentSpan({required this.label, required super.child})
+    : super(
+        alignment: PlaceholderAlignment.baseline,
+        baseline: TextBaseline.alphabetic,
+      );
+
+  /// The box's text.
+  final String label;
+}
+
+/// The text of a paragraph of [spans] holding boxes of plain text
+/// ([TextFragmentSpan]) and no other inline box or gesture, as screen
+/// readers should read it: in one line, the boxes' text in place. Null
+/// for any other paragraph: its own semantics stand.
+String? textFragmentLabel(List<InlineSpan> spans) {
+  final out = StringBuffer();
+  var fragments = false;
+  bool visit(InlineSpan span) {
+    if (span is TextFragmentSpan) {
+      fragments = true;
+      out.write(span.label);
+      return true;
+    }
+    if (span is WidgetSpan) return span is InlineSpacerSpan;
+    if (span is! TextSpan) return false;
+    if (span.recognizer != null) return false;
+    final label = span.semanticsLabel;
+    if (label != null) {
+      out.write(label);
+    } else if (span.text case final text?) {
+      out.write(text);
+    }
+    for (final child in span.children ?? const <InlineSpan>[]) {
+      if (!visit(child)) return false;
+    }
+    return true;
+  }
+
+  for (final span in spans) {
+    if (!visit(span)) return null;
+  }
+  if (!fragments) return null;
+  final text = stripInvisibleBreaks(out.toString())
+      .replaceAll(RegExp('[\uFEFF\uFDD0]'), '')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  return text.isEmpty ? null : text;
+}
 
 /// Whether [span] is a box of text ([CssInlineBlockBaseline.textFragment]:
 /// an unbreakable `white-space:nowrap` run), through the link box and

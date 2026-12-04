@@ -377,6 +377,20 @@ class FloatLayout {
   /// be split (tab stops, a first-line or hanging `text-indent` that moves
   /// the lines, blank lines).
   static Widget wrappingParagraph(Widget paragraph) {
+    // The one-line label of a paragraph with boxes of text stays around
+    // its runs of lines.
+    if (paragraph is Semantics &&
+        paragraph.excludeSemantics &&
+        paragraph.child != null) {
+      final wrapped = wrappingParagraph(paragraph.child!);
+      return identical(wrapped, paragraph.child)
+          ? paragraph
+          : Semantics.fromProperties(
+              properties: paragraph.properties,
+              excludeSemantics: true,
+              child: wrapped,
+            );
+    }
     Widget? node = paragraph;
     var softBreaks = false;
     var inlineBoxes = false;

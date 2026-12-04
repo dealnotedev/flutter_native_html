@@ -632,10 +632,23 @@ class InlineFlow {
         // `(<nobr>…</nobr>)`) stays text, which keeps the two together.
         !_gluedBefore(element)) {
       final content = session.blocks.flow(children, style.withoutTextIndent);
+      final text = StringBuffer();
+      for (final child in children) {
+        if (child is InlineResult) {
+          text.write(child.span.toPlainText(includeSemanticsLabels: true));
+        }
+      }
       return [
         InlineResult(
           TextSpan(
-            children: [_textFragment(wrapBox(content), style), _fragmentJoiner],
+            children: [
+              _textFragment(
+                wrapBox(content),
+                style,
+                label: wrap == null ? text.toString() : null,
+              ),
+              _fragmentJoiner,
+            ],
           ),
         ),
       ];
@@ -1069,16 +1082,22 @@ class InlineFlow {
     Widget content,
     HtmlStyle style, {
     double shift = 0,
-  }) => WidgetSpan(
-    alignment: PlaceholderAlignment.baseline,
-    baseline: TextBaseline.alphabetic,
-    child: CssInlineBlockBaseline(
+    String? label,
+  }) {
+    final child = CssInlineBlockBaseline(
       shift: shift,
       dryDescent: _dryDescent(style),
       textFragment: true,
       child: content,
-    ),
-  );
+    );
+    return label == null
+        ? WidgetSpan(
+            alignment: PlaceholderAlignment.baseline,
+            baseline: TextBaseline.alphabetic,
+            child: child,
+          )
+        : TextFragmentSpan(label: label, child: child);
+  }
 
   /// Whether the text of [children] has a line break opportunity that
   /// `white-space:nowrap` removes: a space or a character after which the

@@ -2,59 +2,124 @@ import 'dart:typed_data';
 
 import 'package:flutter/rendering.dart';
 
+import '../../rendering/layout/inline_vertical_align.dart'
+    show RenderCssInlineBlockBaseline;
 import 'find_exclusion.dart';
 
-/// One searchable run of text: the part of a paragraph's text between two
-/// atomic inline boxes (or the paragraph's edges). A match never crosses a
-/// unit, like Chrome's find never crosses a block or a replaced element.
-class FindUnit {
-  FindUnit(this.paragraph, this.text, this.start, this.end, this.order);
+/// A range of a paragraph's text.
+class FindPart {
+  const FindPart(this.paragraph, this.start, this.end);
 
   /// The paragraph that lays the text out.
   final RenderParagraph paragraph;
 
-  /// The paragraph's plain text (as the paragraph counts its offsets).
-  final String text;
-
-  /// The unit's range in [text].
+  /// The range in the paragraph's text (as the paragraph counts offsets).
   final int start;
   final int end;
+}
+
+/// One searchable run of text: the part of a paragraph's text between two
+/// atomic inline boxes (or the paragraph's edges), with the text of the
+/// boxes of text inside it (a `white-space:nowrap` run kept unbreakable),
+/// which reads on as the paragraph's own. A match never crosses a unit,
+/// like Chrome's find never crosses a block or a replaced element.
+class FindUnit {
+  FindUnit(this.parts, this.order) : assert(parts.isNotEmpty) {
+    final buffer = StringBuffer();
+    for (final part in parts) {
+      _starts.add(buffer.length);
+      buffer.write(_textOf(part.paragraph).substring(part.start, part.end));
+    }
+    text = buffer.toString();
+  }
+
+  /// The unit's text, part after part, in the paragraphs.
+  final List<FindPart> parts;
+
+  /// Where each part starts in [text].
+  final List<int> _starts = [];
+
+  /// The text of [parts], joined.
+  late final String text;
 
   /// The unit's place in document order.
   final int order;
+
+  /// The paragraph its text starts in.
+  RenderParagraph get paragraph => parts.first.paragraph;
+
+  /// Whether every paragraph of the unit is still in the tree.
+  bool get attached => parts.every((part) => part.paragraph.attached);
+
+  /// The parts of the paragraphs that `text[start, end)` is.
+  List<FindPart> partsOf(int start, int end) {
+    final result = <FindPart>[];
+    for (var i = 0; i < parts.length; i++) {
+      final from = _starts[i];
+      final part = parts[i];
+      final to = from + (part.end - part.start);
+      final a = start > from ? start : from;
+      final b = end < to ? end : to;
+      if (b > a || (b == a && start == end && a == from)) {
+        result.add(
+          FindPart(
+            part.paragraph,
+            part.start + a - from,
+            part.start + b - from,
+          ),
+        );
+      }
+    }
+    return result;
+  }
 
   FoldedText? _insensitive;
   FoldedText? _sensitive;
 
   /// The unit's text folded for a search.
   FoldedText folded({required bool caseSensitive}) => caseSensitive
-      ? (_sensitive ??= FoldedText.of(text, start, end, caseSensitive: true))
+      ? (_sensitive ??= FoldedText.of(
+          text,
+          0,
+          text.length,
+          caseSensitive: true,
+        ))
       : (_insensitive ??= FoldedText.of(
           text,
-          start,
-          end,
+          0,
+          text.length,
           caseSensitive: false,
         ));
 }
 
-/// A match of a find: a range of a paragraph's text.
+String _textOf(RenderParagraph paragraph) =>
+    paragraph.text.toPlainText(includeSemanticsLabels: false);
+
+/// A match of a find: a range of a unit's text, in one paragraph or, across
+/// a box of text, in several.
 class FindMatch {
-  const FindMatch(this.unit, this.start, this.end);
+  FindMatch(this.unit, this.at, this.parts) : assert(parts.isNotEmpty);
 
   /// Where the match is.
   final FindUnit unit;
 
-  /// The match's range in the paragraph's text.
-  final int start;
-  final int end;
+  /// Where it starts in the unit's text.
+  final int at;
 
-  /// The paragraph that lays the match out.
-  RenderParagraph get paragraph => unit.paragraph;
+  /// The ranges of paragraphs' text it is, in order.
+  final List<FindPart> parts;
+
+  /// The paragraph the match starts in.
+  RenderParagraph get paragraph => parts.first.paragraph;
+
+  /// The match's range in the text of [paragraph] (its first part).
+  int get start => parts.first.start;
+  int get end => parts.first.end;
 
   /// Whether this match comes before [other] in document order (or is it).
   bool isAtOrAfter(FindMatch other) =>
       unit.order > other.unit.order ||
-      (unit.order == other.unit.order && start >= other.start);
+      (unit.order == other.unit.order && at >= other.at);
 }
 
 /// The text of the paragraphs under a message's root, in document order,
@@ -93,29 +158,67 @@ class FindTextIndex {
     final children = <RenderObject>[];
     paragraph.visitChildren(children.add);
     final visible = paragraph.hasSize && !paragraph.size.isEmpty;
-    final text = visible
-        ? paragraph.text.toPlainText(includeSemanticsLabels: false)
-        : '';
+    final text = visible ? _textOf(paragraph) : '';
     var start = 0;
     var child = 0;
-    void addUnit(int end) {
-      if (end > start) {
-        units.add(FindUnit(paragraph, text, start, end, units.length));
+    final parts = <FindPart>[];
+    void addPart(RenderParagraph paragraph, int start, int end) {
+      if (end > start) parts.add(FindPart(paragraph, start, end));
+    }
+
+    void addUnit() {
+      if (parts.isNotEmpty) {
+        units.add(FindUnit(List.of(parts), units.length));
+        parts.clear();
       }
     }
 
     for (var i = 0; i < text.length; i++) {
       if (text.codeUnitAt(i) != _placeholder) continue;
-      addUnit(i);
-      if (child < children.length) visit(children[child++]);
+      addPart(paragraph, start, i);
       start = i + 1;
+      if (child >= children.length) continue;
+      final box = children[child++];
+      // A box of text reads on as the paragraph's own text.
+      final inner = _textFragmentParagraph(box);
+      if (inner != null) {
+        addPart(inner, 0, _textOf(inner).length);
+        continue;
+      }
+      addUnit();
+      visit(box);
     }
-    addUnit(text.length);
+    addPart(paragraph, start, text.length);
+    addUnit();
     // Inline boxes of a paragraph whose text is not searched (an empty
     // paragraph) still hold text of their own.
     while (child < children.length) {
       visit(children[child++]);
     }
+  }
+
+  /// The paragraph of [box], a box of text of a paragraph (a
+  /// `white-space:nowrap` run kept unbreakable) holding one paragraph of
+  /// plain text, or null for any other inline box.
+  static RenderParagraph? _textFragmentParagraph(RenderObject box) {
+    RenderObject? node = box;
+    var fragment = false;
+    for (var depth = 0; node != null && depth < 24; depth++) {
+      if (node is RenderCssInlineBlockBaseline && node.textFragment) {
+        fragment = true;
+      }
+      if (node is RenderParagraph) {
+        if (!fragment || !node.hasSize) return null;
+        return _textOf(node).contains(String.fromCharCode(_placeholder))
+            ? null
+            : node;
+      }
+      final children = <RenderObject>[];
+      node.visitChildren(children.add);
+      if (children.length != 1) return null;
+      node = children.single;
+    }
+    return null;
   }
 
   /// The searchable runs of text in document order.
@@ -154,7 +257,10 @@ class FindTextIndex {
         if (matches.length == limit) {
           return (matches: matches, truncated: true);
         }
-        matches.add(FindMatch(unit, folded.startOf(at), folded.endOf(end - 1)));
+        final first = folded.startOf(at);
+        matches.add(
+          FindMatch(unit, first, unit.partsOf(first, folded.endOf(end - 1))),
+        );
         from = end;
       }
     }

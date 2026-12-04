@@ -294,6 +294,18 @@ class ParagraphAssembler {
         baseStyle,
       );
     }
+    // A paragraph of text with nowrap runs kept as boxes of text reads as
+    // one line, the runs in place, as its text does in Chrome.
+    if (spans.any(_hasTextFragmentBox)) {
+      final label = textFragmentLabel(spans);
+      if (label != null) {
+        paragraph = Semantics(
+          label: label,
+          excludeSemantics: true,
+          child: paragraph,
+        );
+      }
+    }
     // Preserve the intrinsic width of a nonbreaking-space sizing hack,
     // while respecting its zero CSS line box. No visible glyph is clipped.
     return zeroWhitespaceLine

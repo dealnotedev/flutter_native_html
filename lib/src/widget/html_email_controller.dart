@@ -428,7 +428,7 @@ class HtmlEmailController extends ChangeNotifier {
     if (index != null &&
         _indexEpoch == epoch &&
         identical(_indexRoot, root) &&
-        index.units.every((unit) => unit.paragraph.attached)) {
+        index.units.every((unit) => unit.attached)) {
       return index;
     }
     _indexEpoch = epoch;
@@ -525,16 +525,24 @@ class HtmlEmailController extends ChangeNotifier {
     return 0;
   }
 
+  /// The bounds of [match] in the coordinates of its first paragraph.
   static Rect? _matchRect(FindMatch match) {
     final paragraph = match.paragraph;
     if (!paragraph.attached || !paragraph.hasSize) return null;
-    final boxes = paragraph.getBoxesForSelection(
-      TextSelection(baseOffset: match.start, extentOffset: match.end),
-    );
-    if (boxes.isEmpty) return null;
-    var rect = boxes.first.toRect();
-    for (final box in boxes.skip(1)) {
-      rect = rect.expandToInclude(box.toRect());
+    Rect? rect;
+    for (final part in match.parts) {
+      final inner = part.paragraph;
+      if (!inner.attached || !inner.hasSize) continue;
+      final transform = identical(inner, paragraph)
+          ? null
+          : inner.getTransformTo(paragraph);
+      for (final box in inner.getBoxesForSelection(
+        TextSelection(baseOffset: part.start, extentOffset: part.end),
+      )) {
+        var r = box.toRect();
+        if (transform != null) r = MatrixUtils.transformRect(transform, r);
+        rect = rect?.expandToInclude(r) ?? r;
+      }
     }
     return rect;
   }

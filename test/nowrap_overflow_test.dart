@@ -221,6 +221,32 @@ void main() {
     expect(_word(tester, 'today').top, closeTo(0, 0.5));
   });
 
+  testWidgets('a paragraph with a run is read as one line', (tester) async {
+    // Screen readers read the run in place, as Chrome's text: not
+    // 'Call \n555 0100 ext 7\n now'.
+    final handle = tester.ensureSemantics();
+    await _pump(
+      tester,
+      '<p style="margin:0">Call <span style="white-space:nowrap">555 0100 '
+      'ext 7</span> now</p>',
+      width: 300,
+    );
+    final labels = <String>[];
+    void visit(SemanticsNode node) {
+      final label = node.getSemanticsData().label;
+      if (label.isNotEmpty) labels.add(label);
+      node.visitChildren((child) {
+        visit(child);
+        return true;
+      });
+    }
+
+    visit(tester.getSemantics(find.byType(HtmlEmailView)));
+    expect(labels, contains('Call 555 0100 ext 7 now'));
+    expect(labels.join('|'), isNot(contains('\n')));
+    handle.dispose();
+  });
+
   testWidgets('a nowrap link is one link node', (tester) async {
     final handle = tester.ensureSemantics();
     await _pump(

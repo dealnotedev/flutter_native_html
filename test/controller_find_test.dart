@@ -186,6 +186,36 @@ void main() {
     expect((await _find(tester, controller, 'x two')).matchCount, 0);
   });
 
+  testWidgets('a nowrap run is found as text of its line', (tester) async {
+    // Chrome finds phrases across a `white-space:nowrap` run, which the
+    // view keeps as one unbreakable box of text.
+    await _pump(
+      tester,
+      '<p>Call <span style="white-space:nowrap">555 0100 ext 7</span> now</p>'
+      '<p>Order <nobr>No. 12345</nobr> shipped</p>',
+      controller,
+      width: 300,
+    );
+    for (final query in [
+      'Call 555',
+      'ext 7 now',
+      '555 0100',
+      'Call 555 0100 ext 7 now',
+      'Order No',
+    ]) {
+      expect(
+        (await _find(tester, controller, query)).matchCount,
+        1,
+        reason: query,
+      );
+    }
+    // The match is highlighted on both sides of the box.
+    await _find(tester, controller, 'Call 555');
+    final rects = controller.debugHighlightRects.current;
+    expect(rects, hasLength(2));
+    expect(rects.first.right, lessThanOrEqualTo(rects.last.left + 0.5));
+  });
+
   testWidgets('findNext and findPrevious wrap around', (tester) async {
     await _pump(tester, '<p>a b a b a</p>', controller);
     var result = await _find(tester, controller, 'a');

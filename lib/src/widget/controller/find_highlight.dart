@@ -261,12 +261,16 @@ class RenderFindHighlightLayer extends RenderProxyBox {
     );
   }
 
-  List<Rect> _rectsOf(FindMatch match) {
-    final paragraph = match.paragraph;
+  List<Rect> _rectsOf(FindMatch match) => [
+    for (final part in match.parts) ..._rectsOfPart(part),
+  ];
+
+  List<Rect> _rectsOfPart(FindPart part) {
+    final paragraph = part.paragraph;
     final placement = _placementOf(paragraph);
     if (placement == null) return const [];
     final boxes = paragraph.getBoxesForSelection(
-      TextSelection(baseOffset: match.start, extentOffset: match.end),
+      TextSelection(baseOffset: part.start, extentOffset: part.end),
     );
     final rects = <Rect>[];
     final bounds = Offset.zero & placement.size;
