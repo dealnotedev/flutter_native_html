@@ -121,9 +121,9 @@ class HtmlSelectionDelegate extends StaticSelectionContainerDelegate {
               ? '\n\n'
               : '\n';
         }
-        final written = buffer.toString();
-        // A paragraph that already ends with its line break.
-        if (separator.startsWith('\n') && written.endsWith('\n')) {
+        // A paragraph that already ends with its line break (the text
+        // written last; reading the buffer would copy it all each time).
+        if (separator.startsWith('\n') && previousText.endsWith('\n')) {
           separator = separator.substring(1);
         }
         buffer.write(separator);

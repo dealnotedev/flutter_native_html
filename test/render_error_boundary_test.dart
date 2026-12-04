@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/analysis/email_color_policy.dart';
+import 'package:flutter_native_html/src/analysis/html_plain_text.dart'
+    show plainTextOfHtmlSource;
+import 'package:flutter_native_html/src/widget/plain_text_fallback.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:html/dom.dart' as dom;
 
@@ -267,6 +271,80 @@ void main() {
       find.ancestor(of: text, matching: find.byType(SelectionArea)),
       findsOneWidget,
     );
+  });
+
+  testWidgets('the default limit text lays out in bounded time', (
+    tester,
+  ) async {
+    // Flutter lays out a run without break opportunities in time that
+    // grows with the square of its length: one Text of the 400,000 '&' of
+    // this message took about 5 s, and the default 2 MiB minutes.
+    const n = 400000;
+    final watch = Stopwatch()..start();
+    await _pump(
+      tester,
+      '&' * (n + 1),
+      const HtmlRenderConfig(maxHtmlCharacters: n),
+    );
+    watch.stop();
+    expect(watch.elapsedMilliseconds, lessThan(2000));
+    // All of the text is shown, in pieces.
+    final pieces = [
+      for (final text in tester.widgetList<Text>(
+        find.descendant(
+          of: find.byType(HtmlEmailView),
+          matching: find.byType(Text),
+        ),
+      ))
+        if (text.data!.startsWith('&')) text.data!,
+    ];
+    expect(pieces.length, greaterThan(1));
+    expect(pieces.join(), '&' * n);
+  });
+
+  testWidgets('the pieces of the default limit text copy as the text', (
+    tester,
+  ) async {
+    String? clipboard;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        clipboard = (call.arguments as Map)['text'] as String;
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    // Lines grouped up to a line feed (one before a blank line), a run
+    // without spaces cut, and a long line cut after a space.
+    final html = [
+      '<div>${'ab ' * 1400}</div><p></p>',
+      '<div>${'&' * 2500}</div>',
+      '<div>${'x ' * 9000}</div>',
+      '<div>end</div><div>more</div>',
+    ].join();
+    final max = html.length - 1;
+    await _pump(tester, html, HtmlRenderConfig(maxHtmlCharacters: max));
+    final text = plainTextOfHtmlSource(html, maxCharacters: max);
+    final pieces = plainTextPieces(text);
+    expect(pieces.length, 5);
+    expect(pieces.where((piece) => piece.breakBefore), isNotEmpty);
+    expect(pieces.skip(1).where((piece) => !piece.breakBefore), isNotEmpty);
+    expect(
+      pieces.where((piece) => text.startsWith('\n', piece.start)),
+      isNotEmpty,
+    );
+    tester
+        .state<SelectableRegionState>(find.byType(SelectableRegion))
+        .selectAll(SelectionChangedCause.keyboard);
+    Actions.invoke(
+      tester.element(find.byType(RichText).first),
+      CopySelectionTextIntent.copy,
+    );
+    await tester.pump();
+    expect(clipboard, 'Email content is too large to render.\n\n$text');
   });
 
   test('the colour policy degrades to light when its budget runs out', () {

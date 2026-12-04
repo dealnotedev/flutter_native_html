@@ -106,7 +106,11 @@
 - Without a `contentLimitBuilder`, the content-limit notice is followed by
   the message's plain text (a bounded tag-stripping extraction of at most
   `maxHtmlCharacters` characters), selectable like the message. The
-  extraction is linear in its input, `&`-dense text included.
+  extraction is linear in its input, `&`-dense text included. The text
+  is laid out in pieces (whole lines, a long line cut after a space, a
+  run without break opportunities every 1,024 characters) that copy as
+  the text, so 2 MiB of `&` no longer freezes the frame for minutes. The
+  error fallback (`errorBuilder` unset) shows its plain text the same way.
 - Section detection (`detectHtmlSections`, the analysis, plain-text quote
   prefixes and the view's quote folds) is linear in the lines of a block:
   a `<pre>` or `<br>`-separated body with many thousands of lines no

@@ -65,6 +65,7 @@ import 'html_email_source.dart';
 import 'html_email_zoom.dart';
 import 'html_ink_overflow.dart';
 import 'html_quoted_text_controller.dart';
+import 'plain_text_fallback.dart';
 import 'quote_fold_scope.dart';
 
 /// A native (no-WebView) widget that renders an HTML email body.
@@ -791,7 +792,11 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
           Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
-            children: [notice, const SizedBox(height: 12), Text(plainText)],
+            children: [
+              notice,
+              const SizedBox(height: 12),
+              HtmlPlainTextFallback(plainText),
+            ],
           ),
         );
       case _ErrorFailure(:final error, :final plainText):
@@ -803,7 +808,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
             _report(builderError, stack);
           }
         }
-        return Text(plainText);
+        return HtmlPlainTextFallback(plainText);
     }
   }
 
