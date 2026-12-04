@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/images/image_fetcher_io.dart';
 import 'package:flutter_native_html/src/images/svg_sanitizer.dart';
+import 'package:flutter_native_html/src/widget/html_image_placeholder.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Real sockets for the loopback server (the test binding answers every
@@ -245,6 +246,80 @@ void main() {
           HtmlImageLoadFailure.undecodable,
         ),
       );
+    });
+
+    testWidgets('without a builder an inline svg keeps an empty box', (
+      tester,
+    ) async {
+      final errors = <Object>[];
+      await _pump(
+        tester,
+        '<p>Star <svg width="24" height="24" viewBox="0 0 24 24">'
+        '<path d="M0 0h24v24H0z"/></svg> rated</p>'
+        '<p>Logo <svg width="120" height="40"><title>ACME</title>'
+        '<rect width="120" height="40"/></svg></p>'
+        '<p>Wide <svg viewBox="0 0 600 100"><rect/></svg>end</p>',
+        HtmlRenderConfig(onImageError: (_, error) => errors.add(error)),
+      );
+      for (var i = 0; i < 5; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+        await tester.pump();
+      }
+      expect(find.byType(HtmlImagePlaceholder), findsNothing);
+      expect(find.text('ACME'), findsNothing);
+      expect(errors, isEmpty);
+      // The declared boxes are kept: 'rated' sits 24px after 'Star '.
+      final star = tester.getRect(
+        find.textContaining('Star', findRichText: true),
+      );
+      expect(star.height, greaterThanOrEqualTo(24));
+      // No declared box: no room taken.
+      final wide = tester.getRect(
+        find.textContaining('Wide', findRichText: true),
+      );
+      expect(wide.height, lessThan(30));
+      // The parsed image says where it came from.
+      final image = HtmlEmailParser()
+          .parse('<svg width="10" height="10"><rect/></svg>')
+          .root
+          .querySelector('img')!;
+      expect(image.attributes[HtmlSanitizer.inlineSvgAttribute], '');
+    });
+
+    testWidgets('relative and missing sizes follow the browser', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        '<p style="font-size:20px;margin:0"><svg width="1em" height="1em" '
+        'viewBox="0 0 10 10" class="em"><rect/></svg></p>'
+        '<div><svg viewBox="0 0 600 100" class="full"><rect/></svg></div>',
+        HtmlRenderConfig(
+          svgBuilder: (context, svg) =>
+              SizedBox.expand(key: ValueKey(svg.info.attributes['class']!)),
+        ),
+      );
+      await _settle(
+        tester,
+        () => find.byKey(const ValueKey('full')).evaluate().isNotEmpty,
+      );
+      expect(
+        tester.getSize(find.byKey(const ValueKey('em'))),
+        const Size(20, 20),
+      );
+      final full = tester.getSize(find.byKey(const ValueKey('full')));
+      expect(full.width, 400);
+      expect(full.height, closeTo(400 / 6, 0.5));
+    });
+
+    test('the markup handed to the host is well-formed XML text', () {
+      final markup = htmlSanitizeSvg(
+        '<svg width="10" height="10"><text>a b &amp; c</text></svg>',
+      )!.markup;
+      expect(markup, contains('a&#160;b &amp; c'));
+      expect(markup, isNot(contains('&nbsp;')));
     });
 
     testWidgets('a builder that returns null shows the fallback', (

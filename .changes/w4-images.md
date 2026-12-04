@@ -75,7 +75,14 @@
   `HtmlSvgImage`) with markup sanitized for drawing (no script,
   `foreignObject`, animation or external reference) and sized like browsers
   size SVG; the package adds no SVG dependency. Inline `<svg>` is shown this
-  way too, and `cid:` and remote SVG bytes are recognised.
+  way too (relative sizes such as `1em` resolve like the SVG's own, and an
+  SVG without a size is 100% wide with its viewBox's ratio), and `cid:` and
+  remote SVG bytes are recognised. The markup handed over is well-formed
+  XML (a no-break space is written `&#160;`). Without `svgBuilder` an
+  inline `<svg>` keeps its declared box empty, with no error and no
+  broken-image tile (the converted `<img>` carries
+  `HtmlSanitizer.inlineSvgAttribute`); an authored `<img>` with an SVG
+  source shows its alt text as before.
 - Image maps (`<img usemap>` with `<map>` and `<area>`) work: areas with
   `href` are links (tap, long press, secondary click, hover, semantics
   labelled with their alt text), scaled with the image.

@@ -7,6 +7,8 @@ import 'package:html/dom.dart' as dom;
 
 import '../../analysis/html_tracker_heuristics.dart';
 import '../../config/html_image_info.dart';
+import '../../config/html_render_config.dart' show HtmlRenderConfig;
+import '../../parsing/html_sanitizer.dart' show HtmlSanitizer;
 import '../../config/html_image_providers.dart';
 import '../../config/html_image_request.dart';
 import '../../config/html_image_resolver.dart';
@@ -132,7 +134,8 @@ class ImageHandler extends HtmlElementHandler {
         style.height,
       ),
     );
-    final resolution = src.trim().isEmpty
+    final resolution =
+        src.trim().isEmpty || _svgWithoutBuilder(element, src, config)
         ? const HtmlImageResolution.unavailable()
         : context.imageResolver.resolveRequest(request);
     final scope = session.imageScope;
@@ -235,7 +238,17 @@ class ImageHandler extends HtmlElementHandler {
     var pending = false;
     // Image maps apply to images and to placeholders that keep the box.
     var mapped = false;
-    if (resolution.hasImage) {
+    if (_svgWithoutBuilder(element, src, config)) {
+      // An inline `<svg>` (converted by the sanitizer) cannot be drawn
+      // without the host's svgBuilder: it keeps its declared box and
+      // paints nothing, with no error and no broken-image tile, as a
+      // browser that draws it keeps its box. Without a declared width and
+      // height it takes no room.
+      if ((width == null && widthFactor == null) || height == null) {
+        return const [];
+      }
+      child = const SizedBox.shrink();
+    } else if (resolution.hasImage) {
       var provider = resolution.provider!;
       // A 2x candidate lays out at half its pixel size, as in browsers.
       if (provider is HtmlBoundedImage && density != 1) {
@@ -1761,6 +1774,23 @@ class _RenderMaxWidthFull extends RenderProxyBox {
 
 /// What the boxes of one `<img>` are built from, whichever way the image
 /// resolves: plain values computed once per element.
+/// Whether [image] is an inline `<svg>` the sanitizer converted (an SVG
+/// data URI [src]) that [config] cannot draw (it has no `svgBuilder`). An
+/// authored `<img>` with an SVG source keeps its alt text and error.
+bool _svgWithoutBuilder(
+  dom.Element image,
+  String src,
+  HtmlRenderConfig config,
+) {
+  if (config.svgBuilder != null) return false;
+  if (!image.attributes.containsKey(HtmlSanitizer.inlineSvgAttribute)) {
+    return false;
+  }
+  final value = src.trimLeft();
+  return value.length >= 18 &&
+      value.substring(0, 18).toLowerCase() == 'data:image/svg+xml';
+}
+
 class _ImageFacts {
   const _ImageFacts({
     required this.src,

@@ -24,9 +24,12 @@ import 'media_fallback.dart';
 /// - an inline `<svg>` becomes an `<img>` whose `data:image/svg+xml` source
 ///   holds the SVG sanitized for drawing (no script, no `foreignObject`, no
 ///   animation, no external reference; see `HtmlRenderConfig.svgBuilder`),
-///   with the SVG's size, `style`, `class`, `id` and `dir`, and an `alt`
-///   from its `aria-label` or `<title>`. Without [allowDataUriImages], or
-///   above [maxInlineSvgCharacters], the SVG is removed;
+///   with the SVG's size, `style`, `class`, `id` and `dir`, an `alt` from
+///   its `aria-label` or `<title>`, and an empty [inlineSvgAttribute]
+///   marking it. Without `svgBuilder` the renderer keeps such an image's
+///   declared box empty (no error, no broken-image tile). Without
+///   [allowDataUriImages], or above [maxInlineSvgCharacters], the SVG is
+///   removed;
 /// - `<picture>` keeps its `<source>` children (a `<source>` elsewhere is
 ///   removed; a `<video>` or `<audio>` drops its sources when it is
 ///   replaced by its fallback content); `srcset` is cleaned
@@ -349,6 +352,15 @@ class HtmlSanitizer {
     _cleanAttributes(image, 'img');
   }
 
+  /// A relative SVG length the converted image keeps as a CSS length.
+  static final RegExp _relativeSvgLength = RegExp(
+    r'^\d*\.?\d+(%|em|rem|ex|ch|vw|vh|vmin|vmax)$',
+    caseSensitive: false,
+  );
+
+  /// The attribute that marks the `<img>` an inline `<svg>` became.
+  static const String inlineSvgAttribute = 'data-inline-svg';
+
   /// Replaces an inline `<svg>` with an `<img>` showing its sanitized
   /// markup, or removes it (see the class documentation).
   void _replaceSvg(dom.Element svg) {
@@ -381,9 +393,23 @@ class HtmlSanitizer {
       final absolute = htmlSvgLength(value);
       if (absolute != null) {
         image.attributes[side] = _number(absolute);
-      } else if (RegExp(r'^\d*\.?\d+%$').hasMatch(value)) {
-        styles.add('$side:$value');
+      } else if (_relativeSvgLength.hasMatch(value)) {
+        // Percentages and font- or viewport-relative lengths resolve as
+        // CSS lengths of the image, as the SVG's own would.
+        styles.add('$side:${value.toLowerCase()}');
       }
+    }
+    final authoredStyle = svg.attributes['style'] ?? '';
+    if (!svg.attributes.containsKey('width') &&
+        !svg.attributes.containsKey('height') &&
+        sanitized.aspectRatio != null &&
+        !RegExp(
+          r'(^|;)\s*width\s*:',
+          caseSensitive: false,
+        ).hasMatch(authoredStyle)) {
+      // An outer SVG without a size is 100% wide, its height from its
+      // viewBox, as browsers draw it.
+      styles.add('width:100%');
     }
     for (final name in const ['class', 'id', 'dir']) {
       final value = svg.attributes[name];
@@ -398,6 +424,7 @@ class HtmlSanitizer {
     if (style.isNotEmpty) image.attributes['style'] = style;
     final alt = _svgAlt(svg);
     if (alt != null) image.attributes['alt'] = alt;
+    image.attributes[inlineSvgAttribute] = '';
     svg.replaceWith(image);
     _cleanAttributes(image, 'img');
   }

@@ -94,7 +94,11 @@ HtmlSanitizedSvg htmlSanitizeSvgElement(dom.Element svg) {
       ? Size(width, height)
       : null;
   return HtmlSanitizedSvg(
-    root.outerHtml,
+    // The HTML serializer writes U+00A0 as `&nbsp;`, which XML does not
+    // define: the numeric reference keeps the document well-formed XML.
+    // (`&` itself is always written as `&amp;`, so no other text reads
+    // `&nbsp;`.)
+    root.outerHtml.replaceAll('&nbsp;', '&#160;'),
     size: size,
     aspectRatio:
         htmlSvgViewBoxRatio(root.attributes['viewBox']) ??
