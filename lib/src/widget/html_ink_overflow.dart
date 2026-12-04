@@ -166,8 +166,15 @@ class HtmlInkOverflowClip extends SingleChildRenderObjectWidget {
 }
 
 /// The render object of [HtmlInkOverflowClip]. Internal.
+///
+/// A [RenderClipRect] (with a hard edge) whose rectangle is [clipRect], so
+/// tools that look for clips in the render tree (tests, layout probes)
+/// see the view's clip as one.
 @internal
-class RenderHtmlInkOverflowClip extends RenderProxyBox {
+class RenderHtmlInkOverflowClip extends RenderClipRect {
+  /// Creates the view's clip.
+  RenderHtmlInkOverflowClip() : super(clipBehavior: Clip.hardEdge);
+
   RenderHtmlInkOverflowScope? _scope;
 
   @override
@@ -205,12 +212,18 @@ class RenderHtmlInkOverflowClip extends RenderProxyBox {
 
   @override
   void paint(PaintingContext context, Offset offset) {
-    if (child == null) return;
+    final child = this.child;
+    if (child == null) {
+      layer = null;
+      return;
+    }
+    // Paints the child itself: RenderClipRect.paint would push a second
+    // clip with the same layer.
     layer = context.pushClipRect(
       needsCompositing,
       offset,
       clipRect,
-      super.paint,
+      (context, offset) => context.paintChild(child, offset),
       oldLayer: layer as ClipRectLayer?,
     );
   }
