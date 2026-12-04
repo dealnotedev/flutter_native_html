@@ -470,5 +470,48 @@ void main() {
       );
       _expectRect(_blueBox(tester), const Rect.fromLTWH(0, 0, 400, 100));
     });
+
+    testWidgets('height: stretch fills a table cell', (tester) async {
+      // Chrome: the box fills the cell's 100px, less its margins.
+      await _pump(
+        tester,
+        '<table cellpadding=0 cellspacing=0><tr><td style="height:100px">'
+        '<div style="height:-webkit-fill-available;background:#0000ff">x'
+        '</div></td></tr></table>',
+      );
+      _expectRect(_blueBox(tester), const Rect.fromLTWH(0, 0, 14, 100));
+      await _pump(
+        tester,
+        '<table cellpadding=0 cellspacing=0><tr><td style="height:100px;'
+        'vertical-align:top"><div style="height:stretch;margin:10px;'
+        'padding:5px;background:#0000ff">x</div></td></tr></table>',
+      );
+      _expectRect(_blueBox(tester), const Rect.fromLTWH(10, 10, 24, 80));
+    });
+
+    testWidgets('height: stretch of a body child is its auto height', (
+      tester,
+    ) async {
+      // Chrome: the body's height is indefinite, so the keyword is `auto`,
+      // also in a view that is offered a bounded height.
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Align(
+            alignment: Alignment.topLeft,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                minWidth: 400,
+                maxWidth: 400,
+                maxHeight: 300,
+              ),
+              child: const HtmlEmailView(
+                html: '<div style="height:stretch;background:#0000ff">x</div>',
+              ),
+            ),
+          ),
+        ),
+      );
+      _expectRect(_blueBox(tester), const Rect.fromLTWH(0, 0, 400, 14));
+    });
   });
 }

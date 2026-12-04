@@ -2,7 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
 import '../../css/css_length.dart';
-import '../../css/css_values.dart' show CssSizingKeyword;
+import '../../css/css_values.dart' show CssSizingKeyword, CssValues;
 import '../../css/html_style.dart';
 import '../handlers/list_handler.dart';
 import '../html_build_result.dart';
@@ -259,7 +259,7 @@ class TreeWalk {
       );
     }
     // `position:relative`/`absolute` move or take out the element's box.
-    return withIntrinsicWidths(
+    final built = withIntrinsicWidths(
       session.positions.build(
         element,
         ctx,
@@ -277,6 +277,30 @@ class TreeWalk {
       sizes,
       alignment: BoxDecorator.blockAlignment,
     );
+    // `height: stretch` fills the height its containing block offers (a
+    // table cell stretched to its row); the style holds it as `auto`.
+    return _fillsHeight(element, ctx)
+        ? withFillHeight(built, ctx.style)
+        : built;
+  }
+
+  /// Whether the block box of [element] has `height: stretch`
+  /// (`-webkit-fill-available`). A flex item's height is the flex
+  /// layout's, and an absolutely positioned box sizes itself.
+  bool _fillsHeight(dom.Element element, HtmlRenderContext ctx) {
+    final style = ctx.style;
+    if (style.height?.isAuto == false ||
+        identical(session.flexItemStyle, style)) {
+      return false;
+    }
+    final declarations = session.owner.computedDeclarationsFor(element);
+    final height = declarations['height'];
+    if (height == null ||
+        CssValues.sizingKeyword(height) != CssSizingKeyword.stretch) {
+      return false;
+    }
+    final position = declarations['position']?.trim().toLowerCase();
+    return position != 'absolute' && position != 'fixed';
   }
 
   /// [ctx] of the image [element], whose `width: stretch`

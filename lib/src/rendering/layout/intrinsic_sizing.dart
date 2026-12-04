@@ -7,6 +7,7 @@ import '../../css/css_length.dart';
 import '../../css/css_values.dart';
 import '../../css/html_style.dart';
 import '../html_build_result.dart';
+import 'css_table/render_css_table.dart' show RenderCssTableCellContent;
 import 'dry_baseline.dart';
 
 /// The intrinsic sizing keywords (`min-content`, `max-content`,
@@ -396,6 +397,112 @@ List<HtmlBuildResult> withIntrinsicWidths(
       clearSide: result.clearSide,
     ),
   ];
+}
+
+/// [results], built for a block-level element whose `height` is
+/// `stretch` (`-webkit-fill-available`), with its block box filling the
+/// height its containing block offers ([CssFillHeight]); [results]
+/// themselves for anything else (an inline-level box, a float, a box split
+/// around blocks).
+List<HtmlBuildResult> withFillHeight(
+  List<HtmlBuildResult> results,
+  HtmlStyle style,
+) {
+  if (results.length != 1 || style.float != null) return results;
+  switch (style.display) {
+    case CssDisplay.block || CssDisplay.flex || CssDisplay.listItem:
+      break;
+    default:
+      return results;
+  }
+  final result = results.single;
+  if (result is! BlockResult) return results;
+  if (identical(result.widget, result.box)) {
+    return [
+      BlockResult(
+        CssFillHeight(child: result.widget),
+        clears: result.clears,
+        clearSide: result.clearSide,
+      ),
+    ];
+  }
+  return [
+    BlockResult.collapsible(
+      CssFillHeight(child: result.box),
+      margins: result.margins,
+      clears: result.clears,
+      clearSide: result.clearSide,
+    ),
+  ];
+}
+
+/// A box with `height: stretch` (`-webkit-fill-available`): as tall as a
+/// definite height its parent offers (a block of a fixed height, a table
+/// cell stretched to its row, a stretched flex item), and its content's
+/// height otherwise (a containing block of an indefinite height, as in
+/// CSS: a message's body, or a cell while its row is measured).
+class CssFillHeight extends SingleChildRenderObjectWidget {
+  /// Fills the bounded height offered to [child].
+  const CssFillHeight({super.key, super.child});
+
+  @override
+  RenderCssFillHeight createRenderObject(BuildContext context) =>
+      RenderCssFillHeight();
+}
+
+/// The render object behind [CssFillHeight].
+class RenderCssFillHeight extends RenderProxyBox {
+  /// Creates the render object; see [CssFillHeight].
+  RenderCssFillHeight({RenderBox? child}) : super(child);
+
+  BoxConstraints _childConstraints(BoxConstraints constraints) =>
+      _definite(constraints)
+      ? constraints.copyWith(minHeight: constraints.maxHeight)
+      : constraints;
+
+  /// Whether [constraints] offer a definite height: a tight one (or the
+  /// almost tight one of a stretched cell or flex item,
+  /// [stretchedCellConstraints]), or the bounded height of a table cell's
+  /// content box that holds only this box. Any other bounded height (a
+  /// view that does not scroll) is no containing block's height.
+  bool _definite(BoxConstraints constraints) {
+    if (!constraints.hasBoundedHeight) return false;
+    final slack = math.max(2e-6, constraints.minHeight * 2e-9);
+    if (constraints.maxHeight - constraints.minHeight <= slack) return true;
+    RenderObject? node = parent;
+    for (var i = 0; node != null && i < 16; i++) {
+      if (node is RenderCssTableCellContent) return true;
+      if (node is! RenderObjectWithChildMixin<RenderBox>) return false;
+      node = node.parent;
+    }
+    return false;
+  }
+
+  @override
+  Size computeDryLayout(covariant BoxConstraints constraints) {
+    final child = this.child;
+    if (child == null) return constraints.smallest;
+    return constraints.constrain(
+      child.getDryLayout(_childConstraints(constraints)),
+    );
+  }
+
+  @override
+  double? computeDryBaseline(
+    covariant BoxConstraints constraints,
+    TextBaseline baseline,
+  ) => child?.getDryBaseline(_childConstraints(constraints), baseline);
+
+  @override
+  void performLayout() {
+    final child = this.child;
+    if (child == null) {
+      size = constraints.smallest;
+      return;
+    }
+    child.layout(_childConstraints(constraints), parentUsesSize: true);
+    size = constraints.constrain(child.size);
+  }
 }
 
 /// Sizes [child], a box whose width has intrinsic sizing keywords
