@@ -71,6 +71,56 @@ void main() {
     expect(_word(tester, 'ccc').topLeft, const Offset(14, 14));
   });
 
+  testWidgets('a run glued to the text after it keeps it on its line', (
+    tester,
+  ) async {
+    // Chrome and b87e732: the run moves to the second line with the word,
+    // comma or full stop glued after it.
+    await _pump(
+      tester,
+      '<div>aaaaa <nobr>cc dd</nobr>bbbb xx</div>',
+      width: 168,
+    );
+    await tester.pump();
+    expect(_word(tester, 'cc').topLeft, const Offset(0, 14));
+    expect(_word(tester, 'bbbb').topLeft, const Offset(70, 14));
+    await _pump(
+      tester,
+      '<div>aaaaa <span style="white-space:nowrap">cc dd</span>bbbb xx</div>',
+      width: 168,
+    );
+    await tester.pump();
+    expect(_word(tester, 'cc').topLeft, const Offset(0, 14));
+    expect(_word(tester, 'bbbb').topLeft, const Offset(70, 14));
+    await _pump(
+      tester,
+      '<div>aaaaa <span style="white-space:nowrap">cc dd</span>, xx yy zz'
+      '</div>',
+      width: 154,
+    );
+    await tester.pump();
+    expect(_word(tester, 'cc').topLeft, const Offset(0, 14));
+    expect(_word(tester, ',').topLeft, const Offset(70, 14));
+    await _pump(
+      tester,
+      '<div>Total <span style="white-space:nowrap">USD 12.99</span>. Thanks'
+      '</div>',
+      width: 210,
+    );
+    await tester.pump();
+    expect(_word(tester, 'USD').topLeft, const Offset(0, 14));
+    expect(_word(tester, '. Thanks').topLeft, const Offset(126, 14));
+    // A space or the end of the block after the run leaves the break.
+    await _pump(
+      tester,
+      '<div>aaaaa <span style="white-space:nowrap">$_run</span> xx</div>',
+      width: 200,
+    );
+    await tester.pump();
+    expect(_word(tester, 'abcd').topLeft, const Offset(0, 14));
+    expect(_word(tester, 'xx').top, 28);
+  });
+
   testWidgets('a run that does not fit beside a float moves below it', (
     tester,
   ) async {

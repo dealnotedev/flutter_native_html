@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../../analysis/html_message_sections.dart' show indexOfChildNode;
 import '../../config/html_render_config.dart';
 import '../../css/css_background_values.dart' show CssBoxShadow;
 import '../../css/css_length.dart';
@@ -627,10 +628,13 @@ class InlineFlow {
           (child) => child is InlineResult && _wrapsAgain(child.span),
         ) &&
         _parentWraps(element) &&
-        // The text engine always lets a line break before a box, so a run
-        // glued to the word before it (`bbbb<nobr>cc dd</nobr>`,
-        // `(<nobr>…</nobr>)`) stays text, which keeps the two together.
-        !_gluedBefore(element)) {
+        // The text engine always lets a line break before and after a
+        // box, so a run glued to the word before it (`bbbb<nobr>cc
+        // dd</nobr>`, `(<nobr>…</nobr>)`) or to the text after it
+        // (`<nobr>cc dd</nobr>bbbb`, a comma or full stop) stays text,
+        // which keeps them together.
+        !_gluedBefore(element) &&
+        !_gluedAfter(element)) {
       final content = session.blocks.flow(children, style.withoutTextIndent);
       final text = StringBuffer();
       for (final child in children) {
@@ -1134,7 +1138,7 @@ class InlineFlow {
       final parent = node.parentNode;
       if (parent == null) return false;
       final siblings = parent.nodes;
-      for (var i = siblings.indexOf(node) - 1; i >= 0; i--) {
+      for (var i = indexOfChildNode(siblings, node) - 1; i >= 0; i--) {
         final sibling = siblings[i];
         final String text;
         if (sibling is dom.Text) {
@@ -1158,6 +1162,57 @@ class InlineFlow {
       }
       // At the start of its parent: glued to what precedes an inline
       // parent, not to anything before a block.
+      if (parent is! dom.Element ||
+          _wordSeparatingTags.contains(parent.localName)) {
+        return false;
+      }
+      node = parent;
+    }
+    return false;
+  }
+
+  /// Whether the text after [element] starts with a character the line
+  /// may not break before (a letter, a digit, a comma, a full stop, a
+  /// closing bracket): the element is glued to it. White space, a CJK
+  /// letter, a line break or a block after it, or the end of its block,
+  /// leave a break opportunity.
+  static bool _gluedAfter(dom.Element element) {
+    dom.Node node = element;
+    for (var depth = 0; depth < 32; depth++) {
+      final parent = node.parentNode;
+      if (parent == null) return false;
+      final siblings = parent.nodes;
+      for (
+        var i = indexOfChildNode(siblings, node) + 1;
+        i < siblings.length;
+        i++
+      ) {
+        final sibling = siblings[i];
+        final String text;
+        if (sibling is dom.Text) {
+          text = sibling.data;
+        } else if (sibling is dom.Element) {
+          if (_wordSeparatingTags.contains(sibling.localName)) return false;
+          text = sibling.text;
+        } else {
+          continue;
+        }
+        if (text.isEmpty) continue;
+        final first = text.codeUnitAt(0);
+        return !(first == 0x20 ||
+            first == 0x09 ||
+            first == 0x0a ||
+            first == 0x0d ||
+            first == 0x0c ||
+            first == 0x200b ||
+            // CJK letters (and the ideographic space): a line may break
+            // before each.
+            (first >= 0x2e80 && first <= 0x9fff) ||
+            (first >= 0xac00 && first <= 0xd7af) ||
+            (first >= 0xf900 && first <= 0xfaff));
+      }
+      // At the end of its parent: glued to what follows an inline parent,
+      // not to anything after a block.
       if (parent is! dom.Element ||
           _wordSeparatingTags.contains(parent.localName)) {
         return false;
