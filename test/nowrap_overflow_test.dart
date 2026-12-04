@@ -71,6 +71,53 @@ void main() {
     expect(_word(tester, 'ccc').topLeft, const Offset(14, 14));
   });
 
+  testWidgets('a run that does not fit beside a float moves below it', (
+    tester,
+  ) async {
+    // Chrome (and b87e732): the run starts below the float, at its full
+    // line, instead of overflowing the band beside it or the float.
+    await _pump(
+      tester,
+      '<div style="float:left;width:100px;height:40px"></div>'
+      '<p style="margin:0">Several short '
+      '<span style="white-space:nowrap">words that wrap</span> the float '
+      'beside them and then go on below it</p>',
+      width: 300,
+    );
+    await tester.pump();
+    expect(_word(tester, 'words').topLeft, const Offset(0, 40));
+    expect(tester.getSize(find.byType(HtmlEmailView)).height, 82);
+    await _pump(
+      tester,
+      '<div style="float:right;width:100px;height:40px"></div>'
+      '<p style="margin:0">Several '
+      '<span style="white-space:nowrap">words that wrap</span> more</p>',
+      width: 300,
+    );
+    await tester.pump();
+    expect(_word(tester, 'words').topLeft, const Offset(0, 40));
+    expect(tester.getSize(find.byType(HtmlEmailView)).height, 54);
+  });
+
+  testWidgets('a cell measures a run below its float as laid out', (
+    tester,
+  ) async {
+    // The table measures the cell before laying it out (dry layout).
+    await _pump(
+      tester,
+      '<table cellspacing=0 cellpadding=0><tr><td>'
+      '<div style="float:left;width:100px;height:40px"></div>'
+      '<p style="margin:0">Several short '
+      '<span style="white-space:nowrap">words that wrap around</span> the '
+      'float beside them</p></td></tr></table><p style="margin:0">after</p>',
+      width: 300,
+    );
+    await tester.pump();
+    expect(_word(tester, 'words').topLeft, const Offset(0, 40));
+    expect(_word(tester, 'the float').topLeft, const Offset(0, 54));
+    expect(_word(tester, 'after').topLeft, const Offset(0, 68));
+  });
+
   for (final (name, open, close) in [
     ('a nowrap span', '<span style="white-space:nowrap">', '</span>'),
     ('<nobr>', '<nobr>', '</nobr>'),

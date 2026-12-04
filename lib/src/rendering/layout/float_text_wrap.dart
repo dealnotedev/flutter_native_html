@@ -12,6 +12,7 @@ import 'dry_baseline.dart';
 import 'float_flow.dart';
 import 'inline_box_fragments.dart' show InlineBoxSpan;
 import 'inline_selection.dart' show SelectionRun;
+import 'inline_vertical_align.dart' show isTextFragmentBox;
 
 /// A paragraph whose line boxes are shortened next to the floats beside it
 /// and take the full width below them (CSS 2.1 §9.5), line by line.
@@ -680,11 +681,13 @@ class RenderFloatWrapText extends RenderBox
         inBand++;
       }
       // A line whose word does not fit beside the floats (the paragraph
-      // broke inside it) moves below them with the lines after it.
+      // broke inside it) moves below them with the lines after it, as does
+      // a line wider than the band: content the text engine cannot break
+      // (a `white-space:nowrap` run) overflows it.
       var tooNarrow = -1;
       if (available < width - 0.5) {
         for (var i = 0; i < inBand; i++) {
-          if (lines[i].brokenWord) {
+          if (lines[i].brokenWord || lines[i].width > available + 0.5) {
             tooNarrow = i;
             break;
           }
@@ -892,7 +895,19 @@ class RenderFloatWrapText extends RenderBox
     PlaceholderSpan span,
     BoxConstraints constraints,
   ) {
-    final size = _drySize(box, constraints);
+    var size = _drySize(box, constraints);
+    // A box of text the engine may not break (a `white-space:nowrap` run)
+    // overflows a line narrower than it: measured at its own width, its
+    // line is wider than a band beside floats, which moves it below them.
+    if (constraints.hasBoundedWidth &&
+        size.width >= constraints.maxWidth - 0.5 &&
+        isTextFragmentBox(span)) {
+      final natural = _drySize(
+        box,
+        BoxConstraints(maxHeight: constraints.maxHeight),
+      );
+      if (natural.width > size.width) size = natural;
+    }
     double? baselineOffset;
     if (span.alignment == PlaceholderAlignment.baseline) {
       baselineOffset =
