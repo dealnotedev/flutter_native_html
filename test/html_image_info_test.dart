@@ -89,6 +89,28 @@ void main() {
     expect(infos.last.linkHref, isNull);
   });
 
+  testWidgets('the info carries the document base for relative sources', (
+    tester,
+  ) async {
+    final infos = <HtmlImageInfo>[];
+    await _pump(
+      tester,
+      '<html><head><base href="https://cdn.example.com/assets/"></head><body>'
+      '<img src="logo.png" width="40" height="20"></body></html>',
+      HtmlRenderConfig(
+        blockedImageInfoBuilder: (context, info) {
+          infos.add(info);
+          return SizedBox(width: info.width, height: info.height);
+        },
+      ),
+    );
+    expect(infos.single.src, 'logo.png');
+    expect(
+      infos.single.documentBaseUri,
+      Uri.parse('https://cdn.example.com/assets/'),
+    );
+  });
+
   testWidgets('the deprecated blocked image builder keeps working', (
     tester,
   ) async {

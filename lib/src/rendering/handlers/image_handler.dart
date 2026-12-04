@@ -168,6 +168,7 @@ class ImageHandler extends HtmlElementHandler {
       isBlocked: resolution.blockedRemote,
       blockReason: resolution.blockReason,
       link: link,
+      documentBaseUri: session.baseUri,
     );
     final facts = _ImageFacts(
       src: src,
@@ -725,6 +726,7 @@ class ImageHandler extends HtmlElementHandler {
         textColor: info.textColor,
         provider: provider,
         link: info.link,
+        documentBaseUri: info.documentBaseUri,
       ),
     );
     final slotted = _slotted(results, loaded);

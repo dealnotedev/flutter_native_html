@@ -59,6 +59,7 @@ class HtmlImageInfo {
     this.isBlocked = false,
     this.blockReason,
     this.link,
+    this.documentBaseUri,
   });
 
   /// The image source, normalized like a link target (see
@@ -121,6 +122,11 @@ class HtmlImageInfo {
   /// together, as browsers do. [linkHref] is its normalized URL.
   final HtmlLinkInfo? link;
 
+  /// The message's document base ([src] resolves against it when it is
+  /// relative): its `<base href>` resolved against the host's base. Null
+  /// when the message has none. `resolveHtmlImageBytes` uses it.
+  final Uri? documentBaseUri;
+
   /// Whether [backdropColor] is dark (null when it is unknown).
   bool? get onDarkBackdrop {
     final color = backdropColor;
@@ -143,6 +149,7 @@ class HtmlImageInfo {
     isBlocked: isBlocked,
     blockReason: blockReason,
     link: link,
+    documentBaseUri: documentBaseUri,
   );
 
   /// Returns a copy with [naturalSize] replaced.
@@ -161,6 +168,7 @@ class HtmlImageInfo {
     isBlocked: isBlocked,
     blockReason: blockReason,
     link: link,
+    documentBaseUri: documentBaseUri,
   );
 
   @override
@@ -179,7 +187,8 @@ class HtmlImageInfo {
       other.naturalSize == naturalSize &&
       other.isBlocked == isBlocked &&
       other.blockReason == blockReason &&
-      other.link == link;
+      other.link == link &&
+      other.documentBaseUri == documentBaseUri;
 
   @override
   int get hashCode => Object.hash(
@@ -199,6 +208,7 @@ class HtmlImageInfo {
     isBlocked,
     blockReason,
     link,
+    documentBaseUri,
   );
 
   @override

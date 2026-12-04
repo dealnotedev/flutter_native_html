@@ -145,6 +145,26 @@ void main() {
       expect(requested, ['/photos/sale-2026.png?w=600']);
     });
 
+    test('a relative source resolves against the document base', () async {
+      const resolver = DefaultHtmlImageResolver(
+        remoteImages: HtmlRemoteImagePolicy(
+          mode: HtmlRemoteImageMode.allow,
+          blockPrivateNetworks: false,
+        ),
+      );
+      final bytes = await resolveHtmlImageBytes(
+        HtmlImageInfo(
+          src: 'logo.png',
+          width: 40,
+          height: 20,
+          documentBaseUri: Uri.parse('http://127.0.0.1:${server.port}/assets/'),
+        ),
+        resolver: resolver,
+      );
+      expect(bytes!.bytes, _png);
+      expect(requested, ['/assets/logo.png']);
+    });
+
     test('file names are sanitized', () async {
       const resolver = DefaultHtmlImageResolver(
         remoteImages: HtmlRemoteImagePolicy(

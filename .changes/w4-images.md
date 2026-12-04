@@ -65,7 +65,9 @@
   `blockReason` and `link`.
 - New `resolveHtmlImageBytes` returns an image's bytes (`HtmlImageBytes`,
   with a sniffed media type and a safe file name) for saving or sharing;
-  a blocked image is never fetched for it.
+  a blocked image is never fetched for it. A relative source resolves
+  against `HtmlImageInfo.documentBaseUri` (new: the message's document
+  base), as the view loaded it.
 - `srcset` and `<picture>` are supported: the first matching `<source>`
   (supported `type`, matching `media`, `prefers-color-scheme` following the
   message's colours) or the image's own `srcset` candidate is chosen like

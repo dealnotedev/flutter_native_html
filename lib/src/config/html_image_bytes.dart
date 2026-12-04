@@ -59,6 +59,7 @@ Future<HtmlImageBytes?> resolveHtmlImageBytes(
     attributes: image.attributes,
     declaredWidth: image.width,
     declaredHeight: image.height,
+    documentBaseUri: image.documentBaseUri,
   ),
 );
 
