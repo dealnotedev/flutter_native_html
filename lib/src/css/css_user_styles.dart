@@ -149,10 +149,11 @@ class CssUserStyles {
       if (!name.startsWith('--')) name = name.toLowerCase();
       if (name.isEmpty) return;
       // Each declaration is parsed on its own, so a value cannot add
-      // others (`red; display: none`).
-      if (value.contains(';') || value.contains('{') || value.contains('}')) {
-        return;
-      }
+      // others (`red; display: none`): a `;`, `{` or `}` outside strings,
+      // parentheses and escapes ends it, and such a value is dropped. One
+      // inside them (`url(data:image/png;base64,…)`, a quoted family name)
+      // is part of the value, as in a style attribute.
+      if (_endsDeclaration(value)) return;
       final parsed = CssParser.parseInlineDeclarations('$name: $value');
       parsed.values.forEach((key, parsedValue) {
         values.remove(key);
@@ -171,6 +172,38 @@ class CssUserStyles {
     });
     if (values.isEmpty) return CssDecls.empty;
     return CssDecls(values, important, pending);
+  }
+
+  /// Whether [value] holds a `;`, `{` or `}` that would end its
+  /// declaration: one outside strings (a line break ends a string, as in
+  /// CSS), parentheses, brackets and escapes.
+  static bool _endsDeclaration(String value) {
+    var depth = 0;
+    int? quote;
+    for (var i = 0; i < value.length; i++) {
+      final c = value.codeUnitAt(i);
+      if (c == 0x5c) {
+        // An escape: the next character is part of a name or string
+        // (an escaped line break inside a string continues it).
+        i++;
+        continue;
+      }
+      if (quote != null) {
+        if (c == quote || c == 0x0a || c == 0x0d || c == 0x0c) quote = null;
+        continue;
+      }
+      switch (c) {
+        case 0x22 || 0x27:
+          quote = c;
+        case 0x28 || 0x5b:
+          depth++;
+        case 0x29 || 0x5d:
+          if (depth > 0) depth--;
+        case 0x3b || 0x7b || 0x7d:
+          if (depth == 0) return true;
+      }
+    }
+    return false;
   }
 
   /// The builder last reported for a document (keyed by its top node): one

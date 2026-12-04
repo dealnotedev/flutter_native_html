@@ -27,6 +27,19 @@ class _Pixels extends HtmlImageResolver {
       );
 }
 
+/// Resolves every image to the 1×1 PNG and records the sources asked for.
+class _RecordingPixels extends _Pixels {
+  const _RecordingPixels(this.requests);
+
+  final List<String> requests;
+
+  @override
+  HtmlImageResolution resolve(String src, Map<String, String> attributes) {
+    requests.add(src);
+    return super.resolve(src, attributes);
+  }
+}
+
 Future<void> _pump(
   WidgetTester tester,
   String html, [
@@ -160,6 +173,33 @@ void main() {
       expect(find.textContaining('Hidden', findRichText: true), findsNothing);
       // Chrome: 'After' follows 'Kept' one 14px margin and 14px line apart.
       expect(_run(tester, 'After').top - _run(tester, 'Kept').top, 28);
+    });
+
+    testWidgets('a ; inside url() or a string is part of the value', (
+      tester,
+    ) async {
+      final requests = <String>[];
+      await _pump(
+        tester,
+        '<div class="bg" style="height:20px"></div><p class="brand">Brand</p>'
+        '<p class="evil">Evil</p><p class="evil2">Evil2</p>',
+        HtmlRenderConfig(
+          imageResolver: _RecordingPixels(requests),
+          customStylesBuilder: (element) => switch (element.className) {
+            'bg' => {'background-image': 'url($_pixel)'},
+            'brand' => {'font-family': '"Brand;Font", serif'},
+            // A value cannot add declarations.
+            'evil' => {'color': 'red; display: none'},
+            'evil2' => {'color': 'url(x) ; display: none'},
+            _ => null,
+          },
+        ),
+      );
+      await tester.pump();
+      expect(requests, contains(_pixel));
+      expect(_run(tester, 'Brand').style.fontFamily, 'Brand;Font');
+      expect(find.textContaining('Evil', findRichText: true), findsWidgets);
+      expect(find.textContaining('Evil2', findRichText: true), findsOneWidget);
     });
 
     testWidgets('a throwing builder is reported and the message renders', (
