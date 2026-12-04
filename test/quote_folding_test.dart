@@ -951,4 +951,18 @@ void main() {
       });
     }
   });
+
+  testWidgets('folding thousands of sections in one text node is linear', (
+    tester,
+  ) async {
+    // A plain-text thread in one <pre>: each attribution and quote pair is
+    // a section, all in one text node. Each fold used to copy and read the
+    // rest of the node, so the first frame took 25 s here.
+    final html = '<pre>${'On Mon, Ann wrote:\n&gt; q\n' * 8000}</pre>';
+    final watch = Stopwatch()..start();
+    await tester.pumpWidget(_app(HtmlEmailView(html: html, config: _quoted)));
+    watch.stop();
+    expect(find.byType(HtmlEmailView), findsOneWidget);
+    expect(watch.elapsedMilliseconds, lessThan(3000));
+  });
 }

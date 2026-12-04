@@ -110,7 +110,11 @@
 - Section detection (`detectHtmlSections`, the analysis, plain-text quote
   prefixes and the view's quote folds) is linear in the lines of a block:
   a `<pre>` or `<br>`-separated body with many thousands of lines no
-  longer costs seconds.
+  longer costs seconds. It is also linear in the sections of one block or
+  text node: a plain-text thread in one `<pre>` with thousands of
+  attribution and quote pairs no longer reads the rest of the node at
+  every section (25 s for the first frame with `quotedText` at 8,000
+  pairs, now well under a second).
 - The view's copy of a message rendered without its author CSS (after an
   exhausted selector budget) keeps the message's limits and facts.
 

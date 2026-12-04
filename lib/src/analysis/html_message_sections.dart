@@ -525,7 +525,7 @@ class HtmlDomBoundary {
     while (!identical(node, root)) {
       final parent = node.parentNode;
       if (parent == null) return null;
-      path.add(parent.nodes.indexOf(node));
+      path.add(_indexOfChild(parent.nodes, node));
       node = parent;
     }
     return HtmlDomBoundary(List.unmodifiable(path.reversed), offset);
@@ -860,8 +860,14 @@ bool _isDomContent(dom.Node node) {
 /// Whether [text] has nothing but white space and invisible filler
 /// characters. Internal to the package.
 @internal
-bool isBlankText(String text) {
-  for (var i = 0; i < text.length; i++) {
+bool isBlankText(String text) => isBlankTextRange(text, 0, text.length);
+
+/// Whether [text] from [from] to [to] is blank (see [isBlankText]),
+/// read in place: it stops at the first content character, so asking at
+/// every line of a long text node stays linear. Internal to the package.
+@internal
+bool isBlankTextRange(String text, int from, int to) {
+  for (var i = from; i < to; i++) {
     if (!isFillerOrSpace(text.codeUnitAt(i))) return false;
   }
   return true;
@@ -1451,6 +1457,31 @@ final class _LineCollector {
     _endNode = null;
   }
 
+  /// Feeds the text of [node] from [from] to [to] like [text], yielding
+  /// each line as soon as it ends: a walk that stops after a few lines
+  /// does not read the rest of a long preformatted text node.
+  Iterable<HtmlTextLine> textLines(
+    dom.Text node,
+    int from,
+    int to,
+    bool preformatted,
+  ) sync* {
+    if (!preformatted) {
+      text(node, from, to, false);
+      yield* drain();
+      return;
+    }
+    final data = node.data;
+    var start = from;
+    while (start < to) {
+      final feed = data.indexOf('\n', start);
+      final end = feed < 0 || feed >= to ? to : feed + 1;
+      text(node, start, end, true);
+      yield* drain();
+      start = end;
+    }
+  }
+
   List<HtmlTextLine> drain() {
     if (lines.isEmpty) return const [];
     final result = List.of(lines);
@@ -1575,8 +1606,12 @@ Iterable<HtmlTextLine> _feed(
       continue;
     }
     if (node is dom.Text) {
-      collector.text(node, 0, node.data.length, _preformatted(node.parent));
-      yield* collector.drain();
+      yield* collector.textLines(
+        node,
+        0,
+        node.data.length,
+        _preformatted(node.parent),
+      );
       continue;
     }
     if (node is! dom.Element) continue;
@@ -1616,7 +1651,11 @@ final Expando<Map<dom.Node, int>> _childIndexes = Expando('child indexes');
 /// The index of [child] in [siblings] (its parent's nodes), -1 when it is
 /// not there. Long child lists keep an index map, checked against the list
 /// on every lookup, so the line walks that start at each line of a block
-/// with thousands of `<br>` children stay linear.
+/// with thousands of `<br>` children stay linear. Internal to the package.
+@internal
+int indexOfChildNode(List<dom.Node> siblings, dom.Node child) =>
+    _indexOfChild(siblings, child);
+
 int _indexOfChild(List<dom.Node> siblings, dom.Node child) {
   if (siblings.length < 64) return siblings.indexOf(child);
   final cached = _childIndexes[siblings]?[child];
@@ -1639,8 +1678,12 @@ int _indexOfChild(List<dom.Node> siblings, dom.Node child) {
 Iterable<HtmlTextLine> _linesAfter(dom.Node node, int offset) sync* {
   final collector = _LineCollector()..swallowBreak = true;
   if (node is dom.Text && offset < node.data.length) {
-    collector.text(node, offset, node.data.length, _preformatted(node.parent));
-    yield* collector.drain();
+    yield* collector.textLines(
+      node,
+      offset,
+      node.data.length,
+      _preformatted(node.parent),
+    );
   }
   dom.Node child = node;
   var parent = node.parentNode;
@@ -1667,7 +1710,7 @@ Iterable<HtmlTextLine> _linesAfter(dom.Node node, int offset) sync* {
 dom.Node? _nextContentAfter(dom.Node node, int offset) {
   if (node is dom.Text &&
       offset < node.data.length &&
-      !isBlankText(node.data.substring(offset))) {
+      !isBlankTextRange(node.data, offset, node.data.length)) {
     return node;
   }
   var visited = 0;
@@ -2150,7 +2193,7 @@ String _joinLines(List<HtmlTextLine> lines, int index, int length) =>
   final startNode = line.startNode;
   if (!identical(first, startNode) ||
       (startNode is dom.Text &&
-          !isBlankText(startNode.data.substring(0, line.startOffset)))) {
+          !isBlankTextRange(startNode.data, 0, line.startOffset))) {
     return (line.startNode, line.startOffset);
   }
   if (!_endsAfterContentOf(block, endNode, endOffset)) {

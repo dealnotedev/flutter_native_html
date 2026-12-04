@@ -1126,20 +1126,31 @@ final class _DocumentWalk {
 
   bool isTrailing(int end) => _lastContent == null || _lastContent! < end;
 
-  bool _outsideSections(int position) {
-    for (final (start, end) in sectionRanges) {
-      if (position >= start && position < end) return false;
+  /// The index of the section holding [position], or -1. The sections
+  /// are in document order and never overlap, so a binary search finds
+  /// it: a message of thousands of sections stays linear.
+  int _sectionAt(int position) {
+    var low = 0;
+    var high = sectionRanges.length - 1;
+    var found = -1;
+    while (low <= high) {
+      final middle = (low + high) >> 1;
+      if (sectionRanges[middle].$1 <= position) {
+        found = middle;
+        low = middle + 1;
+      } else {
+        high = middle - 1;
+      }
     }
-    return true;
+    if (found < 0 || position >= sectionRanges[found].$2) return -1;
+    return found;
   }
 
+  bool _outsideSections(int position) => _sectionAt(position) < 0;
+
   bool _inQuote(int position) {
-    for (var k = 0; k < sections.length; k++) {
-      if (sections[k].kind == HtmlMessageSectionKind.signature) continue;
-      final (start, end) = sectionRanges[k];
-      if (position >= start && position < end) return true;
-    }
-    return false;
+    final k = _sectionAt(position);
+    return k >= 0 && sections[k].kind != HtmlMessageSectionKind.signature;
   }
 
   void _content(int position) {

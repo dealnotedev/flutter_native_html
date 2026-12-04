@@ -282,7 +282,7 @@ class QuoteFolds {
     if (parent == null) return null;
     final siblings = parent.nodes;
     for (
-      var i = siblings.indexOf(node) + direction;
+      var i = indexOfChildNode(siblings, node) + direction;
       i >= 0 && i < siblings.length;
       i += direction
     ) {
@@ -601,14 +601,13 @@ final class _FoldSection {
     int first;
     if (startContainer is dom.Text) {
       final offset = section.startOffset;
-      if (offset > 0 &&
-          !isBlankText(startContainer.data.substring(0, offset))) {
+      if (offset > 0 && !isBlankTextRange(startContainer.data, 0, offset)) {
         return null;
       }
       final container = startContainer.parent;
       if (container == null) return null;
       parent = container;
-      first = container.nodes.indexOf(startContainer);
+      first = indexOfChildNode(container.nodes, startContainer);
     } else if (startContainer is dom.Element) {
       parent = startContainer;
       first = section.startOffset;
@@ -625,8 +624,12 @@ final class _FoldSection {
     } else if (endContainer is dom.Text &&
         identical(endContainer.parentNode, parent) &&
         (section.endOffset >= endContainer.data.length ||
-            isBlankText(endContainer.data.substring(section.endOffset)))) {
-      last = children.indexOf(endContainer);
+            isBlankTextRange(
+              endContainer.data,
+              section.endOffset,
+              endContainer.data.length,
+            ))) {
+      last = indexOfChildNode(children, endContainer);
     } else {
       return null;
     }

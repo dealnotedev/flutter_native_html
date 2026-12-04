@@ -162,6 +162,32 @@ void main() {
     }
   });
 
+  test('detection and analysis are linear in the sections of one block', () {
+    // One text node or block holding thousands of attribution and quote
+    // pairs, so thousands of sections: each section read the rest of the
+    // text node, copied the text after it and searched the sections and
+    // its parent's child list.
+    final shapes = <String, String>{
+      'pre': '<pre>${'On Mon, Ann wrote:\n&gt; q\n' * 8000}</pre>',
+      'br': '<div>${'On Mon, Ann wrote:<br>&gt; q<br>' * 20000}</div>',
+    };
+    for (final MapEntry(key: name, value: html) in shapes.entries) {
+      final parser = HtmlEmailParser(maxDomNodes: 200000);
+      final email = parser.parse(html);
+      final sections = detectHtmlSections(email.root);
+      expect(sections, hasLength(name == 'pre' ? 8000 : 20000), reason: name);
+      final detect = _best(() => detectHtmlSections(email.root), times: 1);
+      expect(detect.inMilliseconds, lessThan(1000), reason: '$name: $detect');
+      final analyze = _best(
+        () => analyzeParsedEmail(parser.parse(html)),
+        times: 1,
+      );
+      // Quadratic analysis took 1 s for 8,000 <br> sections and 24 s for
+      // the <pre> ones.
+      expect(analyze.inMilliseconds, lessThan(2000), reason: '$name: $analyze');
+    }
+  });
+
   test('the source fallback is linear on entity-dense input', () {
     // '&' without a ';' used to search to the end of the input each time.
     final ampersands = '&' * 400000;
