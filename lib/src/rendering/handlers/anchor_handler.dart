@@ -599,4 +599,16 @@ class _LinkWrap implements InlineWrap {
         ? box
         : HtmlLinkBox(target: link, ownBox: true, child: box);
   }
+
+  // A block inside an inline link sits in an anonymous block box as wide
+  // as the line, which belongs to the link: Chrome follows the link in the
+  // block's margins and in the alignment space beside it (Blink maps the
+  // block-in-inline wrapper to the enclosing `<a>`).
+  @override
+  Widget block(Widget block) {
+    final link = _link;
+    return link == null
+        ? block
+        : HtmlLinkBox(target: link, ownBox: false, child: block);
+  }
 }

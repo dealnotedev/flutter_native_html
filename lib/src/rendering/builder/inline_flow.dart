@@ -570,7 +570,7 @@ class InlineFlow {
             children,
             ownMargins: false,
             formattingRoot: ctx.formattingRoot,
-            wrap: wrap?.box,
+            wrap: wrap?.block,
           ),
         ];
       }
@@ -579,8 +579,12 @@ class InlineFlow {
       return _splitAroundBlocks(
         children,
         inline,
-        block: (box) =>
-            wrapBox(opacity < 1 ? Opacity(opacity: opacity, child: box) : box),
+        block: (box) {
+          final faded = opacity < 1
+              ? Opacity(opacity: opacity, child: box)
+              : box;
+          return wrap == null ? faded : wrap.block(faded);
+        },
       );
     }
     // The text engine can break a line on either side of an inline box
@@ -1420,9 +1424,12 @@ abstract class InlineWrap {
   /// is split around blocks), before its own styling and box are added.
   InlineSpan span(InlineSpan span);
 
-  /// A box of the element: an atomic inline box, or a block it is split
-  /// around.
+  /// An atomic inline box of the element.
   Widget box(Widget box);
+
+  /// A block the element is split around, with the room beside it (the
+  /// anonymous block box that holds it, as wide as the line).
+  Widget block(Widget block);
 }
 
 /// Let Flutter wrap mixed inline-blocks as one paragraph. Each placeholder

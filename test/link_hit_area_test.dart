@@ -160,6 +160,39 @@ void main() {
     expect(await _tapAt(tester, 198, y), 'https://example.com/cell');
   });
 
+  testWidgets('an inline link around a block is hit beside the block', (
+    tester,
+  ) async {
+    // Chrome (elementFromPoint) hits A beside a block an inline link wraps:
+    // the block-in-inline wrapper belongs to the link.
+    await _pump(
+      tester,
+      '<a href="https://example.com/y"><div style="width:100px;margin:0 auto">'
+      'btn</div></a>',
+    );
+    var y = _glyphs(tester, 'btn').center.dy;
+    expect(_glyphs(tester, 'btn').left, closeTo(150, 0.6));
+    expect(await _tapAt(tester, 100, y), 'https://example.com/y');
+    expect(await _tapAt(tester, 160, y), 'https://example.com/y');
+
+    await _pump(
+      tester,
+      '<div>lead <a href="https://example.com/s">before<div '
+      'style="margin:0 40px">blk</div>after</a></div>',
+    );
+    y = _glyphs(tester, 'blk').center.dy;
+    expect(await _tapAt(tester, 20, y), 'https://example.com/s');
+    expect(await _tapAt(tester, 60, y), 'https://example.com/s');
+
+    await _pump(
+      tester,
+      '<div>lead <a href="https://example.com/c">before<div '
+      'style="width:100px;margin:0 auto">blk</div>after</a></div>',
+    );
+    y = _glyphs(tester, 'blk').center.dy;
+    expect(await _tapAt(tester, 100, y), 'https://example.com/c');
+  });
+
   testWidgets('a floated link is hit in its padding, not its margins', (
     tester,
   ) async {
