@@ -587,9 +587,9 @@ class HtmlRenderConfig {
 
   /// How much of a long message a `SliverHtmlEmail` keeps built (see
   /// [HtmlMemoryBudget]). Null, the default, uses `HtmlMemoryBudget()` in a
-  /// sliver; `HtmlEmailView` builds a message in one piece and only reports
-  /// its usage through [HtmlMemoryBudget.onUsage]. Compared by value (its
-  /// callback by presence); a change never parses the message again.
+  /// sliver; `HtmlEmailView` builds a message in one piece and does not use
+  /// it. Image memory has its own budget, [imageLoading]. Compared by value
+  /// (its callback by presence); a change never parses the message again.
   final HtmlMemoryBudget? memoryBudget;
 
   // --- Styling ---

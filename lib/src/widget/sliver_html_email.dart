@@ -398,6 +398,16 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
           _disposeAll(builder.release(i));
         }
       }
+      // The build session's style caches go with the plan: the message is
+      // planned again from its cascade (cheap), unless that would lose the
+      // reader's selection.
+      final selecting = _selections.values.any(
+        (delegate) => delegate.value.hasSelection,
+      );
+      if (!selecting) {
+        _engine.invalidate();
+        setState(() => _epoch++);
+      }
     }
     _scheduleUsage();
   }
@@ -1265,6 +1275,23 @@ class _ChunkViewState extends State<_ChunkView>
     widget.state._mountedChunk(widget.plan, index, true);
     widget.state._views[index] = this;
     _visited = widget.state._admitVisited(this);
+  }
+
+  @override
+  void didUpdateWidget(covariant _ChunkView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // A new plan (or a moved index) keeps this element: it is mounted in
+    // the new plan now.
+    if (!identical(oldWidget.plan, widget.plan) ||
+        oldWidget.index != widget.index) {
+      final state = widget.state;
+      if (identical(state._views[oldWidget.index], this)) {
+        state._views.remove(oldWidget.index);
+      }
+      state._mountedChunk(oldWidget.plan, oldWidget.index, false);
+      state._mountedChunk(widget.plan, index, true);
+      state._views[index] = this;
+    }
   }
 
   @override

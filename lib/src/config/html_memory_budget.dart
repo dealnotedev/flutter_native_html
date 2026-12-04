@@ -16,8 +16,8 @@ import 'package:flutter/foundation.dart';
 /// own budget: `HtmlRenderConfig.imageLoading` (`HtmlImageLoading
 /// .maxDecodedBytes`, decode and release distances).
 ///
-/// `HtmlEmailView` builds a message as one piece; its usage reports one
-/// chunk.
+/// `HtmlEmailView` builds a message as one piece and does not use this
+/// budget.
 @immutable
 class HtmlMemoryBudget {
   /// A budget of [maxCachedChunks] remembered and [maxAliveChunks] kept
@@ -81,8 +81,8 @@ class HtmlMemoryUsage {
     required this.aliveChunks,
   });
 
-  /// The chunks the message is split into (1 for `HtmlEmailView`, for a
-  /// message that is not split, and before it is planned).
+  /// The chunks the message is split into (1 for a message that is not
+  /// split, and before it is planned).
   final int chunks;
 
   /// Chunks built since the message was planned (counting rebuilds).
