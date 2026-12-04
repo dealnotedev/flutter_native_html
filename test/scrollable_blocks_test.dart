@@ -95,11 +95,13 @@ void main() {
       ),
     );
     await tester.pump();
+    // Only the inner table scrolls: a block that fits gets no scrollable
+    // at all, and the wrapper keeps the view's width.
     final scrollers = _scrollers(tester);
-    expect(scrollers, hasLength(2));
-    // The wrapper keeps the view's width and does not scroll.
-    expect(scrollers.first.position.maxScrollExtent, 0);
-    expect(scrollers.last.position.maxScrollExtent, greaterThan(400));
+    expect(scrollers, hasLength(1));
+    expect(scrollers.single.position.maxScrollExtent, greaterThan(400));
+    final inner = scrollers.single.context.findRenderObject()! as RenderBox;
+    expect(inner.size.width, lessThanOrEqualTo(375));
     expect(_paragraph(tester, 'wrapper text').right, lessThanOrEqualTo(375));
   });
 
@@ -124,9 +126,8 @@ void main() {
     await tester.pumpWidget(_host(html));
     await tester.pump();
     expect(rects(), clipped);
-    for (final scroller in _scrollers(tester)) {
-      expect(scroller.position.maxScrollExtent, 0);
-    }
+    // Nothing overflows: no scrollable claims gestures.
+    expect(_scrollers(tester), isEmpty);
 
     final pages = PageController();
     addTearDown(pages.dispose);
@@ -219,6 +220,42 @@ void main() {
     final rect = controller.debugHighlightRects.current.single;
     expect(rect.left, greaterThanOrEqualTo(0));
     expect(rect.right, lessThanOrEqualTo(375));
+  });
+
+  testWidgets('a find or fragment asked for with the message reveals in a '
+      'block scroller', (tester) async {
+    const html =
+        '<p>before</p><table width="900"><tr><td>left cell</td>'
+        '<td align="right"><span id="far">far cell target</span></td></tr>'
+        '</table><p>after</p>';
+    final controller = HtmlEmailController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(_host(html, controller: controller));
+    // The first frame found the table overflowing; its scrollable comes in
+    // the next frame, and the find waits for it.
+    final pending = controller.find('target');
+    await tester.pump();
+    await tester.pump();
+    final result = await pending;
+    expect(result.matchCount, 1);
+    final scroller = _scrollers(tester).single;
+    // Chrome centres the match in the table's scroller (CenterIfNeeded).
+    expect(scroller.position.pixels, greaterThan(0));
+    final rect = controller.debugHighlightRects.current.single;
+    expect(rect.left, greaterThanOrEqualTo(0));
+    expect(rect.right, lessThanOrEqualTo(375));
+
+    // A new message: the fragment's start edge is revealed in its scroller.
+    await tester.pumpWidget(
+      _host(html.replaceFirst('before', 'other'), controller: controller),
+    );
+    final navigated = controller.scrollToFragment('far');
+    await tester.pump();
+    await tester.pump();
+    expect(await navigated, isTrue);
+    final target = tester.getRect(find.textContaining('far cell target'));
+    expect(target.left, greaterThanOrEqualTo(0));
+    expect(target.left, lessThan(375));
   });
 
   test('the strategy takes part in equality and copyWith', () {

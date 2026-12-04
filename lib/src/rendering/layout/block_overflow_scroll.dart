@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
@@ -79,7 +80,7 @@ bool _isCandidate(dom.Element element, HtmlRenderContext context) {
 /// overflows it pans with the devices the ambient `ScrollBehavior` drags
 /// with and with horizontal wheel and trackpad scrolling, and clips the
 /// content sideways. Copying the text inside keeps its structure.
-class HtmlBlockScroller extends StatelessWidget {
+class HtmlBlockScroller extends StatefulWidget {
   /// Scrolls [child] horizontally when it overflows.
   const HtmlBlockScroller({super.key, this.declaredWidth, required this.child});
 
@@ -91,29 +92,94 @@ class HtmlBlockScroller extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => Scrollable(
-    axisDirection: AxisDirection.right,
-    viewportBuilder: (context, position) => _BlockScrollViewport(
-      offset: position,
-      declaredWidth: declaredWidth,
-      child: HtmlSelectionStructure(child: child),
-    ),
-  );
+  State<HtmlBlockScroller> createState() => _HtmlBlockScrollerState();
 }
+
+class _HtmlBlockScrollerState extends State<HtmlBlockScroller> {
+  /// Keeps the viewport (and the content below it) when the scrollable is
+  /// put around it.
+  final _viewport = GlobalKey();
+
+  /// The offset of the viewport before it scrolls.
+  final _still = ViewportOffset.zero();
+
+  /// Whether the content overflowed: from then on a [Scrollable] drives
+  /// the viewport. Blocks that fit never pay for one.
+  bool _scrolls = false;
+
+  /// Whether the content overflowed and the [Scrollable] is not built yet.
+  bool _upgrading = false;
+
+  /// The block scrollers of every view that are [_upgrading].
+  static int _upgradingCount = 0;
+
+  void _setUpgrading(bool value) {
+    if (value == _upgrading) return;
+    _upgrading = value;
+    _upgradingCount += value ? 1 : -1;
+  }
+
+  void _overflowed() {
+    if (_scrolls || _upgrading) return;
+    _setUpgrading(true);
+    // Layout cannot build: the scrollable comes in the next frame.
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_scrolls) setState(() => _scrolls = true);
+    });
+  }
+
+  Widget _viewportWith(ViewportOffset offset) => _BlockScrollViewport(
+    key: _viewport,
+    offset: offset,
+    declaredWidth: widget.declaredWidth,
+    onOverflow: _overflowed,
+    child: widget.child,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_scrolls) return _viewportWith(_still);
+    _setUpgrading(false);
+    return Scrollable(
+      axisDirection: AxisDirection.right,
+      // The scrollable's selection container sees one structured piece.
+      viewportBuilder: (context, position) =>
+          HtmlSelectionStructure(child: _viewportWith(position)),
+    );
+  }
+
+  @override
+  void dispose() {
+    _setUpgrading(false);
+    _still.dispose();
+    super.dispose();
+  }
+}
+
+/// Whether a block scroller found in the last layout that its content
+/// overflows and gets its [Scrollable] in the next frame: a reveal or a
+/// find made now would not scroll it yet. Internal.
+bool get htmlBlockScrollersUpgrading =>
+    _HtmlBlockScrollerState._upgradingCount > 0;
 
 class _BlockScrollViewport extends SingleChildRenderObjectWidget {
   const _BlockScrollViewport({
+    super.key,
     required this.offset,
     required this.declaredWidth,
+    required this.onOverflow,
     super.child,
   });
 
   final ViewportOffset offset;
   final double? declaredWidth;
+  final VoidCallback onOverflow;
 
   @override
   RenderBlockScrollViewport createRenderObject(BuildContext context) =>
-      RenderBlockScrollViewport(offset)..declaredWidth = declaredWidth;
+      RenderBlockScrollViewport(offset)
+        ..declaredWidth = declaredWidth
+        ..onOverflow = onOverflow;
 
   @override
   void updateRenderObject(
@@ -122,7 +188,8 @@ class _BlockScrollViewport extends SingleChildRenderObjectWidget {
   ) {
     renderObject
       ..offset = offset
-      ..declaredWidth = declaredWidth;
+      ..declaredWidth = declaredWidth
+      ..onOverflow = onOverflow;
   }
 }
 
@@ -160,6 +227,9 @@ class RenderBlockScrollViewport extends RenderBox
     _offset.removeListener(_scrolled);
     super.detach();
   }
+
+  /// Called (during layout) when the content is wider than the box.
+  VoidCallback? onOverflow;
 
   double? _declaredWidth;
 
@@ -267,6 +337,7 @@ class RenderBlockScrollViewport extends RenderBox
       child.layout(_childConstraints(constraints), parentUsesSize: true);
       size = _sizeFor(constraints, child.size);
       _maxScrollExtent = math.max(0, child.size.width - size.width);
+      if (_maxScrollExtent > 0) onOverflow?.call();
     }
     _offset.applyViewportDimension(size.width);
     _offset.applyContentDimensions(0, _maxScrollExtent);

@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
+import '../../rendering/layout/block_overflow_scroll.dart'
+    show RenderBlockScrollViewport;
 import '../html_email_zoom.dart' show HtmlZoomRevealBox;
 
 /// How a reveal places its rect.
@@ -103,9 +105,27 @@ Future<void> revealRect({
       r = MatrixUtils.transformRect(transform, r);
     }
     final scrollable = scrollables[parent];
-    if (scrollable != null && parent is RenderBox && parent.hasSize) {
+    if (parent is RenderBlockScrollViewport && parent.hasSize) {
+      // A block scroller moves through its own position, also before its
+      // scrollable has told the view about itself.
+      final offset = parent.offset;
+      if (offset is ScrollPosition) {
+        r = _scroll(
+          offset,
+          AxisDirection.right,
+          parent,
+          r,
+          mode: mode,
+          allowHorizontal: insideView,
+          duration: duration,
+          curve: curve,
+          moves: moves,
+        );
+      }
+    } else if (scrollable != null && parent is RenderBox && parent.hasSize) {
       r = _scroll(
-        scrollable,
+        scrollable.position,
+        scrollable.axisDirection,
         parent,
         r,
         mode: mode,
@@ -122,10 +142,12 @@ Future<void> revealRect({
   return Future.wait(moves).then((_) {});
 }
 
-/// Scrolls [state] (whose `Scrollable` renders as [box], [r] in its
-/// coordinates) to reveal [r]; returns [r] where it lands.
+/// Scrolls [position] (scrolling towards [axisDirection], its viewport or
+/// `Scrollable` rendering as [box], [r] in its coordinates) to reveal [r];
+/// returns [r] where it lands.
 Rect _scroll(
-  ScrollableState state,
+  ScrollPosition position,
+  AxisDirection axisDirection,
   RenderBox box,
   Rect r, {
   required HtmlRevealMode mode,
@@ -134,8 +156,7 @@ Rect _scroll(
   required Curve curve,
   required List<Future<void>> moves,
 }) {
-  final position = state.position;
-  final axis = axisDirectionToAxis(state.axisDirection);
+  final axis = axisDirectionToAxis(axisDirection);
   if (axis == Axis.horizontal && !allowHorizontal) return r;
   if (!position.hasPixels || !position.hasContentDimensions) return r;
   final vertical = axis == Axis.vertical;
@@ -154,8 +175,7 @@ Rect _scroll(
     shift = (lead + trail) / 2 - extent / 2;
   }
   final reversed =
-      state.axisDirection == AxisDirection.up ||
-      state.axisDirection == AxisDirection.left;
+      axisDirection == AxisDirection.up || axisDirection == AxisDirection.left;
   final target = (position.pixels + (reversed ? -shift : shift))
       .clamp(position.minScrollExtent, position.maxScrollExtent)
       .toDouble();

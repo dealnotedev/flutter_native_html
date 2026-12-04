@@ -124,7 +124,8 @@ abstract interface class HtmlEmailControllerClient {
   /// the same or another message).
   int get messageEpoch;
 
-  /// Whether the current build of the message has been laid out.
+  /// Whether the current build of the message has been laid out and
+  /// nothing in it waits for the next frame to become scrollable.
   bool get isMessageLaidOut;
 
   /// Calls [callback] after the frame in which the current build of the

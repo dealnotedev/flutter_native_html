@@ -47,6 +47,8 @@ import '../rendering/builder/fragment_registry.dart';
 import '../rendering/builder/render_diagnostics.dart';
 import '../rendering/link_gestures.dart' show HtmlFragmentLinkCallbacks;
 import '../rendering/html_tree_builder.dart';
+import '../rendering/layout/block_overflow_scroll.dart'
+    show htmlBlockScrollersUpgrading;
 import '../rendering/layout/inline_selection.dart';
 import '../rendering/layout/layout_nesting.dart';
 import 'controller/content_size.dart';
@@ -1543,8 +1545,8 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
   @override
   int get messageEpoch => _messageEpoch;
 
-  @override
-  bool get isMessageLaidOut {
+  /// Whether the current build of the message has been laid out.
+  bool get _buildLaidOut {
     if (_parseFailure != null) return true;
     final document = _document;
     return document != null &&
@@ -1552,10 +1554,15 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
         _laidOutEpoch == _messageEpoch;
   }
 
+  // Laid out and settled: block scrollers that found their content
+  // overflowing get their scrollables in the next frame.
+  @override
+  bool get isMessageLaidOut => _buildLaidOut && !htmlBlockScrollersUpgrading;
+
   @override
   void whenMessageLaidOut(VoidCallback callback) {
     _layoutWaiters.add(callback);
-    if (isMessageLaidOut) _scheduleLayoutWaiters();
+    if (_buildLaidOut) _scheduleLayoutWaiters();
   }
 
   void _scheduleLayoutWaiters() {
@@ -1568,7 +1575,13 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
           _layoutWaiters.clear();
           return;
         }
-        if (!isMessageLaidOut) return;
+        if (!_buildLaidOut) return;
+        if (htmlBlockScrollersUpgrading) {
+          // Block scrollers get their scrollables in the next frame: a
+          // find or a fragment waiting for the layout reveals in them.
+          _scheduleLayoutWaiters();
+          return;
+        }
         final waiters = List.of(_layoutWaiters);
         _layoutWaiters.clear();
         for (final waiter in waiters) {
