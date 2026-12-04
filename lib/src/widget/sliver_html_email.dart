@@ -64,9 +64,17 @@ enum HtmlSliverKeepAlive {
 /// Remote images: with remote images allowed, a planned message requests
 /// every remote image the whole message would request, at once, through
 /// the package's image pipeline, so the moment of a request never depends
-/// on scrolling inside the message (images decode as their chunks are
-/// built). Images of a custom resolver's providers are requested as their
-/// chunks are built.
+/// on scrolling inside the message. Images of a custom resolver's
+/// providers are requested as their chunks are built.
+///
+/// Images decode as [HtmlRenderConfig.imageLoading] says, measured against
+/// the scroll view's viewport as in an `HtmlEmailView` inside a scroll
+/// view: a built chunk's images decode within `decodeDistance` and give
+/// their bitmaps back beyond `releaseDistance`, and memory pressure
+/// releases those off screen. Chunks that are not built hold no images.
+/// The images of chunks kept alive off screen
+/// ([HtmlSliverKeepAlive.visited]) keep their bitmaps until the chunk is
+/// released.
 ///
 /// Text selection: the sliver creates no selection area. Wrap the scroll
 /// view in a [SelectionArea] (or a [SelectableRegion]); the message's
@@ -270,6 +278,13 @@ class _Plan {
 
   /// Called after the list laid the chunks out.
   VoidCallback? onLaidOut;
+
+  /// Called when the list laid out chunks at other offsets within the
+  /// message (its first chunk changed or moved).
+  VoidCallback? onMoved;
+
+  /// The first chunk laid out and its offset, at the last layout.
+  (int, double)? lastFirst;
 
   /// Laid-out extents of the chunks, for estimates.
   final extents = <int, double>{};
@@ -689,6 +704,7 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
       }
     }
     SliverHtmlEmail._planCount++;
+    SliverHtmlEmail._lastPlanChunks = 1;
     final built = _engine.buildWhole(context, width);
     _whole = (
       widget: built.widget,
@@ -801,9 +817,23 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     } catch (error, stack) {
       _engine.report_(error, stack);
     }
+    plan.onMoved = _engine.images.visibility.markLayout;
     plan.content = DecoratedSliver(
       decoration: BoxDecoration(color: session.canvas),
-      sliver: _ChunkList(delegate: _ChunkDelegate(this, plan), plan: plan),
+      sliver: SliverMainAxisGroup(
+        slivers: [
+          // The frame of the image offsets (HtmlImageLoading's decode and
+          // release distances): an empty box at the top of the message,
+          // moving with it.
+          SliverToBoxAdapter(
+            child: HtmlImageRoot(
+              scope: _engine.images,
+              child: const SizedBox.shrink(),
+            ),
+          ),
+          _ChunkList(delegate: _ChunkDelegate(this, plan), plan: plan),
+        ],
+      ),
     );
     _scheduleUsage();
     return plan;
@@ -1203,6 +1233,14 @@ class _RenderChunkList extends RenderSliverList {
     while (child != null) {
       if (child.hasSize) plan.extents[indexOf(child)] = paintExtentOf(child);
       child = childAfter(child);
+    }
+    final first = firstChild;
+    final firstAt = first == null
+        ? null
+        : (indexOf(first), childScrollOffset(first) ?? 0.0);
+    if (firstAt != plan.lastFirst) {
+      plan.lastFirst = firstAt;
+      plan.onMoved?.call();
     }
     plan
       ..firstLaidOut = firstChild == null ? null : indexOf(firstChild!)
