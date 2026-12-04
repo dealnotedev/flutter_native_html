@@ -310,6 +310,7 @@ class FlexLayout {
                   style,
                   ctx.config,
                   scope: session.linkScope,
+                  text: () => session.linkTextOf(node, style),
                 )
               : null;
           collect(

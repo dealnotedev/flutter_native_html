@@ -15,6 +15,7 @@ import '../../css/style_resolver.dart';
 import '../element_registry.dart';
 import '../fragment_targets.dart';
 import '../html_tree_builder.dart';
+import '../link_text.dart';
 import 'auto_links.dart';
 import 'block_flow.dart';
 import 'box_decoration.dart';
@@ -141,6 +142,58 @@ class BuildSession {
   /// box reports gestures: its border box is then marked (`CssBorderBox`)
   /// so the link's hit area excludes its margins.
   bool get marksBorderBoxes => _linkHitDepth > 0;
+
+  /// The links (`<a href>`) whose content is being built, innermost last,
+  /// with their computed styles: an image inside one describes its link
+  /// ([linkTextOf]) from the same style.
+  final List<(dom.Element, HtmlStyle)> _openLinks = [];
+
+  /// Runs [build], the build of the link [anchor] with [style], with the
+  /// link open ([openLinkStyle]).
+  T withOpenLink<T>(dom.Element anchor, HtmlStyle style, T Function() build) {
+    _openLinks.add((anchor, style));
+    try {
+      return build();
+    } finally {
+      _openLinks.removeLast();
+    }
+  }
+
+  /// The computed style of [anchor] while its content is built, or, for a
+  /// link the anchor handler does not build (the boxes a
+  /// `display:contents` link leaves in a flex container), resolved through
+  /// its ancestors.
+  HtmlStyle linkStyleOf(dom.Element anchor) {
+    for (var i = _openLinks.length - 1; i >= 0; i--) {
+      final (element, style) = _openLinks[i];
+      if (identical(element, anchor)) return style;
+    }
+    final chain = <dom.Element>[];
+    for (
+      dom.Element? node = anchor;
+      node != null && node.localName != 'html';
+      node = node.parent
+    ) {
+      chain.add(node);
+    }
+    var style = rootStyle;
+    for (final node in chain.reversed) {
+      style = resolver.resolve(node, style.inheritedOnly());
+    }
+    return style;
+  }
+
+  final Expando<String> _linkTexts = Expando('link texts');
+
+  /// The visible text of the link [anchor] with the computed [style]
+  /// ([htmlLinkText]), once per build: what the link callbacks, the images
+  /// inside it (`HtmlImageInfo.link`) and the message analysis report.
+  String linkTextOf(dom.Element anchor, HtmlStyle style) =>
+      _linkTexts[anchor] ??= htmlLinkText(
+        anchor,
+        style,
+        (child, parent) => resolver.resolve(child, parent.inheritedOnly()),
+      );
 
   /// Runs [build] with border boxes marked ([marksBorderBoxes]) and
   /// restores the previous state afterwards.

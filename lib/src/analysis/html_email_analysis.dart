@@ -17,6 +17,7 @@ import '../rendering/fragment_targets.dart';
 import '../rendering/handlers/handler_utils.dart' show attributesOf;
 import '../rendering/html_link_info.dart';
 import '../rendering/link_detector.dart';
+import '../rendering/link_text.dart';
 import 'email_color_policy.dart';
 import 'html_analysis_options.dart';
 import 'html_message_sections.dart';
@@ -1447,12 +1448,12 @@ final class _DocumentWalk {
     final href = anchor.attributes['href']!;
     final last = order.lastOf(index);
     final hidden = state.notRendered || state.hidden;
-    var text = extractPlainText(
-      context,
-      const HtmlPlainTextOptions(),
-      from: index,
-      to: last,
-    ).text;
+    // The text the view reports to the link callbacks for this link.
+    var text = htmlLinkText(
+      anchor,
+      state.style,
+      (child, parent) => context.stateOf(child).style,
+    );
     // A hidden link has no rendered text; report what it would show.
     if (hidden && text.isEmpty) text = anchor.text;
     final info = _scope.describe(

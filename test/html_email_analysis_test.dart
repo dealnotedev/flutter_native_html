@@ -217,6 +217,70 @@ void main() {
       expect(analysis.deceptiveLinks.single.info.url, 'https://evil.example');
     });
 
+    testWidgets('equal what links.onTap receives for any content', (
+      tester,
+    ) async {
+      for (final (html, tap, text) in [
+        // An inline-block label: the view reported "" and missed the
+        // deception.
+        (
+          '<p><a href="https://evil.example/x"><span style="display:'
+              'inline-block;padding:6px">https://bank.example</span></a></p>',
+          'https://bank.example',
+          'https://bank.example',
+        ),
+        // Blocks, a table and a list are separated by a space.
+        (
+          '<a href="https://example.com/b"><div>Line1</div>'
+              '<div>Line2</div></a>',
+          'Line1',
+          'Line1 Line2',
+        ),
+        (
+          '<a href="https://example.com/t"><table><tr><td>Cell A</td>'
+              '<td>Cell B</td></tr></table></a>',
+          'Cell A',
+          'Cell A Cell B',
+        ),
+        ('<a href="https://example.com/p"><p>a</p><p>b</p></a>', 'a', 'a b'),
+        (
+          '<a href="https://example.com/l"><ul><li>a</li><li>b</li></ul></a>',
+          'a',
+          'a b',
+        ),
+        // Fillers are dropped.
+        (
+          '<p><a href="https://example.com/r">Read&nbsp;&nbsp;more&zwnj;</a>'
+              '</p>',
+          'Read',
+          'Read more',
+        ),
+        // Hidden text is not the link's text.
+        (
+          '<p><a href="https://evil.example.net/login"><span style="display:'
+              'none">www.bank.example</span><span style="font-size:0">'
+              'www.bank.example</span>Open</a></p>',
+          'Open',
+          'Open',
+        ),
+        (
+          '<base href="https://example.com/dir/"><p><a href="page.html" '
+              'style="text-transform:uppercase"><span>go</span> on</a></p>',
+          'GO',
+          'GO ON',
+        ),
+      ]) {
+        final tapped = await _tapped(tester, html, [tap]);
+        final analysis = analyzeHtmlEmail(html);
+        expect([for (final link in analysis.links) link.info], tapped);
+        expect(tapped.single.text, text);
+        expect(
+          analysis.deceptiveLinks.length,
+          tapped.where((link) => link.isDeceptive).length,
+        );
+      }
+    });
+
     testWidgets('auto-detected links equal the view\'s', (tester) async {
       const html =
           '<p>Visit www.example.com or write to ann@example.com today.</p>';

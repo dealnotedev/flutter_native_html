@@ -46,3 +46,7 @@
 - Auto-detected links follow `HtmlSanitizer.allowsLinkUrl` (see Changed).
 - `HtmlLinkInfo.isRelative` describes the authored href (`rawHref`): with a base URL, `url` is absolute while `isRelative` stays true.
 - The ink of inline boxes past the view's top and bottom is drawn and, where the host offers the space, tappable (see Changed).
+
+### Fixed after integration
+
+- **One link text everywhere**: `HtmlLinkInfo.text` (and so `isDeceptive`) is the link's visible text by one rule, in the link callbacks, `HtmlImageInfo.link` and the analysis's `HtmlEmailLink.info`: the text of every descendant, inline-blocks included (an inline-block label was reported as `""`, so a deceptive address inside it was missed), with blocks, table cells, list items and line breaks separated by a space (`Line1 Line2`, not `Line1Line2`), its `text-transform`, without text that is not rendered or cannot be seen (`display:none`, `opacity:0`, `visibility:hidden`, a font size of at most 1px, a transparent colour) and without invisible filler characters (`Read&nbsp;more&zwnj;` reads `Read more`). An image inside a link no longer describes it from the anchor's DOM text, which included hidden text.

@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/widget/html_image_placeholder.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -87,6 +88,39 @@ void main() {
     expect(infos.last.height, 20);
     expect(infos.last.alt, isNull);
     expect(infos.last.linkHref, isNull);
+  });
+
+  testWidgets('a linked image describes its link as the link callbacks do', (
+    tester,
+  ) async {
+    final infos = <HtmlImageInfo>[];
+    final tapped = <HtmlLinkInfo>[];
+    await _pump(
+      tester,
+      '<p><a href="https://evil.example.net/login"><span style="display:none">'
+      'www.bank.example</span>Open <img src="https://cdn.example.com/a.png" '
+      'width="40" height="20"></a></p>',
+      HtmlRenderConfig(
+        blockedImageInfoBuilder: (context, info) {
+          infos.add(info);
+          return SizedBox(width: info.width, height: info.height);
+        },
+        links: HtmlLinkCallbacks(onTap: tapped.add),
+        enableTextSelection: false,
+      ),
+    );
+    final paragraph = tester.renderObject<RenderParagraph>(
+      find.textContaining('Open', findRichText: true),
+    );
+    final box = paragraph.getBoxesForSelection(
+      const TextSelection(baseOffset: 0, extentOffset: 4),
+    );
+    await tester.tapAt(paragraph.localToGlobal(box.first.toRect().center));
+    await tester.pump();
+    final link = infos.single.link!;
+    expect(link, tapped.single.withGlobalRect(null));
+    expect(link.text, 'Open');
+    expect(link.isDeceptive, isFalse);
   });
 
   testWidgets('the info carries the document base for relative sources', (

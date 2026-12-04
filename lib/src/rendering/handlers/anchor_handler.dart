@@ -42,12 +42,21 @@ class AnchorHandler extends HtmlElementHandler {
     // mark their border boxes, which bound the link's hit area (its
     // margins and alignment space are not the link). Without link
     // callbacks nothing is marked.
+    final session = context.builder.session;
     if (interactive && HtmlLinkTarget.hasHandlers(context.config)) {
-      return context.builder.session.withLinkHitArea(
-        () => _build(element, context, href, interactive: true),
+      return session.withOpenLink(
+        element,
+        context.style,
+        () => session.withLinkHitArea(
+          () => _build(element, context, href, interactive: true),
+        ),
       );
     }
-    return _build(element, context, href, interactive: interactive);
+    return session.withOpenLink(
+      element,
+      context.style,
+      () => _build(element, context, href, interactive: interactive),
+    );
   }
 
   List<HtmlBuildResult> _build(
@@ -63,7 +72,7 @@ class AnchorHandler extends HtmlElementHandler {
     if (context.style.float != null &&
         context.style.display != CssDisplay.listItem) {
       final link = interactive
-          ? _linkTarget(context, href!, element, null)
+          ? _linkTarget(context, href!, element)
           : null;
       return session.floats.buildFloatElement(
         element,
@@ -91,7 +100,7 @@ class AnchorHandler extends HtmlElementHandler {
     final children = context.buildChildren(element);
 
     final link = interactive
-        ? _linkTarget(context, href!, element, children)
+        ? _linkTarget(context, href!, element)
         : null;
 
     final hasBlock = children.any((r) => r is! InlineResult);
@@ -300,33 +309,31 @@ class AnchorHandler extends HtmlElementHandler {
     HtmlRenderContext context,
     String href,
     dom.Element element,
-    List<HtmlBuildResult>? children,
   ) => _target(
     context.config,
     context.builder.session.linkScope,
     href,
     element,
-    children,
+    () => context.builder.session.linkTextOf(element, context.style),
   );
 
   /// The target of [_linkTarget], whose closure captures only its
   /// arguments: the link's data and the immutable link [scope] (base URL,
-  /// fragment targets).
+  /// fragment targets). The link's [text] is read now, while the build's
+  /// styles are at hand, and only when the host handles links.
   static HtmlLinkTarget? _target(
     HtmlRenderConfig config,
     HtmlLinkScope scope,
     String href,
     dom.Element element,
-    List<HtmlBuildResult>? children,
+    String Function() text,
   ) {
+    if (!HtmlLinkTarget.hasHandlers(config)) return null;
     final attributes = attributesOf(element);
+    final visible = text();
     return HtmlLinkTarget.maybeCreate(
       config,
-      () => scope.describe(
-        href,
-        text: _linkText(element, children),
-        attributes: attributes,
-      ),
+      () => scope.describe(href, text: visible, attributes: attributes),
     );
   }
 
@@ -339,6 +346,7 @@ class AnchorHandler extends HtmlElementHandler {
     HtmlStyle style,
     HtmlRenderConfig config, {
     HtmlLinkScope scope = HtmlLinkScope.none,
+    required String Function() text,
   }) {
     final href = element.attributes['href'];
     if (href == null ||
@@ -346,7 +354,13 @@ class AnchorHandler extends HtmlElementHandler {
         style.pointerEventsNone == true) {
       return null;
     }
-    final link = _target(config, scope, href, element, null);
+    final link = _target(
+      config,
+      scope,
+      href,
+      element,
+      text,
+    );
     return link == null ? null : _linkBox(link);
   }
 
@@ -458,27 +472,6 @@ class AnchorHandler extends HtmlElementHandler {
     return childElement;
   }
 
-  /// The link's visible text: the text of its inline content, or the
-  /// element's text when it wraps blocks (or [children] are not known).
-  static String _linkText(
-    dom.Element element,
-    List<HtmlBuildResult>? children,
-  ) {
-    if (children == null || children.any((child) => child is! InlineResult)) {
-      return element.text;
-    }
-    final buffer = StringBuffer();
-    for (final child in children) {
-      buffer.write(
-        (child as InlineResult).span.toPlainText(
-          includeSemanticsLabels: false,
-          includePlaceholders: false,
-        ),
-      );
-    }
-    return buffer.toString();
-  }
-
   static WidgetSpan _spacer(double width) => InlineSpacerSpan(
     alignment: PlaceholderAlignment.middle,
     child: SizedBox(width: width),
@@ -569,7 +562,7 @@ class _LinkWrap implements InlineWrap {
         : children.sublist(start, end);
     final href = this.href;
     if (href != null) {
-      _link = AnchorHandler._linkTarget(context, href, element, content);
+      _link = AnchorHandler._linkTarget(context, href, element);
     }
     return content;
   }

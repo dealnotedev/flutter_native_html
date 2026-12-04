@@ -121,3 +121,7 @@
 - `HtmlRenderConfig.onError` now also receives parse-limit rejections
   (`HtmlContentLimitException`); hosts that treat every `onError` call as a
   crash should check the type.
+- `HtmlEmailLink.info` equals what `links.onTap` receives for any link
+  content (inline-blocks, blocks, tables, lists, filler characters): the
+  view and the analysis describe a link's text by one rule (see the links
+  notes), so `deceptiveLinks` and its warning agree with the view.

@@ -151,7 +151,8 @@ class ImageHandler extends HtmlElementHandler {
         ? null
         : context.linkInfo(
             anchor.attributes['href']!,
-            text: anchor.text,
+            // The text the anchor's own callbacks report.
+            text: session.linkTextOf(anchor, session.linkStyleOf(anchor)),
             attributes: attributesOf(anchor),
           );
     final resolver = session.resolver;
