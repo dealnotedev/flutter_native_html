@@ -82,8 +82,9 @@ enum HtmlSliverKeepAlive {
 /// their bitmaps back beyond `releaseDistance`, and memory pressure
 /// releases those off screen. Chunks that are not built hold no images.
 /// The images of chunks kept alive off screen
-/// ([HtmlSliverKeepAlive.visited]) keep their bitmaps until the chunk is
-/// released.
+/// ([HtmlSliverKeepAlive.visited]) count as far away: with deferred
+/// decoding they give their bitmaps back, and decode again when their
+/// chunk is shown.
 ///
 /// Text selection: the sliver creates no selection area. Wrap the scroll
 /// view in a [SelectionArea] (or a [SelectableRegion]); the message's
@@ -110,11 +111,22 @@ enum HtmlSliverKeepAlive {
 /// )
 /// ```
 ///
+/// Links into the message (`<a href="#id">`) scroll the enclosing scroll
+/// view so that the chunk building the target starts at the top of the
+/// viewport (`HtmlEmailView` aligns the target itself), unless
+/// [HtmlRenderConfig.followFragmentLinks] is false.
+///
 /// Differences from `HtmlEmailView`: [HtmlRenderConfig.zoom] is ignored
 /// (use `HtmlEmailView` for pinch zoom), [HtmlRenderConfig.onRenderReport]
-/// is not called, and the default [HtmlRenderConfig.memoryBudget] is
-/// `HtmlMemoryBudget()`. The canvas colour is painted once behind the
-/// whole sliver. Chunks that are not built are not in the semantics tree.
+/// and [HtmlRenderConfig.onContentSizeChanged] are not called,
+/// [HtmlRenderConfig.quotedText] folds nothing (every section is shown),
+/// there is no `HtmlEmailController` (find, highlights, select all, remote
+/// image consent and capture need `HtmlEmailView`), and the default
+/// [HtmlRenderConfig.memoryBudget] is `HtmlMemoryBudget()`. The canvas
+/// colour is painted once behind the whole sliver. Chunks that are not
+/// built are not in the semantics tree. A `text/plain` body renders
+/// through [SliverHtmlEmail.prepared] with
+/// `PreparedHtmlEmail.fromParsed(parsePlainTextEmail(text))`.
 class SliverHtmlEmail extends StatefulWidget {
   /// Renders the raw HTML email body [html].
   const SliverHtmlEmail({

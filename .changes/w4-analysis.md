@@ -111,11 +111,8 @@
 
 ### Breaking changes
 
-- `HtmlContentLimit` has two new values, `boxNesting` and `layoutNesting`.
-  They are never thrown; they are reported in
-  `HtmlRenderReport.limitsApplied` when boxes were rendered flat or layout
-  containers as block flow. Exhaustive `switch`es over `HtmlContentLimit`
-  need two more cases.
+- `HtmlContentLimit` has new values; see the one note in
+  `w4-async-sliver.md` (`boxNesting`, `layoutNesting`, `preparationTime`).
 - `HtmlRenderConfig.onError` now also receives parse-limit rejections
   (`HtmlContentLimitException`); hosts that treat every `onError` call as a
   crash should check the type.

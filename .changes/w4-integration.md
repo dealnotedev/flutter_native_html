@@ -51,3 +51,52 @@
   `HtmlSanitizer.defaultForbiddenTags`: `<source>` is kept inside
   `<picture>`, `<video>` and `<audio>`, and `<audio>` and `<canvas>` render
   their fallback content (see the image and link notes).
+
+### Wave 4 integration, stage 2 (controller, quoted text and plain text, preparation and slivers)
+
+- **New:** `HtmlEmailController.quotedText` is an `HtmlQuotedTextController`
+  the controller creates and disposes unless one is passed
+  (`HtmlEmailController(quotedText: ...)`). A view driven by the controller
+  folds through it when `HtmlEmailView.quotedTextController` is null, so
+  one controller drives finds and folds. Like a host quoted-text
+  controller it keeps its state for the document shown and drops it for
+  another one. Finds and fragment navigation see only the sections shown:
+  `expand` a section and wait a frame (its first expansion builds the
+  message again) before finding text in it.
+- **New:** every `HtmlEmailView` constructor (`html`, `.document`,
+  `.plainText`, `.prepared`, `.future`) takes `controller` and
+  `quotedTextController`. One new-message check covers every source (new
+  HTML; a new `text/plain` text, format, `delSp` or style; another
+  document, prepared message or future, compared by identity): it resets
+  the controller's message state (the find, the image consent, the
+  fragment targets), the view's own zoom and fold state, the colour
+  decision and the render report.
+- **New:** links into the message scroll a `SliverHtmlEmail` too: the
+  chunk that builds the target is brought to the top of the viewport (the
+  top of the message for `#` and `#top`). As in the view, such links get a
+  tap target without host link callbacks, do not reach `links.onTap` or
+  `onLinkTap`, and `followFragmentLinks: false` leaves them to the host.
+- **New:** `SliverHtmlEmail` supports `HtmlOverflowStrategy.scrollableBlocks`
+  (built as one chunk, like the view).
+- **Changed:** the "•••" toggles of folded sections, and the widgets a
+  `toggleBuilder` returns, are not searched by `HtmlEmailController.find`.
+- **Changed:** for an `HtmlEmailView.plainText` view,
+  `HtmlEmailController.plainText` is the text as passed (it was the text
+  extracted from the generated document).
+- **Changed:** the images of chunks a sliver keeps alive off screen
+  (`HtmlSliverKeepAlive.visited`) count as far away: with deferred decoding
+  they give their bitmaps back and decode again when their chunk is shown
+  (they used to keep their decode state).
+- **Changed:** a `text/plain` view never prepares in the background
+  (`HtmlRenderConfig.preparation` applies to HTML only).
+- `SliverHtmlEmail` limits: it takes no `HtmlEmailController` (find,
+  highlights, select all, remote-image consent, retry and capture need
+  `HtmlEmailView`), folds nothing for `HtmlRenderConfig.quotedText` (every
+  section is shown), and does not call `onContentSizeChanged` or
+  `onRenderReport`. A `text/plain` body renders in a sliver through
+  `SliverHtmlEmail.prepared(prepared:
+  PreparedHtmlEmail.fromParsed(parsePlainTextEmail(text)))`, and in a view
+  through `HtmlEmailView.prepared` the same way, with folding.
+- The `HtmlContentLimit` values of wave 4 (`boxNesting`, `layoutNesting`,
+  `preparationTime`) share one breaking note, in `w4-async-sliver.md`.
+

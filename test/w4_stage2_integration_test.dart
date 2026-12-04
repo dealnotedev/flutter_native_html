@@ -380,4 +380,36 @@ void main() {
       expect((await _find(tester, controller, 'there')).matchCount, 1);
     });
   });
+
+  testWidgets('a sliver message under scrollableBlocks scrolls a wide <pre> '
+      'alone', (tester) async {
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    final line = [for (var i = 0; i < 400; i++) 'word$i'].join(' ');
+    await tester.pumpWidget(
+      _thread(
+        SliverHtmlEmail(
+          html: '<p>Before the code.</p><pre>$line</pre><p>After it.</p>',
+          config: const HtmlRenderConfig(
+            overflow: HtmlOverflowStrategy.scrollableBlocks,
+          ),
+        ),
+        scroll,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    final scrollers = tester
+        .stateList<ScrollableState>(
+          find.descendant(
+            of: find.byType(SliverHtmlEmail),
+            matching: find.byType(Scrollable),
+          ),
+        )
+        .where((state) => state.position.axis == Axis.horizontal)
+        .toList();
+    expect(scrollers, hasLength(1));
+    expect(scrollers.single.position.maxScrollExtent, greaterThan(1000));
+    expect(_paragraphRect(tester, 'Before').width, 400);
+  });
 }

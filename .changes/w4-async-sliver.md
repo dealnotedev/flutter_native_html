@@ -117,7 +117,8 @@
 #### Breaking changes
 
 - `HtmlContentLimit` has three new values: `boxNesting` and `layoutNesting`
-  (reported in `HtmlRenderReport.limitsApplied`, never thrown) and
+  (reported in `HtmlRenderReport.limitsApplied` when boxes were rendered
+  flat or layout containers as block flow, never thrown) and
   `preparationTime` (thrown by a background preparation that runs out of
   time, with `observed` and `allowed` in milliseconds; its message is
   "Preparation time limit exceeded"). Exhaustive `switch`es over
