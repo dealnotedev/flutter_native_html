@@ -110,7 +110,7 @@ void htmlPrioritizeRemoteImage(
 ) => _HtmlImageNetwork.instance.prioritize((uri, transport, maxBytes));
 
 typedef _FetchKey = (Uri, HtmlImageTransport, int);
-typedef _ClientKey = (String, Duration, int, int, bool, String?);
+typedef _ClientKey = (String, Duration, int, int, bool, String?, bool);
 
 enum _State { waiting, queued, active, done }
 
@@ -165,6 +165,9 @@ class _Client {
   Timer? idle;
 
   int get maxActive => key.$4;
+
+  /// Whether the client's `findProxy` sent a connection through a proxy.
+  bool proxied = false;
 }
 
 class _HtmlImageNetwork {
@@ -316,6 +319,7 @@ class _HtmlImageNetwork {
   }
 
   _Client _clientFor(HtmlImageTransport transport) {
+    final pinned = _pins(transport);
     final key = (
       transport.userAgent,
       transport.connectionTimeout,
@@ -323,30 +327,106 @@ class _HtmlImageNetwork {
       transport.maxConcurrentRequests,
       transport.blockPrivateNetworks,
       transport.blockPrivateNetworks ? transport.exemptHost : null,
+      pinned,
     );
-    return _clients[key] ??= _Client(
+    final existing = _clients[key];
+    if (existing != null) return existing;
+    late final _Client client;
+    client = _Client(
       key,
-      _newClient(transport, vetted: transport.blockPrivateNetworks),
+      _newClient(
+        transport,
+        vetted: pinned,
+        onProxied: () => client.proxied = true,
+      ),
       () => _newClient(transport, vetted: false),
     );
+    return _clients[key] = client;
   }
 
-  HttpClient _newClient(HtmlImageTransport transport, {required bool vetted}) {
+  /// Whether the connections of [transport] are pinned to vetted addresses.
+  static bool _pins(HtmlImageTransport transport) =>
+      transport.blockPrivateNetworks && transport.pinConnections;
+
+  /// A client made through the app's `HttpOverrides` (its proxy, and for
+  /// the connections it secures itself its TLS settings). A [vetted] client
+  /// opens its connections through [_vettedConnection], or through
+  /// [_proxiedConnection] when its `findProxy` names a proxy.
+  HttpClient _newClient(
+    HtmlImageTransport transport, {
+    required bool vetted,
+    void Function()? onProxied,
+  }) {
     final http = HttpClient()
       ..userAgent = transport.userAgent
       ..connectionTimeout = transport.connectionTimeout
       ..maxConnectionsPerHost = transport.maxConnectionsPerHost
       ..autoUncompress = true;
     if (vetted) {
-      http
-        ..findProxy = ((_) => 'DIRECT')
-        ..connectionFactory = (url, proxyHost, proxyPort) => _vettedConnection(
-          url,
-          transport.exemptHost,
-          transport.connectionTimeout,
-        );
+      http.connectionFactory = (url, proxyHost, proxyPort) =>
+          proxyHost == null || proxyPort == null
+          ? _vettedConnection(
+              url,
+              transport.exemptHost,
+              transport.connectionTimeout,
+            )
+          : _proxiedConnection(
+              url,
+              proxyHost,
+              proxyPort,
+              transport.exemptHost,
+              transport.connectionTimeout,
+              onProxied,
+            );
     }
     return http;
+  }
+
+  /// The addresses of [url]'s host, every one of them public: a literal
+  /// non-public address, a local host name or any non-public answer is
+  /// refused. The lookup counts against [timeout]. [exemptHost] (the URL
+  /// rewriter's endpoint, which the host app chose) is not checked.
+  ///
+  /// With [lenient], a host that does not resolve here gives null instead
+  /// of failing: the app's proxy or client resolves it.
+  static Future<List<InternetAddress>?> _vettedTargets(
+    Uri url,
+    String? exemptHost,
+    Duration? timeout, {
+    bool lenient = false,
+  }) async {
+    final host = htmlNormalizeHost(url.host);
+    final exempt = exemptHost != null && host == exemptHost;
+    final literal = htmlIpLiteral(host);
+    if (literal != null) {
+      if (!exempt && htmlIsNonPublicAddress(literal)) throw _private(url);
+      return [InternetAddress.fromRawAddress(Uint8List.fromList(literal))];
+    }
+    if (!exempt && htmlIsLocalHostName(host)) throw _private(url);
+    final List<InternetAddress> addresses;
+    try {
+      final lookup = debugHtmlImageLookup(url.host);
+      addresses = timeout == null
+          ? await lookup
+          : await lookup.timeout(
+              timeout,
+              onTimeout: () => throw SocketException(
+                'HTTP connection timed out after $timeout (host lookup of '
+                '${url.host})',
+              ),
+            );
+    } on SocketException {
+      if (lenient) return null;
+      rethrow;
+    }
+    if (addresses.isEmpty) {
+      if (lenient) return null;
+      throw SocketException('No address for ${url.host}');
+    }
+    if (!exempt && addresses.any((a) => htmlIsNonPublicAddress(a.rawAddress))) {
+      throw _private(url);
+    }
+    return addresses;
   }
 
   /// Connects to a vetted address of [url]'s host: every resolved address
@@ -357,7 +437,11 @@ class _HtmlImageNetwork {
   /// `Socket.connect` by name does), so a host whose first address is
   /// unreachable (a broken IPv6 route) still loads. The lookup counts
   /// against [timeout]. TLS is verified against the URL's host with
-  /// `SecurityContext.defaultContext`.
+  /// `SecurityContext.defaultContext`: dart:io gives a connection factory
+  /// no access to the client's `SecurityContext` or `badCertificateCallback`
+  /// (the client secures only the connections it opens itself and its
+  /// tunnels through a proxy), so an `HttpOverrides`' TLS settings cannot
+  /// apply here (see `HtmlRemoteImagePolicy.pinConnections`).
   ///
   /// [exemptHost] (the URL rewriter's endpoint, which the host app chose) is
   /// not checked.
@@ -366,34 +450,7 @@ class _HtmlImageNetwork {
     String? exemptHost,
     Duration? timeout,
   ) async {
-    final host = htmlNormalizeHost(url.host);
-    final exempt = exemptHost != null && host == exemptHost;
-    final List<InternetAddress> targets;
-    final literal = htmlIpLiteral(host);
-    if (literal != null) {
-      if (!exempt && htmlIsNonPublicAddress(literal)) throw _private(url);
-      targets = [InternetAddress.fromRawAddress(Uint8List.fromList(literal))];
-    } else {
-      if (!exempt && htmlIsLocalHostName(host)) throw _private(url);
-      final lookup = debugHtmlImageLookup(url.host);
-      final addresses = timeout == null
-          ? await lookup
-          : await lookup.timeout(
-              timeout,
-              onTimeout: () => throw SocketException(
-                'HTTP connection timed out after $timeout (host lookup of '
-                '${url.host})',
-              ),
-            );
-      if (addresses.isEmpty) {
-        throw SocketException('No address for ${url.host}');
-      }
-      if (!exempt &&
-          addresses.any((a) => htmlIsNonPublicAddress(a.rawAddress))) {
-        throw _private(url);
-      }
-      targets = addresses;
-    }
+    final targets = (await _vettedTargets(url, exemptHost, timeout))!;
     final attempt = _ConnectAttempt(targets, url.port);
     final connected = attempt.socket;
     if (url.scheme != 'https') {
@@ -407,6 +464,29 @@ class _HtmlImageNetwork {
       ),
     );
     return ConnectionTask.fromSocket(secured, attempt.cancel);
+  }
+
+  /// Connects to the app's proxy at [proxyHost] and [proxyPort] (its
+  /// `findProxy`, which the app chose: not checked) for [url], whose host is
+  /// checked first like a direct connection's ([_vettedTargets]), except
+  /// that a host that does not resolve here is left to the proxy. The
+  /// client then sends the request through the proxy, or tunnels `https`
+  /// through it with its own TLS settings (the app's `HttpOverrides`).
+  ///
+  /// [onProxied] marks the client as one that uses a proxy: a plain `http`
+  /// connection to the proxy would carry the requests to every host, so
+  /// [_run] does not keep it, and each request's host is checked here.
+  static Future<ConnectionTask<Socket>> _proxiedConnection(
+    Uri url,
+    String proxyHost,
+    int proxyPort,
+    String? exemptHost,
+    Duration? timeout,
+    void Function()? onProxied,
+  ) async {
+    onProxied?.call();
+    await _vettedTargets(url, exemptHost, timeout, lenient: true);
+    return Socket.startConnect(proxyHost, proxyPort);
   }
 
   static HtmlImageLoadException _private(Uri url) => HtmlImageLoadException(
@@ -482,6 +562,17 @@ class _HtmlImageNetwork {
             transport.blockPrivateNetworks &&
             transport.exemptHost != null &&
             htmlNormalizeHost(current.host) == transport.exemptHost;
+        if (!direct && transport.blockPrivateNetworks && !_pins(transport)) {
+          // Connected by name through the app's client: the host's
+          // addresses are checked before each hop's connection.
+          await _vettedTargets(
+            current,
+            transport.exemptHost,
+            transport.connectionTimeout,
+            lenient: true,
+          );
+          if (entry.cancelled) return;
+        }
         final http = direct ? client.direct : client.http;
         final request = await http.getUrl(current);
         if (entry.cancelled) {
@@ -491,7 +582,12 @@ class _HtmlImageNetwork {
         entry.request = request;
         request
           ..followRedirects = false
-          ..persistentConnection = true;
+          // A vetted client's plain `http` connection to the app's proxy
+          // carries requests for any host: it is not kept, so each
+          // request's host is checked as its connection opens. (A tunnel
+          // for `https` belongs to its host.)
+          ..persistentConnection =
+              !(client.proxied && !direct && current.scheme == 'http');
         request.headers.set(HttpHeaders.acceptHeader, _accept);
         request.headers.removeAll(HttpHeaders.acceptLanguageHeader);
         if (sendHeaders) {

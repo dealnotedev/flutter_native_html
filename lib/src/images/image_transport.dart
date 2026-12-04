@@ -20,6 +20,7 @@ class HtmlImageTransport {
     this.blockedHosts = const {},
     this.byteCache,
     this.exemptHost,
+    this.pinConnections = true,
   });
 
   /// The settings of [policy]. [exemptHost] is the host of the URL
@@ -40,6 +41,7 @@ class HtmlImageTransport {
     blockedHosts: policy.blockedHosts,
     byteCache: policy.byteCache,
     exemptHost: exemptHost,
+    pinConnections: policy.pinConnections,
   );
 
   final String userAgent;
@@ -54,6 +56,9 @@ class HtmlImageTransport {
   final Set<String> blockedHosts;
   final HtmlImageByteCache? byteCache;
   final String? exemptHost;
+
+  /// See [HtmlRemoteImagePolicy.pinConnections].
+  final bool pinConnections;
 
   /// The settings that need a client of their own.
   (String, Duration, int) get clientKey =>
@@ -73,7 +78,8 @@ class HtmlImageTransport {
       other.blockPrivateNetworks == blockPrivateNetworks &&
       setEquals(other.blockedHosts, blockedHosts) &&
       other.byteCache == byteCache &&
-      other.exemptHost == exemptHost;
+      other.exemptHost == exemptHost &&
+      other.pinConnections == pinConnections;
 
   @override
   int get hashCode => Object.hash(
@@ -91,6 +97,7 @@ class HtmlImageTransport {
     Object.hashAllUnordered(blockedHosts),
     byteCache,
     exemptHost,
+    pinConnections,
   );
 }
 

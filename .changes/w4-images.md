@@ -32,7 +32,21 @@
   network; the lookup counts against `connectionTimeout`, and pinned TLS
   verifies against `SecurityContext.defaultContext`. The URL rewriter's
   own endpoint is connected by name, so the app's `HttpOverrides`
-  (`SecurityContext`, `badCertificateCallback`) apply to its proxy.
+  (`SecurityContext`, `badCertificateCallback`) apply to its proxy. The
+  shared client keeps the proxy of the app's `HttpOverrides` (its
+  `findProxy`, by default the `http_proxy` environment) instead of forcing
+  a direct connection: image hosts are still checked (a host that resolves
+  locally to a non-public address is refused; one that does not resolve
+  locally is left to the proxy), a plain `http` connection to the proxy is
+  not kept for the next host, and `https` is tunnelled through the proxy
+  by the client itself with the overrides' `SecurityContext` and
+  `badCertificateCallback`. A pinned direct connection cannot use those
+  (dart:io exposes neither from an `HttpClient`, and a connection factory
+  must secure direct connections itself), so the new
+  `HtmlRemoteImagePolicy.pinConnections` (default true) lets an app whose
+  `HttpOverrides` must decide TLS for every image host connect by name
+  through its client after the same address check, leaving the DNS
+  rebinding window open.
   `idleTimeout` replaces
   the 20 s total deadline, so large images on slow links finish. Every
   allowed image is downloaded when the message opens, wherever it is (lazy

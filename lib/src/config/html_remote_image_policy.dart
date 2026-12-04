@@ -206,6 +206,18 @@ class HtmlImageLoadException implements Exception {
 /// host is exempt from the private-network check (the host app chose it);
 /// its redirects are not.
 ///
+/// The shared client is created through the app's `HttpOverrides`, so its
+/// proxy (`findProxy`, by default the `http_proxy` environment) applies:
+/// through a proxy the client tunnels `https` itself, with the overrides'
+/// `SecurityContext` and `badCertificateCallback`, and the host is still
+/// refused when it resolves locally to a non-public address (the proxy
+/// resolves a host that does not). A pinned direct connection does its own
+/// TLS: dart:io does not expose an `HttpClient`'s `SecurityContext` or
+/// `badCertificateCallback`, so it verifies against
+/// `SecurityContext.defaultContext` (where an app can add a private CA). An
+/// app whose `HttpOverrides` must decide TLS for every image host sets
+/// [pinConnections] to false.
+///
 /// The transport options ([headers], [userAgent], [maxRedirects],
 /// [maxConcurrentRequests], [maxConnectionsPerHost], [connectionTimeout],
 /// [idleTimeout], [byteCache], the DNS checks and the byte cap) apply on
@@ -234,6 +246,7 @@ class HtmlRemoteImagePolicy {
     this.userAgent = defaultUserAgent,
     this.urlRewriter,
     this.byteCache,
+    this.pinConnections = true,
   }) : assert(maxRedirects >= 0),
        assert(maxConcurrentRequests >= 1),
        assert(maxConnectionsPerHost >= 1);
@@ -330,6 +343,19 @@ class HtmlRemoteImagePolicy {
   /// The host's persistent cache of image bytes. Native platforms only.
   final HtmlImageByteCache? byteCache;
 
+  /// Whether [blockPrivateNetworks] pins each direct connection to an
+  /// address it checked (the default), so that a DNS answer that changes
+  /// between the check and the connection (DNS rebinding) cannot reach the
+  /// local network. Such a connection does its own TLS, verified against
+  /// `SecurityContext.defaultContext`: an `HttpOverrides`'
+  /// `SecurityContext` and `badCertificateCallback` do not apply to it.
+  ///
+  /// With false, image hosts are connected by name through the app's
+  /// `HttpClient` (its `HttpOverrides` apply in full) after the same check
+  /// of their addresses, which leaves that DNS rebinding window open.
+  /// Native platforms only.
+  final bool pinConnections;
+
   /// Whether [host] matches [blockedHosts].
   bool blocksHost(String host) => htmlHostMatches(host, blockedHosts);
 
@@ -388,6 +414,7 @@ class HtmlRemoteImagePolicy {
     bool clearUrlRewriter = false,
     HtmlImageByteCache? byteCache,
     bool clearByteCache = false,
+    bool? pinConnections,
   }) => HtmlRemoteImagePolicy(
     mode: mode ?? this.mode,
     allowedHosts: allowedHosts ?? this.allowedHosts,
@@ -406,6 +433,7 @@ class HtmlRemoteImagePolicy {
     userAgent: userAgent ?? this.userAgent,
     urlRewriter: clearUrlRewriter ? null : urlRewriter ?? this.urlRewriter,
     byteCache: clearByteCache ? null : byteCache ?? this.byteCache,
+    pinConnections: pinConnections ?? this.pinConnections,
   );
 
   @override
@@ -428,7 +456,8 @@ class HtmlRemoteImagePolicy {
           mapEquals(other.headers, headers) &&
           other.userAgent == userAgent &&
           other.urlRewriter == urlRewriter &&
-          other.byteCache == byteCache;
+          other.byteCache == byteCache &&
+          other.pinConnections == pinConnections;
 
   @override
   int get hashCode => Object.hash(
@@ -451,6 +480,7 @@ class HtmlRemoteImagePolicy {
     userAgent,
     urlRewriter,
     byteCache,
+    pinConnections,
   );
 
   @override

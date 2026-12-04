@@ -79,6 +79,104 @@ class _TrustingHttp extends HttpOverrides {
         ..badCertificateCallback = (certificate, host, port) => true;
 }
 
+/// Real sockets through the app's proxy at [proxyPort] on the loopback
+/// address, trusting every certificate: an app behind a corporate proxy
+/// whose image hosts use a private CA.
+class _ProxiedHttp extends HttpOverrides {
+  _ProxiedHttp(this.proxyPort, {this.trusting = false});
+
+  final int proxyPort;
+  final bool trusting;
+
+  @override
+  HttpClient createHttpClient(SecurityContext? context) {
+    final client = super.createHttpClient(context)
+      ..findProxy = (uri) => 'PROXY 127.0.0.1:$proxyPort';
+    if (trusting) {
+      client.badCertificateCallback = (certificate, host, port) => true;
+    }
+    return client;
+  }
+}
+
+/// Real sockets through a client whose own connection factory sends every
+/// connection to the loopback server at [port] (what an app's networking
+/// stack may do), recording the URLs it connects for.
+class _AppClientHttp extends HttpOverrides {
+  _AppClientHttp(this.port);
+
+  final int port;
+  final connected = <Uri>[];
+
+  @override
+  HttpClient createHttpClient(SecurityContext? context) =>
+      super.createHttpClient(context)
+        ..findProxy = ((_) => 'DIRECT')
+        ..connectionFactory = (uri, proxyHost, proxyPort) {
+          connected.add(uri);
+          return Socket.startConnect(InternetAddress.loopbackIPv4, port);
+        };
+}
+
+/// A loopback `CONNECT` proxy that tunnels every request to the loopback
+/// port [target], whatever host it names, recording the targets asked for.
+class _TunnelProxy {
+  _TunnelProxy._(this.socket, this.target);
+
+  static Future<_TunnelProxy> start(int target) async {
+    final proxy = _TunnelProxy._(
+      await ServerSocket.bind(InternetAddress.loopbackIPv4, 0),
+      target,
+    );
+    proxy.socket.listen(proxy._accept);
+    return proxy;
+  }
+
+  final ServerSocket socket;
+  final int target;
+  final requested = <String>[];
+  final _sockets = <Socket>[];
+
+  int get port => socket.port;
+
+  void _accept(Socket client) {
+    _sockets.add(client);
+    final head = <int>[];
+    Socket? upstream;
+    client.listen(
+      (data) async {
+        if (upstream != null) {
+          upstream!.add(data);
+          return;
+        }
+        head.addAll(data);
+        final text = String.fromCharCodes(head);
+        final end = text.indexOf('\r\n\r\n');
+        if (end < 0) return;
+        requested.add(text.split(' ')[1]);
+        final socket = upstream = await Socket.connect(
+          InternetAddress.loopbackIPv4,
+          target,
+        );
+        _sockets.add(socket);
+        socket.listen(client.add, onDone: client.destroy);
+        client.add('HTTP/1.1 200 Connection established\r\n\r\n'.codeUnits);
+        final rest = head.sublist(end + 4);
+        if (rest.isNotEmpty) socket.add(rest);
+      },
+      onDone: () => upstream?.destroy(),
+      onError: (Object _) => upstream?.destroy(),
+    );
+  }
+
+  Future<void> close() async {
+    for (final socket in _sockets) {
+      socket.destroy();
+    }
+    await socket.close();
+  }
+}
+
 /// A loopback server answering with [handler]. Records every request.
 class _Server {
   _Server._(this.server, this.handler);
@@ -480,6 +578,153 @@ void main() {
         ),
       );
       expect(looked, isEmpty);
+    });
+  });
+
+  group('the app\'s networking', () {
+    test('an HttpOverrides proxy carries vetted image requests', () async {
+      // The proxy serves every image; the hosts are checked first.
+      final proxy = await _Server.start((request, server) => _sendPng(request));
+      addTearDown(proxy.close);
+      HttpOverrides.global = _ProxiedHttp(proxy.port);
+      final looked = <String>[];
+      debugHtmlImageLookup = (host) async {
+        looked.add(host);
+        return switch (host) {
+          // Behind the proxy, the host need not resolve here.
+          'outside.example.com' => throw const SocketException('no address'),
+          'intranet.example.com' => [InternetAddress('10.0.0.5')],
+          _ => [InternetAddress('93.184.216.34')],
+        };
+      };
+      final transport = HtmlImageTransport.of(HtmlRemoteImagePolicy.allowAll);
+      for (final host in ['images.example.com', 'outside.example.com']) {
+        final image = await _fetch(Uri.parse('http://$host/a.png'), transport);
+        expect(image.bytes, _png, reason: host);
+      }
+      expect(proxy.requests.map((request) => request.uri.host), [
+        'images.example.com',
+        'outside.example.com',
+      ]);
+      // A host that resolves to the local network is still refused, and so
+      // is a literal private host, without reaching the proxy.
+      for (final url in [
+        'http://intranet.example.com/a.png',
+        'http://10.0.0.6/a.png',
+      ]) {
+        await expectLater(
+          _fetch(Uri.parse(url), transport),
+          _fails(
+            HtmlImageLoadFailure.blocked,
+            HtmlImageBlockReason.privateNetwork,
+          ),
+          reason: url,
+        );
+      }
+      expect(proxy.requests, hasLength(2));
+      expect(looked, contains('intranet.example.com'));
+      // Requests queued for the one connection to the proxy are each
+      // checked: the proxy's connection is not kept for the next host.
+      final one = HtmlImageTransport.of(
+        HtmlRemoteImagePolicy.allowAll.copyWith(maxConnectionsPerHost: 1),
+      );
+      final results = await Future.wait([
+        for (final host in [
+          'images.example.com',
+          'intranet.example.com',
+          'outside.example.com',
+          'intranet.example.com',
+        ])
+          _fetch(Uri.parse('http://$host/b.png?$host'), one).then<Object>(
+            (image) => image.bytes.length,
+            onError: (Object error) => error,
+          ),
+      ]);
+      expect(results[0], _png.length);
+      expect(results[2], _png.length);
+      for (final refused in [results[1], results[3]]) {
+        expect(
+          refused,
+          isA<HtmlImageLoadException>().having(
+            (e) => e.blockReason,
+            'blockReason',
+            HtmlImageBlockReason.privateNetwork,
+          ),
+        );
+      }
+      expect(
+        proxy.requests.map((request) => request.uri.host),
+        isNot(contains('intranet.example.com')),
+      );
+    });
+
+    test(
+      'https through an HttpOverrides proxy uses its TLS settings',
+      () async {
+        // The image host's certificate is self-signed (a private CA): only
+        // the app's badCertificateCallback accepts it.
+        final serverContext = SecurityContext()
+          ..useCertificateChainBytes(_certPem.codeUnits)
+          ..usePrivateKeyBytes(_keyPem.codeUnits);
+        final server = await _Server.start(
+          (request, server) => _sendPng(request),
+          context: serverContext,
+        );
+        addTearDown(server.close);
+        final tunnel = await _TunnelProxy.start(server.port);
+        addTearDown(tunnel.close);
+        HttpOverrides.global = _ProxiedHttp(tunnel.port, trusting: true);
+        debugHtmlImageLookup = (host) async =>
+            throw const SocketException('no address');
+        final image = await _fetch(
+          Uri.parse('https://images.example.com/a.png'),
+          HtmlImageTransport.of(HtmlRemoteImagePolicy.allowAll),
+        );
+        expect(image.bytes, _png);
+        expect(tunnel.requested, ['images.example.com:443']);
+        expect(server.paths, ['/a.png']);
+      },
+    );
+
+    test('pinConnections: false connects through the app\'s client after the '
+        'address check', () async {
+      final server = await _Server.start(
+        (request, server) => _sendPng(request),
+      );
+      addTearDown(server.close);
+      final app = _AppClientHttp(server.port);
+      HttpOverrides.global = app;
+      final looked = <String>[];
+      debugHtmlImageLookup = (host) async {
+        looked.add(host);
+        return [
+          InternetAddress(
+            host == 'intranet.example.com' ? '10.0.0.5' : '93.184.216.34',
+          ),
+        ];
+      };
+      final policy = HtmlRemoteImagePolicy.allowAll.copyWith(
+        pinConnections: false,
+      );
+      expect(policy.pinConnections, isFalse);
+      expect(HtmlRemoteImagePolicy.allowAll.pinConnections, isTrue);
+      expect(policy, isNot(HtmlRemoteImagePolicy.allowAll));
+      final transport = HtmlImageTransport.of(policy);
+      final image = await _fetch(
+        Uri.parse('http://images.example.com/a.png'),
+        transport,
+      );
+      expect(image.bytes, _png);
+      expect(app.connected.single.host, 'images.example.com');
+      expect(looked, ['images.example.com']);
+      await expectLater(
+        _fetch(Uri.parse('http://intranet.example.com/a.png'), transport),
+        _fails(
+          HtmlImageLoadFailure.blocked,
+          HtmlImageBlockReason.privateNetwork,
+        ),
+      );
+      expect(app.connected, hasLength(1));
     });
   });
 
