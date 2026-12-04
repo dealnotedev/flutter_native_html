@@ -7,9 +7,11 @@ import 'package:flutter/widgets.dart';
 
 import '../../css/css_flex_values.dart';
 import '../../css/css_length.dart';
+import '../../css/css_values.dart' show CssSizingKeyword;
 import '../../css/html_style.dart';
 import 'dry_baseline.dart';
 import 'inline_vertical_align.dart' show cssLastLineBaseline;
+import 'intrinsic_sizing.dart' show CssIntrinsicSizes;
 import 'vertical_align_box.dart';
 
 /// The container properties of a [CssFlexBox]: its axis, wrapping,
@@ -114,10 +116,18 @@ class CssFlexItemSpec {
     this.shrink = 1,
     this.basis,
     this.alignSelf = CssBoxAlign.auto,
+    this.sizes,
   });
 
   /// The item's computed style.
   final HtmlStyle style;
+
+  /// The intrinsic sizing keywords of the item's `width`, `min-width` and
+  /// `max-width` (which [style] holds as `auto`), resolved from the item's
+  /// content: a `max-content` width is its flex basis in a row (it may
+  /// still shrink) and its definite width in a column (it does not
+  /// stretch); a `min-width: max-content` keeps it from shrinking.
+  final CssIntrinsicSizes? sizes;
 
   /// `flex-grow` and `flex-shrink`.
   final double grow, shrink;
@@ -135,11 +145,18 @@ class CssFlexItemSpec {
       other.grow == grow &&
       other.shrink == shrink &&
       other.basis == basis &&
-      other.alignSelf == alignSelf;
+      other.alignSelf == alignSelf &&
+      other.sizes == sizes;
 
   @override
-  int get hashCode =>
-      Object.hash(identityHashCode(style), grow, shrink, basis, alignSelf);
+  int get hashCode => Object.hash(
+    identityHashCode(style),
+    grow,
+    shrink,
+    basis,
+    alignSelf,
+    sizes,
+  );
 }
 
 /// A CSS flex container (CSS Flexible Box Layout 1): its children, the flex
@@ -495,11 +512,47 @@ class RenderCssFlexBox extends RenderBox
       ..height = size(style.height, height, item.edgesV)
       ..minHeight = size(style.minHeight, height, item.edgesV)
       ..maxHeight = size(style.maxHeight, height, item.edgesV);
+    if (item.spec.sizes case final sizes?) _resolveKeywords(item, sizes, width);
     // `align-self: auto` is the container's `align-items`.
     final self = item.spec.alignSelf;
     item.align = self.keyword == CssBoxAlignKeyword.auto
         ? _spec.alignItems
         : self;
+  }
+
+  /// Sets the widths of [item] that have an intrinsic sizing keyword
+  /// ([sizes]) to the border-box width it gives the item's content in a
+  /// container [width] px wide (null while measuring the container's own
+  /// intrinsic widths, where `fit-content` is `max-content` and `stretch`
+  /// is `auto`).
+  void _resolveKeywords(_Item item, CssIntrinsicSizes sizes, double? width) {
+    final child = item.child;
+    final edges = item.edgesH;
+    final available = width == null
+        ? double.infinity
+        : math.max(0.0, width - item.marginLeft - item.marginRight);
+    double? minContent, maxContent;
+    double contentMin() => minContent ??= math.max(
+      edges,
+      child.getMinIntrinsicWidth(double.infinity),
+    );
+    double contentMax() => maxContent ??= math.max(
+      edges,
+      child.getMaxIntrinsicWidth(double.infinity),
+    );
+    double? of(CssSizingKeyword keyword) => switch (keyword) {
+      CssSizingKeyword.minContent => contentMin(),
+      CssSizingKeyword.maxContent => contentMax(),
+      CssSizingKeyword.fitContent => math.max(
+        contentMin(),
+        math.min(contentMax(), available),
+      ),
+      CssSizingKeyword.stretch =>
+        available.isFinite ? math.max(edges, available) : null,
+    };
+    if (sizes.width case final keyword?) item.width = of(keyword);
+    if (sizes.minWidth case final keyword?) item.minWidth = of(keyword);
+    if (sizes.maxWidth case final keyword?) item.maxWidth = of(keyword);
   }
 
   /// The border-box size [length] (`flex-basis`) of [item] in px, or null

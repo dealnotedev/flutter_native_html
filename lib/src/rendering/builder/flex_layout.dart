@@ -9,6 +9,7 @@ import '../handlers/anchor_handler.dart';
 import '../html_render_context.dart';
 import '../layout/css_flex_box.dart';
 import '../layout/float_flow.dart';
+import '../layout/intrinsic_sizing.dart' show CssIntrinsicSizes;
 import '../layout/layout_nesting.dart';
 import '../layout/percent_boxes.dart';
 import 'build_session.dart';
@@ -502,6 +503,13 @@ class FlexLayout {
             alignSelf: legacy
                 ? CssBoxAlign.auto
                 : itemFlexbox?.alignSelf ?? CssBoxAlign.auto,
+            // `width: max-content` and the other keywords, which the
+            // item's style holds as `auto`.
+            sizes: custom
+                ? null
+                : CssIntrinsicSizes.of(
+                    session.resolver.computedDeclarationsFor(node),
+                  ),
           ),
         );
       }

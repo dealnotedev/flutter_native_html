@@ -350,6 +350,61 @@ void main() {
       );
       _expectRect(_blueBox(tester), const Rect.fromLTWH(0, 0, 200, 28));
     });
+
+    testWidgets('a max-content item of a column is not stretched', (
+      tester,
+    ) async {
+      // Chrome and eb510a4: 154 x 14 ("Hello world", 11 glyphs); the
+      // keyword is a definite cross size, so the item does not stretch.
+      await _pump(
+        tester,
+        '<div style="display:flex;flex-direction:column"><div style="'
+        'width:max-content;background:#0000ff">Hello world</div></div>',
+      );
+      _expectRect(_blueBox(tester), const Rect.fromLTWH(0, 0, 154, 14));
+    });
+
+    testWidgets('min-width: max-content keeps a flex item from shrinking', (
+      tester,
+    ) async {
+      // Chrome and eb510a4: 336 x 14, overflowing the 200px container.
+      await _pump(
+        tester,
+        '<div style="display:flex"><div style="min-width:max-content;'
+        'background:#0000ff">AAAA BBBB CCCC DDDD EEEE</div></div>',
+        width: 200,
+      );
+      _expectRect(_blueBox(tester), const Rect.fromLTWH(0, 0, 336, 14));
+    });
+
+    testWidgets('a min-content flex item has that flex basis', (tester) async {
+      // Chrome and eb510a4: 56 x 70, one word on each line.
+      await _pump(
+        tester,
+        '<div style="display:flex"><div style="width:min-content;'
+        'background:#0000ff">AAAA BBBB CCCC DDDD EEEE</div></div>',
+        width: 200,
+      );
+      _expectRect(_blueBox(tester), const Rect.fromLTWH(0, 0, 56, 70));
+    });
+
+    testWidgets('fit-content and stretch items of a column', (tester) async {
+      // Chrome: a fit-content item of a column is its content's width, a
+      // stretch item of a centred column fills the line.
+      await _pump(
+        tester,
+        '<div style="display:flex;flex-direction:column"><div style="'
+        'width:fit-content;background:#0000ff">Hello world</div></div>',
+      );
+      _expectRect(_blueBox(tester), const Rect.fromLTWH(0, 0, 154, 14));
+      await _pump(
+        tester,
+        '<div style="display:flex;flex-direction:column;align-items:center">'
+        '<div style="width:-webkit-fill-available;background:#0000ff">'
+        'Hello world</div></div>',
+      );
+      _expectRect(_blueBox(tester), const Rect.fromLTWH(0, 0, 400, 14));
+    });
   });
 
   group('stretch on tables, images and heights', () {
