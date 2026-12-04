@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
+import 'package:flutter_native_html/src/preparation/preparation_worker.dart'
+    show PreparationScheduler;
 import 'package:flutter_native_html/src/widget/sliver_html_email.dart'
     show HtmlSliverChunkAccess;
 import 'package:flutter_test/flutter_test.dart';
@@ -528,5 +531,102 @@ void main() {
         contains('AxisDirection.down'),
       ),
     );
+  });
+
+  group('prepared messages', () {
+    String styled() =>
+        '<style>p { margin: 4px 0 } .x { color: #345 }</style>'
+        '${[for (var i = 0; i < 40; i++) '<p class="x">Paragraph $i with some words.</p>'].join()}';
+
+    testWidgets('a prepared cascade is adopted; a completed one is reused', (
+      tester,
+    ) async {
+      final prepared = prepareHtmlEmailSync(
+        styled(),
+        hints: const HtmlPreparationHints(width: 800),
+      );
+      expect(prepared.hasPrewarmedCascade, isTrue);
+      final passes = SliverHtmlEmail.debugCascadePassCount;
+      await tester.pumpWidget(
+        _thread(SliverHtmlEmail.prepared(prepared: prepared)),
+      );
+      expect(SliverHtmlEmail.debugLastPlanChunks, 40);
+      // Planning and the chunks built matched no selector.
+      expect(SliverHtmlEmail.debugCascadePassCount, passes);
+      expect(SliverHtmlEmail.debugLastResolverStats!.selectorMatches, 0);
+      expect(find.textContaining('Paragraph 0 '), findsOneWidget);
+
+      // Without a prewarm the sliver completes the cascade itself, once:
+      // planning again (memory pressure) reuses it.
+      final plain = PreparedHtmlEmail.fromParsed(
+        HtmlEmailParser().parse(styled()),
+      );
+      await tester.pumpWidget(
+        _thread(SliverHtmlEmail.prepared(prepared: plain)),
+      );
+      expect(SliverHtmlEmail.debugCascadePassCount, passes + 1);
+      final plans = SliverHtmlEmail.debugPlanCount;
+      tester.binding.handleMemoryPressure();
+      await tester.pump();
+      expect(SliverHtmlEmail.debugPlanCount, plans + 1);
+      expect(SliverHtmlEmail.debugCascadePassCount, passes + 1);
+      expect(SliverHtmlEmail.debugLastResolverStats!.selectorMatches, 0);
+    });
+
+    testWidgets('a future shows the placeholder, then the message', (
+      tester,
+    ) async {
+      final completer = Completer<PreparedHtmlEmail>();
+      await tester.pumpWidget(
+        _thread(
+          SliverHtmlEmail.future(
+            future: completer.future,
+            placeholderBuilder: (_) => const Text('Loading message'),
+          ),
+        ),
+      );
+      expect(find.text('Loading message'), findsOneWidget);
+      completer.complete(prepareHtmlEmailSync(_paragraphs(30)));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Loading message'), findsNothing);
+      expect(find.textContaining('Paragraph 0 '), findsOneWidget);
+      expect(SliverHtmlEmail.debugLastPlanChunks, 30);
+    });
+
+    testWidgets('SliverHtmlEmail(html:) prepares long messages in the '
+        'background with the sliver\'s hints', (tester) async {
+      final scheduler = PreparationScheduler.instance;
+      final passes = SliverHtmlEmail.debugCascadePassCount;
+      await tester.pumpWidget(
+        _thread(
+          SliverHtmlEmail(
+            html: styled(),
+            config: HtmlRenderConfig(
+              preparation: HtmlPreparationConfig(
+                minCharacters: 64,
+                placeholderBuilder: (_) => const Text('Preparing'),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.text('Preparing'), findsOneWidget);
+      for (var i = 0; i < 500; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+        await tester.pump();
+        if (scheduler.debugActiveJobs == 0 && scheduler.debugQueuedJobs == 0) {
+          await tester.pump();
+          break;
+        }
+      }
+      expect(find.text('Preparing'), findsNothing);
+      expect(find.textContaining('Paragraph 0 '), findsOneWidget);
+      // The worker computed the cascade for the sliver's width.
+      expect(SliverHtmlEmail.debugCascadePassCount, passes);
+      expect(SliverHtmlEmail.debugLastResolverStats!.selectorMatches, 0);
+    });
   });
 }

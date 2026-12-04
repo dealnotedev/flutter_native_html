@@ -188,6 +188,20 @@ class SliverHtmlEmail extends StatefulWidget {
   static int get debugLastPlanChunks => _lastPlanChunks;
   static int _lastPlanChunks = 0;
 
+  /// The counters of the style resolver of the last plan made by any
+  /// sliver: `selectorMatches` is 0 when the plan and the chunks built so
+  /// far used a prepared cascade.
+  @visibleForTesting
+  static StyleResolverStats? get debugLastResolverStats =>
+      _debugLastResolverStats;
+  static StyleResolverStats? _debugLastResolverStats;
+
+  /// The cascades completed by matching selectors while planning (a plan
+  /// that adopts a prepared cascade completes none), by all slivers.
+  @visibleForTesting
+  static int get debugCascadePassCount => _cascadePassCount;
+  static int _cascadePassCount = 0;
+
   /// The link recognizers [state] holds (for built chunks and its plan).
   @visibleForTesting
   static int debugRecognizerCount(State<SliverHtmlEmail> state) =>
@@ -606,6 +620,7 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
         !identical(oldWidget.prepared, widget.prepared) ||
         !identical(oldWidget.future, widget.future)) {
       _engine.newMessage();
+      _completedCascades.clear();
       _epoch++;
     }
   }
@@ -928,6 +943,7 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     SliverHtmlEmail._planCount++;
     SliverHtmlEmail._lastPlanChunks = 1;
     final built = _engine.buildWhole(context, width);
+    SliverHtmlEmail._debugLastResolverStats = built.session?.resolver.stats;
     _whole = (
       widget: built.widget,
       generation: generation,
@@ -999,6 +1015,7 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
   ) {
     SliverHtmlEmail._planCount++;
     final session = _engine.openSession(context, width);
+    SliverHtmlEmail._debugLastResolverStats = session.resolver.stats;
     final exhausted = !_completeCascade(session);
     HtmlRootChunkPlan chunks;
     try {
@@ -1083,6 +1100,20 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
         return true;
       }
     }
+    final config = widget.config;
+    final key = (
+      stylesheet,
+      signature,
+      resolver.brightness,
+      emulated,
+      config.maxCssMatchVisits,
+      config.userStyleSheet,
+    );
+    // Completed before within the budget (planning again after a theme
+    // change back, memory pressure or new highlights): the resolvers share
+    // its declarations, so the budget holds.
+    if (_completedCascades.contains(key)) return true;
+    SliverHtmlEmail._cascadePassCount++;
     final pass = CascadeSnapshotPass(
       stylesheet: stylesheet,
       media: environment,
@@ -1097,8 +1128,13 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
       if (!pass.add(element)) return false;
     }
     pass.finish()?.adoptInto(stylesheet);
+    if (_completedCascades.length >= 8) _completedCascades.clear();
+    _completedCascades.add(key);
     return true;
   }
+
+  /// The cascades completed within the selector budget by this sliver.
+  final _completedCascades = <Object>{};
 
   void _leafBuilt(int index) {
     SliverHtmlEmail._chunkBuildCount++;
