@@ -89,6 +89,11 @@
   (they used to keep their decode state).
 - **Changed:** a `text/plain` view never prepares in the background
   (`HtmlRenderConfig.preparation` applies to HTML only).
+- **Changed:** the clip the view puts around the message under `clip` and
+  `fitToWidth` (it lets the ink of padded inline boxes reach past the top
+  and bottom edges) is now a `RenderClipRect`, so render-tree probes that
+  look for clips by type find it. Paint, layout and hit testing are
+  unchanged.
 - `SliverHtmlEmail` limits: it takes no `HtmlEmailController` (find,
   highlights, select all, remote-image consent, retry and capture need
   `HtmlEmailView`), folds nothing for `HtmlRenderConfig.quotedText` (every
