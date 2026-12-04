@@ -202,6 +202,54 @@ void main() {
       expect(find.textContaining('Evil2', findRichText: true), findsOneWidget);
     });
 
+    testWidgets('a comment cannot hide a value\'s ; from the guard', (
+      tester,
+    ) async {
+      const payloads = [
+        'red /*"*/; display:none',
+        "red /*'*/; display:none",
+        'red /*(*/; display:none',
+        'red /*[*/; display:none',
+        'red /*\\*/; display:none',
+        'red; display:none',
+        'red ); display:none',
+        'red }; display:none',
+        'url(x; display:none',
+      ];
+      await _pump(
+        tester,
+        [
+          for (var i = 0; i < payloads.length; i++)
+            '<p class="t$i">Visible$i</p>',
+        ].join(),
+        HtmlRenderConfig(
+          customStylesBuilder: (element) {
+            final match = RegExp(r'^t(\d+)$').firstMatch(element.className);
+            if (match == null) return null;
+            return {'color': payloads[int.parse(match[1]!)]};
+          },
+        ),
+      );
+      for (var i = 0; i < payloads.length; i++) {
+        expect(
+          find.textContaining('Visible$i', findRichText: true),
+          findsOneWidget,
+          reason: payloads[i],
+        );
+      }
+      // A comment without such characters still leaves a valid value.
+      await _pump(
+        tester,
+        '<p class="c">Comment</p>',
+        HtmlRenderConfig(
+          customStylesBuilder: (element) => element.className == 'c'
+              ? {'color': 'rgb(0, /* g */ 128, 0)'}
+              : null,
+        ),
+      );
+      expect(_color(tester, 'Comment'), const Color(0xff008000));
+    });
+
     testWidgets('a throwing builder is reported and the message renders', (
       tester,
     ) async {

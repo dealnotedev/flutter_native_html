@@ -5,6 +5,7 @@ import '../config/html_render_config.dart';
 import '../parsing/html_content_limit.dart';
 import 'css_parser.dart';
 import 'css_stylesheet.dart';
+import 'css_tokenizer.dart';
 
 /// The host's styles: the user style sheet (`HtmlRenderConfig
 /// .userStyleSheet`, the CSS cascade's user origin) and the custom styles
@@ -175,32 +176,20 @@ class CssUserStyles {
   }
 
   /// Whether [value] holds a `;`, `{` or `}` that would end its
-  /// declaration: one outside strings (a line break ends a string, as in
-  /// CSS), parentheses, brackets and escapes.
+  /// declaration: a top-level token of the CSS tokenizer the declaration
+  /// parser uses, so strings, comments, escapes, `url()` and blocks read
+  /// exactly as the parser reads them (a quote or `(` inside a comment
+  /// opens nothing).
   static bool _endsDeclaration(String value) {
-    var depth = 0;
-    int? quote;
-    for (var i = 0; i < value.length; i++) {
-      final c = value.codeUnitAt(i);
-      if (c == 0x5c) {
-        // An escape: the next character is part of a name or string
-        // (an escaped line break inside a string continues it).
-        i++;
-        continue;
-      }
-      if (quote != null) {
-        if (c == quote || c == 0x0a || c == 0x0d || c == 0x0c) quote = null;
-        continue;
-      }
-      switch (c) {
-        case 0x22 || 0x27:
-          quote = c;
-        case 0x28 || 0x5b:
-          depth++;
-        case 0x29 || 0x5d:
-          if (depth > 0) depth--;
-        case 0x3b || 0x7b || 0x7d:
-          if (depth == 0) return true;
+    final tokens = CssTokenList(value);
+    for (var i = 0; i < tokens.length; i = tokens.skip(i)) {
+      switch (tokens[i].type) {
+        case CssTokenType.semicolon ||
+            CssTokenType.leftBrace ||
+            CssTokenType.rightBrace:
+          return true;
+        default:
+          break;
       }
     }
     return false;
