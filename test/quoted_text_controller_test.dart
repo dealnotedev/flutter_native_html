@@ -298,6 +298,48 @@ void main() {
       expect(controller.hasCollapsedSections, isTrue);
     });
 
+    testWidgets('lists nothing for a new message without sections', (
+      tester,
+    ) async {
+      final controller = HtmlQuotedTextController();
+      addTearDown(controller.dispose);
+      Future<void> show(String html) async {
+        await tester.pumpWidget(
+          _app(
+            HtmlEmailView(
+              html: html,
+              config: _all,
+              quotedTextController: controller,
+            ),
+          ),
+        );
+        await tester.pump();
+      }
+
+      await show(_twoQuotes);
+      controller.expandAll();
+      await tester.pump();
+      expect(controller.sections, hasLength(2));
+      await show('<div>No quotes here.</div>');
+      expect(controller.sections, isEmpty);
+      expect(controller.hasCollapsedSections, isFalse);
+      // A message over a parse limit renders nothing to fold either.
+      await show(_twoQuotes);
+      expect(controller.sections, hasLength(2));
+      expect(controller.hasCollapsedSections, isTrue);
+      await tester.pumpWidget(
+        _app(
+          HtmlEmailView(
+            html: _twoQuotes * 2,
+            config: _all.copyWith(maxHtmlCharacters: 100),
+            quotedTextController: controller,
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(controller.sections, isEmpty);
+    });
+
     testWidgets('is not used after the view is disposed', (tester) async {
       final controller = HtmlQuotedTextController();
       addTearDown(controller.dispose);

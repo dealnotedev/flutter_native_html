@@ -378,6 +378,10 @@ class BuildSession {
   /// Per-element facts about subtrees and ancestors, computed once.
   late final SubtreeFacts facts = SubtreeFacts(this);
 
-  /// Quoted sections folded behind toggles (`HtmlRenderConfig.quotedText`).
-  late final QuoteFolds quotes = QuoteFolds(this);
+  /// Quoted sections folded behind toggles (`HtmlRenderConfig.quotedText`);
+  /// null when nothing folds (no view's fold host, or no `quotedText`).
+  late final QuoteFolds? quotes =
+      owner.quoteFolds == null || config.quotedText == null
+      ? null
+      : QuoteFolds(this);
 }

@@ -60,10 +60,10 @@ class QuoteFolds {
 
   /// The sections whose content is being built (their nodes render
   /// normally inside their fold).
-  final Set<_FoldSection> _building = HashSet.identity();
+  late final Set<_FoldSection> _building = HashSet.identity();
 
   /// The computed styles this layer looked up, by element.
-  final Map<dom.Element, HtmlStyle> _styles = HashMap.identity();
+  late final Map<dom.Element, HtmlStyle> _styles = HashMap.identity();
 
   /// The results that replace [node] in a run of nodes built with the
   /// [inherited] style: null when [node] renders normally, the fold block
@@ -77,7 +77,7 @@ class QuoteFolds {
     final decision = (_decisions ??= _decide(plan))[section];
     if (decision == null) return null;
     if (!identical(node, section.key)) return const [];
-    return [_buildFold(plan, section, decision, inherited)];
+    return [_buildFold(section, decision, inherited)];
   }
 
   // --- Plan (per document and detectors) ---
@@ -335,7 +335,6 @@ class QuoteFolds {
   // --- The fold block ---
 
   HtmlBuildResult _buildFold(
-    _DocumentPlan plan,
     _FoldSection section,
     _Decision decision,
     HtmlStyle inherited,

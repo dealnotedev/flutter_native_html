@@ -139,14 +139,16 @@ class QuoteFoldHost {
     });
   }
 
-  /// Forgets the message: a new one is shown.
+  /// Forgets the message: a new one is shown. The controller learns its
+  /// sections after the next frame (none when it does not render).
   void reset() {
+    _document = null;
     _built.clear();
     _cacheKey = null;
     _cache = null;
     _folds.clear();
     _keys.clear();
-    _published = const [];
+    if (_published.isNotEmpty) _schedulePublish();
   }
 
   /// Stops publishing and building: the view is disposed.
