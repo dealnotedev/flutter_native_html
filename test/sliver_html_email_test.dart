@@ -85,10 +85,13 @@ void main() {
     expect(find.textContaining('Paragraph 0 '), findsOneWidget);
 
     final beforeJump = SliverHtmlEmail.debugChunkBuildCount;
+    final plans = SliverHtmlEmail.debugPlanCount;
     controller.jumpTo(controller.position.maxScrollExtent);
     await tester.pump();
     controller.jumpTo(controller.position.maxScrollExtent);
     await tester.pump();
+    // Scrolling never plans the message again.
+    expect(SliverHtmlEmail.debugPlanCount, plans);
     // The chunks at the end and the ones their gaps read, not the 2,000
     // in between.
     final afterJump = SliverHtmlEmail.debugChunkBuildCount - beforeJump;
