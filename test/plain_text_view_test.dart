@@ -592,7 +592,7 @@ void main() {
       expect(find.textContaining('<b>xxx'), findsOneWidget);
     });
 
-    testWidgets('errorBuilder receives the message text', (tester) async {
+    testWidgets('errorBuilder receives the original text', (tester) async {
       String? plainText;
       await _show(
         tester,
@@ -608,8 +608,7 @@ void main() {
       );
       tester.takeException();
       expect(find.text('failed'), findsOneWidget);
-      expect(plainText, contains('Hello there'));
-      expect(plainText, contains('quoted'));
+      expect(plainText, 'Hello there\n> quoted');
     });
   });
 

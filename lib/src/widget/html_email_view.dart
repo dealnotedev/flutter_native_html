@@ -1367,7 +1367,8 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     _images.beginBuild();
     String plainText;
     try {
-      plainText = _plainTextOf(document.root);
+      // A plain-text message falls back to its own text.
+      plainText = widget.plainText ?? _plainTextOf(document.root);
     } catch (_) {
       plainText = '';
     }
