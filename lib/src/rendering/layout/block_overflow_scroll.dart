@@ -1,7 +1,8 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart' show HardwareKeyboard;
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
@@ -9,7 +10,6 @@ import '../../css/html_style.dart';
 import '../builder/predicates.dart' show resolveAbsoluteLength;
 import '../html_build_result.dart';
 import '../html_render_context.dart';
-import 'inline_selection.dart';
 
 /// `HtmlOverflowStrategy.scrollableBlocks`: [results] (what [element]
 /// built to) with each block's border box in a [HtmlBlockScroller] when the
@@ -75,11 +75,13 @@ bool _isCandidate(dom.Element element, HtmlRenderContext context) {
 /// min-content width, and counts as zero wide for the min-content width of
 /// the boxes around it (so they keep the width they have under `clip`, and
 /// the innermost overflowing box scrolls). When the content fits it lays
-/// out exactly like [child] alone and claims no gestures (a `Scrollable`
-/// without extent refuses drags), so a host pager still pages. When it
-/// overflows it pans with the devices the ambient `ScrollBehavior` drags
-/// with and with horizontal wheel and trackpad scrolling, and clips the
-/// content sideways. Copying the text inside keeps its structure.
+/// out exactly like [child] alone and takes no pointer events, so a host
+/// pager still pages. When it overflows (from the layout that finds it,
+/// without another build) it pans with the devices the ambient
+/// `ScrollBehavior` drags with, with its physics, and with horizontal
+/// wheel and trackpad scrolling, offers screen readers scrolling left and
+/// right, and clips the content sideways. Copying the text inside keeps
+/// its structure.
 class HtmlBlockScroller extends StatefulWidget {
   /// Scrolls [child] horizontally when it overflows.
   const HtmlBlockScroller({super.key, this.declaredWidth, required this.child});
@@ -95,91 +97,235 @@ class HtmlBlockScroller extends StatefulWidget {
   State<HtmlBlockScroller> createState() => _HtmlBlockScrollerState();
 }
 
-class _HtmlBlockScrollerState extends State<HtmlBlockScroller> {
-  /// Keeps the viewport (and the content below it) when the scrollable is
-  /// put around it.
-  final _viewport = GlobalKey();
-
+class _HtmlBlockScrollerState extends State<HtmlBlockScroller>
+    with TickerProviderStateMixin
+    implements ScrollContext {
   /// The offset of the viewport before it scrolls.
   final _still = ViewportOffset.zero();
 
-  /// Whether the content overflowed: from then on a [Scrollable] drives
-  /// the viewport. Blocks that fit never pay for one.
-  bool _scrolls = false;
+  /// The scroll position, from the layout in which the content first
+  /// overflowed on: it drives the viewport, which takes drags, wheel and
+  /// trackpad scrolling itself. Blocks that fit never pay for one, and the
+  /// tree does not change when one overflows (no `Scrollable` is built
+  /// around the content, which cost as much as building the message again
+  /// for a message of many wide tables).
+  ScrollPosition? _position;
 
-  /// Whether the content overflowed and the [Scrollable] is not built yet.
-  bool _upgrading = false;
+  ScrollBehavior? _behavior;
+  ScrollPhysics? _physics;
+  double _devicePixelRatio = 1;
+  DeviceGestureSettings? _gestureSettings;
+  bool _canDrag = false;
 
-  /// The block scrollers of every view that are [_upgrading].
-  static int _upgradingCount = 0;
+  HorizontalDragGestureRecognizer? _drag;
+  Drag? _dragging;
+  ScrollHoldController? _hold;
 
-  void _setUpgrading(bool value) {
-    if (value == _upgrading) return;
-    _upgrading = value;
-    _upgradingCount += value ? 1 : -1;
+  RenderBlockScrollViewport? get _viewport {
+    final object = context.findRenderObject();
+    return object is RenderBlockScrollViewport ? object : null;
   }
 
-  void _overflowed() {
-    if (_scrolls || _upgrading) return;
-    _setUpgrading(true);
-    // Layout cannot build: the scrollable comes in the next frame.
-    SchedulerBinding.instance.addPostFrameCallback((_) {
-      if (mounted && !_scrolls) setState(() => _scrolls = true);
-    });
-  }
-
-  Widget _viewportWith(ViewportOffset offset) => _BlockScrollViewport(
-    key: _viewport,
-    offset: offset,
-    declaredWidth: widget.declaredWidth,
-    onOverflow: _overflowed,
-    child: widget.child,
-  );
-
-  @override
-  Widget build(BuildContext context) {
-    if (!_scrolls) return _viewportWith(_still);
-    _setUpgrading(false);
-    return Scrollable(
-      axisDirection: AxisDirection.right,
-      // The scrollable's selection container sees one structured piece.
-      viewportBuilder: (context, position) =>
-          HtmlSelectionStructure(child: _viewportWith(position)),
+  /// Called during layout when the content overflows: the position the
+  /// viewport takes from now on.
+  ScrollPosition? _overflowed() {
+    final existing = _position;
+    if (existing != null) return existing;
+    final physics = _physics;
+    if (physics == null) return null;
+    return _position = ScrollPositionWithSingleContext(
+      physics: physics,
+      context: this,
+      debugLabel: 'HtmlBlockScroller',
     );
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final behavior = _behavior = ScrollConfiguration.of(context);
+    final physics = behavior.getScrollPhysics(context);
+    final old = _position;
+    if (old != null && _physics.runtimeType != physics.runtimeType) {
+      // As `Scrollable` does: a new position with the new physics takes
+      // over from the old one.
+      _position = ScrollPositionWithSingleContext(
+        physics: physics,
+        context: this,
+        oldPosition: old,
+        debugLabel: 'HtmlBlockScroller',
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+    }
+    _physics = physics;
+    _devicePixelRatio = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1;
+    _gestureSettings = MediaQuery.maybeGestureSettingsOf(context);
+    _drag?.dispose();
+    _drag = null;
+  }
+
+  @override
+  Widget build(BuildContext context) => _BlockScrollViewport(
+    offset: _position ?? _still,
+    declaredWidth: widget.declaredWidth,
+    onOverflow: _overflowed,
+    onPointer: _pointer,
+    child: widget.child,
+  );
+
+  // --- Gestures (as `Scrollable` handles them) ---
+
+  void _pointer(PointerEvent event) {
+    final position = _position;
+    if (position == null) return;
+    switch (event) {
+      case PointerDownEvent():
+        if (_canDrag) _recognizer().addPointer(event);
+      case PointerPanZoomStartEvent():
+        if (_canDrag) _recognizer().addPointerPanZoom(event);
+      case PointerScrollEvent():
+        _pointerScroll(event, position);
+      case PointerScrollInertiaCancelEvent():
+        position.pointerScroll(0);
+      default:
+    }
+  }
+
+  HorizontalDragGestureRecognizer _recognizer() {
+    final behavior = _behavior!;
+    final physics = _physics;
+    return _drag ??=
+        HorizontalDragGestureRecognizer(supportedDevices: behavior.dragDevices)
+          ..onDown = _dragDown
+          ..onStart = _dragStart
+          ..onUpdate = _dragUpdate
+          ..onEnd = _dragEnd
+          ..onCancel = _dragCancel
+          ..minFlingDistance = physics?.minFlingDistance
+          ..minFlingVelocity = physics?.minFlingVelocity
+          ..maxFlingVelocity = physics?.maxFlingVelocity
+          ..velocityTrackerBuilder = behavior.velocityTrackerBuilder(context)
+          ..multitouchDragStrategy = behavior.getMultitouchDragStrategy(context)
+          ..dragStartBehavior = DragStartBehavior.start
+          ..gestureSettings = _gestureSettings;
+  }
+
+  void _dragDown(DragDownDetails details) {
+    _hold = _position?.hold(() => _hold = null);
+  }
+
+  void _dragStart(DragStartDetails details) {
+    _dragging = _position?.drag(details, () => _dragging = null);
+  }
+
+  void _dragUpdate(DragUpdateDetails details) => _dragging?.update(details);
+
+  void _dragEnd(DragEndDetails details) => _dragging?.end(details);
+
+  void _dragCancel() {
+    _hold?.cancel();
+    _dragging?.cancel();
+  }
+
+  void _pointerScroll(PointerScrollEvent event, ScrollPosition position) {
+    final behavior = _behavior;
+    final physics = _physics;
+    if (behavior == null ||
+        physics == null ||
+        !physics.shouldAcceptUserOffset(position)) {
+      return;
+    }
+    // A mouse wheel turned with a modifier (shift) scrolls sideways.
+    final flip =
+        event.kind == PointerDeviceKind.mouse &&
+        HardwareKeyboard.instance.logicalKeysPressed.any(
+          behavior.pointerAxisModifiers.contains,
+        );
+    final delta = flip ? event.scrollDelta.dy : event.scrollDelta.dx;
+    final target = (position.pixels + delta).clamp(
+      position.minScrollExtent,
+      position.maxScrollExtent,
+    );
+    if (delta == 0 || target == position.pixels) return;
+    GestureBinding.instance.pointerSignalResolver.register(event, (event) {
+      final position = _position;
+      if (position == null || event is! PointerScrollEvent) return;
+      position.pointerScroll(
+        flip ? event.scrollDelta.dy : event.scrollDelta.dx,
+      );
+    });
+  }
+
+  // --- ScrollContext ---
+
+  @override
+  BuildContext? get notificationContext => mounted ? context : null;
+
+  @override
+  BuildContext get storageContext => context;
+
+  @override
+  TickerProvider get vsync => this;
+
+  @override
+  AxisDirection get axisDirection => AxisDirection.right;
+
+  @override
+  double get devicePixelRatio => _devicePixelRatio;
+
+  @override
+  void setIgnorePointer(bool value) {}
+
+  @override
+  void setCanDrag(bool value) {
+    if (value == _canDrag) return;
+    _canDrag = value;
+    if (!value) _dragCancel();
+  }
+
+  @override
+  void setSemanticsActions(Set<SemanticsAction> actions) =>
+      _viewport?.markNeedsSemanticsUpdate();
+
+  @override
+  void saveOffset(double offset) {}
+
+  @override
   void dispose() {
-    _setUpgrading(false);
+    _drag?.dispose();
+    _position?.dispose();
     _still.dispose();
     super.dispose();
   }
 }
 
 /// Whether a block scroller found in the last layout that its content
-/// overflows and gets its [Scrollable] in the next frame: a reveal or a
-/// find made now would not scroll it yet. Internal.
-bool get htmlBlockScrollersUpgrading =>
-    _HtmlBlockScrollerState._upgradingCount > 0;
+/// overflows and cannot scroll before the next frame: a reveal or a find
+/// made now would not scroll it yet. A scroller takes its scroll position
+/// in the layout that finds the overflow, so this is always false.
+/// Internal.
+bool get htmlBlockScrollersUpgrading => false;
 
 class _BlockScrollViewport extends SingleChildRenderObjectWidget {
   const _BlockScrollViewport({
-    super.key,
     required this.offset,
     required this.declaredWidth,
     required this.onOverflow,
+    required this.onPointer,
     super.child,
   });
 
   final ViewportOffset offset;
   final double? declaredWidth;
-  final VoidCallback onOverflow;
+  final ScrollPosition? Function() onOverflow;
+  final void Function(PointerEvent event) onPointer;
 
   @override
   RenderBlockScrollViewport createRenderObject(BuildContext context) =>
       RenderBlockScrollViewport(offset)
         ..declaredWidth = declaredWidth
-        ..onOverflow = onOverflow;
+        ..onOverflow = onOverflow
+        ..onPointer = onPointer;
 
   @override
   void updateRenderObject(
@@ -189,7 +335,8 @@ class _BlockScrollViewport extends SingleChildRenderObjectWidget {
     renderObject
       ..offset = offset
       ..declaredWidth = declaredWidth
-      ..onOverflow = onOverflow;
+      ..onOverflow = onOverflow
+      ..onPointer = onPointer;
   }
 }
 
@@ -228,8 +375,26 @@ class RenderBlockScrollViewport extends RenderBox
     super.detach();
   }
 
-  /// Called (during layout) when the content is wider than the box.
-  VoidCallback? onOverflow;
+  /// Called (during layout) when the content is wider than the box: the
+  /// scroll position the box takes from then on, if any.
+  ScrollPosition? Function()? onOverflow;
+
+  /// Receives the pointer events on the box while it scrolls (drags, wheel
+  /// and trackpad scrolling).
+  void Function(PointerEvent event)? onPointer;
+
+  @override
+  bool hitTestSelf(Offset position) =>
+      overflows && onPointer != null && _offset is ScrollPosition;
+
+  @override
+  void handleEvent(PointerEvent event, BoxHitTestEntry entry) {
+    if (event is PointerDownEvent ||
+        event is PointerSignalEvent ||
+        event is PointerPanZoomStartEvent) {
+      onPointer?.call(event);
+    }
+  }
 
   double? _declaredWidth;
 
@@ -340,7 +505,15 @@ class RenderBlockScrollViewport extends RenderBox
       child.layout(_childConstraints(constraints), parentUsesSize: true);
       size = _sizeFor(constraints, child.size);
       _maxScrollExtent = math.max(0, child.size.width - size.width);
-      if (_maxScrollExtent > 0) onOverflow?.call();
+      if (_maxScrollExtent > 0) {
+        // The box scrolls from this layout on: its position takes over.
+        final position = onOverflow?.call();
+        if (position != null && !identical(position, _offset)) {
+          if (attached) _offset.removeListener(_scrolled);
+          _offset = position;
+          if (attached) _offset.addListener(_scrolled);
+        }
+      }
     }
     _offset.applyViewportDimension(size.width);
     _offset.applyContentDimensions(0, _maxScrollExtent);
@@ -446,6 +619,38 @@ class RenderBlockScrollViewport extends RenderBox
       curve: curve,
     );
     super.showOnScreen(rect: shown, duration: duration, curve: curve);
+  }
+
+  @override
+  void describeSemanticsConfiguration(SemanticsConfiguration config) {
+    super.describeSemanticsConfiguration(config);
+    final position = _offset;
+    if (!overflows || position is! ScrollPosition || !position.hasPixels) {
+      return;
+    }
+    // As a `Scrollable`: a node that scrolls left and right a page at a
+    // time.
+    config
+      ..isSemanticBoundary = true
+      ..hasImplicitScrolling = true
+      ..scrollPosition = position.pixels
+      ..scrollExtentMin = position.minScrollExtent
+      ..scrollExtentMax = position.maxScrollExtent;
+    final page = size.width * 0.8;
+    if (position.pixels < position.maxScrollExtent) {
+      config.onScrollLeft = () => position.animateTo(
+        math.min(position.maxScrollExtent, position.pixels + page),
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeInOut,
+      );
+    }
+    if (position.pixels > position.minScrollExtent) {
+      config.onScrollRight = () => position.animateTo(
+        math.max(position.minScrollExtent, position.pixels - page),
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeInOut,
+      );
+    }
   }
 
   @override

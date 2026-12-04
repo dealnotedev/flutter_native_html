@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
+import 'package:flutter_native_html/src/rendering/layout/block_overflow_scroll.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _quote =
@@ -401,17 +402,18 @@ void main() {
     );
     await tester.pump();
     await tester.pump();
-    final scrollers = tester
-        .stateList<ScrollableState>(
-          find.descendant(
-            of: find.byType(SliverHtmlEmail),
-            matching: find.byType(Scrollable),
-          ),
-        )
-        .where((state) => state.position.axis == Axis.horizontal)
-        .toList();
+    final scrollers = [
+      for (final viewport in tester.renderObjectList<RenderBlockScrollViewport>(
+        find.descendant(
+          of: find.byType(SliverHtmlEmail),
+          matching: find.byType(HtmlBlockScroller),
+        ),
+      ))
+        if (viewport.overflows && viewport.offset is ScrollPosition)
+          viewport.offset as ScrollPosition,
+    ];
     expect(scrollers, hasLength(1));
-    expect(scrollers.single.position.maxScrollExtent, greaterThan(1000));
+    expect(scrollers.single.maxScrollExtent, greaterThan(1000));
     expect(_paragraphRect(tester, 'Before').width, 400);
   });
 

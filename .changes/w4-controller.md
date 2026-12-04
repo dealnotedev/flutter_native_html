@@ -22,3 +22,7 @@
 
 - `HtmlOverflowStrategy` has a new value, `scrollableBlocks`: exhaustive `switch`es over it need a new case.
 - Fragment links with a rendered target no longer reach `HtmlLinkCallbacks.onTap` or `onLinkTap` (see Changed); opt out with `followFragmentLinks: false`.
+
+### Fixed after integration
+
+- A block scroller of `scrollableBlocks` whose content overflows scrolls from the layout that finds the overflow: it takes a scroll position and handles drags (the `ScrollBehavior`'s devices and physics), wheel and trackpad scrolling and screen-reader scrolling itself, instead of being rebuilt in the next frame with a `Scrollable` around it. A message of 200 tables wider than the view settles in one frame at about 1.25x the time of `clip` (it took a second frame costing as much as the first, 2x in all). `isMessageLaidOut` no longer waits for scrollers to upgrade.

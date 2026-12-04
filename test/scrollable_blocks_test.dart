@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
+import 'package:flutter_native_html/src/rendering/layout/block_overflow_scroll.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 // HtmlOverflowStrategy.scrollableBlocks: the message is laid out at the
@@ -33,15 +34,27 @@ Widget _host(
   ),
 );
 
-/// The block scrollers of the view, outermost first.
-List<ScrollableState> _scrollers(WidgetTester tester) => tester
-    .stateList<ScrollableState>(
-      find.descendant(
-        of: find.byType(HtmlEmailView),
-        matching: find.byType(Scrollable),
-      ),
-    )
-    .toList();
+/// A block scroller of the view whose content overflows: its viewport and
+/// its scroll position.
+class _Scroller {
+  _Scroller(this.viewport);
+
+  final RenderBlockScrollViewport viewport;
+
+  ScrollPosition get position => viewport.offset as ScrollPosition;
+}
+
+/// The block scrollers of the view that scroll, outermost first.
+List<_Scroller> _scrollers(WidgetTester tester) => [
+  for (final viewport in tester.renderObjectList<RenderBlockScrollViewport>(
+    find.descendant(
+      of: find.byType(HtmlEmailView),
+      matching: find.byType(HtmlBlockScroller),
+    ),
+  ))
+    if (viewport.overflows && viewport.offset is ScrollPosition)
+      _Scroller(viewport),
+];
 
 Rect _paragraph(WidgetTester tester, String text) {
   for (final paragraph in tester.renderObjectList<RenderParagraph>(
@@ -100,7 +113,7 @@ void main() {
     final scrollers = _scrollers(tester);
     expect(scrollers, hasLength(1));
     expect(scrollers.single.position.maxScrollExtent, greaterThan(400));
-    final inner = scrollers.single.context.findRenderObject()! as RenderBox;
+    final inner = scrollers.single.viewport;
     expect(inner.size.width, lessThanOrEqualTo(375));
     expect(_paragraph(tester, 'wrapper text').right, lessThanOrEqualTo(375));
   });
@@ -225,7 +238,7 @@ void main() {
     final view = tester.getRect(find.byType(HtmlEmailView));
     expect(view.width, 375);
     final scroller = _scrollers(tester).single;
-    final box = scroller.context.findRenderObject()! as RenderBox;
+    final box = scroller.viewport;
     expect(box.size.width, lessThanOrEqualTo(375));
   });
 

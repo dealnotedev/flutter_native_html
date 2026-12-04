@@ -104,4 +104,57 @@ void main() {
       reason: 'clip $clip, scrollableBlocks $blocks',
     );
   });
+
+  testWidgets('block scrollers that overflow settle in one frame', (
+    tester,
+  ) async {
+    // 200 tables wider than the 375px view: each block scrolls. A
+    // scroller used to get its Scrollable in a second frame, which cost
+    // as much as the first (2x clip in all).
+    final html = [
+      for (var i = 0; i < 200; i++)
+        '<table width="800"><tr><td>Row $i</td><td>value $i</td></tr>'
+            '</table>',
+    ].join();
+    Future<Duration> time(HtmlOverflowStrategy overflow, int run) async {
+      await tester.pumpWidget(const SizedBox());
+      final watch = Stopwatch()..start();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SingleChildScrollView(
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: 375,
+                child: HtmlEmailView(
+                  html: '$html<p>run $run</p>',
+                  config: HtmlRenderConfig(overflow: overflow),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      // The frame after: nothing more to do.
+      await tester.pump();
+      watch.stop();
+      return watch.elapsed;
+    }
+
+    await time(HtmlOverflowStrategy.clip, 0);
+    await time(HtmlOverflowStrategy.scrollableBlocks, 0);
+    var clip = const Duration(days: 1);
+    var blocks = const Duration(days: 1);
+    for (var run = 1; run <= 3; run++) {
+      final a = await time(HtmlOverflowStrategy.clip, run);
+      final b = await time(HtmlOverflowStrategy.scrollableBlocks, run);
+      if (a < clip) clip = a;
+      if (b < blocks) blocks = b;
+    }
+    expect(
+      blocks.inMicroseconds,
+      lessThanOrEqualTo(clip.inMicroseconds * 1.4),
+      reason: 'clip $clip, scrollableBlocks $blocks',
+    );
+  });
 }
