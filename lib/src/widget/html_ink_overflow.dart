@@ -121,6 +121,14 @@ class RenderHtmlInkOverflowScope extends RenderProxyBox {
   @override
   bool hitTest(BoxHitTestResult result, {required Offset position}) {
     if (size.contains(position)) {
+      // Ink a box draws beyond one of its parents (a block link that
+      // negative margins pull past its parent's content box) is not
+      // reached through that parent: it is tested first, as it is drawn
+      // over the parent.
+      if (_hitUnreachable(result, position)) {
+        result.add(BoxHitTestEntry(this, position));
+        return true;
+      }
       return super.hitTest(result, position: position);
     }
     // Above or below the view: only the ink of a registered box, and never
@@ -146,6 +154,80 @@ class RenderHtmlInkOverflowScope extends RenderProxyBox {
         result.add(BoxHitTestEntry(this, position));
         return true;
       }
+    }
+    return false;
+  }
+}
+
+extension on RenderHtmlInkOverflowScope {
+  /// Hit tests the registered boxes whose ink covers [position] (in this
+  /// scope's coordinates) where the normal routing cannot reach it: a box
+  /// between them and this scope does not contain it.
+  bool _hitUnreachable(BoxHitTestResult result, Offset position) {
+    for (final source in _sources.toList().reversed) {
+      final rect = source.inkOverflowRect;
+      if (rect == null || !source.attached) continue;
+      final path = <RenderObject>[];
+      var below = false;
+      for (RenderObject? node = source; node != null; node = node.parent) {
+        if (identical(node, this)) {
+          below = true;
+          break;
+        }
+        path.add(node);
+      }
+      if (!below) continue;
+      final transform = source.getTransformTo(this);
+      if (!MatrixUtils.transformRect(transform, rect).contains(position)) {
+        continue;
+      }
+      // Reachable when every box on the way contains the position.
+      var reachable = true;
+      for (final node in path.skip(1)) {
+        if (node is! RenderBox || !node.hasSize) continue;
+        final local = MatrixUtils.transformPoint(
+          Matrix4.tryInvert(node.getTransformTo(this)) ?? Matrix4.identity(),
+          position,
+        );
+        if (!node.size.contains(local)) {
+          reachable = false;
+          break;
+        }
+      }
+      if (reachable) continue;
+      // A box on the way that takes no pointers keeps them from the ink.
+      if (path.any(
+        (node) =>
+            node is RenderIgnorePointer && node.ignoring ||
+            node is RenderAbsorbPointer && node.absorbing ||
+            node is RenderOffstage && node.offstage,
+      )) {
+        continue;
+      }
+      final inverse = Matrix4.tryInvert(transform);
+      if (inverse == null) continue;
+      final hit = result.addWithRawTransform(
+        transform: inverse,
+        position: position,
+        hitTest: (result, local) => source.hitTest(result, position: local),
+      );
+      if (!hit) continue;
+      // The boxes on the way take the hit too, innermost first, as the
+      // normal routing adds them: a link's listener among them reports it.
+      for (final node in path.skip(1)) {
+        if (node is! RenderBox) continue;
+        final inverse = Matrix4.tryInvert(node.getTransformTo(this));
+        if (inverse == null) continue;
+        result.addWithRawTransform(
+          transform: inverse,
+          position: position,
+          hitTest: (result, local) {
+            result.add(BoxHitTestEntry(node, local));
+            return true;
+          },
+        );
+      }
+      return true;
     }
     return false;
   }

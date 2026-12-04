@@ -120,6 +120,9 @@ class AnchorHandler extends HtmlElementHandler {
     // linked block image).
     final asBlock =
         display == CssDisplay.block ||
+        // A list-item link is a block box: its whole border box is the
+        // link, not only its text.
+        display == CssDisplay.listItem ||
         (isInlineBlock && fillsWidth) ||
         wrapsFullWidthTable ||
         (hasBlock && !isInlineBlock);

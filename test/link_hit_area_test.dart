@@ -212,6 +212,37 @@ void main() {
     expect(await _tapAt(tester, 80, y), isNull);
   });
 
+  testWidgets('a block link pulled past its parent by negative margins is hit '
+      'across its border box', (tester) async {
+    // Chrome: the link's box is 50–350 (the parent's content box 100–300
+    // widened by the -50px margins); elementFromPoint gives A at 55 and 345.
+    await _pump(
+      tester,
+      '<div style="padding:0 100px"><a href="https://example.com/n" '
+      'style="display:block;margin:0 -50px">btn</a></div>',
+    );
+    expect(_glyphs(tester, 'btn').left, 50);
+    expect(await _tapAt(tester, 55, 7), 'https://example.com/n');
+    expect(await _tapAt(tester, 70, 7), 'https://example.com/n');
+    expect(await _tapAt(tester, 345, 7), 'https://example.com/n');
+    expect(await _tapAt(tester, 20, 7), isNull);
+    expect(await _tapAt(tester, 380, 7), isNull);
+  });
+
+  testWidgets('a list-item link is hit across its border box', (tester) async {
+    // Chrome: the box is 50–350; elementFromPoint gives A at 345.
+    await _pump(
+      tester,
+      '<a href="https://example.com/li" '
+      'style="display:list-item;margin:0 50px;list-style:none">btn</a>',
+    );
+    expect(_glyphs(tester, 'btn').left, 50);
+    expect(await _tapAt(tester, 200, 7), 'https://example.com/li');
+    expect(await _tapAt(tester, 345, 7), 'https://example.com/li');
+    expect(await _tapAt(tester, 20, 7), isNull);
+    expect(await _tapAt(tester, 380, 7), isNull);
+  });
+
   testWidgets('a padded block link is hit across a child with margins', (
     tester,
   ) async {
