@@ -831,8 +831,11 @@ class _QuoteFoldState extends State<QuoteFold> {
     }
   }
 
+  /// The state the last build showed.
+  bool? _shown;
+
   void _changed() {
-    if (!mounted) return;
+    if (!mounted || _expanded == _shown) return;
     _requestContentIfNeeded();
     setState(() {});
   }
@@ -857,7 +860,7 @@ class _QuoteFoldState extends State<QuoteFold> {
 
   @override
   Widget build(BuildContext context) {
-    final expanded = _expanded;
+    final expanded = _shown = _expanded;
     final info = HtmlQuoteToggleInfo(
       section: widget.section,
       expanded: expanded,
