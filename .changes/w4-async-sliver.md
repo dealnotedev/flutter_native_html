@@ -73,8 +73,8 @@
   `HtmlEmailView` puts it, at any width, light or dark, with the same
   extent and the same copied text. Messages with floats, positioned boxes,
   negative margins, `fitToWidth` or `horizontalScroll`, fallback gutters
-  or an exhausted selector budget are one chunk built exactly like the
-  view. Built chunk widgets are remembered (LRU) and their link recognizers
+  that need the laid-out text to decide, or an exhausted selector budget
+  are one chunk built exactly like the view. Built chunk widgets are remembered (LRU) and their link recognizers
   disposed when they are dropped; `keepAlive: HtmlSliverKeepAlive.visited`
   keeps shown chunks laid out. A chunk holding part of the selection or the
   focus stays alive. `HtmlRenderConfig.zoom` and `onRenderReport` are not
@@ -153,3 +153,11 @@
   in the frame stays shown (no placeholder, no background job), and a
   message prepared in the background stays when preparation is turned off.
   A new message or a parse setting change prepares or parses as before.
+- `fallbackHorizontalPadding` no longer makes a sliver one chunk: when the
+  stylesheet decides the gutters alone (both sides of the content known,
+  as for text messages), they are sliver padding around the chunks,
+  painted in the canvas colour, exactly where `HtmlEmailView` puts them,
+  and the message stays lazy. Only gutters that need the laid-out text (a
+  fixed-width or spanning table) keep the message one chunk. The sliver's
+  gutter estimate is also made again for a new message, config or media
+  environment (it kept the first message's).

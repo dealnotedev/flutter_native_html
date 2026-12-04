@@ -51,9 +51,6 @@ enum HtmlSingleChunkReason {
   /// The overflow strategy is not `clip`.
   overflow,
 
-  /// Fallback gutters probe the whole laid-out message.
-  fallbackPadding,
-
   /// The body (or the root element) is hidden or not a frame.
   notAFrame,
 
@@ -246,9 +243,6 @@ final class HtmlRootChunkPlan {
     final config = session.config;
     if (config.overflow != HtmlOverflowStrategy.clip) {
       return HtmlRootChunkPlan.single(HtmlSingleChunkReason.overflow);
-    }
-    if (config.fallbackHorizontalPadding > 0) {
-      return HtmlRootChunkPlan.single(HtmlSingleChunkReason.fallbackPadding);
     }
     if (budgetExhausted) {
       return HtmlRootChunkPlan.single(HtmlSingleChunkReason.selectorBudget);

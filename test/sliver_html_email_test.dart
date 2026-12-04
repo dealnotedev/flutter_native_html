@@ -148,6 +148,47 @@ void main() {
     );
   });
 
+  testWidgets('fallback gutters are sliver padding around the chunks', (
+    tester,
+  ) async {
+    const config = HtmlRenderConfig(fallbackHorizontalPadding: 16);
+    final html = _paragraphs(2000);
+    final before = SliverHtmlEmail.debugChunkBuildCount;
+    await tester.pumpWidget(
+      _thread(SliverHtmlEmail(html: html, config: config), width: 400),
+    );
+    // Still built lazily.
+    expect(SliverHtmlEmail.debugLastPlanChunks, 2000);
+    expect(SliverHtmlEmail.debugChunkBuildCount - before, lessThan(60));
+    final sliver = tester.getTopLeft(
+      find.textContaining('Paragraph 1 ', findRichText: true),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Material(
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 400,
+              height: 600,
+              child: SingleChildScrollView(
+                child: HtmlEmailView(html: html, config: config),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    // Where the view puts the text: inside the same gutters.
+    expect(
+      tester.getTopLeft(
+        find.textContaining('Paragraph 1 ', findRichText: true),
+      ),
+      sliver,
+    );
+    expect(sliver.dx, 16);
+  });
+
   testWidgets('a width inside the @media interval reuses the plan; a '
       'breakpoint plans again', (tester) async {
     final html =

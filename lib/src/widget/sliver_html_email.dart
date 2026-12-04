@@ -59,9 +59,11 @@ enum HtmlSliverKeepAlive {
 /// very long message opens as fast as its first screen. Every line, image
 /// and box sits where `HtmlEmailView` would put it, at any width, and the
 /// total extent is the same. Messages that cannot be split (floats or
-/// positioned boxes, an `overflow` other than clip, fallback gutters,
-/// negative margins, a selector budget that ran out) are one chunk built
-/// exactly like `HtmlEmailView`.
+/// positioned boxes, an `overflow` other than clip, negative margins, a
+/// selector budget that ran out, fallback gutters that need the laid-out
+/// text to decide) are one chunk built exactly like `HtmlEmailView`.
+/// Fallback gutters the stylesheet decides alone are sliver padding around
+/// the chunks, painted in the canvas colour.
 ///
 /// A message that lies beyond the cache region neither parses nor plans:
 /// it reports [estimatedExtent] (or an estimate from the text length and
@@ -504,10 +506,16 @@ class _Plan {
     required this.session,
     required this.plan,
     required this.builder,
+    this.gutters = EdgeInsets.zero,
   });
 
   final int generation;
   double width;
+
+  /// The fallback gutters around the chunks (see
+  /// [HtmlRenderConfig.fallbackHorizontalPadding]); [width] is the width
+  /// inside them.
+  final EdgeInsets gutters;
   final HtmlMediaSignature media;
   final HtmlDocumentSession? session;
   final HtmlRootChunkPlan plan;
@@ -619,7 +627,6 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     bool widthDependent,
   })?
   _whole;
-  HtmlInsetsEstimator? _estimator;
 
   HtmlMemoryBudget get _budget =>
       widget.config.memoryBudget ?? const HtmlMemoryBudget();
@@ -916,13 +923,21 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
       builtMedia: previous?.media ?? _whole?.media,
     );
     final config = widget.config;
+    // Fallback gutters the stylesheet decides alone are sliver padding
+    // around the chunks; gutters that need the laid-out text (a side the
+    // estimate leaves open) need the whole message, as the view lays it
+    // out.
+    final gutters = config.overflow != HtmlOverflowStrategy.clip
+        ? null
+        : config.fallbackHorizontalPadding > 0
+        ? _gutters(document, reach.width)
+        : EdgeInsets.zero;
     Widget content;
-    if (config.overflow != HtmlOverflowStrategy.clip ||
-        config.fallbackHorizontalPadding > 0) {
+    if (gutters == null) {
       _dropPlan();
       content = _singleChunk(context);
     } else {
-      content = _chunked(context, reach.width);
+      content = _chunked(context, reach.width, gutters);
     }
     content = HtmlDocumentHostBuilders(config: config, child: content);
     return Directionality(
@@ -944,13 +959,7 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
       ),
     );
     if (config.fallbackHorizontalPadding > 0) {
-      final estimator = _estimator ??= HtmlInsetsEstimator(
-        inputs.document,
-        config: config,
-        textDirection: config.effectiveDocumentDirection,
-        brightness: inputs.brightness ?? Brightness.light,
-        media: _engine.media,
-      );
+      final estimator = _estimatorFor(inputs.document);
       body = HtmlFallbackHorizontalPadding(
         padding: config.fallbackHorizontalPadding,
         estimateInsets: estimator.gutterEstimate,
@@ -1026,11 +1035,14 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     }
   }
 
-  Widget _chunked(BuildContext context, double width) {
+  Widget _chunked(BuildContext context, double outer, EdgeInsets gutters) {
+    final width = math.max(0.0, outer - gutters.horizontal);
     final generation = _engine.generation;
     final media = _engine.signatureAt(width);
     final cached = _plan;
-    if (cached != null && cached.generation == generation) {
+    if (cached != null &&
+        cached.generation == generation &&
+        cached.gutters == gutters) {
       if (cached.width == width ||
           (!cached.widthDependent && media == cached.media)) {
         cached.width = width;
@@ -1040,7 +1052,7 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     _dropPlan();
     final task = developer.TimelineTask()..start('HtmlEmail plan');
     try {
-      return _newPlan(context, width, generation, media).content;
+      return _newPlan(context, width, generation, media, gutters).content;
     } finally {
       task.finish();
     }
@@ -1051,6 +1063,7 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     double width,
     int generation,
     HtmlMediaSignature media,
+    EdgeInsets gutters,
   ) {
     SliverHtmlEmail._planCount++;
     final session = _engine.openSession(context, width);
@@ -1080,6 +1093,7 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
       session: session,
       plan: chunks,
       builder: builder,
+      gutters: gutters,
     )..onLaidOut = () => _laidOut(plan);
     if (builder == null) {
       // One chunk: the whole message, exactly as the view builds it.
@@ -1100,23 +1114,89 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     plan.onMoved = _engine.images.visibility.markLayout;
     plan.content = DecoratedSliver(
       decoration: BoxDecoration(color: session.canvas),
-      sliver: SliverMainAxisGroup(
-        slivers: [
-          // The frame of the image offsets (HtmlImageLoading's decode and
-          // release distances): an empty box at the top of the message,
-          // moving with it.
-          SliverToBoxAdapter(
-            child: HtmlImageRoot(
-              scope: _engine.images,
-              child: const SizedBox.shrink(),
+      // The canvas is painted once, behind the gutters too.
+      sliver: _padded(
+        gutters,
+        SliverMainAxisGroup(
+          slivers: [
+            // The frame of the image offsets (HtmlImageLoading's decode and
+            // release distances): an empty box at the top of the message,
+            // moving with it.
+            SliverToBoxAdapter(
+              child: HtmlImageRoot(
+                scope: _engine.images,
+                child: const SizedBox.shrink(),
+              ),
             ),
-          ),
-          _ChunkList(delegate: _ChunkDelegate(this, plan), plan: plan),
-        ],
+            _ChunkList(delegate: _ChunkDelegate(this, plan), plan: plan),
+          ],
+        ),
       ),
     );
     _scheduleUsage();
     return plan;
+  }
+
+  static Widget _padded(EdgeInsets gutters, Widget sliver) =>
+      gutters == EdgeInsets.zero
+      ? sliver
+      : SliverPadding(padding: gutters, sliver: sliver);
+
+  /// The estimator of the fallback gutters and what it was made for.
+  (Object, HtmlInsetsEstimator)? _estimator;
+
+  /// The estimator of the fallback gutters of [document] under the current
+  /// config and inputs; another message, config, appearance or media
+  /// environment makes a new one.
+  HtmlInsetsEstimator _estimatorFor(ParsedEmail document) {
+    final config = widget.config;
+    final inputs = _engine.inputs!;
+    final key = (document, config, inputs.brightness, _engine.media);
+    final known = _estimator;
+    if (known != null && known.$1 == key) return known.$2;
+    final estimator = HtmlInsetsEstimator(
+      document,
+      config: config,
+      textDirection: config.effectiveDocumentDirection,
+      brightness: inputs.brightness ?? Brightness.light,
+      media: _engine.media,
+    );
+    _estimator = (key, estimator);
+    return estimator;
+  }
+
+  /// The fallback gutters of [document] in a sliver [width] px wide, as
+  /// `HtmlEmailView` decides them, when the stylesheet decides them alone
+  /// (both sides of the content are known at the widths tried); null when
+  /// a side needs the laid-out text.
+  EdgeInsets? _gutters(ParsedEmail document, double width) {
+    final config = widget.config;
+    final gutter = config.fallbackHorizontalPadding;
+    if (!width.isFinite || width <= 2 * gutter) return EdgeInsets.zero;
+    final estimator = _estimatorFor(document);
+    EdgeInsets? missing(double width) {
+      final insets = estimator.gutterEstimate(width);
+      if (!insets.hasContent) return EdgeInsets.zero;
+      final left = insets.left;
+      final right = insets.right;
+      if (left == null || right == null) return null;
+      return EdgeInsets.only(
+        left: left <= 0.5 ? gutter : 0,
+        right: right <= 0.5 ? gutter : 0,
+      );
+    }
+
+    final first = missing(width);
+    if (first == null || first == EdgeInsets.zero) return first;
+    final still = missing(width - first.horizontal);
+    if (still == null) return null;
+    // Narrowing the viewport can activate responsive author spacing: the
+    // message then keeps its width (see HtmlFallbackHorizontalPadding).
+    if (first.left > 0 && still.left == 0 ||
+        first.right > 0 && still.right == 0) {
+      return EdgeInsets.zero;
+    }
+    return first;
   }
 
   /// Completes the cascade of [session] in document order into a private
