@@ -169,6 +169,16 @@ class SliverHtmlEmail extends StatefulWidget {
   static int get debugLastPlanChunks => _lastPlanChunks;
   static int _lastPlanChunks = 0;
 
+  /// The link recognizers [state] holds (for built chunks and its plan).
+  @visibleForTesting
+  static int debugRecognizerCount(State<SliverHtmlEmail> state) =>
+      (state as _SliverHtmlEmailState)._debugRecognizerCount;
+
+  /// The memory usage of [state] now.
+  @visibleForTesting
+  static HtmlMemoryUsage debugUsageOf(State<SliverHtmlEmail> state) =>
+      (state as _SliverHtmlEmailState).debugUsage;
+
   @override
   State<SliverHtmlEmail> createState() => _SliverHtmlEmailState();
 }
@@ -195,16 +205,59 @@ class _Plan {
   final HtmlRootChunkBuilder? builder;
   late Widget content;
 
-  /// Built chunk widgets, least recently used first.
-  final cache = <int, Widget>{};
+  /// Built chunks, least recently used first: their widgets, or null for
+  /// a leaf built only for the gap of the chunk after it.
+  final cache = <int, Widget?>{};
 
   /// Chunks inflated now.
   final mounted = <int>{};
+
+  /// The first and last chunk the list laid out last (kept-alive chunks
+  /// aside).
+  int? firstLaidOut;
+
+  /// See [firstLaidOut].
+  int? lastLaidOut;
+
+  /// Called after the list laid the chunks out.
+  VoidCallback? onLaidOut;
 
   /// Laid-out extents of the chunks, for estimates.
   final extents = <int, double>{};
 
   bool get widthDependent => session?.widthDependent ?? true;
+
+  /// The estimated extent of chunk [index]: its laid-out extent, or its
+  /// content's share of the laid-out chunks' extent.
+  double estimateOf(int index) {
+    final known = extents[index];
+    if (known != null) return known;
+    return (plan.leaves[index].weight + 1) * _perWeight;
+  }
+
+  double get _perWeight {
+    if (extents.isEmpty) return 1;
+    var extent = 0.0;
+    var weight = 0;
+    for (final MapEntry(key: index, value: value) in extents.entries) {
+      extent += value;
+      weight += plan.leaves[index].weight + 1;
+    }
+    return extent / weight;
+  }
+
+  /// The chunk estimated at [offset] and its estimated start.
+  (int, double) chunkAt(double offset) {
+    final per = _perWeight;
+    var start = 0.0;
+    final count = plan.leaves.length;
+    for (var i = 0; i < count; i++) {
+      final extent = extents[i] ?? (plan.leaves[i].weight + 1) * per;
+      if (start + extent > offset || i == count - 1) return (i, start);
+      start += extent;
+    }
+    return (0, 0);
+  }
 }
 
 class _SliverHtmlEmailState extends State<SliverHtmlEmail>
@@ -369,10 +422,31 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
   Widget build(BuildContext context) => _DeferredMessage(
     estimate: _estimate,
     epoch: () => _epoch,
+    inputs: _widgetInputs,
     builder: _layout,
   );
 
+  /// What the layout callback reads from the widget: a different value
+  /// runs it again.
+  Object get _widgetInputs => (
+    widget.config,
+    widget.html,
+    widget.prepared,
+    widget.future,
+    widget.keepAlive,
+    widget.estimatedExtent,
+    _epoch,
+  );
+
+  /// The widget inputs and reach of the last layout callback.
+  (Object, _Reach)? _lastCallback;
+
   Widget _layout(BuildContext context, _Reach reach) {
+    // The same inputs and reach again: something the message read through
+    // the layout context (a handler's inherited lookup) changed.
+    final callback = (_widgetInputs, reach);
+    if (callback == _lastCallback) _engine.invalidate();
+    _lastCallback = callback;
     if (!reach.prepare) return const _Nothing();
     final document = _document(context, reach.width);
     if (!reach.reached) return const _Nothing();
@@ -558,17 +632,18 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     _engine.finishSession(session);
     final builder = chunks.chunked
         ? (HtmlRootChunkBuilder(chunks, session.tree.session)
-            ..onLeafBuilt = (_) => _chunkBuilt())
+            ..onLeafBuilt = _leafBuilt)
         : null;
     SliverHtmlEmail._lastPlanChunks = chunks.length;
-    final plan = _plan = _Plan(
+    late final _Plan plan;
+    plan = _plan = _Plan(
       generation: generation,
       width: width,
       media: media,
       session: session,
       plan: chunks,
       builder: builder,
-    );
+    )..onLaidOut = () => _laidOut(plan);
     if (builder == null) {
       // One chunk: the whole message, exactly as the view builds it.
       plan.content = _singleChunk(context);
@@ -585,10 +660,7 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     }
     plan.content = DecoratedSliver(
       decoration: BoxDecoration(color: session.canvas),
-      sliver: _ChunkList(
-        delegate: _ChunkDelegate(this, plan),
-        extents: plan.extents,
-      ),
+      sliver: _ChunkList(delegate: _ChunkDelegate(this, plan), plan: plan),
     );
     _scheduleUsage();
     return plan;
@@ -633,7 +705,14 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     return true;
   }
 
-  void _chunkBuilt() => SliverHtmlEmail._chunkBuildCount++;
+  void _leafBuilt(int index) {
+    SliverHtmlEmail._chunkBuildCount++;
+    final plan = _plan;
+    // Remembered (and released) like the chunks shown.
+    if (plan != null && !plan.cache.containsKey(index)) {
+      plan.cache[index] = null;
+    }
+  }
 
   void _evict(_Plan plan, int index) {
     plan.cache.remove(index);
@@ -659,17 +738,23 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     } finally {
       task.finish();
     }
+    plan.cache.remove(index);
     plan.cache[index] = built;
-    final limit = _budget.maxCachedChunks;
-    if (plan.cache.length > limit) {
-      for (final old in List.of(plan.cache.keys)) {
-        if (plan.cache.length <= limit) break;
-        if (old == index || plan.mounted.contains(old)) continue;
-        _evict(plan, old);
-      }
-    }
+    _trim(plan, keep: index);
     _scheduleUsage();
     return built;
+  }
+
+  /// Over the budget, the least recently used chunks that are not shown
+  /// (other than [keep]) go, their link recognizers with them.
+  void _trim(_Plan plan, {int? keep}) {
+    final limit = _budget.maxCachedChunks;
+    if (plan.cache.length <= limit) return;
+    for (final old in List.of(plan.cache.keys)) {
+      if (plan.cache.length <= limit) break;
+      if (old == keep || plan.mounted.contains(old)) continue;
+      _evict(plan, old);
+    }
   }
 
   // --- Keep-alive ---
@@ -677,26 +762,50 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
   final _visited = <_ChunkViewState>{};
   final _selections = <int, _ChunkSelectionDelegate>{};
 
-  /// A visited chunk asks to stay alive; the ones farthest from [state]
-  /// are released when over the budget.
+  /// A shown chunk stays alive with [HtmlSliverKeepAlive.visited]; the
+  /// budget is applied after the frame ([_limitAlive]).
   bool _admitVisited(_ChunkViewState state) {
     if (widget.keepAlive != HtmlSliverKeepAlive.visited) return false;
     _visited.add(state);
-    final max = _budget.maxAliveChunks;
-    while (_visited.length > max) {
-      _ChunkViewState? farthest;
-      for (final other in _visited) {
-        if (farthest == null ||
-            (other.index - state.index).abs() >
-                (farthest.index - state.index).abs()) {
-          farthest = other;
-        }
-      }
-      _visited.remove(farthest);
-      farthest!.releaseVisited();
-      if (identical(farthest, state)) return false;
-    }
     return true;
+  }
+
+  bool _limitScheduled = false;
+
+  /// The list laid out [plan]'s chunks: after the frame, the visited chunks
+  /// kept alive outside the laid-out range beyond
+  /// `HtmlMemoryBudget.maxAliveChunks` are released, farthest first.
+  void _laidOut(_Plan plan) {
+    if (_limitScheduled || _visited.isEmpty) return;
+    _limitScheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _limitScheduled = false;
+      if (!mounted || !identical(plan, _plan)) return;
+      _limitAlive(plan);
+    });
+  }
+
+  void _limitAlive(_Plan plan) {
+    final first = plan.firstLaidOut;
+    final last = plan.lastLaidOut;
+    if (first == null || last == null) return;
+    int distance(_ChunkViewState state) => state.index < first
+        ? first - state.index
+        : state.index > last
+        ? state.index - last
+        : 0;
+    final offscreen = [
+      for (final state in _visited)
+        if (distance(state) > 0) state,
+    ]..sort((a, b) => distance(b).compareTo(distance(a)));
+    var extra = offscreen.length - _budget.maxAliveChunks;
+    for (final state in offscreen) {
+      if (extra <= 0) break;
+      _visited.remove(state);
+      // After the frame: the keep-alive may change now.
+      state.releaseVisitedNow();
+      extra--;
+    }
   }
 
   void _mountedChunk(_Plan plan, int index, bool mounted) {
@@ -704,6 +813,7 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
       plan.mounted.add(index);
     } else {
       plan.mounted.remove(index);
+      if (identical(plan, _plan)) _trim(plan);
     }
     _scheduleUsage();
   }
@@ -712,6 +822,9 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
 
   HtmlMemoryUsage? _usage;
   bool _usageScheduled = false;
+
+  int get _debugRecognizerCount =>
+      (_plan?.builder?.recognizers.length ?? 0) + _engine.debugRecognizerCount;
 
   HtmlMemoryUsage get debugUsage {
     final plan = _plan;
@@ -788,52 +901,82 @@ class _ChunkDelegate extends SliverChildBuilderDelegate {
     final leaves = plan.plan.leaves;
     if (leaves.isEmpty) return null;
     // The laid-out chunks, and the others in proportion to their content.
-    var knownExtent = 0.0;
-    var knownWeight = 0;
-    for (final MapEntry(key: index, value: extent) in plan.extents.entries) {
-      knownExtent += extent;
-      knownWeight += leaves[index].weight + 1;
-    }
-    final perWeight = knownWeight == 0 ? 1.0 : knownExtent / knownWeight;
     var total = trailingScrollOffset;
     for (var i = lastIndex + 1; i < leaves.length; i++) {
-      total += plan.extents[i] ?? (leaves[i].weight + 1) * perWeight;
+      total += plan.estimateOf(i);
     }
     return total;
   }
 }
 
-/// A [SliverList] that remembers the extents of its laid-out chunks.
+/// A [SliverList] that remembers the extents of its laid-out chunks and
+/// jumps: a scroll offset far from the chunks laid out starts at the chunk
+/// estimated there instead of building every chunk in between.
 class _ChunkList extends SliverList {
-  const _ChunkList({required super.delegate, required this.extents});
+  const _ChunkList({required super.delegate, required this.plan});
 
-  final Map<int, double> extents;
+  final _Plan plan;
 
   @override
   RenderSliverList createRenderObject(BuildContext context) {
     final element = context as SliverMultiBoxAdaptorElement;
-    return _RenderChunkList(childManager: element, extents: extents);
+    return _RenderChunkList(childManager: element, plan: plan);
   }
 
   @override
   void updateRenderObject(BuildContext context, _RenderChunkList renderObject) {
-    renderObject.extents = extents;
+    renderObject.plan = plan;
   }
 }
 
 class _RenderChunkList extends RenderSliverList {
-  _RenderChunkList({required super.childManager, required this.extents});
+  _RenderChunkList({required super.childManager, required this.plan});
 
-  Map<int, double> extents;
+  _Plan plan;
 
   @override
   void performLayout() {
+    _jumpIfFar();
     super.performLayout();
     var child = firstChild;
     while (child != null) {
-      extents[indexOf(child)] = paintExtentOf(child);
+      if (child.hasSize) plan.extents[indexOf(child)] = paintExtentOf(child);
       child = childAfter(child);
     }
+    plan
+      ..firstLaidOut = firstChild == null ? null : indexOf(firstChild!)
+      ..lastLaidOut = lastChild == null ? null : indexOf(lastChild!)
+      ..onLaidOut?.call();
+  }
+
+  /// Starts at the chunk estimated at the scroll offset when it is more
+  /// than a viewport away from the chunks laid out.
+  void _jumpIfFar() {
+    final c = constraints;
+    final count = plan.plan.length;
+    if (count < 2) return;
+    final target = math.max(0.0, c.scrollOffset + c.cacheOrigin);
+    final far = c.viewportMainAxisExtent + c.remainingCacheExtent;
+    var children = 0;
+    final first = firstChild;
+    if (first != null) {
+      final last = lastChild!;
+      final start = childScrollOffset(first);
+      final end = childScrollOffset(last);
+      if (start == null || end == null || !last.hasSize) return;
+      if (target <= end + paintExtentOf(last) + far && target + far >= start) {
+        return;
+      }
+      for (var child = first; ; child = childAfter(child)!) {
+        children++;
+        if (identical(child, last)) break;
+      }
+    } else if (target <= far) {
+      return;
+    }
+    final (index, offset) = plan.chunkAt(target);
+    if (children > 0) collectGarbage(children, 0);
+    addInitialChild(index: index, layoutOffset: offset);
   }
 }
 
@@ -879,7 +1022,10 @@ class _ChunkViewState extends State<_ChunkView>
     super.dispose();
   }
 
-  void releaseVisited() {
+  /// Stops keeping this chunk alive for having been shown. Called after
+  /// the frame: chunks are admitted while the list lays its children out,
+  /// and a keep-alive must not flip back within that frame.
+  void releaseVisitedNow() {
     if (!_visited) return;
     _visited = false;
     if (mounted) updateKeepAlive();
@@ -1044,11 +1190,20 @@ class _DeferredMessage extends AbstractLayoutBuilder<_Reach> {
   const _DeferredMessage({
     required this.estimate,
     required this.epoch,
+    required this.inputs,
     required this.builder,
   });
 
   final double Function(double width) estimate;
   final int Function() epoch;
+
+  /// The widget's inputs: the callback runs again only when they change
+  /// (or the reach, or a dependency of the layout context).
+  final Object inputs;
+
+  @override
+  bool updateShouldRebuild(_DeferredMessage oldWidget) =>
+      oldWidget.inputs != inputs;
 
   @override
   final Widget Function(BuildContext context, _Reach reach) builder;
