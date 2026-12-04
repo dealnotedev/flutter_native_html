@@ -383,6 +383,20 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
   /// Whether the zoom controller re-evaluates the images' visibility.
   bool _zoomListened = false;
 
+  // A view taken out of the tree (a host switching screens) lets its
+  // controller go at once, so the next view can take it in the same frame.
+  @override
+  void deactivate() {
+    widget.controller?.detach(this);
+    super.deactivate();
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    _attachController(widget.controller);
+  }
+
   @override
   void dispose() {
     widget.controller?.detach(this);
