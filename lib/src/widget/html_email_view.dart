@@ -1204,7 +1204,11 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
     // (a bare `WidgetsApp.builder`) gets a non-selectable message.
     if (!selection.enabled || Overlay.maybeOf(context) == null) return child;
     // Copied text keeps the message's paragraphs, rows and cells apart.
-    child = HtmlSelectionStructure(key: _selectionStructureKey, child: child);
+    child = HtmlSelectionStructure(
+      key: _selectionStructureKey,
+      trimsFinalLineBreak: true,
+      child: child,
+    );
     final onChanged = selection.onSelectionChanged == null
         ? null
         : _selectionChanged;

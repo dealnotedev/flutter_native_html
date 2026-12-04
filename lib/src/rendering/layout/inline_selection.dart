@@ -20,10 +20,19 @@ import '../text_wrapping.dart';
 /// as nothing (hidden text, the spaces that widen a tab).
 class HtmlSelectionStructure extends StatefulWidget {
   /// Structures the text copied from [child].
-  const HtmlSelectionStructure({super.key, required this.child});
+  const HtmlSelectionStructure({
+    super.key,
+    this.trimsFinalLineBreak = false,
+    required this.child,
+  });
 
   /// The selectable content.
   final Widget child;
+
+  /// Whether a copy drops the line break that ends its last line (the
+  /// root of a message: a copy ends with its last line's text, as the
+  /// lines of a message are joined, not terminated).
+  final bool trimsFinalLineBreak;
 
   /// The structured text currently selected below the
   /// [HtmlSelectionStructure] with [key] (what a copy gives); null when
@@ -39,7 +48,14 @@ class HtmlSelectionStructure extends StatefulWidget {
 }
 
 class _HtmlSelectionStructureState extends State<HtmlSelectionStructure> {
-  final _delegate = HtmlSelectionDelegate();
+  late final _delegate = HtmlSelectionDelegate()
+    ..trimsFinalLineBreak = widget.trimsFinalLineBreak;
+
+  @override
+  void didUpdateWidget(HtmlSelectionStructure oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _delegate.trimsFinalLineBreak = widget.trimsFinalLineBreak;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -56,6 +72,9 @@ class _HtmlSelectionStructureState extends State<HtmlSelectionStructure> {
 
 /// The selection delegate of [HtmlSelectionStructure].
 class HtmlSelectionDelegate extends StaticSelectionContainerDelegate {
+  /// See [HtmlSelectionStructure.trimsFinalLineBreak].
+  bool trimsFinalLineBreak = false;
+
   /// Whether a selectable was added; the base class takes it in only after
   /// the frame.
   bool _hasAdditions = false;
@@ -114,7 +133,13 @@ class HtmlSelectionDelegate extends StaticSelectionContainerDelegate {
       previousText = text;
     }
     if (!any) return null;
-    return SelectedContent(plainText: buffer.toString());
+    var text = buffer.toString();
+    // The last line's own line break (a final `<br>`, a final blank line's
+    // break) terminates nothing in a copy.
+    if (trimsFinalLineBreak && text.endsWith('\n')) {
+      text = text.substring(0, text.length - 1);
+    }
+    return SelectedContent(plainText: text);
   }
 
   /// What separates the text of [before] from the text of [after] that
@@ -157,10 +182,38 @@ class HtmlSelectionDelegate extends StaticSelectionContainerDelegate {
     if (overlap > shorter / 2 && b.left >= a.right - 1) return '\t';
     if (b.top >= a.bottom - 1 &&
         b.top - a.bottom - selectionGapBetween(scope, a.bottom, b.top) >=
-            a.height / 2 - 0.01) {
+            _lastLineHeight(before, beforeTransform, a) / 2 - 0.01) {
       return '\n\n';
     }
     return '\n';
+  }
+
+  /// The height of the last selected line of [before] (whose last box is
+  /// [box] globally): a gap of half a line is a blank line. A selectable
+  /// that is a container reports one box for all its lines, so the line
+  /// comes from its selection edge that is lowest; without one, [box].
+  static double _lastLineHeight(
+    Selectable before,
+    Matrix4 transform,
+    Rect box,
+  ) {
+    final geometry = before.value;
+    SelectionPoint? lowest;
+    for (final point in [
+      geometry.startSelectionPoint,
+      geometry.endSelectionPoint,
+    ]) {
+      if (point == null || point.lineHeight <= 0) continue;
+      if (lowest == null || point.localPosition.dy > lowest.localPosition.dy) {
+        lowest = point;
+      }
+    }
+    if (lowest == null) return box.height;
+    final line = MatrixUtils.transformRect(
+      transform,
+      Rect.fromLTWH(0, 0, 0, lowest.lineHeight),
+    ).height;
+    return line > 0 && line < box.height ? line : box.height;
   }
 }
 

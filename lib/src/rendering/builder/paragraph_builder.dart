@@ -8,6 +8,7 @@ import '../layout/inline_text_indent.dart';
 import '../layout/inline_vertical_align.dart';
 import '../link_gestures.dart';
 import '../layout/paragraph_min_width.dart';
+import '../layout/final_line_break_trim.dart';
 import '../layout/tab_stops.dart';
 import '../text_wrapping.dart';
 import 'build_session.dart';
@@ -212,6 +213,15 @@ class ParagraphAssembler {
       textHeightBehavior: TextHeightBehavior(leadingDistribution: distribution),
       style: baseStyle,
     );
+    // Preserved white space keeps the text's final forced break (a `<br>`
+    // ending the block, `<div><br></div>`, a final line feed), which
+    // copies as one, but the empty line after it is not laid out: a block
+    // ends with its last line of text, as in a browser.
+    if (preserveWs &&
+        breakCount == 0 &&
+        source.toPlainText(includeSemanticsLabels: false).endsWith('\n')) {
+      paragraph = FinalLineBreakTrim(child: paragraph);
+    }
     // Boxes aligned with the line box (`vertical-align: top | bottom`).
     if (spans.any(_hasLineRelativeBox)) {
       paragraph = CssLineRelativeBoxes(child: paragraph);

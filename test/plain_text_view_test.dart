@@ -161,6 +161,71 @@ const _message =
     'Example Inc.';
 
 void main() {
+  group('blank lines', () {
+    double top(WidgetTester tester, String text) =>
+        _paragraph(tester, text).localToGlobal(Offset.zero).dy;
+
+    testWidgets('a blank line at a chunk boundary is one line tall', (
+      tester,
+    ) async {
+      await _show(
+        tester,
+        'Thanks!\n\nOn Mon, Ann wrote:\n> Lunch?\n\n-- \nBob',
+      );
+      // 14px lines: Thanks!, a blank line, the attribution, the quote, a
+      // blank line, the signature.
+      expect(top(tester, 'On Mon'), 28);
+      expect(top(tester, 'Lunch?'), 42);
+      expect(top(tester, '-- '), 70);
+      await _show(tester, 'first\n\n> quoted');
+      expect(top(tester, 'quoted'), 28);
+      // Within one chunk too: three lines.
+      await _show(tester, 'first\n\nsecond');
+      expect(tester.getSize(find.byType(HtmlEmailView)).height, 42);
+    });
+
+    testWidgets('a <br> ending a pre-wrap block starts no line', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _app(
+          const HtmlEmailView(
+            html:
+                '<div style="white-space:pre-wrap"><div>a</div><div><br></div>'
+                '<div>b</div><div>c<br></div><div>d</div></div>',
+          ),
+        ),
+      );
+      await tester.pump();
+      // Chrome: b one blank line below a; d right below c.
+      expect(top(tester, 'b'), 28);
+      expect(top(tester, 'd') - top(tester, 'c'), 14);
+    });
+
+    testWidgets('trailing blank lines copy as the decoded text', (
+      tester,
+    ) async {
+      await _show(tester, 'a\nb\n\n\n');
+      expect(await _copyAll(tester), 'a\nb\n\n');
+      await _show(tester, '\n\na');
+      expect(await _copyAll(tester), '\n\na');
+    });
+
+    testWidgets('a blank line after a paragraph of several lines copies', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _app(
+          const HtmlEmailView(
+            html: '<div>a<br><br>b</div><div><br></div><div>c</div>',
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(await _copyAll(tester), 'a\n\nb\n\nc');
+    });
+  });
+
   group('copy', () {
     testWidgets('a select-all copy is the decoded text', (tester) async {
       await _show(tester, _message);

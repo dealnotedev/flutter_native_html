@@ -17,3 +17,8 @@
   - Dark mode: the body declares `color-scheme: light dark`, so a dark host (or `HtmlEmailColorMode.dark`) shows it on `darkBackgroundColor` with light text, the dark bar palette and readable links, reported as `HtmlEmailColorTreatment.authorDark`; `HtmlEmailColorMode.original` and light hosts show the light palette on white.
   - With `quotedText`, plain-text bodies fold their exact sections: a quote with its "On … wrote:" line, everything after an `-----Original Message-----`, underscore-rule or forward separator, and the signature. `Thanks!\n\nOn … wrote:\n> …` shows `Thanks!` and a toggle.
   - The text is converted once per text, format, style and parse limits: an equal widget rebuilt by its parent neither converts nor builds the message again. One view can switch between HTML, a prepared document and plain text; each switch starts a new message (zoom, colour decision and the view's own fold state reset).
+
+### Fixed after integration
+
+- In `white-space: pre-wrap` and `pre` blocks, a final forced break (a `<br>` ending a block, `<div><br></div>`, a final line feed) no longer starts an extra empty line: the block ends with its last line of text, as in Chrome. Blank lines between the chunks of a plain-text body are one line tall again, and the text after them moves up accordingly. The copied text still keeps the break.
+- A select-all copy of a message no longer ends with the line break of its last line (a plain-text body ending in blank lines copies exactly), and a blank line after a paragraph of several lines copies as a blank line.
