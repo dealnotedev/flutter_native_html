@@ -263,6 +263,24 @@ void main() {
     expect(find.byType(RawImage), findsOneWidget);
   });
 
+  testWidgets('includeTrackers fetches hidden trackers too', (tester) async {
+    const html =
+        '<p>text</p><img src="https://example.com/px.png" width="1" '
+        'height="1"><img src="https://example.com/hidden.png" width="100" '
+        'height="50" style="visibility:hidden">';
+    const config = HtmlRenderConfig(imageResolver: FakeRemoteResolver());
+    await tester.pumpWidget(
+      _host(html, config: config, controller: controller),
+    );
+    await tester.pump();
+    controller.loadRemoteImages(includeTrackers: true);
+    await tester.pump();
+    await tester.pump();
+    expect(CountingImageProvider.loads['https://example.com/px.png'], 1);
+    expect(CountingImageProvider.loads['https://example.com/hidden.png'], 1);
+    expect(find.byType(RawImage), findsNothing);
+  });
+
   testWidgets('consent survives a width rebuild, not a new message', (
     tester,
   ) async {

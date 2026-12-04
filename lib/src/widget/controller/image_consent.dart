@@ -115,7 +115,7 @@ class HtmlImageConsent extends ChangeNotifier implements ValueListenable<bool> {
     notifyListeners();
   }
 
-  /// Fetches the tracking pixel [request] (resolved as an image of no
+  /// Fetches the tracking pixel [request] (resolved as a visible image of no
   /// declared size, so the policy's tracker rule lets it through) and
   /// drops it once it arrives.
   void _fetchTracker(HtmlImageRequest request) {
@@ -127,7 +127,9 @@ class HtmlImageConsent extends ChangeNotifier implements ValueListenable<bool> {
         kind: request.kind,
         tag: request.tag,
         attributes: request.attributes,
-        isHidden: request.isHidden,
+        // Neither its size nor its visibility: either would make the
+        // policy skip it as a tracker again.
+        isHidden: false,
         documentBaseUri: request.documentBaseUri,
       ),
     );
