@@ -106,21 +106,17 @@ void main() {
     await tester.pump();
     final viewport = _scrollers(tester).single.viewport;
     // The block's own indicator, inside its viewport (the message's list
-    // has one of its own around the view).
+    // has one of its own around the view), built the first time the block
+    // is scrolled past an edge.
     final indicator = find.descendant(
       of: find.byWidgetPredicate(
         (widget) => widget.runtimeType.toString() == '_BlockScrollViewport',
       ),
       matching: find.byType(StretchingOverscrollIndicator),
     );
-    expect(indicator, findsOneWidget);
-    expect(
-      find.descendant(
-        of: find.byType(HtmlEmailView),
-        matching: find.byType(StretchingOverscrollIndicator),
-      ),
-      findsOneWidget,
-    );
+    expect(indicator, findsNothing);
+    final content = find.text('$longLine', findRichText: true);
+    final paragraph = tester.renderObject(content);
     double stretch() => tester
         .widget<Transform>(
           find
@@ -129,13 +125,26 @@ void main() {
         )
         .transform
         .getMaxScaleOnAxis();
-    expect(stretch(), 1);
     final start = MatrixUtils.transformPoint(
       viewport.getTransformTo(null),
       const Offset(50, 5),
     );
     final gesture = await tester.startGesture(start);
+    // The first move wins the drag, the second scrolls past the start.
     await gesture.moveBy(const Offset(40, 0));
+    await tester.pump();
+    await gesture.moveBy(const Offset(40, 0));
+    await tester.pump();
+    expect(indicator, findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(HtmlEmailView),
+        matching: find.byType(StretchingOverscrollIndicator),
+      ),
+      findsOneWidget,
+    );
+    // The content kept its render objects.
+    expect(tester.renderObject(content), same(paragraph));
     await gesture.moveBy(const Offset(40, 0));
     await tester.pump(const Duration(milliseconds: 50));
     expect(stretch(), greaterThan(1));

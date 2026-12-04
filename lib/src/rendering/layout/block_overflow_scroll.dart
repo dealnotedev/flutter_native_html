@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart' show HardwareKeyboard;
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
@@ -133,10 +134,10 @@ class _HtmlBlockScrollerState extends State<HtmlBlockScroller>
     if (existing != null) return existing;
     final physics = _physics;
     if (physics == null) return null;
-    return _position = ScrollPositionWithSingleContext(
+    return _position = _BlockScrollPosition(
       physics: physics,
       context: this,
-      debugLabel: 'HtmlBlockScroller',
+      onOverscroll: _overscrolledOnce,
     );
   }
 
@@ -149,11 +150,11 @@ class _HtmlBlockScrollerState extends State<HtmlBlockScroller>
     if (old != null && _physics.runtimeType != physics.runtimeType) {
       // As `Scrollable` does: a new position with the new physics takes
       // over from the old one.
-      _position = ScrollPositionWithSingleContext(
+      _position = _BlockScrollPosition(
         physics: physics,
         context: this,
         oldPosition: old,
-        debugLabel: 'HtmlBlockScroller',
+        onOverscroll: _overscrolledOnce,
       );
       WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
     }
@@ -168,23 +169,53 @@ class _HtmlBlockScrollerState extends State<HtmlBlockScroller>
   /// overscroll indicator, which listens for them.
   BuildContext? _notificationContext;
 
+  /// Keeps the content (its elements and render objects) when the
+  /// overscroll indicator is put around it.
+  final _contentKey = GlobalKey();
+
+  /// Whether the content was scrolled past an edge: from then on the
+  /// ambient `ScrollBehavior`'s overscroll indicator is built around it.
+  bool _overscrolled = false;
+
+  /// Called when the position scrolls past an edge for the first time.
+  void _overscrolledOnce() {
+    if (_overscrolled || !mounted) return;
+    void show() {
+      if (mounted && !_overscrolled) setState(() => _overscrolled = true);
+    }
+
+    // A ballistic overscroll can come in a frame's callbacks; a drag
+    // comes between frames.
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) => show());
+    } else {
+      show();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    Widget content = Builder(
-      builder: (context) {
-        _notificationContext = context;
-        return widget.child;
-      },
+    Widget content = KeyedSubtree(
+      key: _contentKey,
+      child: Builder(
+        builder: (context) {
+          _notificationContext = context;
+          return widget.child;
+        },
+      ),
     );
     // The ambient `ScrollBehavior`'s overscroll indicator (a stretch or a
-    // glow on Android), as a `Scrollable` builds it. It is there from the
-    // start, idle while the content fits, so nothing moves in the tree
-    // when the content first overflows. It sits inside the viewport,
-    // around the content, which the viewport scrolls: overscroll only
-    // happens at the content's ends, where they meet the viewport's, so
-    // the content stretches (or glows) at the viewport's edge.
+    // glow on Android), as a `Scrollable` builds it, from the first time
+    // the content is scrolled past an edge (it then reacts from the next
+    // pointer move on): a message of many blocks pays nothing for it
+    // otherwise, and the content keeps its elements when it is put
+    // around it. It sits inside the viewport, around the content, which
+    // the viewport scrolls: overscroll only happens at the content's
+    // ends, where they meet the viewport's, so the content stretches (or
+    // glows) at the viewport's edge.
     final behavior = _behavior;
-    if (behavior != null) {
+    if (_overscrolled && behavior != null) {
       content = behavior.buildOverscrollIndicator(
         context,
         content,
@@ -327,6 +358,25 @@ class _HtmlBlockScrollerState extends State<HtmlBlockScroller>
     _position?.dispose();
     _still.dispose();
     super.dispose();
+  }
+}
+
+/// The scroll position of a [HtmlBlockScroller], which reports the first
+/// time it scrolls past an edge ([onOverscroll]).
+class _BlockScrollPosition extends ScrollPositionWithSingleContext {
+  _BlockScrollPosition({
+    required super.physics,
+    required super.context,
+    super.oldPosition,
+    required this.onOverscroll,
+  }) : super(debugLabel: 'HtmlBlockScroller');
+
+  final VoidCallback onOverscroll;
+
+  @override
+  void didOverscrollBy(double value) {
+    onOverscroll();
+    super.didOverscrollBy(value);
   }
 }
 
