@@ -101,8 +101,10 @@
   keeps its layout before its images decode again.
 - New `HtmlSanitizer.forSerialization()` (`serializeSafe`) produces markup
   that is safe to serialize again (for a quoted reply, a WebView fallback or
-  storage): only known attributes, no `ping` or `xlink:href`, `url()` only
-  for `cid:` and `data:` images, no `<template>`. New
+  storage): only known attributes, no `ping` or `xlink:href`, `url()` and
+  the string URLs of `image-set()`, `-webkit-image-set()`, `image()` and
+  `cross-fade()` only for `cid:` and `data:` images (a declaration that
+  hides a reference behind CSS escapes is dropped), no `<template>`. New
   `HtmlSanitizer.maxInlineSvgCharacters`.
 - Web: remote images use `WebHtmlElementStrategy.fallback`, so images from
   CDNs without CORS headers display. The policy's decisions apply on the web;

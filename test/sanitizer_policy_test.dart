@@ -512,6 +512,50 @@ void main() {
       );
     });
 
+    test('image-set and escaped url() references are removed too', () {
+      String? styleOf(String style) => _parse(
+        '<div style="$style">x</div>',
+        sanitizer: const HtmlSanitizer.forSerialization(),
+      ).root.querySelector('div')!.attributes['style'];
+
+      for (final style in [
+        "background-image:image-set('https://t.example/b.gif' 1x)",
+        "background-image:-webkit-image-set('https://t.example/c.gif' 1x)",
+        r'background-image:\75 rl(https://t.example/d.gif)',
+        r'background:u\rl(https://t.example/e.gif)',
+        r'background:\000075rl(https://t.example/f.gif)',
+        "background:cross-fade('https://t.example/g.gif', red 50%)",
+        "background-image:image-set(url('https://t.example/h.gif') 1x)",
+      ]) {
+        expect(
+          styleOf(style) ?? '',
+          isNot(contains('t.example')),
+          reason: style,
+        );
+      }
+      // The rest of the style stays; harmless images stay.
+      expect(
+        styleOf(
+          "color:red;background-image:image-set('https://t.example/b.gif' 1x)",
+        ),
+        startsWith('color:red'),
+      );
+      expect(
+        styleOf(r'color:red;background:u\rl(https://t.example/e.gif)'),
+        'color:red',
+      );
+      expect(
+        styleOf(
+          "background-image:image-set('cid:a' 1x, 'data:image/png;x' 2x)",
+        ),
+        "background-image:image-set('cid:a' 1x, 'data:image/png;x' 2x)",
+      );
+      expect(
+        styleOf(r'font-family:\66 oo;color:red'),
+        r'font-family:\66 oo;color:red',
+      );
+    });
+
     test('the default sanitizer stays render-safe only', () {
       final root = _parse(tracked).root;
       expect(root.querySelector('p')!.attributes['ping'], isNotNull);

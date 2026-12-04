@@ -509,13 +509,104 @@ class HtmlSanitizer {
     caseSensitive: false,
   );
 
-  /// [style] without `url()` values other than `cid:` and `data:` images.
-  static String _stripForeignStyleUrls(String style) =>
-      style.replaceAllMapped(_styleUrl, (match) {
-        final url = match.group(2)!.trim().toLowerCase();
-        return url.startsWith('cid:') || url.startsWith('data:image/')
-            ? match[0]!
-            : 'none';
+  /// [style] without image references other than `cid:` and `data:`
+  /// images: a `url()` becomes `none`, and so does an `image-set()`,
+  /// `-webkit-image-set()`, `image()` or `cross-fade()` that names a
+  /// foreign URL as a string. A declaration that hides a reference behind
+  /// CSS escapes (`u\rl(`, `\75 rl(`) is removed.
+  static String _stripForeignStyleUrls(String style) {
+    final cleaned = _stripImageReferences(style);
+    if (!cleaned.contains(r'\')) return cleaned;
+    return [
+      for (final declaration in cleaned.split(';'))
+        if (!declaration.contains(r'\') ||
+            _stripImageReferences(_unescapeCss(declaration)) ==
+                _unescapeCss(declaration))
+          declaration,
+    ].join(';');
+  }
+
+  static String _stripImageReferences(String style) {
+    final cleaned = style.replaceAllMapped(
+      _styleUrl,
+      (match) => _harmlessImageUrl(match.group(2)!) ? match[0]! : 'none',
+    );
+    final buffer = StringBuffer();
+    var from = 0;
+    for (final match in _imageFunction.allMatches(cleaned)) {
+      if (match.start < from) continue;
+      final close = _closingParenthesis(cleaned, match.end);
+      final end = close < 0 ? cleaned.length : close + 1;
+      final inner = cleaned.substring(match.end, close < 0 ? end : close);
+      final foreign = _cssString
+          .allMatches(inner)
+          .any((string) => !_harmlessImageUrl(string.group(2)!));
+      if (!foreign) continue;
+      buffer
+        ..write(cleaned.substring(from, match.start))
+        ..write('none');
+      from = end;
+    }
+    if (from == 0) return cleaned;
+    buffer.write(cleaned.substring(from));
+    return buffer.toString();
+  }
+
+  static bool _harmlessImageUrl(String url) {
+    final value = url.trim().toLowerCase();
+    return value.startsWith('cid:') || value.startsWith('data:image/');
+  }
+
+  /// The image functions that take URLs as strings.
+  static final _imageFunction = RegExp(
+    r'(?<![\w-])(?:-webkit-)?(?:image-set|image|cross-fade)\(',
+    caseSensitive: false,
+  );
+
+  static final _cssString = RegExp(r'''(['"])(.*?)\1''');
+
+  static final _cssEscape = RegExp(
+    r'\\(?:([0-9a-fA-F]{1,6})[ \t\n\r\f]?|(.))',
+    dotAll: true,
+  );
+
+  /// The index of the `)` that closes the parenthesis opened just before
+  /// [start] in [text], skipping strings and nested parentheses; -1 when
+  /// it is not closed.
+  static int _closingParenthesis(String text, int start) {
+    var depth = 0;
+    int? quote;
+    for (var i = start; i < text.length; i++) {
+      final c = text.codeUnitAt(i);
+      if (quote != null) {
+        if (c == 0x5c) {
+          i++;
+        } else if (c == quote) {
+          quote = null;
+        }
+        continue;
+      }
+      if (c == 0x22 || c == 0x27) {
+        quote = c;
+      } else if (c == 0x28) {
+        depth++;
+      } else if (c == 0x29) {
+        if (depth == 0) return i;
+        depth--;
+      }
+    }
+    return -1;
+  }
+
+  /// [text] with its CSS escapes decoded (`\75 ` and `\u` both read `u`).
+  static String _unescapeCss(String text) =>
+      text.replaceAllMapped(_cssEscape, (match) {
+        final hex = match.group(1);
+        if (hex == null) return match.group(2)!;
+        final code = int.parse(hex, radix: 16);
+        return code == 0 || code > 0x10ffff || (code >= 0xd800 && code < 0xe000)
+            ? '\u{fffd}'
+            : String.fromCharCode(code);
       });
 
   /// Attributes kept by a serialize-safe sanitizer: presentational and
