@@ -9,6 +9,7 @@ import '../../css/html_style.dart';
 import '../html_build_result.dart';
 import '../html_render_context.dart';
 import '../layout/block_column.dart';
+import '../layout/final_line_break_trim.dart';
 import '../layout/float_flow.dart';
 import '../layout/float_text_wrap.dart';
 import '../layout/inline_vertical_align.dart' show CssLineRelativeBoxes;
@@ -412,6 +413,13 @@ class FloatLayout {
       lineRelative = true;
       node = node.child;
     }
+    // The run of lines that ends with the final forced break ends with
+    // its last line of text too.
+    var finalBreak = false;
+    if (node is FinalLineBreakTrim) {
+      finalBreak = true;
+      node = node.child;
+    }
     // Each run of lines draws the shifted text it holds.
     if (node is ShiftedTextOverlay) {
       shifted = true;
@@ -421,12 +429,15 @@ class FloatLayout {
     return FloatWrapText(
       paragraph: paragraph,
       text: node,
-      wrapSegment: softBreaks || inlineBoxes || lineRelative || shifted
+      trimsFinalBreak: finalBreak,
+      wrapSegment:
+          softBreaks || inlineBoxes || lineRelative || shifted || finalBreak
           ? _segmentWrapper(
               softBreaks: softBreaks,
               inlineBoxes: inlineBoxes,
               lineRelative: lineRelative,
               shifted: shifted,
+              finalBreak: finalBreak,
             )
           : null,
     );
@@ -439,8 +450,11 @@ class FloatLayout {
     required bool inlineBoxes,
     required bool lineRelative,
     required bool shifted,
+    required bool finalBreak,
   }) => (segment) {
     var wrapped = shifted ? ShiftedTextOverlay(child: segment) : segment;
+    // Only the run that holds the final break ends with one.
+    if (finalBreak) wrapped = FinalLineBreakTrim(child: wrapped);
     if (lineRelative) wrapped = CssLineRelativeBoxes(child: wrapped);
     if (inlineBoxes) wrapped = InlineBoxDecorations(child: wrapped);
     if (softBreaks) wrapped = SoftBreakSelection(child: wrapped);

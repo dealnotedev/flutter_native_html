@@ -33,6 +33,7 @@ class FloatWrapText extends RenderObjectWidget {
     required this.paragraph,
     required this.text,
     this.wrapSegment,
+    this.trimsFinalBreak = false,
   });
 
   /// The paragraph as laid out when nothing floats beside it.
@@ -43,6 +44,11 @@ class FloatWrapText extends RenderObjectWidget {
 
   /// Wraps each run of lines (selection helpers of [paragraph]).
   final Widget Function(Widget segment)? wrapSegment;
+
+  /// Whether the run that ends with the text's final forced break ends
+  /// with its last line of text ([wrapSegment] trims it), as [paragraph]
+  /// does.
+  final bool trimsFinalBreak;
 
   /// The span of [text], as a [RenderParagraph] counts its offsets.
   InlineSpan get _span => text.textSpan ?? TextSpan(text: text.data);
@@ -1083,11 +1089,11 @@ class RenderFloatWrapText extends RenderBox
     if (floats.isEmpty || !width.isFinite) {
       return getDryLayout(constraints).height;
     }
-    final text = (element.widget as FloatWrapText)._span.toPlainText(
-      includeSemanticsLabels: false,
-    );
+    final widget = element.widget as FloatWrapText;
+    final text = widget._span.toPlainText(includeSemanticsLabels: false);
     final runs = _planRuns(floats, width, text, dry: paragraph);
     if (runs == null) return getDryLayout(constraints).height;
+    final trimsFinalBreak = widget.trimsFinalBreak;
     // Each run is a paragraph of its part of the text at its width, as
     // the layout builds it.
     var height = 0.0;
@@ -1103,7 +1109,16 @@ class RenderFloatWrapText extends RenderBox
         painter
           ..setPlaceholderDimensions(dimensions)
           ..layout(maxWidth: _lineWidth(paragraph, run.width));
-        height += run.skip + painter.height;
+        var runHeight = painter.height;
+        final plain = text.toPlainText(includeSemanticsLabels: false);
+        if (trimsFinalBreak && plain.endsWith('\n')) {
+          // The empty line after the final break is not laid out.
+          final top = painter
+              .getOffsetForCaret(TextPosition(offset: plain.length), Rect.zero)
+              .dy;
+          if (top > 0 && top < runHeight) runHeight = top;
+        }
+        height += run.skip + runHeight;
       } finally {
         painter.dispose();
       }

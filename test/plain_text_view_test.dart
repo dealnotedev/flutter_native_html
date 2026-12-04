@@ -238,6 +238,73 @@ void main() {
       expect(top(tester, 'd') - top(tester, 'c'), 14);
     });
 
+    testWidgets('a trimmed final break measures as it lays out', (
+      tester,
+    ) async {
+      // A parent that measures first (a table, a float's neighbour) sees
+      // the trimmed height before the paragraph is ever laid out.
+      debugCheckIntrinsicSizes = true;
+      try {
+        await tester.pumpWidget(
+          _app(
+            const HtmlEmailView(
+              html:
+                  '<table cellpadding=0 cellspacing=0><tr>'
+                  '<td style="white-space:pre-wrap">a<br></td><td>b</td>'
+                  '</tr></table><div>c</div>',
+            ),
+            width: 200,
+          ),
+        );
+        await tester.pump();
+      } finally {
+        debugCheckIntrinsicSizes = false;
+      }
+      expect(tester.takeException(), isNull);
+      expect(top(tester, 'c') - top(tester, 'a'), 14);
+      // Chrome: the block is one line tall beside a float shorter or
+      // taller than that line; the empty line after a break in larger
+      // text is as tall as that text's lines.
+      for (final (html, height) in [
+        (
+          '<div style="float:left;width:50px;height:5px"></div>'
+              '<div style="white-space:pre-wrap">a<br></div><div>XX</div>',
+          14.0,
+        ),
+        (
+          '<div style="float:left;width:50px;height:30px"></div>'
+              '<div style="white-space:pre-wrap">a<br></div><div>XX</div>',
+          14.0,
+        ),
+        (
+          '<div style="white-space:pre-wrap;font-size:20px;line-height:1.5">'
+              'a<br><span style="font-size:30px">b<br></span></div>'
+              '<div>XX</div>',
+          75.0,
+        ),
+      ]) {
+        await tester.pumpWidget(_app(HtmlEmailView(html: html), width: 200));
+        await tester.pump();
+        expect(top(tester, 'XX'), height, reason: html);
+        for (final trim in tester.renderObjectList<RenderBox>(
+          find.byWidgetPredicate(
+            (widget) => widget.runtimeType.toString() == 'FinalLineBreakTrim',
+          ),
+        )) {
+          expect(
+            trim.getDryLayout(trim.constraints).height,
+            trim.size.height,
+            reason: html,
+          );
+          expect(
+            trim.getMaxIntrinsicHeight(trim.size.width),
+            trim.size.height,
+            reason: html,
+          );
+        }
+      }
+    });
+
     testWidgets('trailing blank lines copy as the decoded text', (
       tester,
     ) async {
