@@ -977,11 +977,12 @@ class HtmlRenderConfig {
   ///
   /// The "collapseQuotes" switch is [HtmlQuotedTextConfig.collapse] and the
   /// "quoteToggleBuilder" is [HtmlQuotedTextConfig.toggleBuilder]. Which
-  /// sections are shown is kept in [HtmlEmailView.quotedTextController].
+  /// sections are shown is kept in [HtmlEmailView.quotedTextController]
+  /// (else in the view's `HtmlEmailController.quotedText`).
   /// A folded section that was never expanded is not built: its images are
   /// not requested and the handlers of its elements are not called. Its
   /// first expansion builds the message once more; later toggles only show
-  /// or hide it.
+  /// or hide it. `SliverHtmlEmail` folds nothing.
   final HtmlQuotedTextConfig? quotedText;
 
   // --- Errors ---
