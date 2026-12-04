@@ -11,7 +11,9 @@
   pixels are never requested and keep their box). `HtmlRemoteImagePolicy
   .block` and `.allowAll` are ready made; `allowRemoteImages` stays as a
   shorthand, and `DefaultHtmlImageResolver.allowingRemoteImages()` lifts the
-  block while keeping every other rule.
+  block while keeping every other rule. A subclass's variant answers
+  through the subclass itself, so its overrides keep applying after the
+  reader consents.
 - New `HtmlImageUrlRewriter` and `HtmlImageProxy` route remote images
   through an image proxy (as Gmail and Apple Mail Privacy Protection do):
   the allow lists and the tracker rule see the original URL, the device only

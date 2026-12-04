@@ -437,6 +437,46 @@ void main() {
       expect(allowed.blockPrivateNetworks, isTrue);
       expect(allowed.urlRewriter, isNotNull);
     });
+
+    test('allowingRemoteImages keeps a subclass and its overrides', () {
+      const resolver = _AppResolver();
+      final allowed = resolver.allowingRemoteImages();
+      expect(allowed.effectiveRemoteImages.mode, HtmlRemoteImageMode.allow);
+      expect(allowed.allowingRemoteImages(), same(allowed));
+      expect(allowed, resolver.allowingRemoteImages());
+      expect(allowed, isNot(resolver));
+      // The override still answers.
+      expect(
+        allowed.resolveRequest(const HtmlImageRequest(src: 'cid:app-logo')),
+        HtmlImageResolution.image(_AppResolver.logo),
+      );
+      expect(
+        resolver.resolveRequest(const HtmlImageRequest(src: 'cid:app-logo')),
+        HtmlImageResolution.image(_AppResolver.logo),
+      );
+      // Remote images load through it; the original still blocks them.
+      const remote = HtmlImageRequest(
+        src: 'https://img.example.com/a.png',
+        declaredWidth: 40,
+        declaredHeight: 20,
+      );
+      expect(resolver.resolveRequest(remote).blockedRemote, isTrue);
+      expect(allowed.resolveRequest(remote).provider, isNotNull);
+      // Trackers stay blocked.
+      expect(
+        allowed
+            .resolveRequest(
+              const HtmlImageRequest(
+                src: 'https://img.example.com/p.gif',
+                declaredWidth: 1,
+                declaredHeight: 1,
+              ),
+            )
+            .blockReason,
+        HtmlImageBlockReason.tracker,
+      );
+      expect(resolver.effectiveRemoteImages.mode, HtmlRemoteImageMode.block);
+    });
   });
 
   group('rendering', () {
@@ -506,4 +546,17 @@ class _Refusing extends HtmlImageUrlRewriter {
 
   @override
   Uri? rewrite(Uri source, HtmlImageRequest request) => null;
+}
+
+/// A host resolver that serves its own `cid:app-*` images.
+class _AppResolver extends DefaultHtmlImageResolver {
+  const _AppResolver();
+
+  static final logo = MemoryImage(Uint8List.fromList(const [1, 2, 3]));
+
+  @override
+  HtmlImageResolution resolve(String src, Map<String, String> attributes) {
+    if (src.startsWith('cid:app-')) return HtmlImageResolution.image(logo);
+    return super.resolve(src, attributes);
+  }
 }

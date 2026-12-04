@@ -233,24 +233,44 @@ class DefaultHtmlImageResolver extends HtmlImageResolver {
   final bool decodeAtLayoutSize;
 
   /// The remote image policy in force: [remoteImages], or the policy
-  /// [allowRemoteImages] stands for.
-  HtmlRemoteImagePolicy get effectiveRemoteImages =>
-      remoteImages ??
-      (allowRemoteImages
-          ? HtmlRemoteImagePolicy.allowAll
-          : HtmlRemoteImagePolicy.block);
+  /// [allowRemoteImages] stands for. While the resolver answers for its
+  /// [allowingRemoteImages] variant, the policy has mode
+  /// [HtmlRemoteImageMode.allow].
+  HtmlRemoteImagePolicy get effectiveRemoteImages {
+    final policy =
+        remoteImages ??
+        (allowRemoteImages
+            ? HtmlRemoteImagePolicy.allowAll
+            : HtmlRemoteImagePolicy.block);
+    return identical(_consenting, this)
+        ? policy.copyWith(mode: HtmlRemoteImageMode.allow)
+        : policy;
+  }
 
-  /// A copy that loads remote images: [effectiveRemoteImages] with mode
+  /// The resolver answering for its [allowingRemoteImages] variant right
+  /// now (resolution is synchronous).
+  static DefaultHtmlImageResolver? _consenting;
+
+  /// A variant that loads remote images: [effectiveRemoteImages] with mode
   /// [HtmlRemoteImageMode.allow], keeping every other rule (https only,
   /// blocked hosts, private networks, trackers, the proxy and the byte
   /// cache).
+  ///
+  /// For a [DefaultHtmlImageResolver] it is a [copyWith] copy. A subclass
+  /// keeps its overrides: its variant answers through the subclass itself,
+  /// with the policy in mode allow while it does.
   @override
-  DefaultHtmlImageResolver allowingRemoteImages() => copyWith(
-    allowRemoteImages: true,
-    remoteImages: effectiveRemoteImages.copyWith(
-      mode: HtmlRemoteImageMode.allow,
-    ),
-  );
+  DefaultHtmlImageResolver allowingRemoteImages() {
+    if (runtimeType == DefaultHtmlImageResolver) {
+      return copyWith(
+        allowRemoteImages: true,
+        remoteImages: effectiveRemoteImages.copyWith(
+          mode: HtmlRemoteImageMode.allow,
+        ),
+      );
+    }
+    return _ConsentingSubclassResolver(this);
+  }
 
   @override
   bool get cachesResolutions => true;
@@ -575,4 +595,64 @@ class _DocumentImageResolver extends HtmlImageResolver {
   @override
   Future<HtmlImageBytes?> loadBytes(HtmlImageRequest request) =>
       delegate.loadBytes(request);
+}
+
+/// The [DefaultHtmlImageResolver.allowingRemoteImages] variant of a
+/// subclass: its fields describe the consenting policy, and it answers
+/// through the subclass [inner], so the subclass's overrides keep
+/// applying, with [inner]'s policy in mode allow while it does.
+final class _ConsentingSubclassResolver extends DefaultHtmlImageResolver {
+  _ConsentingSubclassResolver(this.inner)
+    : super(
+        allowRemoteImages: true,
+        remoteImages: inner.effectiveRemoteImages.copyWith(
+          mode: HtmlRemoteImageMode.allow,
+        ),
+        inlineAttachments: inner.inlineAttachments,
+        attachmentLoader: inner.attachmentLoader,
+        baseUri: inner.baseUri,
+        maxInlineImageBytes: inner.maxInlineImageBytes,
+        maxRemoteImageBytes: inner.maxRemoteImageBytes,
+        maxDecodedImageDimension: inner.maxDecodedImageDimension,
+        maxDecodedImagePixels: inner.maxDecodedImagePixels,
+        decodeAtLayoutSize: inner.decodeAtLayoutSize,
+      );
+
+  /// The subclass that answers.
+  final DefaultHtmlImageResolver inner;
+
+  T _consenting<T>(T Function() answer) {
+    final previous = DefaultHtmlImageResolver._consenting;
+    DefaultHtmlImageResolver._consenting = inner;
+    try {
+      return answer();
+    } finally {
+      DefaultHtmlImageResolver._consenting = previous;
+    }
+  }
+
+  @override
+  HtmlImageResolution resolve(String src, Map<String, String> attributes) =>
+      _consenting(() => inner.resolve(src, attributes));
+
+  @override
+  HtmlImageResolution resolveRequest(HtmlImageRequest request) =>
+      _consenting(() => inner.resolveRequest(request));
+
+  @override
+  Future<HtmlImageBytes?> loadBytes(HtmlImageRequest request) =>
+      _consenting(() => inner.loadBytes(request));
+
+  @override
+  bool get cachesResolutions => inner.cachesResolutions;
+
+  @override
+  DefaultHtmlImageResolver allowingRemoteImages() => this;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _ConsentingSubclassResolver && other.inner == inner;
+
+  @override
+  int get hashCode => Object.hash(_ConsentingSubclassResolver, inner);
 }
