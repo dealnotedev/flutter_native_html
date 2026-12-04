@@ -151,6 +151,13 @@ class TreeWalk {
     }
 
     for (final node in session.links.joinWordBreaks(nodes, inherited)) {
+      // A folded quoted section: one block for all its nodes.
+      final folded = session.quotes?.fold(node, inherited);
+      if (folded != null) {
+        flushAnonymousCells();
+        results.addAll(folded);
+        continue;
+      }
       if (node is dom.Element) {
         final style = session.resolver.resolve(node, inherited);
         if (style.display == CssDisplay.none) continue;

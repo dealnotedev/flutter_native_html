@@ -9,6 +9,7 @@ import '../config/html_render_config.dart';
 import '../css/css_values.dart';
 import '../css/html_style.dart';
 import '../css/style_resolver.dart';
+import '../widget/quote_fold_scope.dart';
 import 'builder/build_session.dart';
 import 'element_handler.dart';
 import 'html_build_result.dart';
@@ -59,6 +60,7 @@ class HtmlTreeBuilder {
     @internal HtmlImageViewScope? imageScope,
     Uri? baseUri,
     Uri? documentUri,
+    @internal this.quoteFolds,
   }) {
     _session = BuildSession(
       owner: this,
@@ -76,6 +78,11 @@ class HtmlTreeBuilder {
   }
 
   late final BuildSession _session;
+
+  /// The view's fold host: what quoted sections fold behind toggles
+  /// (`HtmlRenderConfig.quotedText`). Null outside a view.
+  @internal
+  final QuoteFoldHost? quoteFolds;
 
   /// The state and modules of this build.
   @internal

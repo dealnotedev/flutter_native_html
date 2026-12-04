@@ -23,6 +23,16 @@ export 'src/widget/html_email_view.dart';
 export 'src/widget/html_email_controller.dart'
     show HtmlEmailController, HtmlFindHighlightStyle, HtmlFindResult;
 export 'src/widget/html_email_zoom.dart' show HtmlEmailZoom, HtmlZoomController;
+export 'src/widget/html_quote_toggle.dart'
+    show HtmlQuoteToggle, HtmlQuoteToggleInfo;
+export 'src/widget/html_quoted_text_controller.dart'
+    show HtmlQuotedTextController;
+
+// Quoted text and plain-text bodies
+export 'src/config/html_quoted_text_config.dart'
+    show HtmlQuoteCollapse, HtmlQuotedTextConfig, HtmlQuoteToggleBuilder;
+export 'src/plain_text/html_plain_text.dart'
+    show HtmlPlainTextFormat, HtmlPlainTextStyle, parsePlainTextEmail;
 
 // Configuration & policies
 export 'src/config/html_render_config.dart';
