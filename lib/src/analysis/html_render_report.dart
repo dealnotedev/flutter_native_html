@@ -104,7 +104,8 @@ class HtmlRenderReport {
 
   /// The width the content needs, under `HtmlOverflowStrategy.fitToWidth`
   /// and `HtmlOverflowStrategy.horizontalScroll`; null under
-  /// `HtmlOverflowStrategy.clip`.
+  /// `HtmlOverflowStrategy.clip` and `HtmlOverflowStrategy.scrollableBlocks`
+  /// (whose wide blocks scroll on their own inside the view's width).
   final double? naturalWidth;
 
   /// The content limits that changed the rendering:

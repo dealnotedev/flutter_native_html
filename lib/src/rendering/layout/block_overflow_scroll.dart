@@ -27,10 +27,18 @@ List<HtmlBuildResult> wrapScrollableBlocks(
 ) {
   if (!results.any((result) => result is BlockResult)) return results;
   if (!_isCandidate(element, context)) return results;
+  final style = context.style;
+  final declared = resolveAbsoluteLength(
+    style.width,
+    style.resolvedFontSize,
+    context.config.baseFontSize,
+  );
   return [
     for (final result in results)
       result is BlockResult
-          ? result.mapBox((box) => HtmlBlockScroller(child: box))
+          ? result.mapBox(
+              (box) => HtmlBlockScroller(declaredWidth: declared, child: box),
+            )
           : result,
   ];
 }
@@ -73,7 +81,11 @@ bool _isCandidate(dom.Element element, HtmlRenderContext context) {
 /// content sideways. Copying the text inside keeps its structure.
 class HtmlBlockScroller extends StatelessWidget {
   /// Scrolls [child] horizontally when it overflows.
-  const HtmlBlockScroller({super.key, required this.child});
+  const HtmlBlockScroller({super.key, this.declaredWidth, required this.child});
+
+  /// The block's declared fixed width (a `<table width>`), which its
+  /// content is laid out at when it is wider than the space it gets.
+  final double? declaredWidth;
 
   /// The block's border box.
   final Widget child;
@@ -83,26 +95,34 @@ class HtmlBlockScroller extends StatelessWidget {
     axisDirection: AxisDirection.right,
     viewportBuilder: (context, position) => _BlockScrollViewport(
       offset: position,
+      declaredWidth: declaredWidth,
       child: HtmlSelectionStructure(child: child),
     ),
   );
 }
 
 class _BlockScrollViewport extends SingleChildRenderObjectWidget {
-  const _BlockScrollViewport({required this.offset, super.child});
+  const _BlockScrollViewport({
+    required this.offset,
+    required this.declaredWidth,
+    super.child,
+  });
 
   final ViewportOffset offset;
+  final double? declaredWidth;
 
   @override
   RenderBlockScrollViewport createRenderObject(BuildContext context) =>
-      RenderBlockScrollViewport(offset);
+      RenderBlockScrollViewport(offset)..declaredWidth = declaredWidth;
 
   @override
   void updateRenderObject(
     BuildContext context,
     RenderBlockScrollViewport renderObject,
   ) {
-    renderObject.offset = offset;
+    renderObject
+      ..offset = offset
+      ..declaredWidth = declaredWidth;
   }
 }
 
@@ -141,6 +161,24 @@ class RenderBlockScrollViewport extends RenderBox
     super.detach();
   }
 
+  double? _declaredWidth;
+
+  /// The block's declared fixed width, if any.
+  double? get declaredWidth => _declaredWidth;
+  set declaredWidth(double? value) {
+    if (value == _declaredWidth) return;
+    _declaredWidth = value;
+    markNeedsLayout();
+  }
+
+  /// The width the content needs: its min-content width or its declared
+  /// fixed width, whichever is larger.
+  double _neededWidth() {
+    final minContent = child!.getMinIntrinsicWidth(double.infinity);
+    final declared = _declaredWidth;
+    return declared != null && declared > minContent ? declared : minContent;
+  }
+
   double _maxScrollExtent = 0;
 
   /// Whether the content is wider than the box.
@@ -151,16 +189,15 @@ class RenderBlockScrollViewport extends RenderBox
   Offset get _paintOffset => Offset(-_pixels, 0);
 
   /// The width the child is laid out at for [constraints]: the space it
-  /// gets, or its min-content width when that is wider.
+  /// gets, or the width its content needs when that is wider.
   BoxConstraints _childConstraints(BoxConstraints constraints) {
-    final child = this.child!;
     if (!constraints.hasBoundedWidth) return constraints;
     final available = constraints.maxWidth;
-    final minContent = child.getMinIntrinsicWidth(double.infinity);
-    if (minContent <= available + 0.01) return constraints;
+    final needed = _neededWidth();
+    if (needed <= available + 0.01) return constraints;
     return constraints.copyWith(
-      minWidth: math.min(constraints.minWidth, minContent),
-      maxWidth: minContent,
+      minWidth: math.min(constraints.minWidth, needed),
+      maxWidth: needed,
     );
   }
 
@@ -180,9 +217,8 @@ class RenderBlockScrollViewport extends RenderBox
       child?.getMaxIntrinsicWidth(height) ?? 0;
 
   double _contentWidthFor(double width) {
-    final child = this.child!;
     if (!width.isFinite) return width;
-    return math.max(width, child.getMinIntrinsicWidth(double.infinity));
+    return math.max(width, _neededWidth());
   }
 
   @override
