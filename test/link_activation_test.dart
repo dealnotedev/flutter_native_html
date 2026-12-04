@@ -282,6 +282,54 @@ void main() {
     expect(navigator.calls, isEmpty);
   });
 
+  testWidgets('a future that fails after the view is gone is not reported', (
+    tester,
+  ) async {
+    final errors = <Object>[];
+    final completer = Completer<bool>();
+    await _pump(
+      tester,
+      _toc,
+      HtmlRenderConfig(
+        onError: (error, _) => errors.add(error),
+        links: HtmlLinkCallbacks(onActivate: (link) => completer.future),
+      ),
+    );
+    await _tapText(tester, 'Out');
+    await tester.pumpWidget(const SizedBox());
+    completer.completeError(StateError('late failure'));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(errors, isEmpty);
+
+    // The same in a sliver.
+    final sliverCompleter = Completer<bool>();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CustomScrollView(
+          slivers: [
+            SliverHtmlEmail(
+              html: _toc,
+              config: HtmlRenderConfig(
+                onError: (error, _) => errors.add(error),
+                links: HtmlLinkCallbacks(
+                  onActivate: (link) => sliverCompleter.future,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pump();
+    await _tapText(tester, 'Out');
+    await tester.pumpWidget(const SizedBox());
+    sliverCompleter.completeError(StateError('late sliver failure'));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(errors, isEmpty);
+  });
+
   test('config equality compares the presence of onActivate', () {
     bool yes(HtmlLinkInfo link) => true;
     bool no(HtmlLinkInfo link) => false;

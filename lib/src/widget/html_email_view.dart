@@ -1397,7 +1397,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
             if (!handled && mounted) _defaultLinkAction(link);
           },
           onError: (Object error, StackTrace stack) {
-            _report(error, stack);
+            if (mounted) _report(error, stack);
           },
         );
       } else if (!result) {

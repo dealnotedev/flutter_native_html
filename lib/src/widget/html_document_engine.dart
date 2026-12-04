@@ -900,7 +900,7 @@ class HtmlDocumentEngine {
             if (!handled && mounted()) _defaultLinkAction(link);
           },
           onError: (Object error, StackTrace stack) {
-            report_(error, stack);
+            if (mounted()) report_(error, stack);
           },
         );
       } else if (!result) {
