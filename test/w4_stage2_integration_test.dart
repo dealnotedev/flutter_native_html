@@ -1,5 +1,7 @@
 // Cross-lane contracts of wave 4, stage 2: the controller, quoted text and
 // plain-text bodies, and asynchronous preparation working together.
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -411,5 +413,43 @@ void main() {
     expect(scrollers, hasLength(1));
     expect(scrollers.single.position.maxScrollExtent, greaterThan(1000));
     expect(_paragraphRect(tester, 'Before').width, 400);
+  });
+
+  testWidgets('a find waits for a pending future after a rejected message', (
+    tester,
+  ) async {
+    final controller = HtmlEmailController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      _app(
+        HtmlEmailView(
+          html: '<p>${'x' * 200}</p>',
+          config: const HtmlRenderConfig(maxHtmlCharacters: 100),
+          controller: controller,
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final completer = Completer<PreparedHtmlEmail>();
+    await tester.pumpWidget(
+      _app(
+        HtmlEmailView.future(future: completer.future, controller: controller),
+      ),
+    );
+    final pending = controller.find('report');
+    await tester.pump();
+    completer.complete(
+      PreparedHtmlEmail.fromParsed(
+        HtmlEmailParser.fromConfig(
+          const HtmlRenderConfig(),
+        ).parse('<p>The report is attached.</p>'),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect((await pending).matchCount, 1);
+    expect(controller.plainText, contains('The report is attached.'));
   });
 }
