@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/images/image_fetcher_io.dart';
+import 'package:flutter_native_html/src/rendering/builder/root_chunks.dart'
+    show HtmlRootChunkBuilder;
 import 'package:flutter_test/flutter_test.dart';
 
 /// Real sockets (the test binding answers HTTP with errors otherwise).
@@ -39,6 +41,15 @@ class _Server {
   int get port => server.port;
 
   Future<void> close() => server.close(force: true);
+}
+
+/// A host resolver that has no image for any source.
+class _NoImages extends HtmlImageResolver {
+  const _NoImages();
+
+  @override
+  HtmlImageResolution resolve(String src, Map<String, String> attributes) =>
+      const HtmlImageResolution.unavailable();
 }
 
 const _allowed = HtmlRenderConfig(
@@ -94,6 +105,55 @@ void main() {
   tearDown(() {
     debugResetHtmlImageNetwork();
     HttpOverrides.global = previous;
+  });
+
+  testWidgets('a plan walks the message for images only when it may fetch '
+      'one ahead', (tester) async {
+    final text = [
+      for (var i = 0; i < 200; i++) '<p>Paragraph $i with some words.</p>',
+    ].join();
+    Future<int> walks(String html, HtmlRenderConfig config) async {
+      final before = HtmlRootChunkBuilder.debugPrefetchWalks;
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Material(
+            child: CustomScrollView(
+              slivers: [SliverHtmlEmail(html: html, config: config)],
+            ),
+          ),
+        ),
+      );
+      expect(SliverHtmlEmail.debugLastPlanChunks, greaterThan(100));
+      return HtmlRootChunkBuilder.debugPrefetchWalks - before;
+    }
+
+    // A host resolver (it fetches nothing here) may fetch ahead.
+    const host = HtmlRenderConfig(imageResolver: _NoImages());
+    const image = '<img src="https://example.com/a.png" width=20 height=20>';
+    // The walk resolves every element's style: not for a message without
+    // images, nor when every remote image is blocked (the default).
+    expect(await walks(text, host), 0);
+    expect(await walks('$image$text', const HtmlRenderConfig()), 0);
+    expect(await walks('$image$text', host), 1);
+    expect(
+      await walks(
+        '<div style="background:url(https://example.com/b.png)">x</div>$text',
+        host,
+      ),
+      1,
+    );
+    expect(
+      await walks(
+        text,
+        const HtmlRenderConfig(
+          imageResolver: _NoImages(),
+          userStyleSheet:
+              'p { background-image: url(https://example.com/c.png) }',
+        ),
+      ),
+      1,
+    );
   });
 
   testWidgets('a planned message requests each of its remote images once, '

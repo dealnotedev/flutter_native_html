@@ -25,7 +25,7 @@
 /// `TreeWalk.buildRoot`.
 library;
 
-import 'package:flutter/foundation.dart' show internal;
+import 'package:flutter/foundation.dart' show internal, visibleForTesting;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
@@ -1083,6 +1083,10 @@ class HtmlRootChunkBuilder {
 
   // --- Prefetch ---
 
+  /// How many times [prefetchImages] walked a message; for tests.
+  @visibleForTesting
+  static int debugPrefetchWalks = 0;
+
   /// Starts loading every image the whole message would request when
   /// built, without building it: the `<img>` elements of the rendered
   /// subtree (built alone, as the image handler builds them; the sanitizer
@@ -1091,6 +1095,7 @@ class HtmlRootChunkBuilder {
   /// subtrees and closed `<details>` are skipped. Returns the recognizers
   /// the image builds created.
   List<GestureRecognizer> prefetchImages(dom.Element body) {
+    debugPrefetchWalks++;
     final resolver = session.resolver;
     final before = session.recognizers.length;
     final parentStyle = resolver.documentParentStyle(body);

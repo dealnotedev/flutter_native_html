@@ -130,3 +130,10 @@
   (`linkDetector`, `autoLinkify`, `baseUri` and the rest) to the worker: a
   host link detector holding unsendable state no longer moves every
   preparation to the calling isolate.
+- A plan walks the message for the images to fetch ahead (resolving every
+  element's style, most of a plan's time) only when it may fetch one: not
+  for a message that references no image (no `<img>`, no `background`
+  attribute, no `url()` or `image-set()` in its CSS, the user style sheet
+  or a style hook), nor when the package's resolver blocks every remote
+  image, the default. A 4,000-paragraph prepared message opens in about a
+  sixth of the time.

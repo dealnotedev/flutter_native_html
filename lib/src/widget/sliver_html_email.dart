@@ -17,7 +17,9 @@ import 'package:html/dom.dart' as dom;
 
 import '../analysis/html_document_insets.dart';
 import '../analysis/media_breakpoints.dart';
+import '../config/html_image_resolver.dart';
 import '../config/html_memory_budget.dart';
+import '../config/html_remote_image_policy.dart';
 import '../config/html_render_config.dart';
 import '../css/email_color_transform.dart';
 import '../css/style_resolver.dart';
@@ -1065,10 +1067,12 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
       return plan;
     }
     try {
-      _engine.keepRecognizers(
-        plan,
-        builder.prefetchImages(session.parsed.root),
-      );
+      if (_mayPrefetchImages(session.parsed, widget.config)) {
+        _engine.keepRecognizers(
+          plan,
+          builder.prefetchImages(session.parsed.root),
+        );
+      }
     } catch (error, stack) {
       _engine.report_(error, stack);
     }
@@ -2008,4 +2012,44 @@ class _SliverFragmentNavigator implements HtmlFragmentNavigator {
         return state.revealNode(element);
     }
   }
+}
+
+/// Whether planning [email] under [config] should walk the message for
+/// the images to fetch ahead ([HtmlRootChunkBuilder.prefetchImages]): it
+/// resolves every element's style, the larger part of a plan. Not when
+/// the message references no image at all (no `<img>`, no `background`
+/// attribute, no `url()` or `image-set()` in its CSS, the user style sheet
+/// or a style hook), nor when the package's resolver blocks every remote
+/// image: inline and attached images then load as their chunks build.
+bool _mayPrefetchImages(ParsedEmail email, HtmlRenderConfig config) {
+  final resolver = config.imageResolver;
+  if (resolver is DefaultHtmlImageResolver &&
+      resolver.effectiveRemoteImages.mode == HtmlRemoteImageMode.block) {
+    return false;
+  }
+  if (config.customStylesBuilder != null) return true;
+  // A superset: escapes (`u\rl(`) and image functions count too.
+  bool images(String css) {
+    final lower = css.toLowerCase();
+    return lower.contains('url') ||
+        lower.contains('image') ||
+        lower.contains(r'\');
+  }
+
+  if (config.userStyleSheet case final css? when images(css)) return true;
+  for (final rule in email.stylesheet.rules) {
+    for (final value in rule.declarations.values.values) {
+      if (images(value)) return true;
+    }
+  }
+  final pending = <dom.Element>[email.root];
+  while (pending.isNotEmpty) {
+    final element = pending.removeLast();
+    if ((element.localName ?? '').toLowerCase() == 'img') return true;
+    final attributes = element.attributes;
+    if (attributes.containsKey('background')) return true;
+    if (attributes['style'] case final style? when images(style)) return true;
+    pending.addAll(element.children);
+  }
+  return false;
 }
