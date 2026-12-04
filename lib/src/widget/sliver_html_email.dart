@@ -1687,7 +1687,11 @@ class _RenderChunkList extends RenderSliverList implements HtmlChunkFillHost {
   @override
   void performLayout() {
     _jumpIfFar();
+    // The first chunk laid out before this layout, and where.
+    final anchor = firstChild;
+    final anchorOffset = anchor == null ? null : childScrollOffset(anchor);
     super.performLayout();
+    if (_keepAnchorInPlace(anchor, anchorOffset)) return;
     if (_keepContentAtFirstChunk()) return;
     var child = firstChild;
     while (child != null) {
@@ -1706,6 +1710,30 @@ class _RenderChunkList extends RenderSliverList implements HtmlChunkFillHost {
       ..firstLaidOut = firstChild == null ? null : indexOf(firstChild!)
       ..lastLaidOut = lastChild == null ? null : indexOf(lastChild!)
       ..onLaidOut?.call();
+  }
+
+  /// Scrolling up to the first chunk, [RenderSliverList] may find that the
+  /// chunks it inserted before [anchor] (the first chunk laid out before,
+  /// at [anchorOffset], a place the estimates gave) leave room at the start
+  /// of the message. It then puts the first chunk at the start and the
+  /// chunks after it right after it, without correcting the scroll offset,
+  /// so the content on screen moved by the error of the estimates. This
+  /// corrects the scroll offset by the distance [anchor] moved, so the
+  /// content on screen stays where it is. Returns whether it did.
+  bool _keepAnchorInPlace(RenderBox? anchor, double? anchorOffset) {
+    if (anchor == null ||
+        anchorOffset == null ||
+        geometry?.scrollOffsetCorrection != null ||
+        !identical(anchor.parent, this)) {
+      return false;
+    }
+    final data = anchor.parentData! as SliverMultiBoxAdaptorParentData;
+    final offset = data.layoutOffset;
+    if (data.keptAlive || offset == null) return false;
+    final moved = offset - anchorOffset;
+    if (moved.abs() <= precisionErrorTolerance) return false;
+    geometry = SliverGeometry(scrollOffsetCorrection: moved);
+    return true;
   }
 
   /// After scrolling up to the first chunk, whose place came from the

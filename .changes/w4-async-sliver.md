@@ -176,4 +176,9 @@
   message's first chunk, placed by estimates, moves to the start together
   with the chunks after it, with the scroll offset corrected by the same
   distance (the list moved it alone, or corrected by the scroll offset).
-  A jump past a message's estimated end still lands inside it.
+  A jump past a message's estimated end still lands inside it. When the
+  chunks inserted before the first one laid out leave room at the
+  message's start, the list lays them out from the start again; the scroll
+  offset is now corrected by the distance the chunk that was first moved,
+  so the text no longer jumps by the estimates' error (2 to 37 px, at
+  most scroll steps other than the one the first test used).

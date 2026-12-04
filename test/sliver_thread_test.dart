@@ -144,68 +144,100 @@ void main() {
     // Messages alternate between 6 and 80 paragraphs of varying length:
     // estimates are replaced by extents that differ widely, also after the
     // first correction of a message and for messages far above.
-    String message(int index) {
-      final count = index.isEven ? 6 : 80;
-      return '<style>.m$index p { margin: 0 0 ${4 + index % 5}px }</style>'
-          '<div class="m$index" style="padding:8px;background:#f8f8f8">'
-          '${[for (var p = 0; p < count; p++) '<p>Message $index paragraph $p ${'word ' * (1 + (p * 7) % 23)}</p>'].join()}'
-          '</div>';
-    }
-
-    final controller = ScrollController();
-    addTearDown(controller.dispose);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Material(
-          child: CustomScrollView(
-            controller: controller,
-            slivers: [
-              for (var i = 0; i < 16; i++) ...[
-                SliverToBoxAdapter(
-                  child: SizedBox(height: 40, child: Text('Header $i')),
-                ),
-                SliverHtmlEmail(html: message(i)),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-    controller.jumpTo(controller.position.maxScrollExtent);
-    await tester.pump();
-    controller.jumpTo(controller.position.maxScrollExtent);
-    await tester.pump();
-    var checked = 0;
-    final jumps = <String>[];
-    for (var step = 0; step < 2000 && controller.offset > 200; step++) {
-      final visible = find
-          .textContaining('paragraph', findRichText: true)
-          .evaluate()
-          .map((element) => element.renderObject! as RenderBox)
-          .where((box) {
-            final y = box.localToGlobal(Offset.zero).dy;
-            return y > 100 && y < 500;
-          })
-          .toList();
-      if (visible.isEmpty) {
-        controller.jumpTo(controller.offset - 97);
-        await tester.pump();
-        continue;
-      }
-      final box = visible.first;
-      final before = box.localToGlobal(Offset.zero).dy;
-      controller.jumpTo(controller.offset - 97);
-      await tester.pump();
-      if (!box.attached) continue;
-      final moved = box.localToGlobal(Offset.zero).dy - before;
-      if ((moved - 97).abs() > 0.5) {
-        jumps.add(
-          'step $step: ${(box as RenderParagraph).text.toPlainText().substring(0, 24)} moved $moved',
-        );
-      }
-      checked++;
-    }
+    final (:checked, :jumps) = await _scrollUpThread(tester, 97, const [6, 80]);
     expect(checked, greaterThan(100));
     expect(jumps, isEmpty);
   });
+
+  testWidgets('the visible text stays in place at every scroll step', (
+    tester,
+  ) async {
+    // Reaching a long message's first chunk, whose place came from the
+    // estimates, laid the chunks out from the message's start again: the
+    // text moved by the estimates' error (2 to 37 px) at most steps.
+    for (final (step, counts) in const [
+      (60.0, [6, 80]),
+      (150.0, [6, 80]),
+      (200.0, [6, 80]),
+      (251.0, [6, 80, 30]),
+      (500.0, [6, 80, 30]),
+    ]) {
+      final (:checked, :jumps) = await _scrollUpThread(tester, step, counts);
+      expect(checked, greaterThan(10), reason: '$step $counts');
+      expect(jumps, isEmpty, reason: '$step $counts');
+    }
+  });
+}
+
+/// Scrolls a thread of 16 messages (of [counts] paragraphs in turn, with a
+/// header before each) up from its end by [step] each frame, following a
+/// paragraph on screen: the steps where it did not move by [step].
+Future<({int checked, List<String> jumps})> _scrollUpThread(
+  WidgetTester tester,
+  double step,
+  List<int> counts,
+) async {
+  String message(int index) {
+    final count = counts[index % counts.length];
+    return '<style>.m$index p { margin: 0 0 ${4 + index % 5}px }</style>'
+        '<div class="m$index" style="padding:8px;background:#f8f8f8">'
+        '${[for (var p = 0; p < count; p++) '<p>Message $index paragraph $p ${'word ' * (1 + (p * 7) % 23)}</p>'].join()}'
+        '</div>';
+  }
+
+  final controller = ScrollController();
+  addTearDown(controller.dispose);
+  await tester.pumpWidget(const SizedBox());
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Material(
+        child: CustomScrollView(
+          controller: controller,
+          slivers: [
+            for (var i = 0; i < 16; i++) ...[
+              SliverToBoxAdapter(
+                child: SizedBox(height: 40, child: Text('Header $i')),
+              ),
+              SliverHtmlEmail(html: message(i)),
+            ],
+          ],
+        ),
+      ),
+    ),
+  );
+  controller.jumpTo(controller.position.maxScrollExtent);
+  await tester.pump();
+  controller.jumpTo(controller.position.maxScrollExtent);
+  await tester.pump();
+  var checked = 0;
+  final jumps = <String>[];
+  for (var i = 0; i < 2000 && controller.offset > step + 200; i++) {
+    final visible = find
+        .textContaining('paragraph', findRichText: true)
+        .evaluate()
+        .map((element) => element.renderObject! as RenderBox)
+        .where((box) {
+          final y = box.localToGlobal(Offset.zero).dy;
+          return y > 100 && y < 500;
+        })
+        .toList();
+    if (visible.isEmpty) {
+      controller.jumpTo(controller.offset - step);
+      await tester.pump();
+      continue;
+    }
+    final box = visible.first;
+    final before = box.localToGlobal(Offset.zero).dy;
+    controller.jumpTo(controller.offset - step);
+    await tester.pump();
+    if (!box.attached) continue;
+    final moved = box.localToGlobal(Offset.zero).dy - before;
+    if ((moved - step).abs() > 0.5) {
+      jumps.add(
+        'step $i: ${(box as RenderParagraph).text.toPlainText().substring(0, 24)} moved $moved',
+      );
+    }
+    checked++;
+  }
+  return (checked: checked, jumps: jumps);
 }
