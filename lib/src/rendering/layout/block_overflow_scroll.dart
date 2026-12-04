@@ -164,14 +164,41 @@ class _HtmlBlockScrollerState extends State<HtmlBlockScroller>
     _drag = null;
   }
 
+  /// The context the scroll notifications start from: below the
+  /// overscroll indicator, which listens for them.
+  BuildContext? _notificationContext;
+
   @override
-  Widget build(BuildContext context) => _BlockScrollViewport(
-    offset: _position ?? _still,
-    declaredWidth: widget.declaredWidth,
-    onOverflow: _overflowed,
-    onPointer: _pointer,
-    child: widget.child,
-  );
+  Widget build(BuildContext context) {
+    Widget content = Builder(
+      builder: (context) {
+        _notificationContext = context;
+        return widget.child;
+      },
+    );
+    // The ambient `ScrollBehavior`'s overscroll indicator (a stretch or a
+    // glow on Android), as a `Scrollable` builds it. It is there from the
+    // start, idle while the content fits, so nothing moves in the tree
+    // when the content first overflows. It sits inside the viewport,
+    // around the content, which the viewport scrolls: overscroll only
+    // happens at the content's ends, where they meet the viewport's, so
+    // the content stretches (or glows) at the viewport's edge.
+    final behavior = _behavior;
+    if (behavior != null) {
+      content = behavior.buildOverscrollIndicator(
+        context,
+        content,
+        const ScrollableDetails(direction: AxisDirection.right),
+      );
+    }
+    return _BlockScrollViewport(
+      offset: _position ?? _still,
+      declaredWidth: widget.declaredWidth,
+      onOverflow: _overflowed,
+      onPointer: _pointer,
+      child: content,
+    );
+  }
 
   // --- Gestures (as `Scrollable` handles them) ---
 
@@ -259,7 +286,11 @@ class _HtmlBlockScrollerState extends State<HtmlBlockScroller>
   // --- ScrollContext ---
 
   @override
-  BuildContext? get notificationContext => mounted ? context : null;
+  BuildContext? get notificationContext {
+    if (!mounted) return null;
+    final inner = _notificationContext;
+    return inner != null && inner.mounted ? inner : context;
+  }
 
   @override
   BuildContext get storageContext => context;

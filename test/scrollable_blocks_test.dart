@@ -96,6 +96,56 @@ void main() {
     expect(_paragraph(tester, 'Before').left, 0);
   });
 
+  testWidgets('a scroller shows the overscroll of its scroll behavior', (
+    tester,
+  ) async {
+    // As a Scrollable builds it (and before the scroller drove its own
+    // viewport): Material on Android stretches the block that is dragged
+    // past its start, not the message around it.
+    await tester.pumpWidget(_host('<pre>$longLine</pre><p>After it.</p>'));
+    await tester.pump();
+    final viewport = _scrollers(tester).single.viewport;
+    // The block's own indicator, inside its viewport (the message's list
+    // has one of its own around the view).
+    final indicator = find.descendant(
+      of: find.byWidgetPredicate(
+        (widget) => widget.runtimeType.toString() == '_BlockScrollViewport',
+      ),
+      matching: find.byType(StretchingOverscrollIndicator),
+    );
+    expect(indicator, findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(HtmlEmailView),
+        matching: find.byType(StretchingOverscrollIndicator),
+      ),
+      findsOneWidget,
+    );
+    double stretch() => tester
+        .widget<Transform>(
+          find
+              .descendant(of: indicator, matching: find.byType(Transform))
+              .first,
+        )
+        .transform
+        .getMaxScaleOnAxis();
+    expect(stretch(), 1);
+    final start = MatrixUtils.transformPoint(
+      viewport.getTransformTo(null),
+      const Offset(50, 5),
+    );
+    final gesture = await tester.startGesture(start);
+    await gesture.moveBy(const Offset(40, 0));
+    await gesture.moveBy(const Offset(40, 0));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(stretch(), greaterThan(1));
+    // The message's own list does not stretch.
+    expect(_paragraph(tester, 'After').left, 0);
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(stretch(), 1);
+  });
+
   testWidgets('a wide table in a full-width wrapper scrolls alone', (
     tester,
   ) async {
