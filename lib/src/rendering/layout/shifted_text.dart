@@ -152,6 +152,18 @@ bool hasShiftedText(InlineSpan span) {
   return found;
 }
 
+/// The colour [style] gives its text as the paragraph would draw it
+/// without [hideShiftedText]: for text it made invisible, the original
+/// colour, not the transparent one it lays out with. Null when [style]
+/// sets none, so the text inherits its parent's.
+Color? originalTextColorOf(TextStyle? style) {
+  if (style == null) return null;
+  if (_markerOf(style) case final marker?) {
+    return marker.textColor ?? marker.foreground?.color;
+  }
+  return style.color ?? style.foreground?.color;
+}
+
 /// The original paint values a span inherits, as the paragraph would draw
 /// them without [hideShiftedText].
 @immutable

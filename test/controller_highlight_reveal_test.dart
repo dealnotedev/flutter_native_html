@@ -181,6 +181,25 @@ void main() {
         reason: html,
       );
     }
+    // Text a vertical-align shift draws in an overlay counts by the colour
+    // it is drawn with, not the transparent one it lays out with.
+    await tester.pumpWidget(
+      _list(
+        '<body style="background:#000000;color:#ffffff;margin:0"><p>abc '
+        '<span style="vertical-align:middle;font-size:12px">alpha beta</span>'
+        ' def</p></body>',
+        controller,
+      ),
+    );
+    await tester.pump();
+    await _find(tester, controller, 'alpha');
+    expect(
+      _highlightLayer(tester),
+      _highlight(
+        const Color(0xFFFF9632).withValues(alpha: 0.55),
+        multiply: false,
+      ),
+    );
     // Dark text in the same message keeps the multiplied box.
     await tester.pumpWidget(
       _list(

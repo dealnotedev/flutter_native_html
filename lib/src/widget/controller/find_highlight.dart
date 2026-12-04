@@ -4,6 +4,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
 import '../html_email_controller.dart' show HtmlFindHighlightStyle;
+import '../../rendering/layout/shifted_text.dart' show originalTextColorOf;
 import 'find_text.dart';
 
 /// The matches a view highlights for its controller, the current one and
@@ -366,14 +367,15 @@ class RenderFindHighlightLayer extends RenderProxyBox {
   }
 
   /// The colour of the text at [offset] in [span] (inherited from the
-  /// enclosing spans), or null.
+  /// enclosing spans; for text a `vertical-align` shift draws in an
+  /// overlay, the colour it is drawn with there), or null.
   static Color? _colorAt(InlineSpan span, int offset) {
     var position = 0;
     Color? found;
     var done = false;
     void visit(InlineSpan span, Color? inherited) {
       if (done) return;
-      final color = span.style?.color ?? inherited;
+      final color = originalTextColorOf(span.style) ?? inherited;
       if (span is TextSpan) {
         final text = span.text;
         if (text != null) {
