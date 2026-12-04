@@ -291,11 +291,17 @@ final class _DocumentBuilder {
   }
 
   /// Closes the innermost container; a quote gets its bar on the side of
-  /// its first strong character.
+  /// its first strong character, and that direction (so its fold's toggle
+  /// sits at the inline start of the quote's own text).
   void _closeContainer() {
     final container = _stack.removeLast();
-    if (container.localName == 'blockquote' &&
-        _firstStrongDirection(container) == TextDirection.rtl) {
+    if (container.localName != 'blockquote') return;
+    final direction = _firstStrongDirection(container);
+    if (direction == null) return;
+    container.attributes['dir'] = direction == TextDirection.rtl
+        ? 'rtl'
+        : 'ltr';
+    if (direction == TextDirection.rtl) {
       container.attributes['class'] =
           '${container.attributes['class']} $_rightToLeftClass';
     }

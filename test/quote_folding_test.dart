@@ -813,6 +813,34 @@ void main() {
       expect(await copyRight(folded: true), 'Alpha\n\nBeta');
     });
 
+    testWidgets('content after an expanded fold moves by the row only', (
+      tester,
+    ) async {
+      const html =
+          '<div>Before</div><blockquote type="cite" style="margin:0">'
+          '<div>Quoted</div></blockquote><div>After</div>';
+      await _pump(tester, html, config: const HtmlRenderConfig());
+      final plain = _rects(tester);
+      final controller = HtmlQuotedTextController();
+      await _pump(
+        tester,
+        html,
+        key: const ValueKey('folded'),
+        controller: controller,
+        config: const HtmlRenderConfig(
+          quotedText: HtmlQuotedTextConfig(collapse: HtmlQuoteCollapse.all),
+        ),
+      );
+      controller.expandAll();
+      await tester.pump();
+      await tester.pump();
+      final expanded = _rects(tester);
+      final shift = expanded['Quoted']!.top - plain['Quoted']!.top;
+      // The row and its 4px margins.
+      expect(shift, HtmlQuoteToggle.rowHeight + 8);
+      expect(expanded['After']!.top - plain['After']!.top, shift);
+    });
+
     testWidgets('folded text is not in the semantics tree', (tester) async {
       final semantics = tester.ensureSemantics();
       await _pump(tester, _gmailReply);

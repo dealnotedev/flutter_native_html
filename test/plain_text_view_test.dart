@@ -184,6 +184,42 @@ void main() {
       expect(tester.getSize(find.byType(HtmlEmailView)).height, 42);
     });
 
+    testWidgets('a right-to-left quote has its toggle on the right', (
+      tester,
+    ) async {
+      for (final text in [
+        'תודה רבה!\n\n> ציטוט עברי',
+        'תודה רבה!\n\nביום ב׳, ענת כתבה:\n> ציטוט עברי',
+      ]) {
+        await _show(
+          tester,
+          text,
+          config: const HtmlRenderConfig(quotedText: HtmlQuotedTextConfig()),
+        );
+        final view = tester.getRect(find.byType(HtmlEmailView));
+        final pill = tester.getRect(
+          find.descendant(
+            of: find.byType(HtmlQuoteToggle),
+            matching: find.byType(CustomPaint),
+          ),
+        );
+        expect(pill.right, closeTo(view.right, 0.5), reason: text);
+      }
+      // A left-to-right quote keeps it on the left.
+      await _show(
+        tester,
+        'Thanks!\n\n> quoted',
+        config: const HtmlRenderConfig(quotedText: HtmlQuotedTextConfig()),
+      );
+      final pill = tester.getRect(
+        find.descendant(
+          of: find.byType(HtmlQuoteToggle),
+          matching: find.byType(CustomPaint),
+        ),
+      );
+      expect(pill.left, closeTo(0, 0.5));
+    });
+
     testWidgets('a <br> ending a pre-wrap block starts no line', (
       tester,
     ) async {

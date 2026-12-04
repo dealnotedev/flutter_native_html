@@ -372,12 +372,15 @@ class QuoteFolds {
       final flowed = session.blocks.flowContent(results, _styleOf(parent));
       final run = flowed.margins;
       // The first block's top margin stays inside, below the toggle row;
-      // the last block's bottom margin is the fold's own.
+      // the last block's bottom margin is the fold's own while it is
+      // expanded (the content keeps its unfolded geometry, moved down by
+      // the row), and the row's margin while it is collapsed. A toggle
+      // without a message build keeps the margin of the last build.
       content = withVerticalMargins(
         flowed.widget(top: false, bottom: false),
         top: _toggleMargin.collapseWith(run.leading),
       );
-      bottom = run.trailing.collapseWith(_toggleMargin);
+      if (controller.isExpandedKey(key)) bottom = run.trailing;
     }
     return BlockResult.collapsible(
       QuoteFold(
