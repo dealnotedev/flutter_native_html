@@ -1392,6 +1392,9 @@ class _ChunkDelegate extends SliverChildBuilderDelegate {
           index: index,
         ),
         childCount: plan.plan.length,
+        // Chunk widgets are keyed by their index.
+        findChildIndexCallback: (key) =>
+            key is ValueKey<int> ? key.value : null,
         addRepaintBoundaries: true,
         addAutomaticKeepAlives: true,
         addSemanticIndexes: true,
@@ -1812,6 +1815,7 @@ class _RenderDeferredMessage extends RenderSliver
   @override
   void performLayout() {
     final c = constraints;
+    assert(_checkDirection(c));
     final estimate = _lastExtent ?? this.estimate(c.crossAxisExtent);
     if (!_reached &&
         c.remainingCacheExtent > 0 &&
@@ -1847,6 +1851,31 @@ class _RenderDeferredMessage extends RenderSliver
       return;
     }
     geometry = g;
+  }
+
+  bool _directionReported = false;
+
+  /// Reports (once, in debug builds) a scroll view that does not scroll
+  /// down; the message is laid out anyway.
+  bool _checkDirection(SliverConstraints c) {
+    final direction = applyGrowthDirectionToAxisDirection(
+      c.axisDirection,
+      c.growthDirection,
+    );
+    if (direction != AxisDirection.down && !_directionReported) {
+      _directionReported = true;
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: FlutterError(
+            'SliverHtmlEmail only supports scroll views that scroll down '
+            '(AxisDirection.down, growing forward); this one lays it out '
+            '$direction.',
+          ),
+          library: 'flutter_native_html',
+        ),
+      );
+    }
+    return true;
   }
 
   SliverGeometry _estimated(SliverConstraints c, double extent) {

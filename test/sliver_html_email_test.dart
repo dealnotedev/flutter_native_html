@@ -506,4 +506,27 @@ void main() {
       expect(find.byType(SelectionArea), findsOneWidget);
     });
   });
+
+  testWidgets('a scroll view that does not scroll down is refused', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Material(
+          child: CustomScrollView(
+            reverse: true,
+            slivers: [SliverHtmlEmail(html: _paragraphs(3))],
+          ),
+        ),
+      ),
+    );
+    expect(
+      tester.takeException(),
+      isA<FlutterError>().having(
+        (error) => error.message,
+        'message',
+        contains('AxisDirection.down'),
+      ),
+    );
+  });
 }
