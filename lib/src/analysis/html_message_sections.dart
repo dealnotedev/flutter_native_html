@@ -1611,6 +1611,28 @@ Iterable<HtmlTextLine> _subtreeLines(dom.Element element) sync* {
   yield* collector.drain();
 }
 
+final Expando<Map<dom.Node, int>> _childIndexes = Expando('child indexes');
+
+/// The index of [child] in [siblings] (its parent's nodes), -1 when it is
+/// not there. Long child lists keep an index map, checked against the list
+/// on every lookup, so the line walks that start at each line of a block
+/// with thousands of `<br>` children stay linear.
+int _indexOfChild(List<dom.Node> siblings, dom.Node child) {
+  if (siblings.length < 64) return siblings.indexOf(child);
+  final cached = _childIndexes[siblings]?[child];
+  if (cached != null &&
+      cached < siblings.length &&
+      identical(siblings[cached], child)) {
+    return cached;
+  }
+  final map = Map<dom.Node, int>.identity();
+  for (var i = 0; i < siblings.length; i++) {
+    map[siblings[i]] = i;
+  }
+  _childIndexes[siblings] = map;
+  return map[child] ?? -1;
+}
+
 /// The lines that follow the end of a line at ([node], [offset]) in
 /// document order, produced lazily. The line break that ends that line
 /// (a `<br>` or a line feed) is not a blank line of its own.
@@ -1624,7 +1646,7 @@ Iterable<HtmlTextLine> _linesAfter(dom.Node node, int offset) sync* {
   var parent = node.parentNode;
   while (parent != null && collector.visited <= _maxScannedNodes) {
     final siblings = parent.nodes;
-    for (var i = siblings.indexOf(child) + 1; i < siblings.length; i++) {
+    for (var i = _indexOfChild(siblings, child) + 1; i < siblings.length; i++) {
       yield* _feed(collector, siblings[i], i);
       if (collector.visited > _maxScannedNodes) break;
     }
@@ -1653,7 +1675,7 @@ dom.Node? _nextContentAfter(dom.Node node, int offset) {
   var parent = node.parentNode;
   while (parent != null && visited < _maxScannedNodes) {
     final siblings = parent.nodes;
-    for (var i = siblings.indexOf(child) + 1; i < siblings.length; i++) {
+    for (var i = _indexOfChild(siblings, child) + 1; i < siblings.length; i++) {
       final (found, cost) = _firstContentIn(siblings[i]);
       if (found != null) return found;
       visited += cost;
@@ -1697,7 +1719,7 @@ dom.Node? _previousMeaningfulSibling(dom.Node node) {
   final parent = node.parentNode;
   if (parent == null) return null;
   final siblings = parent.nodes;
-  for (var i = siblings.indexOf(node) - 1; i >= 0; i--) {
+  for (var i = _indexOfChild(siblings, node) - 1; i >= 0; i--) {
     final sibling = siblings[i];
     if (sibling is dom.Text) {
       if (isBlankText(sibling.data)) continue;
@@ -1716,7 +1738,7 @@ dom.Element? _nextElementSibling(dom.Node node) {
   final parent = node.parentNode;
   if (parent == null) return null;
   final siblings = parent.nodes;
-  for (var i = siblings.indexOf(node) + 1; i < siblings.length; i++) {
+  for (var i = _indexOfChild(siblings, node) + 1; i < siblings.length; i++) {
     final sibling = siblings[i];
     if (sibling is dom.Text) {
       if (isBlankText(sibling.data)) continue;
@@ -1744,7 +1766,7 @@ List<HtmlTextLine> _lastLinesOf(dom.Node node) {
     }
   }
 
-  keep(_feed(collector, node, parent.nodes.indexOf(node)));
+  keep(_feed(collector, node, _indexOfChild(parent.nodes, node)));
   collector.breakLine(parent, parent.nodes.length, force: false);
   keep(collector.drain());
   return last;
@@ -1755,14 +1777,12 @@ List<HtmlTextLine> _lastLinesOf(dom.Node node) {
 /// line and its text. Null when [lines] do not end in one.
 (HtmlTextLine, String, bool)? _trailingAttribution(List<HtmlTextLine> lines) {
   if (lines.isEmpty) return null;
-  final texts = [for (final line in lines) line.text];
   final last = lines.last;
   if (HtmlQuoteText.isForwardSeparator(last.text)) {
     return (last, last.text, true);
   }
   if (HtmlQuoteText.isAttribution(last.text)) return (last, last.text, false);
-  if (lines.length >= 2 &&
-      HtmlQuoteText.attributionLength(texts, lines.length - 2) == 2) {
+  if (lines.length >= 2 && _attributionLengthAt(lines, lines.length - 2) == 2) {
     final first = lines[lines.length - 2];
     return (first, '${first.text} ${last.text}', false);
   }
@@ -2072,26 +2092,40 @@ final class _AppleMailQuote extends HtmlQuoteDetector {
   List<HtmlTextLine> lines,
   int index,
 ) {
-  final texts = [for (final line in lines) line.text];
-  final length = HtmlQuoteText.attributionLength(texts, index);
+  final length = _attributionLengthAt(lines, index);
   if (length > 0) {
     for (var i = index + length; i < lines.length; i++) {
       if (!lines[i].isBlank) return null;
     }
     return (
       last: lines[index + length - 1],
-      text: texts.sublist(index, index + length).join(' '),
+      text: _joinLines(lines, index, length),
     );
   }
-  if (index != lines.length - 1 || texts[index].isEmpty) return null;
   final line = lines[index];
+  if (index != lines.length - 1 || line.isBlank) return null;
   final next = _linesAfter(line.endNode, line.endOffset).firstOrNull;
   if (next == null || next.isBlank) return null;
-  if (HtmlQuoteText.attributionLength([texts[index], next.text], 0) != 2) {
+  if (HtmlQuoteText.attributionLength([line.text, next.text], 0) != 2) {
     return null;
   }
-  return (last: next, text: '${texts[index]} ${next.text}');
+  return (last: next, text: '${line.text} ${next.text}');
 }
+
+/// [HtmlQuoteText.attributionLength] at line [index] of [lines]. It reads
+/// only the line and the one after it, so offering every line of a block
+/// to the detectors stays linear in the block's lines.
+int _attributionLengthAt(List<HtmlTextLine> lines, int index) {
+  if (index < 0 || index >= lines.length) return 0;
+  return HtmlQuoteText.attributionLength([
+    lines[index].text,
+    if (index + 1 < lines.length) lines[index + 1].text,
+  ], 0);
+}
+
+/// The texts of [length] lines of [lines] from [index], joined by spaces.
+String _joinLines(List<HtmlTextLine> lines, int index, int length) =>
+    [for (var i = index; i < index + length; i++) lines[i].text].join(' ');
 
 /// Where a section introduced by line [index] of [lines] and ending at
 /// ([endNode], [endOffset]) starts: before the line's block when the block
@@ -2256,14 +2290,13 @@ final class _PlainTextQuote extends HtmlQuoteDetector {
       }
       return null;
     }
-    final texts = [for (final line in lines) line.text];
-    var length = HtmlQuoteText.attributionLength(texts, index);
+    var length = _attributionLengthAt(lines, index);
     // Within a block, quoted lines may follow the attribution directly.
     ({HtmlTextLine last, String text})? attribution;
     if (length > 0) {
       attribution = (
         last: lines[index + length - 1],
-        text: texts.sublist(index, index + length).join(' '),
+        text: _joinLines(lines, index, length),
       );
     } else {
       attribution = _attributionAt(lines, index);

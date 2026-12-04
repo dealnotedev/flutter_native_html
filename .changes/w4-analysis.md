@@ -105,7 +105,12 @@
   `FlutterError.reportError`).
 - Without a `contentLimitBuilder`, the content-limit notice is followed by
   the message's plain text (a bounded tag-stripping extraction of at most
-  `maxHtmlCharacters` characters), selectable like the message.
+  `maxHtmlCharacters` characters), selectable like the message. The
+  extraction is linear in its input, `&`-dense text included.
+- Section detection (`detectHtmlSections`, the analysis, plain-text quote
+  prefixes and the view's quote folds) is linear in the lines of a block:
+  a `<pre>` or `<br>`-separated body with many thousands of lines no
+  longer costs seconds.
 - The view's copy of a message rendered without its author CSS (after an
   exhausted selector budget) keeps the message's limits and facts.
 

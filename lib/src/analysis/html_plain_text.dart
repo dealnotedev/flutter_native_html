@@ -972,8 +972,17 @@ String plainTextOfHtmlSource(String html, {required int maxCharacters}) {
       continue;
     }
     if (c == 0x26) {
-      final semicolon = source.indexOf(';', i + 1);
-      if (semicolon > i + 1 && semicolon - i <= 10) {
+      // The entity is at most 10 units long: look for its ';' only that
+      // far, so '&'-dense input without semicolons stays linear.
+      final limit = i + 10 < n - 1 ? i + 10 : n - 1;
+      var semicolon = -1;
+      for (var j = i + 1; j <= limit; j++) {
+        if (source.codeUnitAt(j) == 0x3b) {
+          semicolon = j;
+          break;
+        }
+      }
+      if (semicolon > i + 1) {
         final decoded = _decodeEntity(lower.substring(i + 1, semicolon));
         if (decoded != null) {
           out.write(decoded);

@@ -141,4 +141,50 @@ void main() {
       lessThanOrEqualTo(200),
     );
   });
+
+  test('section detection is linear in the lines of one block', () {
+    // One block holding many lines: a <pre>, <br>-separated text and a
+    // signature delimiter repeated. Offering every line to the built-in
+    // line detectors used to rebuild the block's line list per line.
+    final shapes = <String, String Function(int)>{
+      'pre': (n) => '<pre>${'line\n' * n}</pre>',
+      'br': (n) => '<div>${'word<br>' * n}</div>',
+      'sigdash': (n) => '<div>${'-- <br>sig<br>' * n}</div>',
+      'attributions': (n) =>
+          '<div>${'On Mon, Ann wrote:<br>text<br>' * n}</div>',
+    };
+    for (final MapEntry(key: name, value: shape) in shapes.entries) {
+      final email = HtmlEmailParser(maxDomNodes: 200000).parse(shape(16000));
+      detectHtmlSections(HtmlEmailParser().parse(shape(200)).root);
+      final time = _best(() => detectHtmlSections(email.root), times: 1);
+      // Quadratic detection took several seconds here.
+      expect(time.inMilliseconds, lessThan(1000), reason: '$name: $time');
+    }
+  });
+
+  test('the source fallback is linear on entity-dense input', () {
+    // '&' without a ';' used to search to the end of the input each time.
+    final ampersands = '&' * 400000;
+    final watch = Stopwatch()..start();
+    final text = plainTextOfHtmlSource(ampersands, maxCharacters: 400000);
+    watch.stop();
+    expect(text, ampersands);
+    expect(watch.elapsedMilliseconds, lessThan(1000));
+    final analysis = analyzeHtmlEmail(
+      ampersands,
+      config: const HtmlRenderConfig(
+        maxHtmlCharacters: 200000,
+        maxDataUriCharacters: 0,
+      ),
+    );
+    expect(analysis.rejectedBy, isNotNull);
+    // Entities are still decoded, and only within their 10-unit bound.
+    expect(
+      plainTextOfHtmlSource(
+        'a&amp;b &#x41; &lt;x&gt; &nbsp;c &abcdefghijk; &amp',
+        maxCharacters: 1000,
+      ),
+      'a&b A <x> c &abcdefghijk; &amp',
+    );
+  });
 }
