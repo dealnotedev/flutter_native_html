@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/cupertino.dart'
     show
@@ -10,7 +11,11 @@ import 'package:flutter/cupertino.dart'
 import 'package:flutter/foundation.dart' show internal;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart'
-    show AdaptiveTextSelectionToolbar, MaterialLocalizations, SelectionArea;
+    show
+        AdaptiveTextSelectionToolbar,
+        MaterialLocalizations,
+        SelectionArea,
+        SelectionAreaState;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
@@ -18,7 +23,8 @@ import 'package:html/dom.dart' as dom;
 
 import '../analysis/email_color_policy.dart';
 import '../analysis/html_document_insets.dart';
-import '../analysis/html_plain_text.dart' show plainTextOfHtmlSource;
+import '../analysis/html_plain_text.dart'
+    show extractHtmlPlainText, plainTextOfHtmlSource;
 import '../analysis/html_render_report.dart';
 import '../analysis/media_breakpoints.dart';
 import '../config/html_color_transform.dart';
@@ -37,12 +43,22 @@ import '../images/image_visibility.dart';
 import '../parsing/html_email_parser.dart';
 import '../rendering/fragment_targets.dart';
 import '../rendering/html_link_info.dart';
+import '../rendering/builder/fragment_registry.dart';
 import '../rendering/builder/render_diagnostics.dart';
+import '../rendering/link_gestures.dart' show HtmlFragmentLinkCallbacks;
 import '../rendering/html_tree_builder.dart';
+import '../rendering/layout/block_overflow_scroll.dart'
+    show htmlBlockScrollersUpgrading;
 import '../rendering/layout/inline_selection.dart';
 import '../rendering/layout/layout_nesting.dart';
+import 'controller/content_size.dart';
+import 'controller/find_highlight.dart';
+import 'controller/fragment_navigation.dart';
+import 'controller/image_consent.dart';
+import 'controller/reveal.dart';
 import 'fallback_horizontal_padding.dart';
 import 'fit_to_width.dart';
+import 'html_email_controller.dart';
 import 'html_email_zoom.dart';
 import 'html_ink_overflow.dart';
 
@@ -51,7 +67,8 @@ import 'html_ink_overflow.dart';
 /// Pipeline: parse + sanitize → resolve CSS (inline + `<style>`) → build a
 /// Flutter widget tree of paragraphs, lists, tables and inline images. Remote
 /// images are blocked by default; links are surfaced through
-/// [HtmlRenderConfig.onLinkTap] rather than opened automatically.
+/// [HtmlRenderConfig.links] rather than opened automatically (links into
+/// the message scroll there, see [HtmlRenderConfig.followFragmentLinks]).
 ///
 /// Place it inside a width-bounded parent (e.g. a `ListView`, `Padding`, or
 /// `SizedBox`); it sizes its height to content. Under an unbounded width
@@ -74,6 +91,16 @@ import 'html_ink_overflow.dart';
 /// view shows [HtmlRenderConfig.contentLimitBuilder], or
 /// [HtmlRenderConfig.contentLimitMessage] followed by the message's plain
 /// text. [HtmlRenderConfig.onRenderReport] receives what happened.
+///
+/// ## Controller
+///
+/// An [HtmlEmailController] passed as [controller] drives the view from
+/// outside: find in the message with highlights
+/// ([HtmlEmailController.find]), scrolling to a fragment or the top,
+/// select all and copy, the content size, showing the message's remote
+/// images without rebuilding it, retrying failed images and capturing the
+/// message as images. A controller drives one view at a time; attaching
+/// one never rebuilds the message.
 class HtmlEmailView extends StatefulWidget {
   /// Renders the raw HTML email body [html].
   const HtmlEmailView({
@@ -81,6 +108,7 @@ class HtmlEmailView extends StatefulWidget {
     required this.html,
     this.config = const HtmlRenderConfig(),
     this.zoomController,
+    this.controller,
   }) : document = null;
 
   /// Renders an already parsed/sanitized document. Useful when the host caches
@@ -94,6 +122,7 @@ class HtmlEmailView extends StatefulWidget {
     required this.document,
     this.config = const HtmlRenderConfig(),
     this.zoomController,
+    this.controller,
   }) : html = '';
 
   /// The raw HTML email body.
@@ -107,8 +136,14 @@ class HtmlEmailView extends StatefulWidget {
   final HtmlRenderConfig config;
 
   /// Reads or resets the pinch zoom when [HtmlRenderConfig.zoom] is set.
-  /// Without one, the view keeps its own and resets it for a new message.
+  /// Without one, the view uses [controller]'s `zoom`, else keeps its own
+  /// and resets it for a new message.
   final HtmlZoomController? zoomController;
+
+  /// Drives the view from outside (find, fragments, selection, content
+  /// size, remote images, retries, capture); see [HtmlEmailController].
+  /// A controller drives one mounted view at a time.
+  final HtmlEmailController? controller;
 
   /// The number of message builds (style cascade plus widget tree) performed
   /// by all views since the program started. A diagnostic for tests and
@@ -180,7 +215,8 @@ class _ErrorFailure extends _Failure {
   final String plainText;
 }
 
-class _HtmlEmailViewState extends State<HtmlEmailView> {
+class _HtmlEmailViewState extends State<HtmlEmailView>
+    implements HtmlEmailControllerClient {
   ParsedEmail? _parsed;
   String? _parsedSource;
   _Failure? _parseFailure;
@@ -232,8 +268,10 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     }
   }
 
-  void _laidOut(Size size, double width, Duration elapsed) =>
-      _reports?.laidOut(size, width, elapsed);
+  void _laidOut(Size size, double width, Duration elapsed) {
+    _reports?.laidOut(size, width, elapsed);
+    _messageLaidOut(size);
+  }
 
   // --- Images ---
 
@@ -258,6 +296,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
   /// Requests every failed image of the message again, at once, without
   /// building the message again. Returns how many images were retried.
   @internal
+  @override
   int retryFailedImages() => _images.retryFailedImages();
 
   /// Reports the image report after the current frame when it changed: at
@@ -284,12 +323,16 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
   HtmlZoomController? _ownZoom;
 
   HtmlZoomController get _zoomController =>
-      widget.zoomController ?? (_ownZoom ??= HtmlZoomController());
+      widget.zoomController ??
+      widget.controller?.zoom ??
+      (_ownZoom ??= HtmlZoomController());
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(_memoryObserver);
+    _fragmentNavigator = _ViewFragmentNavigator(this);
+    _attachController(widget.controller);
   }
 
   @override
@@ -298,6 +341,23 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     if (!identical(oldWidget.zoomController, widget.zoomController)) {
       oldWidget.zoomController?.removeListener(_images.visibility.schedule);
       _zoomListened = false;
+    }
+    if (!identical(oldWidget.controller, widget.controller)) {
+      // The zoom in effect may come from the controller.
+      if (oldWidget.zoomController == null && widget.zoomController == null) {
+        (oldWidget.controller?.zoom ?? _ownZoom)?.removeListener(
+          _images.visibility.schedule,
+        );
+        _zoomListened = false;
+      }
+      oldWidget.controller?.detach(this);
+      _attachController(widget.controller);
+    }
+    if (oldWidget.html != widget.html ||
+        !identical(oldWidget.document, widget.document)) {
+      // Per-message controller state: the find, the consent, the targets.
+      widget.controller?.handleNewMessage();
+      _newMessageForController();
     }
     if (oldWidget.html != widget.html ||
         !identical(oldWidget.document, widget.document) ||
@@ -326,8 +386,24 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
   /// Whether the zoom controller re-evaluates the images' visibility.
   bool _zoomListened = false;
 
+  // A view taken out of the tree (a host switching screens) lets its
+  // controller go at once, so the next view can take it in the same frame.
+  @override
+  void deactivate() {
+    widget.controller?.detach(this);
+    super.deactivate();
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    _attachController(widget.controller);
+  }
+
   @override
   void dispose() {
+    widget.controller?.detach(this);
+    _consent.dispose();
     _reports?.dispose();
     WidgetsBinding.instance.removeObserver(_memoryObserver);
     if (_zoomListened) {
@@ -584,7 +660,11 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
         }
         reports.failed(diagnostics);
       }
-      return _failureWidget(context, failure!);
+      // The fallback reports its own size (the content size).
+      return HtmlContentSizeReporter(
+        onLayout: _noteContentSize,
+        child: _failureWidget(context, failure!),
+      );
     }
     final inputs = _readInputs(document);
     if (!_sameInputs(inputs, _inputs)) _invalidate();
@@ -616,11 +696,25 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       config: config,
       child: HtmlImageRoot(
         scope: _images,
-        child: _DocumentLayout(
-          generation: _generation,
-          view: View.maybeOf(context),
-          builder: _layoutDocument,
-          onLayout: _reports == null ? null : _laidOut,
+        // The consent to the message's remote images, which its blocked
+        // images switch on in place.
+        child: HtmlImageConsentScope(
+          consent: _consent,
+          // Find highlights, painted in the message's coordinates outside
+          // its repaint boundary (always present, so attaching a controller
+          // never rebuilds the message).
+          child: HtmlFindHighlightLayer(
+            key: _findLayerKey,
+            highlights: widget.controller?.highlights,
+            canvasColor: _canvasColor,
+            onScrollNotification: _revealScrollables.note,
+            child: _DocumentLayout(
+              generation: _generation,
+              view: View.maybeOf(context),
+              builder: _layoutDocument,
+              onLayout: _laidOut,
+            ),
+          ),
         ),
       ),
     );
@@ -686,7 +780,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     // (a bare `WidgetsApp.builder`) gets a non-selectable message.
     if (!selection.enabled || Overlay.maybeOf(context) == null) return child;
     // Copied text keeps the message's paragraphs, rows and cells apart.
-    child = HtmlSelectionStructure(child: child);
+    child = HtmlSelectionStructure(key: _selectionStructureKey, child: child);
     final onChanged = selection.onSelectionChanged == null
         ? null
         : _selectionChanged;
@@ -700,6 +794,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
         ) !=
         null) {
       result = SelectionArea(
+        key: _selectionAreaKey,
         contextMenuBuilder: customMenu ?? _materialContextMenu,
         onSelectionChanged: onChanged,
         child: child,
@@ -715,6 +810,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
           ) !=
           null;
       result = SelectableRegion(
+        key: _selectableRegionKey,
         selectionControls: cupertino
             ? cupertinoTextSelectionHandleControls
             : emptyTextSelectionControls,
@@ -777,6 +873,13 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
         links?.onActivate != null ||
         // ignore: deprecated_member_use_from_same_package
         config.onLinkTap != null;
+    // Without a host tap handler, links into the message still scroll
+    // there: only they get a tap target.
+    final followsFragments =
+        !activates && config.followFragmentLinks && _hasInMessageLinks(config);
+    if (followsFragments) {
+      return _builderConfigWithFragments(config);
+    }
     return config.copyWith(
       links: links == null && !activates
           ? null
@@ -837,7 +940,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
   HtmlFragmentNavigator? _fragmentNavigator;
 
   HtmlFragmentNavigator? get _navigator =>
-      _fragmentNavigator ?? HtmlFragmentNavigator.debugOverride;
+      HtmlFragmentNavigator.debugOverride ?? _fragmentNavigator;
 
   /// Whether [link] points into the message at a target the view can
   /// scroll to now.
@@ -1069,6 +1172,9 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
 
     _disposeRecognizers();
     _document = null;
+    // A new widget tree: the find index and the scrollers are rebuilt.
+    _messageEpoch++;
+    widget.controller?.handleRebuilt();
     Widget built;
     var widthDependent = true;
     final diagnostics = _reports?.startBuild();
@@ -1166,7 +1272,9 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     RenderDiagnostics? diagnostics,
   }) {
     HtmlEmailView._documentBuildCount++;
-    final config = inputs.config;
+    // After the reader's consent, the message's images use the consenting
+    // resolver (also for the colour policy's background probe).
+    final config = _withImageConsent(inputs.config);
     final media = _media!.copyWith(width: width);
     // The image requests of this build replace the previous build's.
     _images.beginBuild(inputs.document);
@@ -1268,6 +1376,14 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       baseUri: HtmlLinkScope.documentBaseUri(config, inputs.document),
       documentUri: config.baseUri,
     );
+    // Fragment targets record what they render as (no widgets added).
+    tree.session.fragmentTargets = _fragments = HtmlFragmentRegistry.forRoot(
+      parsed.root,
+    );
+    // Blocked images note what the reader's consent would show.
+    _consent.beginBuild(config.imageResolver);
+    tree.session.scrollableBlocks =
+        config.overflow == HtmlOverflowStrategy.scrollableBlocks;
     final Widget root;
     try {
       root = tree.buildRoot(parsed.root);
@@ -1319,6 +1435,9 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       // Like a WebView frame, the message never paints over the host UI
       // around the view (a negative margin, a fixed 600px table).
       HtmlOverflowStrategy.clip => HtmlInkOverflowClip(child: root),
+      // Clipped like [clip]; the blocks wider than their space scroll on
+      // their own (the builder wraps them).
+      HtmlOverflowStrategy.scrollableBlocks => HtmlInkOverflowClip(child: root),
     };
     var canvas = colors.canvas;
     final html = parsed.root.parent;
@@ -1329,6 +1448,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       if (background != null) canvas = Color.alphaBlend(background, canvas);
     }
     _canvasColor.value = canvas;
+    _consent.adapted = colors.adapt;
     final decision = colors.decision(canvasColor: canvas);
     _reportColorDecision(decision);
     diagnostics?.colorDecision = decision;
@@ -1358,6 +1478,514 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     _reportedUserSheet = text;
     _report(limit, StackTrace.current, flutterError: false);
   }
+
+  // --- Controller ---
+
+  /// Changes with every build of the message (a new widget tree).
+  int _messageEpoch = 0;
+
+  /// The [_messageEpoch] last laid out.
+  int _laidOutEpoch = -1;
+
+  /// Callers waiting for the message's layout (see [whenMessageLaidOut]).
+  final _layoutWaiters = <VoidCallback>[];
+  bool _layoutWaitersScheduled = false;
+
+  /// The scrollers inside the message, for reveals.
+  final _revealScrollables = HtmlRevealScrollables();
+
+  /// Finds the find highlight layer, whose render object is [findRoot].
+  final _findLayerKey = GlobalKey(debugLabel: 'HtmlEmailView find layer');
+
+  /// The fragment targets of the current build (null without any).
+  HtmlFragmentRegistry? _fragments;
+
+  final _selectionAreaKey = GlobalKey<SelectionAreaState>();
+  final _selectableRegionKey = GlobalKey<SelectableRegionState>();
+  final _selectionStructureKey = GlobalKey();
+
+  void _attachController(HtmlEmailController? controller) {
+    if (controller == null) return;
+    controller.attach(this);
+    // The content size known so far reaches the new controller after the
+    // frame (listeners may call setState).
+    final size = _reportedContentSize;
+    if (size != null) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (mounted && identical(widget.controller, controller)) {
+          controller.handleContentSize(size);
+        }
+      });
+    }
+  }
+
+  /// The view shows another message.
+  void _newMessageForController() {
+    _plainText = null;
+    _plainTextSource = null;
+    // Consent is per message.
+    _consent.withdraw();
+  }
+
+  /// The reader's consent to this message's remote images.
+  final _consent = HtmlImageConsent();
+
+  /// [config] with the consenting resolver once the reader agreed.
+  HtmlRenderConfig _withImageConsent(HtmlRenderConfig config) {
+    final resolver = _consent.resolver;
+    return resolver == null ? config : config.copyWith(imageResolver: resolver);
+  }
+
+  @override
+  RenderBox? get findRoot {
+    final box = _findLayerKey.currentContext?.findRenderObject();
+    return box is RenderBox && box.attached && box.hasSize ? box : null;
+  }
+
+  @override
+  int get messageEpoch => _messageEpoch;
+
+  /// Whether the current build of the message has been laid out.
+  bool get _buildLaidOut {
+    if (_parseFailure != null) return true;
+    final document = _document;
+    return document != null &&
+        document.generation == _generation &&
+        _laidOutEpoch == _messageEpoch;
+  }
+
+  // Laid out and settled: block scrollers that found their content
+  // overflowing get their scrollables in the next frame.
+  @override
+  bool get isMessageLaidOut => _buildLaidOut && !htmlBlockScrollersUpgrading;
+
+  @override
+  void whenMessageLaidOut(VoidCallback callback) {
+    _layoutWaiters.add(callback);
+    if (_buildLaidOut) _scheduleLayoutWaiters();
+  }
+
+  void _scheduleLayoutWaiters() {
+    if (_layoutWaitersScheduled || _layoutWaiters.isEmpty) return;
+    _layoutWaitersScheduled = true;
+    SchedulerBinding.instance
+      ..addPostFrameCallback((_) {
+        _layoutWaitersScheduled = false;
+        if (!mounted) {
+          _layoutWaiters.clear();
+          return;
+        }
+        if (!_buildLaidOut) return;
+        if (htmlBlockScrollersUpgrading) {
+          // Block scrollers get their scrollables in the next frame: a
+          // find or a fragment waiting for the layout reveals in them.
+          _scheduleLayoutWaiters();
+          return;
+        }
+        final waiters = List.of(_layoutWaiters);
+        _layoutWaiters.clear();
+        for (final waiter in waiters) {
+          waiter();
+        }
+      })
+      ..ensureVisualUpdate();
+  }
+
+  /// The message was laid out at [size] (during layout).
+  void _messageLaidOut(Size size) {
+    _laidOutEpoch = _messageEpoch;
+    _noteContentSize(size);
+    _scheduleLayoutWaiters();
+  }
+
+  // Content size.
+
+  Size? _reportedContentSize;
+  Size? _laidOutContentSize;
+  bool _contentSizeScheduled = false;
+
+  /// The content (or a fallback) was laid out at [size]: reported after the
+  /// frame when it changed.
+  void _noteContentSize(Size size) {
+    _laidOutContentSize = size;
+    if (_contentSizeScheduled || size == _reportedContentSize) return;
+    _contentSizeScheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _contentSizeScheduled = false;
+      final size = _laidOutContentSize;
+      if (!mounted || size == null || size == _reportedContentSize) return;
+      _reportedContentSize = size;
+      widget.controller?.handleContentSize(size);
+      final callback = widget.config.onContentSizeChanged;
+      if (callback == null) return;
+      try {
+        callback(size);
+      } catch (error, stack) {
+        _report(error, stack);
+      }
+    });
+  }
+
+  // Reveals.
+
+  @override
+  HtmlZoomController get zoomController => _zoomController;
+
+  @override
+  Future<void> reveal(
+    RenderObject target,
+    Rect rect, {
+    required HtmlRevealMode mode,
+    Duration duration = Duration.zero,
+    Curve curve = Curves.easeInOut,
+  }) {
+    final viewRoot = context.findRenderObject();
+    if (!mounted || viewRoot == null) return Future.value();
+    return revealRect(
+      target: target,
+      rect: rect,
+      viewRoot: viewRoot,
+      scrollables: _revealScrollables.byRenderObject(context),
+      mode: mode,
+      duration: duration,
+      curve: curve,
+    );
+  }
+
+  @override
+  double? visibleTopInFindRoot() {
+    final root = findRoot;
+    if (root == null) return null;
+    var scrollable = context.findAncestorStateOfType<ScrollableState>();
+    while (scrollable != null &&
+        axisDirectionToAxis(scrollable.axisDirection) != Axis.vertical) {
+      scrollable = scrollable.context
+          .findAncestorStateOfType<ScrollableState>();
+    }
+    final box = scrollable?.context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return null;
+    final top = scrollable!.axisDirection == AxisDirection.up
+        ? box.localToGlobal(Offset(0, box.size.height))
+        : box.localToGlobal(Offset.zero);
+    return root.globalToLocal(top).dy;
+  }
+
+  // Fragments.
+
+  /// Whether a tap on a link into the message scrolls the view now.
+  bool _canNavigateTo(String fragment) =>
+      widget.config.followFragmentLinks &&
+      resolveHtmlFragment(fragment, _fragments) != null;
+
+  @override
+  Future<bool> scrollToFragment(
+    String fragment, {
+    Duration duration = Duration.zero,
+    Curve curve = Curves.easeInOut,
+  }) {
+    if (!mounted) return Future.value(false);
+    if (!isMessageLaidOut) {
+      final completer = Completer<bool>();
+      whenMessageLaidOut(() {
+        _scrollToFragmentNow(
+          fragment,
+          duration,
+          curve,
+        ).then(completer.complete, onError: completer.completeError);
+      });
+      return completer.future;
+    }
+    return _scrollToFragmentNow(fragment, duration, curve);
+  }
+
+  Future<bool> _scrollToFragmentNow(
+    String fragment,
+    Duration duration,
+    Curve curve,
+  ) async {
+    if (!mounted) return false;
+    final target = resolveHtmlFragment(fragment, _fragments);
+    switch (target) {
+      case null:
+        return false;
+      case HtmlFragmentTop():
+        await scrollToTop(duration: duration, curve: curve);
+        return true;
+      case HtmlFragmentElement(:final element, :final atBottom):
+        final root = findRoot;
+        if (root == null) return false;
+        if (atBottom) {
+          await reveal(
+            root,
+            Rect.fromLTWH(0, root.size.height, 0, 0),
+            mode: HtmlRevealMode.top,
+            duration: duration,
+            curve: curve,
+          );
+          return true;
+        }
+        final widget = _fragments?.widgetOf(element);
+        final layout = _document?.element;
+        if (widget == null || layout == null || !layout.mounted) return false;
+        final box = renderBoxOfWidget(layout, widget);
+        if (box == null) return false;
+        await reveal(
+          box,
+          Offset.zero & box.size,
+          mode: HtmlRevealMode.top,
+          duration: duration,
+          curve: curve,
+        );
+        return true;
+    }
+  }
+
+  @override
+  Future<void> scrollToTop({
+    Duration duration = Duration.zero,
+    Curve curve = Curves.easeInOut,
+  }) {
+    final root = findRoot;
+    if (!mounted || root == null) return Future.value();
+    final moves = <Future<void>>[];
+    // The view's own horizontal scrollers go back to their start.
+    for (final MapEntry(key: box, value: state)
+        in _revealScrollables.byRenderObject(context).entries) {
+      if (axisDirectionToAxis(state.axisDirection) != Axis.horizontal) {
+        continue;
+      }
+      var inside = false;
+      for (RenderObject? node = box; node != null; node = node.parent) {
+        if (identical(node, root)) {
+          inside = true;
+          break;
+        }
+      }
+      final position = state.position;
+      if (!inside || !position.hasPixels) continue;
+      final start = position.minScrollExtent;
+      if (position.pixels == start) continue;
+      if (duration == Duration.zero) {
+        position.jumpTo(start);
+      } else {
+        moves.add(position.animateTo(start, duration: duration, curve: curve));
+      }
+    }
+    moves.add(
+      reveal(
+        root,
+        Rect.zero,
+        mode: HtmlRevealMode.top,
+        duration: duration,
+        curve: curve,
+      ),
+    );
+    return Future.wait(moves).then((_) {});
+  }
+
+  /// Whether the message has a link into itself with a target (an anchor
+  /// whose fragment names an element or the top), checked once per
+  /// document.
+  bool _hasInMessageLinks(HtmlRenderConfig config) {
+    final email = _inputs?.document;
+    if (email == null) return false;
+    final known = _inMessageLinks[email.root];
+    if (known != null) return known;
+    final scope = HtmlLinkScope.of(config, email);
+    var found = false;
+    for (final anchor in email.root.getElementsByTagName('a')) {
+      final href = anchor.attributes['href'];
+      if (href == null || !href.contains('#')) continue;
+      final link = scope.describe(href, text: '');
+      if (link.fragment != null && link.hasFragmentTarget) {
+        found = true;
+        break;
+      }
+    }
+    _inMessageLinks[email.root] = found;
+    return found;
+  }
+
+  static final _inMessageLinks = Expando<bool>('in-message links');
+
+  /// [_builderConfig] for a host without tap handlers on a message with
+  /// links into itself: those links (only) are tappable and scroll.
+  HtmlRenderConfig _builderConfigWithFragments(HtmlRenderConfig config) {
+    final links = config.links;
+    final built = config.copyWith(
+      links: HtmlFragmentLinkCallbacks(
+        onActivate: _activateLink,
+        onLongPress: links?.onLongPress == null ? null : _linkCallbackLongPress,
+        onSecondaryTap: links?.onSecondaryTap == null
+            ? null
+            : _linkCallbackSecondaryTap,
+        onHover: links?.onHover == null ? null : _linkCallbackHover,
+      ),
+    );
+    // The other callbacks forward like [_builderConfig]'s.
+    return _builderConfig(
+      built.copyWith(followFragmentLinks: false),
+    ).copyWith(links: built.links, followFragmentLinks: true);
+  }
+
+  // Selection.
+
+  SelectableRegionState? get _selectableRegion {
+    final area = _selectionAreaKey.currentState;
+    if (area != null && area.mounted) {
+      try {
+        return area.selectableRegion;
+      } catch (_) {
+        return null;
+      }
+    }
+    final region = _selectableRegionKey.currentState;
+    return region != null && region.mounted ? region : null;
+  }
+
+  @override
+  bool selectAll() {
+    final region = _selectableRegion;
+    if (region == null) return false;
+    region.selectAll();
+    return true;
+  }
+
+  @override
+  void clearSelection() => _selectableRegion?.clearSelection();
+
+  @override
+  String? get selectedText =>
+      HtmlSelectionStructure.selectedTextOf(_selectionStructureKey);
+
+  // Plain text.
+
+  String? _plainText;
+  Object? _plainTextSource;
+
+  @override
+  String get plainText {
+    switch (_parseFailure) {
+      case _LimitFailure(:final plainText):
+        return plainText;
+      case _ErrorFailure(:final plainText):
+        return plainText;
+      case null:
+        break;
+    }
+    final document = widget.document ?? _inputs?.document ?? _parsed;
+    if (document == null) return '';
+    if (identical(_plainTextSource, document) && _plainText != null) {
+      return _plainText!;
+    }
+    String text;
+    try {
+      text = extractHtmlPlainText(document, config: widget.config);
+    } catch (error, stack) {
+      _report(error, stack);
+      text = '';
+    }
+    _plainTextSource = document;
+    return _plainText = text;
+  }
+
+  // Images.
+
+  @override
+  bool loadRemoteImages({required bool includeTrackers}) {
+    if (!mounted || _consent.granted) return false;
+    final resolver = widget.config.imageResolver.allowingRemoteImages();
+    if (resolver == null) return false;
+    // A message whose surfaces were adapted to a dark theme depends on
+    // which backgrounds paint, and a hidden placeholder has no box to
+    // switch: those are built once more, with the consenting resolver.
+    final rebuild =
+        _consent.needsRebuild ||
+        (_consent.adapted && _consent.deferredBackgrounds > 0);
+    _consent.grant(resolver, includeTrackers: includeTrackers);
+    // Every image the reader allowed starts loading now, wherever it is.
+    for (final provider in _consent.deferred) {
+      _images.prefetch(provider);
+    }
+    if (rebuild) setState(_invalidate);
+    widget.controller?.handleImagesChanged();
+    return true;
+  }
+
+  @override
+  bool get remoteImagesLoaded => _consent.granted;
+
+  // Capture.
+
+  @override
+  Future<List<ui.Image>> captureImages({
+    required double pixelRatio,
+    required double maxTileHeight,
+  }) async {
+    RenderRepaintBoundary? boundary() {
+      // The message root's repaint boundary, below the find highlights
+      // (excluded) and the zoom (applied above it).
+      final layer = findRoot;
+      RenderRepaintBoundary? found;
+      void visit(RenderObject node) {
+        if (found != null) return;
+        if (node is RenderRepaintBoundary) {
+          found = node;
+          return;
+        }
+        node.visitChildren(visit);
+      }
+
+      layer?.visitChildren(visit);
+      return found;
+    }
+
+    var target = boundary();
+    if (target == null) return const [];
+    // ignore: invalid_use_of_protected_member
+    if (SchedulerBinding.instance.hasScheduledFrame || target.layer == null) {
+      await SchedulerBinding.instance.endOfFrame;
+      if (!mounted) return const [];
+      target = boundary();
+    }
+    // The boundary's own layer, captured in tiles (toImage takes it whole).
+    // ignore: invalid_use_of_protected_member
+    final layer = target?.layer;
+    if (target == null || layer is! OffsetLayer || !target.hasSize) {
+      return const [];
+    }
+    final size = target.size;
+    if (size.isEmpty) return const [];
+    final tileHeight = (maxTileHeight / pixelRatio).floorToDouble().clamp(
+      1.0,
+      double.infinity,
+    );
+    final images = <ui.Image>[];
+    for (var top = 0.0; top < size.height; top += tileHeight) {
+      final height = math.min(tileHeight, size.height - top);
+      images.add(
+        await layer.toImage(
+          Rect.fromLTWH(0, top, size.width, height),
+          pixelRatio: pixelRatio,
+        ),
+      );
+    }
+    return images;
+  }
+}
+
+/// Scrolls a view to the targets of the links into its message.
+class _ViewFragmentNavigator implements HtmlFragmentNavigator {
+  _ViewFragmentNavigator(this.state);
+
+  final _HtmlEmailViewState state;
+
+  @override
+  bool canNavigateTo(String fragment) =>
+      state.mounted && state._canNavigateTo(fragment);
+
+  @override
+  Future<bool> navigateTo(String fragment) => state.scrollToFragment(fragment);
 }
 
 // --- Plain text extraction for the error fallback ---

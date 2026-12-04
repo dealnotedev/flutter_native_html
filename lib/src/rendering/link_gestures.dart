@@ -14,14 +14,38 @@ import 'text_wrapping.dart';
 ///
 /// Callbacks are read from the configuration when a gesture fires.
 class HtmlLinkTarget {
-  HtmlLinkTarget._(this._config, this._describe);
+  HtmlLinkTarget._(this._config, this._describe, [this._withoutTap = false]);
 
   /// A target for a link described by [describe], or null when [config] has
   /// no link handler at all (the link then renders as plain styled text).
+  ///
+  /// Under [HtmlFragmentLinkCallbacks] (the host handles no taps; the view
+  /// follows links into the message), only a link into the message with a
+  /// target is tappable; other links get a target only for the host's
+  /// other callbacks.
   static HtmlLinkTarget? maybeCreate(
     HtmlRenderConfig config,
     HtmlLinkInfo Function() describe,
-  ) => hasHandlers(config) ? HtmlLinkTarget._(config, describe) : null;
+  ) {
+    if (!hasHandlers(config)) return null;
+    final links = config.links;
+    if (links is! HtmlFragmentLinkCallbacks) {
+      return HtmlLinkTarget._(config, describe);
+    }
+    final info = describe();
+    final inMessage = info.fragment != null && info.hasFragmentTarget;
+    if (!inMessage &&
+        links.onLongPress == null &&
+        links.onSecondaryTap == null &&
+        links.onHover == null) {
+      return null;
+    }
+    return HtmlLinkTarget._(config, () => info, !inMessage);
+  }
+
+  /// Whether taps are not handled although [_config] has an activation
+  /// (see [HtmlFragmentLinkCallbacks]).
+  final bool _withoutTap;
 
   /// Whether [config] has any link handler.
   static bool hasHandlers(HtmlRenderConfig config) {
@@ -56,9 +80,10 @@ class HtmlLinkTarget {
 
   /// Whether a tap is handled.
   bool get hasTap =>
-      _config.links?.onTap != null ||
-      _config.links?.onActivate != null ||
-      _config.onLinkTap != null;
+      !_withoutTap &&
+      (_config.links?.onTap != null ||
+          _config.links?.onActivate != null ||
+          _config.onLinkTap != null);
 
   /// Whether a touch long press is handled.
   bool get hasLongPress => _config.links?.onLongPress != null;
@@ -99,6 +124,22 @@ class HtmlLinkTarget {
 
   /// Reports that the pointer left this link.
   void exit() => _LinkHover.exit(this);
+}
+
+/// The link callbacks the view hands the builder when the host handles no
+/// taps but the view follows the message's links into itself
+/// (`HtmlRenderConfig.followFragmentLinks`): [onActivate] scrolls, and only
+/// links into the message with a target get a tap target (with a click
+/// cursor). The host's other callbacks are kept. Internal.
+@internal
+class HtmlFragmentLinkCallbacks extends HtmlLinkCallbacks {
+  /// Callbacks that activate only links into the message.
+  const HtmlFragmentLinkCallbacks({
+    required super.onActivate,
+    super.onLongPress,
+    super.onSecondaryTap,
+    super.onHover,
+  });
 }
 
 /// Tracks the hovered links so that moving between the pieces of one link,

@@ -7,6 +7,7 @@ import '../handlers/list_handler.dart';
 import '../html_build_result.dart';
 import '../html_render_context.dart';
 import '../layout/block_column.dart';
+import '../layout/block_overflow_scroll.dart';
 import '../layout/intrinsic_sizing.dart';
 import 'box_decoration.dart';
 import 'build_session.dart';
@@ -91,9 +92,11 @@ class TreeWalk {
           )
         : withVerticalMargins(content, top: insideTop, bottom: insideBottom);
     final box = session.boxes.decorate(content, style, verticalMargins: false);
-    return session.positions.closeRoot(
+    final root = session.positions.closeRoot(
       withVerticalMargins(box, top: outsideTop, bottom: outsideBottom),
     );
+    session.fragmentTargets?.finish(root);
+    return root;
   }
 
   /// Builds all child nodes of [element] into a flat result list. [inherited]
@@ -195,12 +198,15 @@ class TreeWalk {
       final linkify =
           session.config.autoLinkify &&
           !session.facts.insideAnchor(node.parent);
-      return session.inline.buildText(
+      final fragments = session.fragmentTargets?..enter(node);
+      final text = session.inline.buildText(
         node.text,
         inherited,
         node.parent,
         linkify: linkify,
       );
+      fragments?.built(node, text);
+      return text;
     }
     if (node is dom.Element) {
       final style = resolvedStyle ?? session.resolver.resolve(node, inherited);
@@ -210,7 +216,15 @@ class TreeWalk {
         style,
         formattingRoot: formattingRoot,
       );
-      return buildElement(node, ctx);
+      // Fragment targets record what they were rendered as.
+      final fragments = session.fragmentTargets?..enter(node);
+      final built = buildElement(node, ctx);
+      fragments?.built(node, built);
+      // HtmlOverflowStrategy.scrollableBlocks: wide blocks scroll alone.
+      if (session.scrollableBlocks) {
+        return wrapScrollableBlocks(node, ctx, built);
+      }
+      return built;
     }
     return const [];
   }

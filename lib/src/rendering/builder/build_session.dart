@@ -21,6 +21,7 @@ import 'box_decoration.dart';
 import 'context_factory.dart';
 import 'css_table_layout.dart';
 import 'flex_layout.dart';
+import 'fragment_registry.dart';
 import 'grid_layout.dart';
 import 'float_layout.dart';
 import 'inline_flow.dart';
@@ -104,6 +105,15 @@ class BuildSession {
   /// The root of the document being built (its `<body>`), set when the
   /// build starts; fragment links look their targets up under it.
   dom.Element? documentRoot;
+
+  /// Records what the message's fragment targets (elements with an `id`,
+  /// `<a name>`) are rendered as, for the view's fragment navigation; null
+  /// when nothing is recorded. Set by the view before the build.
+  HtmlFragmentRegistry? fragmentTargets;
+
+  /// Whether `HtmlOverflowStrategy.scrollableBlocks` wraps the block boxes
+  /// wider than their space in horizontal scrollers. Set by the view.
+  bool scrollableBlocks = false;
 
   /// What the links of this build resolve against. Immutable, so a link's
   /// description closure may keep it.

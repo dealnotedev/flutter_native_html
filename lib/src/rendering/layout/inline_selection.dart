@@ -25,6 +25,15 @@ class HtmlSelectionStructure extends StatefulWidget {
   /// The selectable content.
   final Widget child;
 
+  /// The structured text currently selected below the
+  /// [HtmlSelectionStructure] with [key] (what a copy gives); null when
+  /// nothing is selected or the widget is not mounted.
+  static String? selectedTextOf(GlobalKey key) {
+    final state = key.currentState;
+    if (state is! _HtmlSelectionStructureState) return null;
+    return state._delegate.getSelectedContent()?.plainText;
+  }
+
   @override
   State<HtmlSelectionStructure> createState() => _HtmlSelectionStructureState();
 }

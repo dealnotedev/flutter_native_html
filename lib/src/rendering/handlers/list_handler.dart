@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
 import '../../config/html_image_request.dart';
+import '../../config/html_image_resolver.dart';
 
 import '../../css/css_length.dart';
 import '../../css/html_style.dart';
@@ -16,6 +17,8 @@ import '../layout/dry_baseline.dart';
 import '../layout/list_item.dart';
 import '../text_wrapping.dart';
 import 'list_item_ordinals.dart';
+import '../../widget/controller/find_exclusion.dart';
+import '../../widget/controller/image_consent.dart';
 
 /// Renders lists (`<ul>`, `<ol>`, `<menu>`, `<dir>`) and list items: `<li>`
 /// and any element of `display: list-item`.
@@ -185,10 +188,15 @@ class ListHandler extends HtmlElementHandler {
 /// its `list-style-image` ([image]) with [kind] as the fallback when the
 /// image fails.
 class _ItemMarker {
-  const _ItemMarker(this.kind, this.image);
+  const _ItemMarker(this.kind, this.image, {this.consentImage});
 
   final CssListMarkerKind? kind;
   final ImageProvider? image;
+
+  /// The marker image a blocked remote `list-style-image` shows once the
+  /// reader agrees to load the message's remote images (a consent slot
+  /// switches to it in place).
+  final ImageProvider? consentImage;
 
   /// Chrome's gap between a marker image and the content.
   static const _imageGap = 7.0;
@@ -199,16 +207,15 @@ class _ItemMarker {
     final type = style.listStyleType ?? 'disc';
     final url = style.listStyleImage;
     // A blocked image falls back to the type's marker.
-    final image = url == null || url == 'none'
+    final resolution = url == null || url == 'none'
         ? null
-        : ctx.builder.session
-              .resolveCssImageRequest(
-                url,
-                kind: HtmlImageKind.listMarker,
-                element: element,
-                style: style,
-              )
-              .provider;
+        : ctx.builder.session.resolveCssImageRequest(
+            url,
+            kind: HtmlImageKind.listMarker,
+            element: element,
+            style: style,
+          );
+    final image = resolution?.provider;
     final kind = CssCounterStyles.markerFor(
       type,
       CssCounterStyles.isOrdinal(type)
@@ -216,7 +223,44 @@ class _ItemMarker {
           : 0,
     );
     if (kind == null && image == null) return null;
-    return _ItemMarker(kind, image);
+    final consentImage = resolution != null && url != null
+        ? _consentImage(url, element, ctx, resolution)
+        : null;
+    return _ItemMarker(kind, image, consentImage: consentImage);
+  }
+
+  /// The image a blocked remote marker image shows after the reader's
+  /// consent; null without one. An inside text marker is part of its line
+  /// and has no box to switch: consent rebuilds the message instead.
+  static ImageProvider? _consentImage(
+    String url,
+    dom.Element element,
+    HtmlRenderContext ctx,
+    HtmlImageResolution resolution,
+  ) {
+    if (!resolution.blockedRemote ||
+        resolution.blockReason == HtmlImageBlockReason.tracker) {
+      return null;
+    }
+    final consent = HtmlImageConsentScope.peek(ctx.buildContext);
+    if (consent == null || consent.granted) return null;
+    final provider = consent
+        .consentingResolution(
+          ctx.builder.session.cssImageRequest(
+            url,
+            kind: HtmlImageKind.listMarker,
+            element: element,
+            style: ctx.style,
+          ),
+        )
+        ?.provider;
+    if (provider == null) return null;
+    if (ctx.style.listStylePosition == CssListStylePosition.inside) {
+      consent.needsRebuild = true;
+      return null;
+    }
+    consent.deferred.add(provider);
+    return provider;
   }
 
   /// The marker as the first inline box of an inside marker's line.
@@ -245,17 +289,20 @@ class _ItemMarker {
     final rtl = style.textDirection == TextDirection.rtl;
     final Widget fallback = switch (kind) {
       null => const SizedBox.shrink(),
+      // Neither copied nor found: the marker is not the message's text.
       CssTextMarker(:final text) => SelectionContainer.disabled(
-        child: Text(
-          text,
-          style: _markerTextStyle(style),
-          strutStyle: strutFor(style, TextLeadingDistribution.even),
-          textHeightBehavior: const TextHeightBehavior(
-            leadingDistribution: TextLeadingDistribution.even,
+        child: HtmlFindExclusion(
+          child: Text(
+            text,
+            style: _markerTextStyle(style),
+            strutStyle: strutFor(style, TextLeadingDistribution.even),
+            textHeightBehavior: const TextHeightBehavior(
+              leadingDistribution: TextLeadingDistribution.even,
+            ),
+            textDirection: style.textDirection ?? TextDirection.ltr,
+            softWrap: false,
+            maxLines: 1,
           ),
-          textDirection: style.textDirection ?? TextDirection.ltr,
-          softWrap: false,
-          maxLines: 1,
         ),
       ),
       CssSymbolMarker(:final symbol) => _SymbolMarker(
@@ -265,7 +312,24 @@ class _ItemMarker {
       ),
     };
     final image = this.image;
-    if (image == null) return fallback;
+    if (image == null) {
+      final consentImage = this.consentImage;
+      return consentImage == null
+          ? fallback
+          : HtmlImageConsentSlot(
+              blocked: fallback,
+              loaded: _imageMarker(consentImage, fallback, rtl: rtl),
+            );
+    }
+    return _imageMarker(image, fallback, rtl: rtl);
+  }
+
+  /// A marker image, [fallback] when it fails.
+  static Widget _imageMarker(
+    ImageProvider image,
+    Widget fallback, {
+    required bool rtl,
+  }) {
     final gap = rtl
         ? const EdgeInsets.only(left: _imageGap)
         : const EdgeInsets.only(right: _imageGap);

@@ -1,0 +1,383 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/widgets.dart';
+
+import '../html_email_controller.dart' show HtmlFindHighlightStyle;
+import 'find_text.dart';
+
+/// The matches a view highlights for its controller, the current one and
+/// their colours. Internal: the controller updates it, the view's
+/// [HtmlFindHighlightLayer] paints it.
+class HtmlFindHighlights extends ChangeNotifier {
+  HtmlFindHighlights(this._style);
+
+  HtmlFindHighlightStyle _style;
+
+  /// The colours.
+  HtmlFindHighlightStyle get style => _style;
+  set style(HtmlFindHighlightStyle value) {
+    if (value == _style) return;
+    _style = value;
+    notifyListeners();
+  }
+
+  List<FindMatch> _matches = const [];
+  int _current = -1;
+
+  /// The matches, in document order.
+  List<FindMatch> get matches => _matches;
+
+  /// The index of the current match, or -1.
+  int get current => _current;
+
+  /// The current match, if any.
+  FindMatch? get currentMatch =>
+      _current >= 0 && _current < _matches.length ? _matches[_current] : null;
+
+  /// Replaces the matches and the current one.
+  void update(List<FindMatch> matches, int current) {
+    if (identical(matches, _matches) && current == _current) return;
+    if (matches.isEmpty && _matches.isEmpty) return;
+    final changedMatches = !identical(matches, _matches);
+    _matches = matches;
+    _current = current;
+    if (changedMatches) _layer?.invalidate();
+    notifyListeners();
+  }
+
+  RenderFindHighlightLayer? _layer;
+
+  /// The global rects of every match and of the current one, as painted.
+  ({List<Rect> matches, List<Rect> current}) debugGlobalRects() {
+    final layer = _layer;
+    if (layer == null || !layer.attached) {
+      return (matches: const [], current: const []);
+    }
+    return layer._globalRects();
+  }
+}
+
+/// Paints the find highlights of [highlights] over [child] (the message),
+/// in the message's coordinates: they scroll, zoom and fit-scale with the
+/// text. Without highlights it only passes [child] through. Internal.
+///
+/// It sits outside the message's repaint boundary, so a new current match
+/// or style repaints the highlights alone. Matched paragraphs that move
+/// (a relayout, a scroller inside the message) are followed: inner scroll
+/// notifications repaint at once, other moves are found after the frame.
+class HtmlFindHighlightLayer extends StatelessWidget {
+  /// Paints [highlights] over [child].
+  const HtmlFindHighlightLayer({
+    super.key,
+    required this.highlights,
+    required this.canvasColor,
+    this.onScrollNotification,
+    required this.child,
+  });
+
+  /// The highlights; null without a controller.
+  final HtmlFindHighlights? highlights;
+
+  /// The colour the message is painted on (light or dark blending).
+  final ValueListenable<Color?> canvasColor;
+
+  /// Also told about the scroll notifications from inside the message.
+  final void Function(Notification notification)? onScrollNotification;
+
+  /// The message.
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => NotificationListener<Notification>(
+    onNotification: (notification) {
+      if (notification is ScrollNotification ||
+          notification is ScrollMetricsNotification) {
+        onScrollNotification?.call(notification);
+        if (notification is ScrollUpdateNotification) {
+          final layer = highlights?._layer;
+          if (layer != null && layer.attached) layer.invalidate();
+        }
+      }
+      return false;
+    },
+    child: _HighlightLayer(
+      highlights: highlights,
+      canvasColor: canvasColor,
+      child: child,
+    ),
+  );
+}
+
+class _HighlightLayer extends SingleChildRenderObjectWidget {
+  const _HighlightLayer({
+    required this.highlights,
+    required this.canvasColor,
+    required Widget super.child,
+  });
+
+  final HtmlFindHighlights? highlights;
+  final ValueListenable<Color?> canvasColor;
+
+  @override
+  RenderFindHighlightLayer createRenderObject(BuildContext context) =>
+      RenderFindHighlightLayer(highlights, canvasColor);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    RenderFindHighlightLayer renderObject,
+  ) {
+    renderObject
+      ..highlights = highlights
+      ..canvasColor = canvasColor;
+  }
+}
+
+/// Where a matched paragraph is painted, relative to the layer.
+class _Placement {
+  _Placement(this.transform, this.clip, this.size, this.truncates);
+
+  /// Maps the paragraph's coordinates to the layer's.
+  final Matrix4 transform;
+
+  /// The clips between the paragraph and the layer, in the layer's
+  /// coordinates; null when nothing clips.
+  final Rect? clip;
+
+  final Size size;
+
+  /// Whether lines past the paragraph's box are cut off (`maxLines`, an
+  /// ellipsis), so highlights stay inside it.
+  final bool truncates;
+}
+
+/// The render object of the find highlights. Internal.
+class RenderFindHighlightLayer extends RenderProxyBox {
+  RenderFindHighlightLayer(this._highlights, this._canvasColor);
+
+  HtmlFindHighlights? _highlights;
+  set highlights(HtmlFindHighlights? value) {
+    if (identical(value, _highlights)) return;
+    if (attached) _detachHighlights();
+    _highlights = value;
+    if (attached) _attachHighlights();
+    invalidate();
+  }
+
+  ValueListenable<Color?> _canvasColor;
+  set canvasColor(ValueListenable<Color?> value) {
+    if (identical(value, _canvasColor)) return;
+    if (attached) _canvasColor.removeListener(markNeedsPaint);
+    _canvasColor = value;
+    if (attached) _canvasColor.addListener(markNeedsPaint);
+    markNeedsPaint();
+  }
+
+  void _attachHighlights() {
+    final highlights = _highlights;
+    if (highlights == null) return;
+    // The latest layer of the highlights paints them.
+    highlights._layer = this;
+    highlights.addListener(markNeedsPaint);
+  }
+
+  void _detachHighlights() {
+    final highlights = _highlights;
+    if (highlights == null) return;
+    highlights.removeListener(markNeedsPaint);
+    if (identical(highlights._layer, this)) highlights._layer = null;
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _attachHighlights();
+    _canvasColor.addListener(markNeedsPaint);
+  }
+
+  @override
+  void detach() {
+    _detachHighlights();
+    _canvasColor.removeListener(markNeedsPaint);
+    super.detach();
+  }
+
+  /// The placement of each matched paragraph, computed when painting.
+  final _placements = <RenderParagraph, _Placement?>{};
+
+  /// The rects of each match, in the layer's coordinates.
+  List<List<Rect>>? _rects;
+
+  /// The highlights must be measured again (the matches changed or a
+  /// paragraph moved).
+  void invalidate() {
+    _placements.clear();
+    _rects = null;
+    markNeedsPaint();
+  }
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    // A relayout can move every paragraph.
+    _placements.clear();
+    _rects = null;
+  }
+
+  _Placement? _placementOf(RenderParagraph paragraph) {
+    if (_placements.containsKey(paragraph)) return _placements[paragraph];
+    return _placements[paragraph] = _measure(paragraph);
+  }
+
+  _Placement? _measure(RenderParagraph paragraph) {
+    if (!paragraph.attached || !paragraph.hasSize) return null;
+    final chain = <RenderObject>[];
+    RenderObject? node = paragraph;
+    while (node != null && !identical(node, this)) {
+      chain.add(node);
+      node = node.parent;
+    }
+    if (node == null) return null;
+    final transform = Matrix4.identity();
+    Rect? clip = hasSize ? Offset.zero & size : null;
+    RenderObject parent = this;
+    for (var i = chain.length - 1; i >= 0; i--) {
+      final child = chain[i];
+      if (!parent.paintsChild(child)) return null;
+      final local = parent.describeApproximatePaintClip(child);
+      if (local != null) {
+        final inLayer = MatrixUtils.transformRect(transform, local);
+        clip = clip == null ? inLayer : clip.intersect(inLayer);
+      }
+      parent.applyPaintTransform(child, transform);
+      parent = child;
+    }
+    return _Placement(
+      transform,
+      clip,
+      paragraph.size,
+      paragraph.maxLines != null || paragraph.overflow == TextOverflow.ellipsis,
+    );
+  }
+
+  List<Rect> _rectsOf(FindMatch match) {
+    final paragraph = match.paragraph;
+    final placement = _placementOf(paragraph);
+    if (placement == null) return const [];
+    final boxes = paragraph.getBoxesForSelection(
+      TextSelection(baseOffset: match.start, extentOffset: match.end),
+    );
+    final rects = <Rect>[];
+    final bounds = Offset.zero & placement.size;
+    for (final box in boxes) {
+      var rect = box.toRect();
+      if (placement.truncates) {
+        // Text cut off by an ellipsis or a line clamp is not drawn.
+        if (rect.top >= bounds.bottom - 0.5 ||
+            rect.left >= bounds.right - 0.5) {
+          continue;
+        }
+        rect = rect.intersect(bounds);
+      }
+      if (rect.isEmpty) continue;
+      rect = MatrixUtils.transformRect(placement.transform, rect);
+      final clip = placement.clip;
+      if (clip != null) {
+        if (!clip.overlaps(rect)) continue;
+        rect = rect.intersect(clip);
+      }
+      if (!rect.isEmpty) rects.add(rect);
+    }
+    return rects;
+  }
+
+  List<List<Rect>> _allRects() {
+    final cached = _rects;
+    if (cached != null) return cached;
+    final matches = _highlights?.matches ?? const <FindMatch>[];
+    return _rects = [for (final match in matches) _rectsOf(match)];
+  }
+
+  ({List<Rect> matches, List<Rect> current}) _globalRects() {
+    final all = _allRects();
+    final current = _highlights?.current ?? -1;
+    final toGlobal = getTransformTo(null);
+    Rect global(Rect rect) => MatrixUtils.transformRect(toGlobal, rect);
+    return (
+      matches: [
+        for (final rects in all)
+          for (final rect in rects) global(rect),
+      ],
+      current: current >= 0 && current < all.length
+          ? [for (final rect in all[current]) global(rect)]
+          : const [],
+    );
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    super.paint(context, offset);
+    final highlights = _highlights;
+    if (highlights == null || highlights.matches.isEmpty) return;
+    final all = _allRects();
+    final style = highlights.style;
+    final canvasColor = _canvasColor.value ?? const Color(0xFFFFFFFF);
+    final light = canvasColor.computeLuminance() >= 0.5;
+    // On a light canvas the colours multiply with the text, which stays
+    // dark on the yellow or orange box (as Chrome shows it); on a dark one
+    // they are translucent, so light text stays readable.
+    final match = Paint()
+      ..color = light
+          ? style.matchColor
+          : style.matchColor.withValues(alpha: 0.4)
+      ..blendMode = light ? BlendMode.multiply : BlendMode.srcOver;
+    final current = Paint()
+      ..color = light
+          ? style.currentMatchColor
+          : style.currentMatchColor.withValues(alpha: 0.55)
+      ..blendMode = light ? BlendMode.multiply : BlendMode.srcOver;
+    final canvas = context.canvas;
+    for (var i = 0; i < all.length; i++) {
+      final paint = i == highlights.current ? current : match;
+      for (final rect in all[i]) {
+        canvas.drawRect(rect.shift(offset), paint);
+      }
+    }
+    _scheduleCheck();
+  }
+
+  bool _checkScheduled = false;
+
+  /// After each frame while matches are shown, checks whether a matched
+  /// paragraph moved (an image above it loaded, a width change) and
+  /// repaints then.
+  void _scheduleCheck() {
+    if (_checkScheduled) return;
+    _checkScheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _checkScheduled = false;
+      if (!attached || (_highlights?.matches.isEmpty ?? true)) return;
+      if (_moved()) {
+        invalidate();
+      } else {
+        _scheduleCheck();
+      }
+    });
+  }
+
+  bool _moved() {
+    for (final MapEntry(key: paragraph, value: placement)
+        in _placements.entries) {
+      final now = _measure(paragraph);
+      if ((now == null) != (placement == null)) return true;
+      if (now == null || placement == null) continue;
+      if (now.size != placement.size ||
+          now.clip != placement.clip ||
+          now.transform != placement.transform) {
+        return true;
+      }
+    }
+    return false;
+  }
+}

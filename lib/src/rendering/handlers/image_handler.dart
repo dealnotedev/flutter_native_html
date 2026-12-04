@@ -15,13 +15,17 @@ import '../../css/css_media_query.dart';
 import '../../css/html_style.dart';
 import '../../images/image_map.dart';
 import '../../images/srcset.dart';
+import '../../images/image_view_scope.dart';
+import '../../widget/controller/image_consent.dart';
 import '../../widget/fit_to_width.dart';
 import '../../widget/html_image.dart';
 import '../../widget/html_image_placeholder.dart';
 import '../builder/margin_collapse.dart' show marginOf;
 import '../css_border_radius.dart';
 import '../element_handler.dart';
+import '../builder/float_layout.dart' show FloatColumnResult;
 import '../html_build_result.dart';
+import '../html_link_info.dart';
 import '../html_render_context.dart';
 import '../layout/float_flow.dart';
 import '../layout/inline_vertical_align.dart';
@@ -157,6 +161,69 @@ class ImageHandler extends HtmlElementHandler {
       blockReason: resolution.blockReason,
       link: link,
     );
+    final facts = _ImageFacts(
+      src: src,
+      density: density,
+      alt: alt,
+      attributes: attrs,
+      padding: padding,
+      borders: borders,
+      box: box,
+      borderBox: borderBox,
+      declaredWidth: declaredWidth,
+      declaredHeight: declaredHeight,
+      width: width,
+      height: height,
+      widthFactor: widthFactor,
+      fixedRatio: fixedRatio,
+      pendingRatio: pendingRatio,
+      scope: scope,
+      link: link,
+    );
+    final results = _imageBox(element, context, facts, resolution, info);
+    return _withConsent(
+      element,
+      context,
+      facts,
+      request,
+      resolution,
+      info,
+      results,
+    );
+  }
+
+  /// The boxes of the image [element] (described by [facts]) as
+  /// [resolution] shows it: the loaded image, a placeholder, the box of a
+  /// tracking pixel or the alt text, with its sizing, decoration, link and
+  /// tap wrappers and its place in the flow.
+  List<HtmlBuildResult> _imageBox(
+    dom.Element element,
+    HtmlRenderContext context,
+    _ImageFacts facts,
+    HtmlImageResolution resolution,
+    HtmlImageInfo info,
+  ) {
+    final src = facts.src;
+    final density = facts.density;
+    final alt = facts.alt;
+    final attrs = facts.attributes;
+    final padding = facts.padding;
+    final borders = facts.borders;
+    final box = facts.box;
+    final borderBox = facts.borderBox;
+    final declaredWidth = facts.declaredWidth;
+    final declaredHeight = facts.declaredHeight;
+    final scope = facts.scope;
+    final link = facts.link;
+    var width = facts.width;
+    var height = facts.height;
+    var widthFactor = facts.widthFactor;
+    var fixedRatio = facts.fixedRatio;
+    var pendingRatio = facts.pendingRatio;
+    final config = context.config;
+    final style = context.style;
+    final resolver = context.builder.session.resolver;
+
     final runtime = HtmlImageRuntime();
 
     Widget child;
@@ -204,15 +271,17 @@ class ImageHandler extends HtmlElementHandler {
         semanticLabel: alt?.trim().isNotEmpty == true ? alt!.trim() : null,
         excludeFromSemantics: alt?.trim().isNotEmpty != true,
         animate: style.visibilityHidden != true,
-        errorBuilder: (buildContext, error, _) =>
-            errorBuilder?.call(buildContext, info, error) ??
-            _failure(
-              context,
-              alt,
-              width: width,
-              height: height,
-              widthFactor: widthFactor,
-            ),
+        // Built from plain values, so the image keeps no builder state.
+        errorBuilder: _errorBuilder(
+          errorBuilder,
+          info,
+          style,
+          context.buildContext,
+          alt,
+          width: width,
+          height: height,
+          widthFactor: widthFactor,
+        ),
         options: HtmlImageSlotOptions(
           info: info,
           scope: scope,
@@ -271,7 +340,7 @@ class ImageHandler extends HtmlElementHandler {
       // must not make fit-to-width shrink the whole message.
       if (config.fitToWidth) child = FitToWidthMinContentExempt(child: child);
     } else {
-      child = _fallback(context, alt);
+      child = _fallbackOf(style, alt);
     }
 
     // Rounded images (e.g. avatars with border-radius:50%).
@@ -590,6 +659,149 @@ class ImageHandler extends HtmlElementHandler {
       ),
     ];
   }
+
+  /// Puts a consent slot next to a blocked remote image: what a build with
+  /// the consenting resolver shows ([HtmlImageConsentSlot]), switched in
+  /// when the reader agrees (`HtmlEmailController.loadRemoteImages`).
+  /// Tracking pixels are noted for the trackers consent. Without a view's
+  /// consent, or once it is granted, [results] are returned unchanged.
+  List<HtmlBuildResult> _withConsent(
+    dom.Element element,
+    HtmlRenderContext context,
+    _ImageFacts facts,
+    HtmlImageRequest request,
+    HtmlImageResolution resolution,
+    HtmlImageInfo info,
+    List<HtmlBuildResult> results,
+  ) {
+    final consent = HtmlImageConsentScope.peek(context.buildContext);
+    if (consent == null || facts.src.trim().isEmpty) return results;
+    if (resolution.blockReason == HtmlImageBlockReason.tracker) {
+      consent.noteTracker(request);
+      return results;
+    }
+    if (!resolution.blockedRemote || consent.granted) return results;
+    // A Gmail emoji shown as text keeps showing as text until the message
+    // is built again.
+    if (results.length == 1 &&
+        results.single is InlineResult &&
+        (results.single as InlineResult).span is! WidgetSpan) {
+      return results;
+    }
+    final allowed = consent.consentingResolution(request);
+    final provider = allowed?.provider;
+    if (allowed == null || provider == null) return results;
+    final loaded = _imageBox(
+      element,
+      context,
+      facts,
+      allowed,
+      HtmlImageInfo(
+        src: info.src,
+        alt: info.alt,
+        attributes: info.attributes,
+        width: info.width,
+        height: info.height,
+        linkHref: info.linkHref,
+        backdropColor: info.backdropColor,
+        textColor: info.textColor,
+        provider: provider,
+        link: info.link,
+      ),
+    );
+    final slotted = _slotted(results, loaded);
+    if (slotted == null) {
+      // No box to switch in place (a hidden placeholder): consent rebuilds.
+      consent.needsRebuild = true;
+      return results;
+    }
+    consent.deferred.add(provider);
+    return slotted;
+  }
+
+  /// [blocked] with its image box switching to [loaded]'s once the reader
+  /// agrees; null when they do not have the same place in the flow.
+  static List<HtmlBuildResult>? _slotted(
+    List<HtmlBuildResult> blocked,
+    List<HtmlBuildResult> loaded,
+  ) {
+    if (blocked.length != 1 || loaded.length != 1) return null;
+    Widget slot(Widget a, Widget b) =>
+        HtmlImageConsentSlot(blocked: a, loaded: b);
+    switch ((blocked.single, loaded.single)) {
+      case (
+        InlineResult(span: final WidgetSpan a),
+        InlineResult(span: final WidgetSpan b),
+      ):
+        return [
+          InlineResult(
+            WidgetSpan(
+              alignment: a.alignment,
+              baseline: a.baseline,
+              style: a.style,
+              child: slot(a.child, b.child),
+            ),
+          ),
+        ];
+      case (final FloatColumnResult a, final FloatColumnResult b):
+        return [
+          FloatColumnResult(
+            slot(a.widget, b.widget),
+            float: a.float!,
+            floatWidth: a.floatWidth,
+            widthFactor: a.widthFactor,
+            extraWidth: a.extraWidth,
+            marginTop: a.marginTop,
+            marginBottom: a.marginBottom,
+            clear: a.clear,
+          ),
+        ];
+      case (final BlockResult a, final BlockResult b):
+        if (identical(a.box, a.widget) && a.margins == HtmlBlockMargins.none) {
+          return [
+            BlockResult(
+              slot(a.widget, b.widget),
+              clears: a.clears,
+              clearSide: a.clearSide,
+            ),
+          ];
+        }
+        return [
+          BlockResult.collapsible(
+            slot(a.box, b.box),
+            margins: a.margins,
+            clears: a.clears,
+            clearSide: a.clearSide,
+          ),
+        ];
+      default:
+        return null;
+    }
+  }
+
+  /// The error builder of a loaded image: the host's `imageErrorBuilder`
+  /// output, else what a browser shows for a broken image. A static method
+  /// that captures only plain values, so the image keeps no builder state.
+  static ImageErrorWidgetBuilder _errorBuilder(
+    HtmlImageErrorBuilder? errorBuilder,
+    HtmlImageInfo info,
+    HtmlStyle style,
+    BuildContext buildContext,
+    String? alt, {
+    required double? width,
+    required double? height,
+    required double? widthFactor,
+  }) =>
+      (context, error, _) =>
+          errorBuilder?.call(context, info, error) ??
+          _failureOf(
+            style,
+            buildContext,
+            alt,
+            width: width,
+            height: height,
+            widthFactor: widthFactor,
+          );
 
   /// The vertical margins of a block image: negative ones pull the boxes
   /// together and percentages resolve against the containing block's width,
@@ -1055,9 +1267,9 @@ class ImageHandler extends HtmlElementHandler {
         : value;
   }
 
-  Widget _fallback(HtmlRenderContext context, String? alt) {
+  static Widget _fallbackOf(HtmlStyle style, String? alt) {
     if (alt == null || alt.trim().isEmpty) return const SizedBox.shrink();
-    return Text(alt, style: context.style.toTextStyle());
+    return Text(alt, style: style.toTextStyle());
   }
 
   /// What a failed image shows without an `imageErrorBuilder`, as browsers
@@ -1065,24 +1277,24 @@ class ImageHandler extends HtmlElementHandler {
   /// broken-image tile with its alt text inside that box, an empty box for
   /// `alt=""`, and nothing at 2 px or less; an image without one shows its
   /// alt text inline (nothing without alt).
-  Widget _failure(
-    HtmlRenderContext context,
+  static Widget _failureOf(
+    HtmlStyle style,
+    BuildContext buildContext,
     String? alt, {
     required double? width,
     required double? height,
     required double? widthFactor,
   }) {
-    if (height == null) return _fallback(context, alt);
+    if (height == null) return _fallbackOf(style, alt);
     bool tiny(double? size) =>
         size != null && size <= HtmlTrackerHeuristics.maxTrackerSide;
     if (tiny(width) || tiny(height)) return const SizedBox.shrink();
     if (alt != null && alt.trim().isEmpty) return const SizedBox.shrink();
-    final style = context.style;
     final textStyle = style.toTextStyle();
     final foreground =
         style.color ??
         textStyle.color ??
-        DefaultTextStyle.of(context.buildContext).style.color ??
+        DefaultTextStyle.of(buildContext).style.color ??
         const Color(0xFF000000);
     return HtmlImagePlaceholder(
       alt: alt,
@@ -1540,4 +1752,46 @@ class _RenderMaxWidthFull extends RenderProxyBox {
       size = constraints.constrain(Size(width, child?.size.height ?? 0));
     }
   }
+}
+
+/// What the boxes of one `<img>` are built from, whichever way the image
+/// resolves: plain values computed once per element.
+class _ImageFacts {
+  const _ImageFacts({
+    required this.src,
+    required this.density,
+    required this.alt,
+    required this.attributes,
+    required this.padding,
+    required this.borders,
+    required this.box,
+    required this.borderBox,
+    required this.declaredWidth,
+    required this.declaredHeight,
+    required this.width,
+    required this.height,
+    required this.widthFactor,
+    required this.fixedRatio,
+    required this.pendingRatio,
+    required this.scope,
+    required this.link,
+  });
+
+  final String src;
+  final double density;
+  final String? alt;
+  final Map<String, String> attributes;
+  final EdgeInsets padding;
+  final CssBorders? borders;
+  final EdgeInsets box;
+  final bool borderBox;
+  final double? declaredWidth;
+  final double? declaredHeight;
+  final double? width;
+  final double? height;
+  final double? widthFactor;
+  final double? fixedRatio;
+  final double? pendingRatio;
+  final HtmlImageViewScope? scope;
+  final HtmlLinkInfo? link;
 }

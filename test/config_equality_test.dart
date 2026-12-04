@@ -315,6 +315,58 @@ void main() {
       expect(cleared, const HtmlRenderConfig());
     });
 
+    test('controller fields: content size, fragments, scrollable blocks', () {
+      // onContentSizeChanged compares by presence and can be cleared.
+      final sized = HtmlRenderConfig(onContentSizeChanged: (_) {});
+      expect(sized, HtmlRenderConfig(onContentSizeChanged: (_) {}));
+      expect(
+        sized.hashCode,
+        HtmlRenderConfig(onContentSizeChanged: (_) {}).hashCode,
+      );
+      expect(sized, isNot(const HtmlRenderConfig()));
+      void callback(Size size) {}
+      expect(
+        const HtmlRenderConfig()
+            .copyWith(onContentSizeChanged: callback)
+            .onContentSizeChanged,
+        same(callback),
+      );
+      expect(
+        sized.copyWith().onContentSizeChanged,
+        same(sized.onContentSizeChanged),
+      );
+      final cleared = sized.copyWith(clearOnContentSizeChanged: true);
+      expect(cleared.onContentSizeChanged, isNull);
+      expect(cleared, const HtmlRenderConfig());
+
+      // followFragmentLinks compares by value (true by default).
+      expect(const HtmlRenderConfig().followFragmentLinks, isTrue);
+      const unfollowed = HtmlRenderConfig(followFragmentLinks: false);
+      expect(unfollowed, const HtmlRenderConfig(followFragmentLinks: false));
+      expect(unfollowed, isNot(const HtmlRenderConfig()));
+      expect(unfollowed.hashCode, isNot(const HtmlRenderConfig().hashCode));
+      expect(unfollowed.copyWith().followFragmentLinks, isFalse);
+      expect(
+        unfollowed.copyWith(followFragmentLinks: true),
+        const HtmlRenderConfig(),
+      );
+
+      // scrollableBlocks is an overflow strategy of its own.
+      const blocks = HtmlRenderConfig(
+        overflow: HtmlOverflowStrategy.scrollableBlocks,
+      );
+      expect(blocks.fitToWidth, isFalse);
+      expect(blocks, isNot(const HtmlRenderConfig()));
+      expect(
+        blocks.copyWith(),
+        const HtmlRenderConfig(overflow: HtmlOverflowStrategy.scrollableBlocks),
+      );
+      expect(
+        blocks.copyWith(overflow: HtmlOverflowStrategy.clip),
+        const HtmlRenderConfig(),
+      );
+    });
+
     test('imageMaxHeight is a deprecated alias of maxImageHeight', () {
       // ignore: deprecated_member_use_from_same_package
       const legacy = HtmlRenderConfig(imageMaxHeight: 120);
