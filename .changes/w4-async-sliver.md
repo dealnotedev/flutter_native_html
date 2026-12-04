@@ -161,3 +161,10 @@
   fixed-width or spanning table) keep the message one chunk. The sliver's
   gutter estimate is also made again for a new message, config or media
   environment (it kept the first message's).
+- A frame's plain background colour (the body's, a wrapper's) is painted
+  once by the sliver's chunk list, behind the content of every chunk, as
+  the view paints it: ink that overflows a chunk (a glyph below a tight
+  line box) stays visible instead of being covered by the next chunk's
+  background. A view and a sliver of such messages are pixel-identical.
+  Frames with background images, gradients, shadows, rounded corners,
+  opacity or percentage padding still paint their background per chunk.

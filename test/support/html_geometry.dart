@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_native_html/src/rendering/layout/chunk_fill.dart';
 
 /// The laid-out geometry of a rendered message, relative to the message's
 /// top-left corner: every line of text, every image and every decorated
@@ -60,6 +61,9 @@ class HtmlGeometry {
           }
         } else if (object is RenderImage) {
           images.add(rect(topLeft & object.size));
+        } else if (includeBoxes && object is RenderHtmlChunkFill) {
+          // A frame background a sliver's chunk list paints for its chunks.
+          painted.add((object.fillRect.shift(topLeft), object.color));
         } else if (includeBoxes && object is RenderDecoratedBox) {
           final decoration = object.decoration;
           final box = topLeft & object.size;

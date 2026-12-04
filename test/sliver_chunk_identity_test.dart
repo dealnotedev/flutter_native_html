@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -198,6 +200,62 @@ void main() {
       expect(sliver, view);
     });
   }
+
+  testWidgets('frame backgrounds are painted once, behind every chunk', (
+    tester,
+  ) async {
+    // A chunk painted its frame's background over the ink the chunk before
+    // it draws below its line boxes; the view paints the background once.
+    Future<Uint8List> shot(Widget child) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Material(
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: RepaintBoundary(
+                key: const ValueKey('shot'),
+                child: SizedBox(width: 375, height: 400, child: child),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      late Uint8List bytes;
+      await tester.runAsync(() async {
+        final image = await tester
+            .renderObject<RenderRepaintBoundary>(
+              find.byKey(const ValueKey('shot')),
+            )
+            .toImage();
+        bytes = (await image.toByteData())!.buffer.asUint8List();
+        image.dispose();
+      });
+      return bytes;
+    }
+
+    for (final html in [
+      '<div style="background:#eef"><p>One</p><p>Two</p><p>Three</p></div>',
+      '<body style="background:#eef"><p>One</p><p>Two</p><p>Three</p></body>',
+      '<div style="background:#eef">'
+          '${'<p style="font-size:30px;line-height:10px">Big gy</p>' * 4}</div>',
+      '<div style="background:#f4f4f4;padding:10px"><h1 style="line-height:1">'
+          'Heading gy</h1><p>Para one</p><p>Para two</p></div>',
+    ]) {
+      final view = await shot(
+        SingleChildScrollView(child: HtmlEmailView(html: html)),
+      );
+      final sliver = await shot(
+        CustomScrollView(slivers: [SliverHtmlEmail(html: html)]),
+      );
+      expect(SliverHtmlEmail.debugLastPlanChunks, greaterThan(1));
+      var differing = 0;
+      for (var i = 0; i < view.length; i++) {
+        if (view[i] != sliver[i]) differing++;
+      }
+      expect(differing, 0, reason: html);
+    }
+  });
 
   testWidgets('a custom-handler element is built as its own chunk', (
     tester,

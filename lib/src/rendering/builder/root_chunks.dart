@@ -34,10 +34,13 @@ import '../../config/html_image_request.dart' show HtmlImageKind;
 import '../../config/html_render_config.dart';
 import '../../css/css_length.dart';
 import '../../css/html_style.dart';
-import '../css_background.dart' show cssPaintLayers;
+import '../../css/css_background_values.dart' show CssBackgroundBox;
+import '../css_background.dart' show cssColorClip, cssPaintLayers;
+import '../css_border_radius.dart' show cssBorderRadius;
 import '../html_build_result.dart';
 import '../html_render_context.dart';
 import '../layout/block_column.dart';
+import '../layout/chunk_fill.dart';
 import 'build_session.dart';
 import 'float_layout.dart' show FlowFloats;
 import 'inline_flow.dart' show joinMixedInlineBlocks;
@@ -919,6 +922,58 @@ class HtmlRootChunkBuilder {
 
   /// [style] without its top edge (border and padding) unless [top], and
   /// without its bottom edge unless [bottom].
+  /// The background colour of a frame box with [style] that the chunk list
+  /// paints for its chunks ([HtmlChunkFill]): a plain colour on its border
+  /// box, square, without images, gradients, shadows or opacity, and
+  /// fixed padding. Null when the box's decoration paints it.
+  static Color? _sharedFill(HtmlStyle style) {
+    final color = style.backgroundColor;
+    if (color == null || color.a == 0 || style.visibilityHidden == true) {
+      return null;
+    }
+    if ((style.opacity ?? 1) < 1) return null;
+    if (style.backgroundImage != null ||
+        (style.backgroundLayers?.images?.any((image) => image != null) ??
+            false) ||
+        (style.boxShadows?.isNotEmpty ?? false) ||
+        cssColorClip(style) != CssBackgroundBox.borderBox) {
+      return null;
+    }
+    final radius = cssBorderRadius(style);
+    if (radius != null && radius != BorderRadius.zero) return null;
+    final padding = style.padding;
+    for (final side in [
+      padding?.top,
+      padding?.right,
+      padding?.bottom,
+      padding?.left,
+    ]) {
+      if (side != null && (side.unit == CssLengthUnit.percent || side.isCalc)) {
+        return null;
+      }
+    }
+    return color;
+  }
+
+  /// The padding and borders of a box with [style] around its content.
+  EdgeInsets _contentInsets(HtmlStyle style) {
+    final padding =
+        style.padding?.resolve(
+          fontSize: style.resolvedFontSize,
+          rootFontSize: session.rootStyle.resolvedFontSize,
+        ) ??
+        EdgeInsets.zero;
+    double border(CssBorderSide? side) =>
+        side == null || side.style.isNone || side.width <= 0 ? 0 : side.width;
+    final borders = style.borders;
+    return EdgeInsets.fromLTRB(
+      padding.left.clamp(0, double.infinity) + border(borders?.left),
+      padding.top.clamp(0, double.infinity) + border(borders?.top),
+      padding.right.clamp(0, double.infinity) + border(borders?.right),
+      padding.bottom.clamp(0, double.infinity) + border(borders?.bottom),
+    );
+  }
+
   static HtmlStyle _cut(
     HtmlStyle style, {
     required bool top,
@@ -1056,9 +1111,24 @@ class HtmlRootChunkBuilder {
         final bottom = _gap(insideBottom);
         content = _column([?top, ...parts, content, ?bottom]);
       }
+      var boxStyle = _cut(frame.style, top: opens, bottom: closes);
+      // A plain background colour is painted by the chunk list behind
+      // every chunk's content, as the frame paints it once in a view.
+      final fill = _sharedFill(boxStyle);
+      if (fill != null) {
+        content = HtmlChunkFill(
+          color: fill,
+          frameDepth: m,
+          insets: _contentInsets(boxStyle),
+          child: content,
+        );
+        boxStyle = boxStyle.merge(
+          const HtmlStyle(resets: {'background-color'}),
+        );
+      }
       content = session.boxes.decorate(
         content,
-        _cut(frame.style, top: opens, bottom: closes),
+        boxStyle,
         verticalMargins: false,
       );
       if (frame.isBody) {

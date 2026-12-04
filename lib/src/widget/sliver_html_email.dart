@@ -29,6 +29,7 @@ import '../preparation/prepare_html_email.dart';
 import '../preparation/prewarmed_cascade.dart';
 import '../rendering/builder/root_chunks.dart';
 import '../rendering/fragment_targets.dart';
+import '../rendering/layout/chunk_fill.dart';
 import '../rendering/layout/inline_selection.dart';
 import '../rendering/text_wrapping.dart' show withoutSelectionFillers;
 import 'controller/fragment_navigation.dart';
@@ -1602,10 +1603,86 @@ class _ChunkList extends SliverList {
   }
 }
 
-class _RenderChunkList extends RenderSliverList {
+class _RenderChunkList extends RenderSliverList implements HtmlChunkFillHost {
   _RenderChunkList({required super.childManager, required this.plan});
 
   _Plan plan;
+
+  /// The frame backgrounds of the chunks ([HtmlChunkFill]), painted before
+  /// any chunk, so that no chunk's background covers ink of the chunk
+  /// before it.
+  final _fills = <RenderHtmlChunkFill>{};
+
+  @override
+  void addFill(RenderHtmlChunkFill fill) {
+    if (_fills.add(fill)) markNeedsPaint();
+  }
+
+  @override
+  void removeFill(RenderHtmlChunkFill fill) {
+    if (_fills.remove(fill)) markNeedsPaint();
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (_fills.isNotEmpty && firstChild != null) _paintFills(context, offset);
+    super.paint(context, offset);
+  }
+
+  void _paintFills(PaintingContext context, Offset offset) {
+    // The chunks painted now, and where.
+    final painted = <RenderBox, Offset>{};
+    for (var child = firstChild; child != null; child = childAfter(child)) {
+      final main = childMainAxisPosition(child);
+      final extent = paintExtentOf(child);
+      if (main < constraints.remainingPaintExtent && main + extent > 0) {
+        painted[child] = offset + Offset(childCrossAxisPosition(child), main);
+      }
+    }
+    final fills = <(int, Rect, Color)>[];
+    for (final fill in _fills) {
+      if (!fill.attached || !fill.hasSize) continue;
+      RenderObject node = fill;
+      while (node.parent != null && !identical(node.parent, this)) {
+        node = node.parent!;
+      }
+      final at = painted[node];
+      if (at == null || node is! RenderBox) continue;
+      final rect = MatrixUtils.transformRect(
+        fill.getTransformTo(node),
+        fill.fillRect,
+      );
+      fills.add((fill.frameDepth, rect.shift(at), fill.color));
+    }
+    if (fills.isEmpty) return;
+    fills.sort((a, b) {
+      final depth = a.$1.compareTo(b.$1);
+      return depth != 0 ? depth : a.$2.top.compareTo(b.$2.top);
+    });
+    // The parts of one frame in consecutive chunks are one rectangle, as
+    // the view paints it: two edges meeting between pixels would each be
+    // anti-aliased and leave a lighter row.
+    final merged = <(int, Rect, Color)>[];
+    for (final fill in fills) {
+      if (merged.isNotEmpty) {
+        final (depth, rect, color) = merged.last;
+        if (depth == fill.$1 &&
+            color == fill.$3 &&
+            (rect.left - fill.$2.left).abs() < 0.01 &&
+            (rect.right - fill.$2.right).abs() < 0.01 &&
+            (rect.bottom - fill.$2.top).abs() < 0.01) {
+          merged.last = (depth, rect.expandToInclude(fill.$2), color);
+          continue;
+        }
+      }
+      merged.add(fill);
+    }
+    final canvas = context.canvas;
+    final paint = Paint();
+    for (final (_, rect, color) in merged) {
+      canvas.drawRect(rect, paint..color = color);
+    }
+  }
 
   @override
   void performLayout() {
