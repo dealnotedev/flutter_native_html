@@ -273,4 +273,147 @@ void main() {
     );
     _expectRect(_blueBox(tester), const Rect.fromLTWH(0, 0, 400, 14));
   });
+
+  group('a keyword with a length on another width', () {
+    // 'Hello world' is 154px, 'Hello' 70px.
+    for (final (name, html, chrome) in [
+      (
+        'width:300px; max-width:max-content',
+        '<div style="width:300px;max-width:max-content;background:#0000ff">'
+            'Hello world</div>',
+        const Rect.fromLTWH(0, 0, 154, 14),
+      ),
+      (
+        'width:300px; max-width:fit-content',
+        '<div style="width:300px;max-width:fit-content;background:#0000ff">'
+            'Hello world</div>',
+        const Rect.fromLTWH(0, 0, 154, 14),
+      ),
+      (
+        'width:50px; min-width:max-content (one line)',
+        '<div style="width:50px;min-width:max-content;background:#0000ff">'
+            'Hello world</div>',
+        const Rect.fromLTWH(0, 0, 154, 14),
+      ),
+      (
+        'max-width:50%; width:max-content (two lines)',
+        '<div style="max-width:50%;width:max-content;background:#0000ff">'
+            'Hello world Hello world</div>',
+        const Rect.fromLTWH(0, 0, 200, 28),
+      ),
+      (
+        'an inline-block with width:40px; min-width:max-content',
+        '<span style="display:inline-block;width:40px;min-width:max-content;'
+            'background:#0000ff">Hello world</span>',
+        const Rect.fromLTWH(0, 0, 154, 14),
+      ),
+      (
+        'a float with width:40px; min-width:max-content',
+        '<div style="float:left;width:40px;min-width:max-content;'
+            'background:#0000ff">Hello world</div>',
+        const Rect.fromLTWH(0, 0, 154, 14),
+      ),
+      (
+        'width:100%; max-width:min-content',
+        '<div style="width:100%;max-width:min-content;background:#0000ff">'
+            'Hello world</div>',
+        const Rect.fromLTWH(0, 0, 70, 28),
+      ),
+    ]) {
+      testWidgets(name, (tester) async {
+        await _pump(tester, html);
+        _expectRect(_blueBox(tester), chrome);
+      });
+    }
+
+    testWidgets('width:max-content; max-width:100% wraps in its column', (
+      tester,
+    ) async {
+      // Chrome and b87e732: 200px wide, 'EEEE' on the second line at 70.
+      await _pump(
+        tester,
+        '<div style="width:max-content;max-width:100%;background:#0000ff">'
+        'AAAA BBBB CCCC DDDD EEEE</div>',
+        width: 200,
+      );
+      _expectRect(_blueBox(tester), const Rect.fromLTWH(0, 0, 200, 28));
+    });
+
+    testWidgets('a max-content flex item still shrinks', (tester) async {
+      // Chrome and b87e732: the item's max-content width is its flex basis;
+      // it shrinks to the 200px line and wraps.
+      await _pump(
+        tester,
+        '<div style="display:flex"><div style="width:max-content;'
+        'background:#0000ff">AAAA BBBB CCCC DDDD EEEE</div></div>',
+        width: 200,
+      );
+      _expectRect(_blueBox(tester), const Rect.fromLTWH(0, 0, 200, 28));
+    });
+  });
+
+  group('stretch on tables, images and heights', () {
+    testWidgets('a table after a width fallback fills its containing block', (
+      tester,
+    ) async {
+      // Chrome and b87e732: 375px wide.
+      for (final table in [
+        '<table style="width:100%;width:-webkit-fill-available;'
+            'background:#0000ff" cellspacing=0 cellpadding=0>',
+        '<table width=600 style="width:-webkit-fill-available;'
+            'background:#0000ff" cellspacing=0 cellpadding=0>',
+        '<table align=center style="width:100%;'
+            'width:-webkit-fill-available;max-width:600px;background:#0000ff" '
+            'cellspacing=0 cellpadding=0>',
+      ]) {
+        await _pump(tester, '$table<tr><td>abc</td></tr></table>', width: 375);
+        _expectRect(_blueBox(tester), const Rect.fromLTWH(0, 0, 375, 14));
+      }
+      // Less its margins.
+      await _pump(
+        tester,
+        '<table style="width:-webkit-fill-available;margin:0 10px;'
+        'background:#0000ff" cellspacing=0 cellpadding=0><tr><td>abc</td>'
+        '</tr></table>',
+        width: 375,
+      );
+      _expectRect(_blueBox(tester), const Rect.fromLTWH(10, 0, 355, 14));
+    });
+
+    testWidgets('an image after a width fallback fills its line', (
+      tester,
+    ) async {
+      // b87e732 (the fallback) and Chrome: 300px wide. The height keeps
+      // the ratio of the declared size, as this renderer sizes a
+      // `width:100%` image (Chrome keeps the 20px height attribute).
+      const png =
+          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ'
+          'AAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+      for (final style in [
+        'width:100%;width:-webkit-fill-available',
+        'width:stretch',
+      ]) {
+        await _pump(
+          tester,
+          '<img width=100 height=20 src="$png" style="$style">',
+          width: 300,
+        );
+        await tester.pump();
+        expect(
+          tester.allRenderObjects.whereType<RenderImage>().first.size,
+          const Size(300, 60),
+        );
+      }
+    });
+
+    testWidgets('height: stretch fills a definite height', (tester) async {
+      // Chrome: the inner box is 100px tall.
+      await _pump(
+        tester,
+        '<div style="height:100px"><div style="height:-webkit-fill-available;'
+        'background:#0000ff">x</div></div>',
+      );
+      _expectRect(_blueBox(tester), const Rect.fromLTWH(0, 0, 400, 100));
+    });
+  });
 }

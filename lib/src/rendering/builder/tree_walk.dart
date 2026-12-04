@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
 import '../../css/css_length.dart';
+import '../../css/css_values.dart' show CssSizingKeyword;
 import '../../css/html_style.dart';
 import '../handlers/list_handler.dart';
 import '../html_build_result.dart';
@@ -242,8 +243,22 @@ class TreeWalk {
     HtmlRenderContext ctx,
   ) {
     final handler = session.registry.handlerFor(element);
-    // `position:relative`/`absolute` move or take out the element's box;
-    // `width: fit-content | min-content | max-content` sizes a block's.
+    // `width: fit-content | min-content | max-content` sizes a block's
+    // box, with the lengths of its other widths: it is built without them.
+    final sizes = _intrinsicSizes(element, ctx);
+    if (sizes == null && element.localName == 'img') {
+      ctx = _stretchedImage(element, ctx);
+    } else if (sizes != null) {
+      ctx = session.contexts.withStyle(
+        element,
+        CssIntrinsicSizes.withoutWidths(
+          ctx.style,
+          table: ctx.style.display == CssDisplay.table,
+        ),
+        formattingRoot: ctx.formattingRoot,
+      );
+    }
+    // `position:relative`/`absolute` move or take out the element's box.
     return withIntrinsicWidths(
       session.positions.build(
         element,
@@ -259,9 +274,68 @@ class TreeWalk {
             : buildGeneric(element, ctx),
       ),
       ctx.style,
-      session.owner.computedDeclarationsFor(element),
+      sizes,
       alignment: BoxDecorator.blockAlignment,
     );
+  }
+
+  /// [ctx] of the image [element], whose `width: stretch`
+  /// (`-webkit-fill-available`) fills its line like `width: 100%` (and a
+  /// `max-width: stretch` caps it there); the other keywords are its
+  /// intrinsic width, the `auto` the style already holds.
+  HtmlRenderContext _stretchedImage(
+    dom.Element element,
+    HtmlRenderContext ctx,
+  ) {
+    final keywords = CssIntrinsicSizes.of(
+      session.owner.computedDeclarationsFor(element),
+    );
+    const full = CssLength(100, CssLengthUnit.percent);
+    final width = keywords?.width == CssSizingKeyword.stretch;
+    final maxWidth = keywords?.maxWidth == CssSizingKeyword.stretch;
+    if (!width && !maxWidth) return ctx;
+    return session.contexts.withStyle(
+      element,
+      ctx.style.merge(
+        HtmlStyle(width: width ? full : null, maxWidth: maxWidth ? full : null),
+      ),
+      formattingRoot: ctx.formattingRoot,
+    );
+  }
+
+  /// The intrinsic sizing keywords (with the lengths of the other widths)
+  /// that size the block box of [element] ([withIntrinsicWidths]), or null
+  /// when it has none or is not such a box: an inline-level box, a float,
+  /// a flex item (its keyword is its flex basis's auto) or an absolutely
+  /// positioned box size themselves.
+  CssIntrinsicSizes? _intrinsicSizes(
+    dom.Element element,
+    HtmlRenderContext ctx,
+  ) {
+    final style = ctx.style;
+    if (style.float != null || identical(session.flexItemStyle, style)) {
+      return null;
+    }
+    final display = style.display;
+    if (display != CssDisplay.block &&
+        display != CssDisplay.flex &&
+        display != CssDisplay.listItem &&
+        display != CssDisplay.table) {
+      return null;
+    }
+    final declarations = session.owner.computedDeclarationsFor(element);
+    final position = declarations['position']?.trim().toLowerCase();
+    if (position == 'absolute' || position == 'fixed') return null;
+    final sizes = CssIntrinsicSizes.forBox(
+      declarations,
+      style,
+      rootFontSize: session.rootStyle.resolvedFontSize,
+    );
+    // A table's auto width shrinks to fit: `stretch` sizes it too.
+    if (sizes == null || (!sizes.sizesBlock && display != CssDisplay.table)) {
+      return null;
+    }
+    return sizes;
   }
 
   /// [element] (the element of [ctx]) as it renders without the handler

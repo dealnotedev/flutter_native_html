@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
+import '../../css/css_length.dart';
 import '../../css/css_values.dart';
 import '../../css/html_style.dart';
 import '../html_build_result.dart';
@@ -15,10 +16,76 @@ import 'dry_baseline.dart';
 /// The declaration mapper reads such a value as `auto` (`none` for
 /// `max-width`), so the box's style carries no width; [CssIntrinsicWidth]
 /// sizes the box from its min-content and max-content widths instead.
+///
+/// A box with such a keyword is sized by all three properties together, as
+/// in Chrome: the lengths and percentages of the others ([widthLength],
+/// [minWidthLength], [maxWidthLength]; `width:300px; max-width:
+/// max-content`) are resolved with the keyword, and the box is built
+/// without them ([withoutWidths]) so that it does not apply them again.
 @immutable
 class CssIntrinsicSizes {
   /// The keywords of the three properties; null where a property has none.
-  const CssIntrinsicSizes({this.width, this.minWidth, this.maxWidth});
+  const CssIntrinsicSizes({
+    this.width,
+    this.minWidth,
+    this.maxWidth,
+    this.widthLength,
+    this.minWidthLength,
+    this.maxWidthLength,
+    this.edges = CssIntrinsicEdges.none,
+  });
+
+  /// The keywords of an element's cascaded [declarations] with the lengths
+  /// its computed [style] gives the other widths, or null when no width
+  /// has a keyword. [rootFontSize] resolves `rem`.
+  static CssIntrinsicSizes? forBox(
+    Map<String, String> declarations,
+    HtmlStyle style, {
+    required double rootFontSize,
+  }) {
+    final keywords = of(declarations);
+    if (keywords == null) return null;
+    CssLength? length(CssLength? value) =>
+        value == null || value.isAuto ? null : value;
+    return CssIntrinsicSizes(
+      width: keywords.width,
+      minWidth: keywords.minWidth,
+      maxWidth: keywords.maxWidth,
+      widthLength: keywords.width == null ? length(style.width) : null,
+      minWidthLength: keywords.minWidth == null ? length(style.minWidth) : null,
+      maxWidthLength: keywords.maxWidth == null ? length(style.maxWidth) : null,
+      edges: CssIntrinsicEdges.of(style, rootFontSize: rootFontSize),
+    );
+  }
+
+  /// [style] without its widths: the box sized by these keywords is laid
+  /// out at the width they give. A [table] fills that width.
+  static HtmlStyle withoutWidths(HtmlStyle style, {bool table = false}) =>
+      style.merge(
+        HtmlStyle(
+          width: table
+              ? const CssLength(100, CssLengthUnit.percent)
+              : CssLength.auto,
+          minWidth: CssLength.auto,
+          maxWidth: CssLength.auto,
+        ),
+      );
+
+  /// The length or percentage of `width` when it has no keyword.
+  final CssLength? widthLength;
+
+  /// The length or percentage of `min-width` when it has no keyword.
+  final CssLength? minWidthLength;
+
+  /// The length or percentage of `max-width` when it has no keyword.
+  final CssLength? maxWidthLength;
+
+  /// What a length of the box adds up to in its margin box.
+  final CssIntrinsicEdges edges;
+
+  /// Whether a width other than the keywords takes part.
+  bool get hasLengths =>
+      widthLength != null || minWidthLength != null || maxWidthLength != null;
 
   /// The keyword of `width`.
   final CssSizingKeyword? width;
@@ -42,12 +109,18 @@ class CssIntrinsicSizes {
     final minWidth = read('min-width');
     final maxWidth = read('max-width');
     if (width == null && minWidth == null && maxWidth == null) return null;
-    return CssIntrinsicSizes(
+    return CssIntrinsicSizes._keywords(
       width: width,
       minWidth: minWidth,
       maxWidth: maxWidth,
     );
   }
+
+  const CssIntrinsicSizes._keywords({this.width, this.minWidth, this.maxWidth})
+    : widthLength = null,
+      minWidthLength = null,
+      maxWidthLength = null,
+      edges = CssIntrinsicEdges.none;
 
   /// A cheap test that [value] may be a sizing keyword: each of them ends
   /// in `content`, `available` or `stretch`.
@@ -64,7 +137,9 @@ class CssIntrinsicSizes {
   bool get sizesBlock =>
       (width != null && width != CssSizingKeyword.stretch) ||
       (minWidth != null && minWidth != CssSizingKeyword.stretch) ||
-      (maxWidth != null && maxWidth != CssSizingKeyword.stretch);
+      (maxWidth != null && maxWidth != CssSizingKeyword.stretch) ||
+      // `stretch` beside a length: both decide the width.
+      hasLengths;
 
   /// The border-box width (margins included) of a box whose min-content
   /// and max-content widths are [minContent] and [maxContent], in a
@@ -72,11 +147,16 @@ class CssIntrinsicSizes {
   /// `auto` width of a [block] box fills the containing block; that of an
   /// inline-level box or a float shrinks to fit. A `min-width` wins over a
   /// `max-width`, as in CSS.
+  ///
+  /// The lengths of the other widths count in the margin box too;
+  /// percentages count only against a finite [available] width (and not
+  /// for an intrinsic contribution, [percentages] false), as in CSS.
   double resolve({
     required double minContent,
     required double maxContent,
     required double available,
     required bool block,
+    bool percentages = true,
   }) {
     double fit() => math.max(minContent, math.min(maxContent, available));
     double of(CssSizingKeyword keyword) => switch (keyword) {
@@ -85,14 +165,25 @@ class CssIntrinsicSizes {
       CssSizingKeyword.fitContent => fit(),
       CssSizingKeyword.stretch => available.isFinite ? available : fit(),
     };
+    double? length(CssLength? value) => edges.marginBoxWidth(
+      value,
+      percentBase: percentages && available.isFinite ? available : null,
+    );
     final width = this.width;
     var result = width != null
         ? of(width)
-        : block && available.isFinite
-        ? available
-        : fit();
-    if (maxWidth case final max?) result = math.min(result, of(max));
-    if (minWidth case final min?) result = math.max(result, of(min));
+        : length(widthLength) ??
+              (block && available.isFinite ? available : fit());
+    if (maxWidth case final max?) {
+      result = math.min(result, of(max));
+    } else if (length(maxWidthLength) case final max?) {
+      result = math.min(result, max);
+    }
+    if (minWidth case final min?) {
+      result = math.max(result, of(min));
+    } else if (length(minWidthLength) case final min?) {
+      result = math.max(result, min);
+    }
     return math.max(0.0, result);
   }
 
@@ -101,20 +192,162 @@ class CssIntrinsicSizes {
       other is CssIntrinsicSizes &&
       other.width == width &&
       other.minWidth == minWidth &&
-      other.maxWidth == maxWidth;
+      other.maxWidth == maxWidth &&
+      other.widthLength == widthLength &&
+      other.minWidthLength == minWidthLength &&
+      other.maxWidthLength == maxWidthLength &&
+      other.edges == edges;
 
   @override
-  int get hashCode => Object.hash(width, minWidth, maxWidth);
+  int get hashCode => Object.hash(
+    width,
+    minWidth,
+    maxWidth,
+    widthLength,
+    minWidthLength,
+    maxWidthLength,
+    edges,
+  );
 
   @override
   String toString() =>
-      'CssIntrinsicSizes(width: $width, minWidth: $minWidth, '
-      'maxWidth: $maxWidth)';
+      'CssIntrinsicSizes(width: ${width ?? widthLength}, '
+      'minWidth: ${minWidth ?? minWidthLength}, '
+      'maxWidth: ${maxWidth ?? maxWidthLength})';
 }
 
-/// [results], built for an element with [style] and the cascaded
-/// [declarations], with its block box sized by the intrinsic sizing
-/// keywords of its widths ([CssIntrinsicSizes], [CssIntrinsicWidth]) and
+/// How a CSS width of a box becomes the width of its margin box (what
+/// [CssIntrinsicWidth] sizes): its horizontal padding and borders (unless
+/// it is `box-sizing: border-box`) and its horizontal margins, fixed and in
+/// percent of the containing block.
+@immutable
+class CssIntrinsicEdges {
+  /// Describes the edges.
+  const CssIntrinsicEdges({
+    this.fontSize = 16,
+    this.rootFontSize = 16,
+    this.borderBox = false,
+    this.paddingAndBorder = 0,
+    this.paddingPercent = 0,
+    this.margins = 0,
+    this.marginPercent = 0,
+  });
+
+  /// No edges.
+  static const none = CssIntrinsicEdges();
+
+  /// The edges of a box with [style].
+  factory CssIntrinsicEdges.of(
+    HtmlStyle style, {
+    required double rootFontSize,
+  }) {
+    final fontSize = style.resolvedFontSize;
+    var fixedPadding = 0.0;
+    var percentPadding = 0.0;
+    var fixedMargins = 0.0;
+    var percentMargins = 0.0;
+    for (final (length, padding) in [
+      (style.padding?.left, true),
+      (style.padding?.right, true),
+      (style.margin?.left, false),
+      (style.margin?.right, false),
+    ]) {
+      if (length == null || length.isAuto) continue;
+      if (length.unit == CssLengthUnit.percent) {
+        if (padding) {
+          percentPadding += length.value;
+        } else {
+          percentMargins += length.value;
+        }
+        continue;
+      }
+      final px =
+          length.resolve(fontSize: fontSize, rootFontSize: rootFontSize) ?? 0;
+      if (padding) {
+        fixedPadding += math.max(0, px);
+      } else {
+        fixedMargins += px;
+      }
+    }
+    double border(CssBorderSide? side) =>
+        side == null || side.style.isNone ? 0 : math.max(0, side.width);
+    final borders = style.borders;
+    return CssIntrinsicEdges(
+      fontSize: fontSize,
+      rootFontSize: rootFontSize,
+      borderBox: style.boxSizing == CssBoxSizing.borderBox,
+      paddingAndBorder:
+          fixedPadding + border(borders?.left) + border(borders?.right),
+      paddingPercent: percentPadding,
+      margins: fixedMargins,
+      marginPercent: percentMargins,
+    );
+  }
+
+  /// The font sizes `em` and `rem` resolve against.
+  final double fontSize;
+
+  /// See [fontSize].
+  final double rootFontSize;
+
+  /// Whether a width is the border box's (`box-sizing: border-box`).
+  final bool borderBox;
+
+  /// Fixed horizontal padding and borders, in px.
+  final double paddingAndBorder;
+
+  /// Horizontal padding in percent of the containing block.
+  final double paddingPercent;
+
+  /// Fixed horizontal margins, in px.
+  final double margins;
+
+  /// Horizontal margins in percent of the containing block.
+  final double marginPercent;
+
+  /// The margin-box width of a box whose CSS width is [length], in a
+  /// containing block [percentBase] px wide (null: percentages do not
+  /// apply); null when [length] does not resolve.
+  double? marginBoxWidth(CssLength? length, {required double? percentBase}) {
+    if (length == null || length.isAuto) return null;
+    final px = length.resolve(
+      fontSize: fontSize,
+      rootFontSize: rootFontSize,
+      percentBase: percentBase,
+    );
+    if (px == null) return null;
+    final base = percentBase ?? 0;
+    final box = paddingAndBorder + paddingPercent * base / 100;
+    final outer = margins + marginPercent * base / 100;
+    return (borderBox ? math.max(px, box) : px + box) + outer;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is CssIntrinsicEdges &&
+      other.fontSize == fontSize &&
+      other.rootFontSize == rootFontSize &&
+      other.borderBox == borderBox &&
+      other.paddingAndBorder == paddingAndBorder &&
+      other.paddingPercent == paddingPercent &&
+      other.margins == margins &&
+      other.marginPercent == marginPercent;
+
+  @override
+  int get hashCode => Object.hash(
+    fontSize,
+    rootFontSize,
+    borderBox,
+    paddingAndBorder,
+    paddingPercent,
+    margins,
+    marginPercent,
+  );
+}
+
+/// [results], built for an element with [style], with its block box sized
+/// by the intrinsic sizing keywords of its widths, [sizes]
+/// ([CssIntrinsicSizes], [CssIntrinsicWidth]) and
 /// placed in its containing block where [alignment] puts a block with
 /// [style] (its auto margins); [results] themselves without such
 /// keywords.
@@ -126,14 +359,10 @@ class CssIntrinsicSizes {
 List<HtmlBuildResult> withIntrinsicWidths(
   List<HtmlBuildResult> results,
   HtmlStyle style,
-  Map<String, String> declarations, {
+  CssIntrinsicSizes? sizes, {
   required Alignment Function(HtmlStyle style) alignment,
 }) {
-  if (results.length != 1 || style.float != null) return results;
-  final sizes = CssIntrinsicSizes.of(declarations);
-  // A table's auto width shrinks to fit: `stretch` sizes it too.
-  if (sizes == null ||
-      (!sizes.sizesBlock && style.display != CssDisplay.table)) {
+  if (sizes == null || results.length != 1 || style.float != null) {
     return results;
   }
   switch (style.display) {
@@ -342,11 +571,16 @@ class RenderCssIntrinsicWidth extends RenderShiftedBox {
       maxWidth: _sizes.maxWidth == CssSizingKeyword.stretch
           ? null
           : _sizes.maxWidth,
+      widthLength: _sizes.widthLength,
+      minWidthLength: _sizes.minWidthLength,
+      maxWidthLength: _sizes.maxWidthLength,
+      edges: _sizes.edges,
     ).resolve(
       minContent: child.getMinIntrinsicWidth(double.infinity),
       maxContent: child.getMaxIntrinsicWidth(double.infinity),
       available: available,
       block: false,
+      percentages: false,
     );
   }
 

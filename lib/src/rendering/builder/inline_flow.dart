@@ -1188,6 +1188,33 @@ class InlineFlow {
     final results = session.nestBox(
       () => walk.buildChildNodes(element, ctx.childInherited),
     );
+    // `width: min-content | max-content` is that width of its content (a
+    // max-content box may overflow the line), `stretch`
+    // (`-webkit-fill-available`) the line's width less its margins;
+    // `fit-content` is its auto width. Lengths of the other widths
+    // (`width:40px; min-width:max-content`) are resolved with the keyword.
+    final sizes = CssIntrinsicSizes.forBox(
+      session.owner.computedDeclarationsFor(element),
+      ctx.style,
+      rootFontSize: session.rootStyle.resolvedFontSize,
+    );
+    if (sizes != null) {
+      return [
+        _inlineBlock(
+          CssIntrinsicWidth(
+            sizes: sizes,
+            block: false,
+            child: boxes.decorate(
+              blocks.flow(results, ctx.style),
+              CssIntrinsicSizes.withoutWidths(ctx.style),
+              inline: true,
+            ),
+          ),
+          element,
+          ctx.style,
+        ),
+      ];
+    }
     final w = ctx.style.width;
     final mw = ctx.style.maxWidth;
     final hasBlock = results.any((result) => result is! InlineResult);
@@ -1266,19 +1293,9 @@ class InlineFlow {
         ColumnResult(column, pct, verticalAlign: ctx.style.verticalAlign),
       ];
     }
-    // `width: min-content | max-content` is that width of its content (a
-    // max-content box may overflow the line), `stretch`
-    // (`-webkit-fill-available`) the line's width less its margins;
-    // `fit-content` is its auto width.
-    final sizes = CssIntrinsicSizes.of(
-      session.owner.computedDeclarationsFor(element),
-    );
-    final box = boxes.decorate(content, ctx.style, inline: true);
     return [
       _inlineBlock(
-        sizes == null
-            ? box
-            : CssIntrinsicWidth(sizes: sizes, block: false, child: box),
+        boxes.decorate(content, ctx.style, inline: true),
         element,
         ctx.style,
       ),

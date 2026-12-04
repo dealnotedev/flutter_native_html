@@ -105,7 +105,19 @@ class FloatLayout {
   }) {
     List<HtmlBuildResult> built(List<HtmlBuildResult> results) =>
         children == null ? results : children(results);
-    final style = ctx.style;
+    // `width: min-content | max-content` takes that width of its content,
+    // `stretch` (`-webkit-fill-available`) the whole line less its
+    // margins; lengths of the other widths are resolved with the keyword
+    // (`width:40px; min-width:max-content`), so the box is built without
+    // them.
+    final sizes = CssIntrinsicSizes.forBox(
+      session.resolver.computedDeclarationsFor(element),
+      ctx.style,
+      rootFontSize: session.rootStyle.resolvedFontSize,
+    );
+    final style = sizes == null
+        ? ctx.style
+        : CssIntrinsicSizes.withoutWidths(ctx.style);
     final width = style.width;
     if ((width == null || width.isAuto) && !session.canNestBox) {
       // Past the box budget a float flows with the content around it.
@@ -118,12 +130,7 @@ class FloatLayout {
         .toLowerCase();
     if (width == null || width.isAuto) {
       // Shrink-to-fit: the float takes its content's width, up to the
-      // line. `width: min-content | max-content` takes that width of its
-      // content, `stretch` (`-webkit-fill-available`) the whole line less
-      // its margins.
-      final sizes = CssIntrinsicSizes.of(
-        session.resolver.computedDeclarationsFor(element),
-      );
+      // line, or the width [sizes] give it.
       Widget box = session.boxes.decorate(
         _wrapped(
           session.blocks.flow(
