@@ -202,6 +202,9 @@ class BoxDecorator {
         cssPainted ||
         background != null ||
         border != null ||
+        // A blocked background the reader may load in place needs a
+        // decoration to switch, even when nothing else paints yet.
+        consentLayers ||
         (requestedRadius != null && style.overflowHidden == true) ||
         clipContentInside;
     // Flutter can round nonuniform solid borders when all visible sides share

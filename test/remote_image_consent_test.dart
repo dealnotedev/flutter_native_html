@@ -378,6 +378,48 @@ void main() {
     expect(_paintsImage(tester), isTrue);
   });
 
+  testWidgets('a background without a colour is painted in place too', (
+    tester,
+  ) async {
+    for (final (html, url) in [
+      (
+        '<table><tr><td background="https://example.com/bg1.png" '
+            'width="200" height="50">cell text</td></tr></table>',
+        'https://example.com/bg1.png',
+      ),
+      (
+        '<div style="background-image:url(https://example.com/bg2.png);'
+            'padding:20px">over a background</div>',
+        'https://example.com/bg2.png',
+      ),
+      (
+        '<p>a <span style="background-image:url(https://example.com/bg3.png)">'
+            'span</span> b</p>',
+        'https://example.com/bg3.png',
+      ),
+    ]) {
+      final controller = HtmlEmailController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        _host(
+          html,
+          config: const HtmlRenderConfig(imageResolver: FakeRemoteResolver()),
+          controller: controller,
+        ),
+      );
+      await tester.pump();
+      final before = _geometry(tester);
+      final builds = HtmlEmailView.debugDocumentBuildCount;
+      controller.loadRemoteImages();
+      await tester.pump();
+      await tester.pump();
+      expect(HtmlEmailView.debugDocumentBuildCount, builds, reason: html);
+      expect(CountingImageProvider.loads[url], 1, reason: html);
+      expect(_paintsImage(tester), isTrue, reason: html);
+      expect(_geometry(tester), before, reason: html);
+    }
+  });
+
   testWidgets('an adapted dark message is rebuilt once', (tester) async {
     // A frame whose blocked pattern the dark presentation adapts like a
     // plain background (its colours depend on whether the image paints).
