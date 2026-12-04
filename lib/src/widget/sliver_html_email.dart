@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
+import 'package:html/dom.dart' as dom;
 
 import '../analysis/html_document_insets.dart';
 import '../analysis/media_breakpoints.dart';
@@ -403,18 +404,88 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
 
   // --- Estimates ---
 
+  /// The extent reported before the message is built: [SliverHtmlEmail
+  /// .estimatedExtent], or its text set in lines of `baseFontSize` at half
+  /// an em per character across [width], plus a line for each block break
+  /// (paragraph, line break, division, list item, table row), at least one
+  /// line. The text and breaks are counted in the parsed message when there
+  /// is one, else in the HTML (outside its tags). Cached per message.
   double _estimate(double width) {
     final declared = widget.estimatedExtent;
     if (declared != null) return declared;
     final config = widget.config;
     final line = config.baseFontSize * (config.defaultLineHeight ?? 1.4);
     final email = _source?.email ?? widget.prepared?.email;
-    final characters = email != null
-        ? email.root.text.length
-        : (widget.html?.length ?? 0) ~/ 3;
+    final (characters, breaks) = _textMeasure(email);
     final perLine = math.max(1.0, width / (config.baseFontSize * 0.5));
-    return math.max(line, (characters / perLine).ceil() * line);
+    return math.max(line, ((characters / perLine).ceil() + breaks) * line);
   }
+
+  (Object?, (int, int))? _measured;
+
+  (int, int) _textMeasure(ParsedEmail? email) {
+    final Object? key = email ?? widget.html;
+    final known = _measured;
+    if (known != null && identical(known.$1, key)) return known.$2;
+    final measure = email != null
+        ? _measureDom(email.root)
+        : _measureSource(widget.html ?? '');
+    _measured = (key, measure);
+    return measure;
+  }
+
+  static const _breakTags = {'p', 'br', 'div', 'li', 'tr', 'h1', 'h2', 'h3'};
+
+  static (int, int) _measureDom(dom.Element root) {
+    var characters = 0;
+    var breaks = 0;
+    final pending = <dom.Node>[root];
+    while (pending.isNotEmpty) {
+      final node = pending.removeLast();
+      if (node is dom.Text) {
+        characters += node.data.trim().length;
+      } else if (node is dom.Element) {
+        if (_breakTags.contains(node.localName)) breaks++;
+        pending.addAll(node.nodes);
+      }
+    }
+    return (characters, breaks);
+  }
+
+  /// Counts characters outside tags and the block breaks of [html] in one
+  /// pass, without parsing it.
+  static (int, int) _measureSource(String html) {
+    var characters = 0;
+    var breaks = 0;
+    var inTag = false;
+    for (var i = 0; i < html.length; i++) {
+      final unit = html.codeUnitAt(i);
+      if (inTag) {
+        if (unit == 0x3E) inTag = false;
+        continue;
+      }
+      if (unit == 0x3C) {
+        inTag = true;
+        // `</p`, `<br`, `</div`, `</li`, `</tr`.
+        final rest = html.length - i;
+        bool at(String tag) =>
+            rest > tag.length &&
+            html.startsWith(tag, i) &&
+            !_isNameUnit(html.codeUnitAt(i + tag.length));
+        if (at('</p') || at('<br') || at('</div') || at('</li') || at('</tr')) {
+          breaks++;
+        }
+        continue;
+      }
+      if (unit > 0x20) characters++;
+    }
+    return (characters, breaks);
+  }
+
+  static bool _isNameUnit(int unit) =>
+      (unit >= 0x61 && unit <= 0x7A) ||
+      (unit >= 0x41 && unit <= 0x5A) ||
+      (unit >= 0x30 && unit <= 0x39);
 
   // --- Build ---
 
