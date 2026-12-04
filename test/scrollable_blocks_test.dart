@@ -115,7 +115,7 @@ void main() {
       matching: find.byType(StretchingOverscrollIndicator),
     );
     expect(indicator, findsNothing);
-    final content = find.text('$longLine', findRichText: true);
+    final content = find.text(longLine, findRichText: true);
     final paragraph = tester.renderObject(content);
     double stretch() => tester
         .widget<Transform>(
