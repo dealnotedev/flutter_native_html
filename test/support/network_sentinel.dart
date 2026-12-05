@@ -24,7 +24,11 @@ final class NetworkSentinel {
   int get socketConnects => _sockets.connects;
   int get acceptedConnections => _connections.length;
 
-  static Future<NetworkSentinel> start(WidgetTester tester) async {
+  /// With [holdResponses], requests stay open until [stop] closes the server.
+  static Future<NetworkSentinel> start(
+    WidgetTester tester, {
+    bool holdResponses = false,
+  }) async {
     final server = (await tester.runAsync(
       () => HttpServer.bind(InternetAddress.loopbackIPv4, 0),
     ))!;
@@ -38,6 +42,7 @@ final class NetworkSentinel {
         final port = request.connectionInfo?.remotePort;
         if (port != null) sentinel._connections.add(port);
         sentinel.requestedPaths.add(request.uri.path);
+        if (holdResponses) return;
         request.response.statusCode = HttpStatus.notFound;
         await request.response.close();
       });

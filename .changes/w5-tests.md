@@ -27,6 +27,10 @@ find, quote folding, the privacy of tiled capture, per-message image consent
 in a single view, a sliver and a PageView, and accessibility label parity.
 The combined run with the sliver and MIME lanes passed 450 tests, including
 the split render fixes, goldens, snapshots, and 50 seeds per fuzz profile.
+The leak follow-up passed 16 checks covering controller reattachment,
+cancellation of a live loopback fetch, recognizer disposal after a lazy
+viewport closes, both rendering fallbacks, and the reporting of a deliberate
+test leak.
 
 The 19 performance tests passed in 49 seconds on Windows using debug Flutter
 3.47.1 and an Intel Core i7-13700K. Measured medians and final absolute budgets
