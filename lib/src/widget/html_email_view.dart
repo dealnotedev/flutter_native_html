@@ -2867,9 +2867,12 @@ class _RenderDocumentLayout extends RenderBox
     final onLayout = this.onLayout;
     final watch = onLayout == null ? null : (Stopwatch()..start());
     child.layout(_childConstraints(constraints), parentUsesSize: true);
-    size = constraints.constrain(child.size);
+    final childSize = child.size;
+    size = constraints.constrain(childSize);
     if (onLayout != null) {
-      onLayout(child.size, _widthFor(constraints), watch!.elapsed);
+      // In debug builds RenderBox.size also holds its originating box.
+      final measured = Size(childSize.width, childSize.height);
+      onLayout(measured, _widthFor(constraints), watch!.elapsed);
     }
   }
 

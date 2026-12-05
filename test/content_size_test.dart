@@ -43,6 +43,7 @@ void main() {
     expect(sizes, hasLength(1));
     expect(sizes.single.width, 300);
     expect(sizes.single.height, greaterThan(0));
+    expect(sizes.single.runtimeType, Size);
     expect(controller.contentSize.value, sizes.single);
     expect(tester.getSize(find.byType(HtmlEmailView)), sizes.single);
 
