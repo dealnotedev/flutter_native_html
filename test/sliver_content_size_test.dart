@@ -4,6 +4,44 @@ import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('width changes do not report extents measured at the old width', (
+    tester,
+  ) async {
+    final controller = HtmlEmailController();
+    final scroll = ScrollController();
+    addTearDown(controller.dispose);
+    addTearDown(scroll.dispose);
+    final html = '<p>${'word ' * 10}</p>' * 3;
+    Widget host(double width) => MaterialApp(
+      home: Scaffold(
+        body: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: width,
+            height: 175,
+            child: CustomScrollView(
+              controller: scroll,
+              scrollCacheExtent: const ScrollCacheExtent.pixels(0),
+              slivers: [SliverHtmlEmail(html: html, controller: controller)],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(host(400));
+    final wide = controller.contentSize.value;
+    expect(wide.width, 400);
+    expect(wide.height, lessThan(175));
+
+    await tester.pumpWidget(host(110));
+    expect(controller.contentSize.value, wide);
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(controller.contentSize.value.width, 110);
+    expect(controller.contentSize.value.height, greaterThan(wide.height));
+  });
+
   testWidgets('sliver reports an exact size after layout only', (tester) async {
     final controller = HtmlEmailController();
     addTearDown(controller.dispose);

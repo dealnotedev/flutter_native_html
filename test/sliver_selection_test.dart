@@ -3,6 +3,52 @@ import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('fold toggles do not add an empty line across chunk boundaries', (
+    tester,
+  ) async {
+    final controller = HtmlEmailController();
+    addTearDown(controller.dispose);
+    const html =
+        '<div>Reply</div><div class="gmail_quote">'
+        '<div class="gmail_attr">On Monday, Pat wrote:</div>'
+        '<blockquote>Quoted</blockquote></div><div>Signature</div>';
+    const config = HtmlRenderConfig(
+      quotedText: HtmlQuotedTextConfig(collapse: HtmlQuoteCollapse.all),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: HtmlEmailView(
+            html: html,
+            config: config,
+            controller: controller,
+          ),
+        ),
+      ),
+    );
+    expect(controller.selectAll(), isTrue);
+    await tester.pump();
+    final expected = controller.selectedText;
+    expect(expected, 'Reply\nSignature');
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: HtmlEmailScrollView(
+            html: html,
+            config: config,
+            controller: controller,
+          ),
+        ),
+      ),
+    );
+    expect(SliverHtmlEmail.debugLastPlanChunks, greaterThan(1));
+    expect(controller.selectAll(), isTrue);
+    await tester.pump();
+    expect(controller.selectedText, expected);
+  });
+
   testWidgets('select-all reads structured text across chunks', (tester) async {
     final controller = HtmlEmailController();
     addTearDown(controller.dispose);

@@ -152,6 +152,7 @@ class HtmlSelectionDelegate extends StaticSelectionContainerDelegate {
     Selectable before,
     Selectable after, {
     Object? scope,
+    Iterable<Object> adjoiningScopes = const [],
   }) {
     // Runs of lines of one paragraph laid out apart (beside floats): the
     // lines continue, unless a forced break ended the run before.
@@ -180,10 +181,14 @@ class HtmlSelectionDelegate extends StaticSelectionContainerDelegate {
         (a.top > b.top ? a.top : b.top);
     final shorter = a.height < b.height ? a.height : b.height;
     if (overlap > shorter / 2 && b.left >= a.right - 1) return '\t';
-    if (b.top >= a.bottom - 1 &&
-        b.top - a.bottom - selectionGapBetween(scope, a.bottom, b.top) >=
-            _lastLineHeight(before, beforeTransform, a) / 2 - 0.01) {
-      return '\n\n';
+    if (b.top >= a.bottom - 1) {
+      var gap = b.top - a.bottom - selectionGapBetween(scope, a.bottom, b.top);
+      for (final adjoining in adjoiningScopes) {
+        gap -= selectionGapBetween(adjoining, a.bottom, b.top);
+      }
+      if (gap >= _lastLineHeight(before, beforeTransform, a) / 2 - 0.01) {
+        return '\n\n';
+      }
     }
     return '\n';
   }

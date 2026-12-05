@@ -768,6 +768,19 @@ class _Plan {
   /// Laid-out extents of the chunks, for estimates. Set through
   /// [setExtent], which keeps their sums.
   final extents = <int, double>{};
+  final _measuredAtWidth = <int>{};
+
+  double? get exactExtent => _measuredAtWidth.length == plan.length
+      ? _knownExtent + gutters.vertical
+      : null;
+
+  void setWidth(double width) {
+    if (this.width == width) return;
+    this.width = width;
+    // Old values still guide lazy scroll seeks. Only fresh measurements
+    // can contribute to a reported exact size.
+    _measuredAtWidth.clear();
+  }
 
   /// The sum of [extents] and of the weights of their chunks (each plus
   /// one), kept as they are set: estimates read them for every chunk not
@@ -777,6 +790,7 @@ class _Plan {
 
   /// Records the laid-out [extent] of chunk [index].
   void setExtent(int index, double extent) {
+    _measuredAtWidth.add(index);
     final previous = extents[index];
     if (previous == extent) return;
     if (previous == null) {
@@ -1289,10 +1303,8 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
         if (sliver == null || !sliver._reached || extent == null) return;
         final width = sliver.constraints.crossAxisExtent;
         final plan = _plan;
-        final size =
-            plan?.builder == null || plan!.extents.length == plan.plan.length
-            ? Size(width, extent)
-            : null;
+        final exact = plan?.builder == null ? extent : plan!.exactExtent;
+        final size = exact == null ? null : Size(width, exact);
         _reportRender(width, size);
         if (size == null || _reportedSize == size) return;
         _reportedSize = size;
@@ -2185,7 +2197,7 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
         cached.gutters == gutters) {
       if (cached.width == width ||
           (!cached.widthDependent && media == cached.media)) {
-        cached.width = width;
+        cached.setWidth(width);
         if (prefetch) _prefetchPlan(cached);
         return cached.content;
       }
@@ -3553,9 +3565,11 @@ class _ChunkSelectionDelegate extends HtmlSelectionDelegate {
   SelectedContent? getSelectedContent() {
     final own = super.getSelectedContent();
     if (own == null || own.plainText.isEmpty) return own;
+    final adjoining = <Object>[];
     for (var i = index - 1; i >= 0; i--) {
       final previous = state._selections[i];
       if (previous == null) break;
+      adjoining.add(previous);
       final previousText = previous._ownText();
       if (previousText == null || previousText.isEmpty) continue;
       final before = previous._edge(first: false);
@@ -3564,6 +3578,8 @@ class _ChunkSelectionDelegate extends HtmlSelectionDelegate {
       var separator = HtmlSelectionDelegate.separatorBetween(
         before.$1,
         after.$1,
+        scope: this,
+        adjoiningScopes: adjoining,
       );
       if (separator == '\t' &&
           (before.$2.contains('\n') || after.$2.contains('\n'))) {
