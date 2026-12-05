@@ -1,5 +1,9 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/widget/controller/find_document.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'support/sliver_parity.dart';
 
 void main() {
   test('find orders lazy segment matches and folds diacritics', () {
@@ -62,4 +66,54 @@ void main() {
     expect(result.matches.last.segment, 1);
     expect(result.truncated, isTrue);
   });
+
+  for (final width in [375.0, 800.0]) {
+    for (final brightness in Brightness.values) {
+      testWidgets(
+        'lazy document find matches the box at $width px, ${brightness.name}',
+        (tester) async {
+          final box = HtmlEmailController();
+          final sliver = HtmlEmailController();
+          addTearDown(box.dispose);
+          addTearDown(sliver.dispose);
+          final paragraphs = List.generate(
+            140,
+            (i) => '<p>Paragraph $i</p>',
+          ).join();
+          final html =
+              '<p>wo<b>rd</b> first</p><p>line<br>break</p>$paragraphs'
+              '<p style="display:none">word</p>'
+              '<details><summary>Summary</summary><p>word</p></details>'
+              '<p style="text-transform:uppercase">word last</p>'
+              '<p>line\n break</p><p>wordplay</p>';
+
+          await pumpSliverParity(
+            tester,
+            html: html,
+            controller: box,
+            asSliver: false,
+            width: width,
+            brightness: brightness,
+          );
+          final wholeWord = await box.find('word', wholeWord: true);
+          expect(wholeWord.matchCount, 2);
+          final lineBreak = await box.find('line break');
+          expect(lineBreak.matchCount, 2);
+
+          await pumpSliverParity(
+            tester,
+            html: html,
+            controller: sliver,
+            asSliver: true,
+            width: width,
+            brightness: brightness,
+          );
+          final initialBuilds = SliverHtmlEmail.debugChunkBuildCount;
+          expect(await sliver.find('word', wholeWord: true), wholeWord);
+          expect(await sliver.find('line break'), lineBreak);
+          expect(SliverHtmlEmail.debugChunkBuildCount, initialBuilds);
+        },
+      );
+    }
+  }
 }
