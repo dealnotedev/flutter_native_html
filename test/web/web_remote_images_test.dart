@@ -6,7 +6,6 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
-import 'package:flutter_native_html/src/config/html_image_providers.dart';
 import 'package:flutter_native_html/src/config/remote_image_provider.dart';
 import 'package:flutter_native_html/src/images/image_fetcher.dart';
 import 'package:flutter_native_html/src/images/image_transport.dart';
