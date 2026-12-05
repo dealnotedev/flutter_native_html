@@ -1,0 +1,12 @@
+tags:
+  # Dedicated perf job uses shared-runner budgets and uploads measurements.
+  perf:
+    timeout: 4x
+  # Scheduled fuzz job runs more seeds than the local default.
+  fuzz:
+  # Dedicated leak job enables global tracking through --dart-define.
+  leak:
+  # Goldens are run by the dedicated Ubuntu job.
+  golden:
+  # Browser suites are under test/web and run in Chrome.
+  web:

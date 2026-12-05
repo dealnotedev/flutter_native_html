@@ -1,0 +1,10 @@
+{
+  "total": 89,
+  "paths": {
+    "lib/src/css/": 90,
+    "lib/src/parsing/": 93,
+    "lib/src/rendering/layout/": 86,
+    "lib/src/images/": 87,
+    "lib/src/widget/": 87
+  }
+}

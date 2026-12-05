@@ -1,0 +1,22 @@
+name: Set up Flutter
+description: Install the requested Flutter SDK and disable analytics
+inputs:
+  flutter-version:
+    description: Exact Flutter version. An empty value installs the current channel.
+    default: ''
+  channel:
+    description: Flutter release channel
+    default: stable
+runs:
+  using: composite
+  steps:
+    - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      with:
+        flutter-version: ${{ inputs.flutter-version }}
+        channel: ${{ inputs.channel }}
+        cache: true
+    - shell: bash
+      run: |
+        flutter config --no-analytics
+        dart --disable-analytics
+        flutter --version

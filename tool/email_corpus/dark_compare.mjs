@@ -11,6 +11,7 @@ import path from 'node:path';
 import { diffArrays } from 'diff';
 import { PNG } from 'pngjs';
 import { comparisonJobs, currentCaptureSettings, loadCorpus, matchesCaptureSettings, readJson, runDir } from './common.mjs';
+import { darkGate } from './dark_gate.mjs';
 
 const args = process.argv.slice(2);
 const option = (name, fallback) => {
@@ -181,3 +182,13 @@ for (const [g, list] of Object.entries(groups)) {
   };
 }
 console.table(rows);
+
+const baselineRun = option('--baseline');
+const gate = darkGate(results, {
+  margin: Number(option('--low-margin', '0.02')),
+  baseline: baselineRun && readJson(path.join(runDir(baselineRun), 'dark_results.json')),
+});
+if (gate.failed) {
+  console.error('Dark-mode low contrast regression: ' + gate.keys.length + ' jobs');
+  process.exitCode = 1;
+}

@@ -3,7 +3,7 @@
 // Usage: node compare.mjs --run <name> [--corpus <manifest|dir>]
 import fs from 'node:fs';
 import path from 'node:path';
-import { diffArrays } from 'diff';
+import { compareJob, registeredCssProperties } from './compare_lib.mjs';
 import { comparisonJobs, currentCaptureSettings, loadCorpus, matchesCaptureSettings, readJson, repoDir, runDir, writeJson } from './common.mjs';
 
 const args = process.argv.slice(2);
@@ -15,239 +15,6 @@ const run = option('--run', 'pilot');
 const dir = runDir(run);
 const reportDir = path.join(dir, 'report');
 fs.mkdirSync(path.join(reportDir, 'jobs'), { recursive: true });
-
-const ZERO_WIDTH = /[­͏؜ᅟᅠ឴឵᠎​-‏‪-‮⁠-⁯ㅤ﻿ﾠ]/g;
-const norm = (t) => t.normalize('NFKC').replace(ZERO_WIDTH, '').toLowerCase();
-const MARKER = /^([•◦▪▫■□‣⁃-]|\d+\.|[a-z]\.|[ivxlc]+\.)$/i;
-const parseColor = (c) => {
-  const m = String(c).match(/rgba?\(([^)]+)\)/);
-  if (!m) return [0, 0, 0, 1];
-  const p = m[1].split(',').map((v) => parseFloat(v));
-  return [p[0], p[1], p[2], p[3] ?? 1];
-};
-const colorDelta = (a, b) => {
-  const x = parseColor(a);
-  const y = parseColor(b);
-  return Math.max(Math.abs(x[0] - y[0]), Math.abs(x[1] - y[1]), Math.abs(x[2] - y[2]), Math.abs(x[3] - y[3]) * 255);
-};
-const median = (values) => {
-  if (!values.length) return 0;
-  const s = [...values].sort((a, b) => a - b);
-  return s[Math.floor(s.length / 2)];
-};
-
-/** Aligns two word streams; returns pairs [chromeIdx[], flutterIdx[]] plus unmatched indices. */
-function align(cw, fw) {
-  const a = cw.map((w) => w.n);
-  const b = fw.map((w) => w.n);
-  const parts = diffArrays(a, b, { timeout: 5000 }) ?? [];
-  const pairs = [];
-  const missing = [];
-  const extra = [];
-  let i = 0;
-  let j = 0;
-  for (let k = 0; k < parts.length; k++) {
-    const part = parts[k];
-    if (!part.added && !part.removed) {
-      for (let n = 0; n < part.count; n++) pairs.push([[i++], [j++]]);
-      continue;
-    }
-    // Collect one removed+added hunk and try to match it by concatenation.
-    let removed = [];
-    let added = [];
-    while (k < parts.length && (parts[k].added || parts[k].removed)) {
-      const p = parts[k];
-      const idx = Array.from({ length: p.count }, (_, n) => (p.removed ? i : j) + n);
-      if (p.removed) {
-        removed = removed.concat(idx);
-        i += p.count;
-      } else {
-        added = added.concat(idx);
-        j += p.count;
-      }
-      k++;
-    }
-    k--;
-    const joinA = removed.map((x) => a[x]).join('');
-    const joinB = added.map((x) => b[x]).join('');
-    if (removed.length && added.length && joinA === joinB) {
-      pairs.push([removed, added]);
-    } else {
-      missing.push(...removed);
-      extra.push(...added);
-    }
-  }
-  return { pairs, missing, extra };
-}
-
-const unionRect = (words) => {
-  const l = Math.min(...words.map((w) => w.x));
-  const t = Math.min(...words.map((w) => w.y));
-  const r = Math.max(...words.map((w) => w.x + w.w));
-  const b = Math.max(...words.map((w) => w.y + w.h));
-  return { x: l, y: t, w: r - l, h: b - t, cy: (t + b) / 2 };
-};
-
-/** Splits a word stream into visual lines (y-center jumps). */
-function lineIndex(words) {
-  let line = 0;
-  let prev = null;
-  return words.map((w) => {
-    const cy = w.y + w.h / 2;
-    if (prev && (cy - prev.cy > Math.min(w.h, prev.h) * 0.6 || w.x < prev.x - 1)) line++;
-    prev = { cy, x: w.x + w.w, h: w.h };
-    return line;
-  });
-}
-
-function compareJob(key, chrome, flutter) {
-  const width = chrome.width;
-  const cw = chrome.words.map((w) => ({ ...w, n: norm(w.t) })).filter((w) => w.n);
-  const fw = flutter.words.map((w) => ({ ...w, n: norm(w.t) })).filter((w) => w.n);
-  const { pairs, missing, extra } = align(cw, fw);
-  const extraReal = extra.filter((i) => !MARKER.test(fw[i].t));
-  const missingReal = missing.filter((i) => !MARKER.test(cw[i].t));
-
-  const cLines = lineIndex(cw);
-  const fLines = lineIndex(fw);
-  const blocks = new Map();
-  let prev = null;
-  for (const [ci, fi] of pairs) {
-    const c = unionRect(ci.map((i) => cw[i]));
-    const f = unionRect(fi.map((i) => fw[i]));
-    const cWord = cw[ci[0]];
-    const fWord = fw[fi[0]];
-    const block = cWord.b;
-    if (!blocks.has(block)) {
-      blocks.set(block, { id: block, words: 0, dx: [], lineStartDx: [], gap: null, cLines: new Set(), fLines: new Set(), wr: [], style: {}, lineBreakDiff: 0, pitch: [] });
-    }
-    const s = blocks.get(block);
-    s.words++;
-    const dx = f.x - c.x;
-    s.dx.push(dx);
-    const cStart = ci[0] === 0 || cLines[ci[0]] !== cLines[ci[0] - 1];
-    const fStart = fi[0] === 0 || fLines[fi[0]] !== fLines[fi[0] - 1];
-    if (cStart && fStart) s.lineStartDx.push(dx);
-    if (cStart !== fStart) s.lineBreakDiff++;
-    s.cLines.add(cLines[ci[0]]);
-    s.fLines.add(fLines[fi[0]]);
-    if (ci.length === 1 && fi.length === 1 && c.w > 4) s.wr.push(f.w / c.w);
-    if (prev) {
-      const delta = f.cy - prev.f.cy - (c.cy - prev.c.cy);
-      if (prev.block !== block && s.gap === null) {
-        s.gap = delta;
-        s.prevBlock = prev.block;
-      }
-      else if (prev.block === block && cStart && fStart) s.pitch.push(delta);
-    } else if (s.gap === null) {
-      s.gap = f.cy - c.cy;
-    }
-    const mark = (name) => (s.style[name] = (s.style[name] ?? 0) + 1);
-    if (Math.abs(fWord.fs - cWord.fs) > 0.5) mark('font-size');
-    if (fWord.fw >= 600 !== cWord.fw >= 600) mark('weight');
-    if (fWord.it !== cWord.it) mark('italic');
-    if (colorDelta(fWord.c, cWord.c) > 40) mark('color');
-    if (fWord.u !== cWord.u) mark('underline');
-    prev = { c, f, block };
-  }
-
-  const blockIssues = [];
-  const issueWords = {};
-  const add = (name, n) => (issueWords[name] = (issueWords[name] ?? 0) + n);
-  for (const s of blocks.values()) {
-    const issues = [];
-    const startDx = median(s.lineStartDx.length ? s.lineStartDx : s.dx);
-    if (Math.abs(startDx) > 3) issues.push('x');
-    if (s.cLines.size !== s.fLines.size || s.lineBreakDiff > 0) issues.push('wrap');
-    if (s.gap !== null && Math.abs(s.gap) > 4) issues.push('vgap');
-    if (s.pitch.length && Math.abs(median(s.pitch)) > 1.5) issues.push('line-height');
-    const wr = median(s.wr);
-    if (s.wr.length >= 2 && Math.abs(wr - 1) > 0.06) issues.push('glyph-width');
-    for (const [name, count] of Object.entries(s.style)) if (count / s.words > 0.3) issues.push(name);
-    for (const issue of issues) add(issue, s.words);
-    if (issues.length) {
-      blockIssues.push({
-        block: s.id,
-        issues,
-        words: s.words,
-        dx: Math.round(startDx * 10) / 10,
-        gap: s.gap === null ? null : Math.round(s.gap * 10) / 10,
-        prev: s.prevBlock ?? null,
-        lines: [s.cLines.size, s.fLines.size],
-        wr: Math.round(wr * 100) / 100,
-      });
-    }
-  }
-  // Missing/extra words per block (Chrome side) for clustering.
-  const missingByBlock = {};
-  for (const i of missingReal) missingByBlock[cw[i].b] = (missingByBlock[cw[i].b] ?? 0) + 1;
-  for (const [block, count] of Object.entries(missingByBlock)) {
-    const existing = blockIssues.find((b) => b.block === Number(block));
-    if (existing) existing.issues.push('missing');
-    else blockIssues.push({ block: Number(block), issues: ['missing'], words: count });
-  }
-  if (missingReal.length) add('missing', missingReal.length);
-  if (extraReal.length) add('extra', extraReal.length);
-
-  // Images: match by src.
-  const fImages = new Map();
-  for (const img of flutter.images ?? []) if (img.src) (fImages.get(img.src) ?? fImages.set(img.src, []).get(img.src)).push(img);
-  const imageIssues = [];
-  for (const img of chrome.images ?? []) {
-    if (!img.src || img.w < 2 || img.h < 2) continue;
-    const list = fImages.get(img.src);
-    const match = list?.shift();
-    if (!match) {
-      imageIssues.push({ kind: img.bg ? 'bg-missing' : 'img-missing', src: img.src, c: img });
-      continue;
-    }
-    if (!img.bg && (Math.abs(match.w - img.w) > 2 || Math.abs(match.h - img.h) > 2)) {
-      imageIssues.push({ kind: 'img-size', src: img.src, c: img, f: match });
-    } else if (!img.bg && Math.abs(match.x - img.x) > 3) {
-      imageIssues.push({ kind: 'img-x', src: img.src, c: img, f: match });
-    }
-  }
-  for (const issue of imageIssues) add(issue.kind, 1);
-
-  const contentBottom = (dump) => Math.max(0, ...dump.words.map((w) => w.y + w.h), ...(dump.images ?? []).map((i) => i.y + i.h));
-  const cBottom = contentBottom(chrome);
-  const fBottom = contentBottom(flutter);
-  const heightRatio = cBottom > 0 ? fBottom / cBottom : 1;
-  const cOverflow = chrome.docWidth > width + 1;
-  const fOverflow = flutter.docWidth > width + 1;
-  const total = cw.length || 1;
-  const frac = (name) => (issueWords[name] ?? 0) / total;
-  const layoutFrac = Math.min(1, frac('x') + frac('wrap') + frac('vgap') + frac('line-height'));
-  const styleFrac = Math.min(1, frac('font-size') + frac('weight') + frac('color') + frac('italic') + frac('underline') + frac('glyph-width'));
-  const score =
-    3 * Math.min(1, missingReal.length / total) +
-    3 * Math.min(1, extraReal.length / total) +
-    layoutFrac +
-    0.5 * styleFrac +
-    Math.min(1, Math.abs(Math.log(heightRatio || 1))) +
-    (fOverflow !== cOverflow ? 0.5 : 0) +
-    (flutter.errors?.length ? 0.5 : 0) +
-    0.2 * Math.min(5, imageIssues.length);
-  return {
-    key,
-    id: chrome.id,
-    width,
-    score: Math.round(score * 1000) / 1000,
-    words: cw.length,
-    flutterWords: fw.length,
-    missing: missingReal.length,
-    extra: extraReal.length,
-    issueWords,
-    heightRatio: Math.round(heightRatio * 1000) / 1000,
-    overflow: { chrome: cOverflow, flutter: fOverflow },
-    errors: flutter.errors ?? [],
-    ms: flutter.ms,
-    blockIssues,
-    imageIssues,
-    missingWords: missingReal.slice(0, 60).map((i) => cw[i]),
-    extraWords: extraReal.slice(0, 60).map((i) => fw[i]),
-  };
-}
 
 // ---------- run over all jobs ----------
 const chromeDir = path.join(dir, 'chrome');
@@ -326,14 +93,15 @@ for (const [issue, count] of Object.entries(categoryTotals)) {
 }
 
 // ---------- static CSS coverage ----------
-const supported = new Set();
-for (const file of fs.readdirSync(path.join(repoDir, 'lib/src/css'))) {
-  for (const m of fs.readFileSync(path.join(repoDir, 'lib/src/css', file), 'utf8').matchAll(/'([a-z][a-z-]+)'/g)) supported.add(m[1]);
-}
+const supported = registeredCssProperties(fs.readFileSync(
+  path.join(repoDir, 'lib/src/css/css_property_registry.dart'), 'utf8',
+));
 const cssUsage = new Map();
+const categoryById = new Map();
 const corpusSource = option('--corpus');
 if (corpusSource) {
   for (const email of loadCorpus(corpusSource)) {
+    categoryById.set(email.id, email.category ?? email.source ?? email.id.split('/')[0] ?? 'uncategorized');
     if (!fs.existsSync(email.file)) continue;
     const html = fs.readFileSync(email.file, 'utf8');
     const css = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].map((m) => m[1]).join('\n');
@@ -353,17 +121,36 @@ const unsupportedCss = [...cssUsage]
   .slice(0, 80);
 
 // ---------- totals ----------
-const totals = { jobs: results.length, skipped: incomplete.length, crashed: results.filter((r) => r.crashed).length };
+const totals = {
+  jobs: results.length,
+  skipped: incomplete.length,
+  crashed: results.filter((r) => r.crashed).length,
+  alignmentTimeouts: results.filter((r) => r.alignmentTimeout).length,
+};
+const categories = new Map();
 for (const r of results) {
+  const category = categoryById.get(r.id) ?? 'uncategorized';
+  if (!categories.has(category)) categories.set(category, { jobs: 0, score: 0 });
+  const scores = categories.get(category);
+  scores.jobs++;
+  scores.score += r.score;
   for (const [issue, words] of Object.entries(r.issueWords ?? {})) {
     const t = (totals[issue] ??= { jobs: 0, words: 0 });
     t.jobs++;
     t.words += words;
   }
   if (r.errors?.length) totals.flutterErrors = (totals.flutterErrors ?? 0) + 1;
-  if (r.overflow && r.overflow.flutter && !r.overflow.chrome) totals.flutterOnlyOverflow = (totals.flutterOnlyOverflow ?? 0) + 1;
+  for (const [kind, status] of Object.entries({ content: r.overflow?.content, box: r.overflow?.box })) {
+    if (status?.flutter && !status.chrome) {
+      const key = kind + 'FlutterOnlyOverflow';
+      totals[key] = (totals[key] ?? 0) + 1;
+    }
+  }
   if (r.heightRatio && Math.abs(Math.log(r.heightRatio)) > 0.1) totals.heightOff10 = (totals.heightOff10 ?? 0) + 1;
 }
+const byCategory = Object.fromEntries([...categories].map(([key, { jobs, score }]) => [
+  key, { jobs, meanScore: Math.round(score / jobs * 1000) / 1000 },
+]));
 const errorKinds = {};
 // The first error is the root cause; "not laid out" follow-ups cascade from it.
 const errorKind = (e) => e.replace(/#[0-9a-f]+/g, '').replace(/[\d.]+/g, 'N').replace(/ relayoutBoundary.*| NEEDS-.*/, '').slice(0, 120);
@@ -371,7 +158,7 @@ for (const r of results) {
   const root = (r.errors ?? []).find((e) => !e.startsWith('RenderBox was not laid out')) ?? r.errors?.[0];
   if (root) errorKinds[errorKind(root)] = (errorKinds[errorKind(root)] ?? 0) + 1;
 }
-writeJson(path.join(dir, 'results.json'), { totals, incomplete, clusters, unsupportedCss, errorKinds, results });
+writeJson(path.join(dir, 'results.json'), { totals, byCategory, incomplete, clusters, unsupportedCss, errorKinds, results });
 
 // ---------- HTML report ----------
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -413,7 +200,7 @@ for (const r of results) {
 }
 console.log(JSON.stringify(totals));
 console.log(`report: ${path.join(reportDir, 'index.html')}`);
-if (!results.length || incomplete.length || totals.crashed) {
-  console.error(`Incomplete comparison: ${incomplete.length} missing or stale, ${totals.crashed} crashed`);
+if (!results.length || incomplete.length || totals.crashed || totals.alignmentTimeouts) {
+  console.error(`Incomplete comparison: ${incomplete.length} missing or stale, ${totals.crashed} crashed, ${totals.alignmentTimeouts} alignment timeouts`);
   process.exitCode = 1;
 }

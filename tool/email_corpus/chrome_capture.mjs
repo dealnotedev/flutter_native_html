@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import puppeteer from 'puppeteer-core';
+import { leadingDoctypeOffset } from './chrome_markup.mjs';
 import {
   assetFingerprint,
   assetsDir,
@@ -30,6 +31,10 @@ const option = (name, fallback) => {
 };
 const source = args[0];
 const run = option('--run', 'pilot');
+const packageDefaults = args.includes('--package-defaults');
+const fitToWidth = args.includes('--fit-to-width');
+const shimCss = chromeShimCss + (packageDefaults
+  ? ':where(html){font-size:14px}:where(table){border-spacing:0}' : '');
 const concurrency = Number(option('--concurrency', '8'));
 if (!Number.isSafeInteger(concurrency) || concurrency < 1) {
   throw new Error('--concurrency must be a positive integer');
@@ -50,13 +55,14 @@ const assetIndex = readJson(path.join(assetsDir, 'index.json'), {});
 const assetsFor = assetFingerprint(assetIndex);
 const chrome = fs.statSync(chromePath);
 const settingsKey = captureSettings(outDir, {
-  scheme, autoDark, chromePath, chromeShimCss,
+  scheme, autoDark, chromePath, shimCss, packageDefaults, fitToWidth,
   chromeSize: chrome.size, chromeModified: chrome.mtimeMs,
   inputs: fingerprintFiles([
     fontsManifest,
     ...Object.values(readJson(fontsManifest, {}).families ?? {})
       .flatMap((family) => family.faces.map((face) => face.file)),
     path.join(harnessDir, 'common.mjs'),
+    path.join(harnessDir, 'chrome_markup.mjs'),
     path.join(harnessDir, 'chrome_capture.mjs'),
     path.join(harnessDir, 'package-lock.json'),
   ]),
@@ -66,11 +72,16 @@ const ORIGIN = 'http://email.test/';
 /** Keeps the author's doctype (forcing standards mode, like webmail) and puts the UA shim first. */
 export function prepareHtml(html) {
   let out = html.replace(/^﻿/, '');
-  if (!/^\s*(<!--[\s\S]*?-->\s*)*<!doctype/i.test(out)) out = '<!DOCTYPE html>\n' + out;
-  const shim = `<style data-harness-shim>${chromeShimCss}</style>`;
+  let doctype = leadingDoctypeOffset(out);
+  if (doctype < 0) {
+    out = '<!DOCTYPE html>\n' + out;
+    doctype = 0;
+  }
+  const shim = `<style data-harness-shim>${shimCss}</style>`;
   if (/<head\b[^>]*>/i.test(out)) return out.replace(/<head\b[^>]*>/i, (m) => m + shim);
   if (/<html\b[^>]*>/i.test(out)) return out.replace(/<html\b[^>]*>/i, (m) => `${m}<head>${shim}</head>`);
-  return out.replace(/<!doctype[^>]*>/i, (m) => m + shim);
+  const end = out.indexOf('>', doctype) + 1;
+  return out.slice(0, end) + shim + out.slice(end);
 }
 
 // Runs inside the page. Must be self-contained.
@@ -80,6 +91,20 @@ function dumpLayout() {
   const blockIds = new Map();
   const clipCache = new Map();
   const opacityCache = new Map();
+  const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  const eastAsian = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff\u{20000}-\u{323af}]/u;
+  function* wordRanges(text) {
+    for (const match of text.matchAll(/\S+/g)) {
+      const word = match[0];
+      if (!eastAsian.test(word)) {
+        yield [match.index, word];
+      } else {
+        for (const { index, segment } of graphemes.segment(word)) {
+          yield [match.index + index, segment];
+        }
+      }
+    }
+  }
 
   const isInline = (d) => d.startsWith('inline') && d !== 'inline-block' && d !== 'inline-table' && d !== 'inline-flex';
   const clipOf = (el) => {
@@ -225,9 +250,9 @@ function dumpLayout() {
     const hidden = cs.visibility !== 'visible' || fontSize < 2 || /rgba\(.*,\s*0\)$/.test(cs.color) || cs.color === 'transparent';
     let block = null;
     let underline = null;
-    for (const m of text.matchAll(/\S+/g)) {
-      range.setStart(node, m.index);
-      range.setEnd(node, m.index + m[0].length);
+    for (const [offset, word] of wordRanges(text)) {
+      range.setStart(node, offset);
+      range.setEnd(node, offset + word.length);
       const rects = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
       if (!rects.length) continue;
       const left = Math.min(...rects.map((r) => r.left));
@@ -240,7 +265,7 @@ function dumpLayout() {
       block ??= blockOf(el);
       underline ??= underlined(el);
       out.words.push({
-        t: m[0],
+        t: word,
         x: left + scrollX,
         y: top + scrollY,
         w: rect.width,
@@ -253,7 +278,7 @@ function dumpLayout() {
         u: underline,
         ff: cs.fontFamily,
         b: block,
-        glue: m.index === 0 && !/^\s/.test(text),
+        glue: offset === 0 && !/^\s/.test(text),
       });
     }
   }
@@ -271,13 +296,22 @@ function dumpLayout() {
       nh: img.naturalHeight,
     });
   }
-  for (const el of document.body.querySelectorAll('*')) {
-    const bg = getComputedStyle(el).backgroundImage;
-    if (!bg.includes('url(')) continue;
+  out.boxWidth = 0;
+  for (const el of [document.body, ...document.body.querySelectorAll('*')]) {
+    const style = getComputedStyle(el);
+    const bg = style.backgroundImage;
     const r = el.getBoundingClientRect();
     if (!visibleRect(r, el)) continue;
-    out.images.push({ src: bg.match(/url\("?(.*?)"?\)/)?.[1], bg: true, x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height });
+    const paints = bg !== 'none' || style.backgroundColor !== 'rgba(0, 0, 0, 0)' ||
+      style.boxShadow !== 'none' ||
+      ['Top', 'Right', 'Bottom', 'Left'].some((side) => parseFloat(style['border' + side + 'Width']) > 0);
+    if (paints) out.boxWidth = Math.max(out.boxWidth, r.right + scrollX);
+    for (const [, src] of bg.matchAll(/url\("?(.*?)"?\)/g)) {
+      out.images.push({ src, bg: true, x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height });
+    }
   }
+  out.contentWidth = [...out.words, ...out.images.filter((image) => !image.bg)]
+    .reduce((right, box) => Math.max(right, box.x + box.w), 0);
   const docEl = document.documentElement;
   out.width = W;
   out.docWidth = Math.max(docEl.scrollWidth, document.body.scrollWidth);
