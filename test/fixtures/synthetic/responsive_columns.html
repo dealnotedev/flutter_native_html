@@ -1,0 +1,11 @@
+<style>
+.cards { display:flex; gap:8px; }
+.mobile { display:none; }
+@media (max-width:600px) {
+  .cards { display:block; }
+  .desktop { display:none; }
+  .mobile { display:block; }
+}
+</style>
+<div class="cards"><p style="background:#edf1fa">Supply plan</p><p style="background:#faf5e9">Field notes</p></div>
+<p class="desktop">Desktop route</p><p class="mobile">Mobile route</p>

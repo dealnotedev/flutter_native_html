@@ -8,6 +8,8 @@ import 'package:flutter_native_html/src/widget/plain_text_fallback.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:html/dom.dart' as dom;
 
+import 'support/perf_budget.dart';
+
 class _Throwing extends HtmlElementHandler {
   @override
   Set<String> get tags => const {'x-boom'};
@@ -287,7 +289,10 @@ void main() {
       const HtmlRenderConfig(maxHtmlCharacters: n),
     );
     watch.stop();
-    expect(watch.elapsedMilliseconds, lessThan(2000));
+    expect(
+      watch.elapsedMilliseconds,
+      lessThan(perfBudget(const Duration(milliseconds: 2000)).inMilliseconds),
+    );
     // All of the text is shown, in pieces.
     final pieces = [
       for (final text in tester.widgetList<Text>(
@@ -300,7 +305,7 @@ void main() {
     ];
     expect(pieces.length, greaterThan(1));
     expect(pieces.join(), '&' * n);
-  });
+  }, tags: [perfTag]);
 
   testWidgets('the pieces of the default limit text copy as the text', (
     tester,

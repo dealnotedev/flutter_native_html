@@ -5,6 +5,8 @@ import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/rendering/layout/inline_box_fragments.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/perf_budget.dart';
+
 Future<void> _pump(WidgetTester tester, String html, {double width = 400}) =>
     tester.pumpWidget(
       MaterialApp(
@@ -228,10 +230,10 @@ void main() {
       // edge, 1 s with one per span).
       expect(
         watch.elapsedMilliseconds,
-        lessThan(2500),
+        lessThan(perfBudget(const Duration(milliseconds: 2500)).inMilliseconds),
         reason: 'took ${watch.elapsedMilliseconds} ms',
       );
-    });
+    }, tags: [perfTag]);
   });
 
   group('an inline element with opacity', () {

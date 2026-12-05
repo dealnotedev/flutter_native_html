@@ -2,6 +2,8 @@ import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/analysis/html_plain_text.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/perf_budget.dart';
+
 /// A newsletter of [rows] table rows, each with text, a link, an image, a
 /// background and an auto-detected address.
 String _newsletter(int rows) {
@@ -195,7 +197,10 @@ void main() {
     final text = plainTextOfHtmlSource(ampersands, maxCharacters: 400000);
     watch.stop();
     expect(text, ampersands);
-    expect(watch.elapsedMilliseconds, lessThan(1000));
+    expect(
+      watch.elapsedMilliseconds,
+      lessThan(perfBudget(const Duration(milliseconds: 1000)).inMilliseconds),
+    );
     final analysis = analyzeHtmlEmail(
       ampersands,
       config: const HtmlRenderConfig(
@@ -212,5 +217,5 @@ void main() {
       ),
       'a&b A <x> c &abcdefghijk; &amp',
     );
-  });
+  }, tags: [perfTag]);
 }

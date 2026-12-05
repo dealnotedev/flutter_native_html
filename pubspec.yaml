@@ -21,6 +21,7 @@ dependencies:
   html: ^0.15.5
 
 dev_dependencies:
+  leak_tracker_flutter_testing: any
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0

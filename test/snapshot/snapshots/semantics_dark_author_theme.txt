@@ -1,0 +1,3 @@
+label="Night observations" value="" hint="" flags=isHeader actions= rect=0,0,351,42
+label="Preferred author colours." value="" hint="" flags= actions= rect=0,0,351,14
+label="Read notes" value="" hint="" flags= actions= rect=0,0,351,14

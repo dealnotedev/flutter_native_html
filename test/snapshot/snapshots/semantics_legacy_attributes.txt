@@ -1,0 +1,4 @@
+label="Field notice" value="" hint="" flags= actions= rect=0,0,375,18
+label="Notice" value="" hint="" flags= actions= rect=0,0,218,30
+label="Seal" value="" hint="Image blocked" flags=isImage actions= rect=0,0,26,20
+label="Open notice" value="" hint="" flags= actions= rect=0,0,375,14

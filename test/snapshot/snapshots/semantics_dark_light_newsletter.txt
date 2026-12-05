@@ -1,0 +1,3 @@
+label="Community report" value="" hint="" flags=isHeader actions= rect=0,0,345,21
+label="Local projects meet again on Saturday." value="" hint="" flags= actions= rect=0,0,345,28
+label="View activity" value="" hint="" flags= actions= rect=0,0,345,14

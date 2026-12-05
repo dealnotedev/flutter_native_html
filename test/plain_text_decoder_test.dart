@@ -4,6 +4,8 @@ import 'package:flutter_native_html/src/plain_text/plain_text_decoder.dart';
 import 'package:flutter_native_html/src/plain_text/plain_text_sections.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/perf_budget.dart';
+
 /// The decoded lines of [text] as `depth:text` strings.
 List<String> _decode(
   String text, {
@@ -297,8 +299,11 @@ void main() {
     watch.stop();
     expect(lines, hasLength(40000));
     // A quadratic decoder takes minutes here; linear takes milliseconds.
-    expect(watch.elapsedMilliseconds, lessThan(300));
-  });
+    expect(
+      watch.elapsedMilliseconds,
+      lessThan(perfBudget(const Duration(milliseconds: 300)).inMilliseconds),
+    );
+  }, tags: [perfTag]);
 
   test('50,000 fixed lines with loose -- separators stay linear', () {
     // Every `--` line has more than 15 non-empty lines after it, so none
@@ -312,7 +317,10 @@ void main() {
     watch.stop();
     // Only the last `--` lines have a short enough signature.
     expect(structure.sections.single.first, 49984);
-    expect(watch.elapsedMilliseconds, lessThan(300));
+    expect(
+      watch.elapsedMilliseconds,
+      lessThan(perfBudget(const Duration(milliseconds: 300)).inMilliseconds),
+    );
     // The first `--` with at most 15 lines after it starts a signature.
     final tail = findPlainTextStructure(
       decodePlainText('${'--\nx\n' * 100}--\nBob', flowed: false),
@@ -320,7 +328,7 @@ void main() {
     );
     expect(tail.sections.single.kind, HtmlMessageSectionKind.signature);
     expect(tail.sections.single.first, 186);
-  });
+  }, tags: [perfTag]);
 
   group('HtmlPlainTextFormat.fromContentType', () {
     test('reads format and delsp of text/plain', () {

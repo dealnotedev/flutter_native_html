@@ -8,6 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 
+import 'support/perf_budget.dart';
+
 // Extreme and garbage values: exponents, infinities and NaN from math
 // functions, and random token soup never reach layout as non-finite numbers
 // and never throw.
@@ -214,6 +216,6 @@ void main() {
       visit(document.documentElement!, const HtmlStyle(fontSize: 16));
     }
     watch.stop();
-    expect(watch.elapsed, lessThan(const Duration(seconds: 20)));
-  });
+    expect(watch.elapsed, lessThan(perfBudget(const Duration(seconds: 20))));
+  }, tags: [perfTag]);
 }

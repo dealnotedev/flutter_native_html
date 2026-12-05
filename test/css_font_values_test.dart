@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 
+import 'support/perf_budget.dart';
+
 // Font values: the `font` shorthand grammar, font-size keywords, relative
 // weights, font-variant and font-stretch, and the cost of long family
 // stacks. Expected values are Chrome's with a 16px default font size, scaled
@@ -296,13 +298,13 @@ void main() {
       expect(CssValues.debugFamilyListParses - parsesBefore, lessThan(2));
       expect(
         watch.elapsedMilliseconds,
-        lessThan(300),
+        lessThan(perfBudget(const Duration(milliseconds: 300)).inMilliseconds),
         reason: 'took ${watch.elapsedMilliseconds} ms',
       );
       expect(
         cold.resolve(targets.last, const HtmlStyle(fontSize: 16)).fontFamilies,
         hasLength(231),
       );
-    });
+    }, tags: [perfTag]);
   });
 }

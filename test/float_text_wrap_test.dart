@@ -15,6 +15,8 @@ import 'package:flutter_native_html/src/rendering/layout/float_flow.dart';
 import 'package:flutter_native_html/src/rendering/layout/float_text_wrap.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/perf_budget.dart';
+
 Future<void> _pump(
   WidgetTester tester,
   String html, {
@@ -549,9 +551,9 @@ void main() {
       // Debug build: about 0.1 s; 2 s and more when every line was measured.
       expect(
         watch.elapsedMilliseconds,
-        lessThan(800),
+        lessThan(perfBudget(const Duration(milliseconds: 800)).inMilliseconds),
         reason: 'took ${watch.elapsedMilliseconds} ms',
       );
-    });
+    }, tags: [perfTag]);
   });
 }

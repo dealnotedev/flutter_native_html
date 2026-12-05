@@ -9,6 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 
+import 'support/perf_budget.dart';
+
 /// Every element below `<body>`, in document order.
 List<dom.Element> _elements(dom.Document document) =>
     document.body!.querySelectorAll('*');
@@ -108,7 +110,7 @@ void main() {
     expect(context.visits, lessThan(elements.length * 240));
     expect(
       watch.elapsed,
-      lessThan(const Duration(milliseconds: 1500)),
+      lessThan(perfBudget(const Duration(milliseconds: 1500))),
       reason:
           'parse ${parsed.inMilliseconds} ms, total '
           '${watch.elapsedMilliseconds} ms',
@@ -118,7 +120,7 @@ void main() {
     final decls = sheet.declarationsFor(p, 600).values;
     expect(decls['margin-top'], '1px');
     expect(decls['padding-top'], '1px');
-  });
+  }, tags: [perfTag]);
 
   test('descendant matching in a deep document stays linear', () {
     final sheet = CssParser.parseStylesheet(_deepSheet);
@@ -138,8 +140,11 @@ void main() {
     final visits = _visitsFor(sheet, document);
     watch.stop();
     expect(visits, lessThan(6000 * 20));
-    expect(watch.elapsed, lessThan(const Duration(milliseconds: 1500)));
-  });
+    expect(
+      watch.elapsed,
+      lessThan(perfBudget(const Duration(milliseconds: 1500))),
+    );
+  }, tags: [perfTag]);
 
   test('structural pseudo-classes on 5k siblings stay linear', () {
     final html = StringBuffer('<ul>');
@@ -167,8 +172,11 @@ li:empty { color: red }
     // Sibling positions, type counts and `of S` positions are computed once
     // per parent: two steps per rule and element, plus the `of S` tests.
     expect(visits, lessThan(5000 * 30));
-    expect(watch.elapsed, lessThan(const Duration(milliseconds: 1000)));
-  });
+    expect(
+      watch.elapsed,
+      lessThan(perfBudget(const Duration(milliseconds: 1000))),
+    );
+  }, tags: [perfTag]);
 
   test(':has() costs O(document) for descendant arguments', () {
     int visits(int depth) => _visitsFor(
@@ -203,12 +211,15 @@ li:empty { color: red }
     // Each element tries each rule once, through the bucket of its first
     // class: two steps (the candidate and its compound selector).
     expect(visits, 2000 * 60 * 2);
-    expect(watch.elapsed, lessThan(const Duration(milliseconds: 1000)));
+    expect(
+      watch.elapsed,
+      lessThan(perfBudget(const Duration(milliseconds: 1000))),
+    );
     expect(
       sheet.declarationsFor(document.querySelector('p')!, 600).values,
       containsPair('margin-top', '59px'),
     );
-  });
+  }, tags: [perfTag]);
 
   group('dark-scheme styles', () {
     final document = _deep(300);

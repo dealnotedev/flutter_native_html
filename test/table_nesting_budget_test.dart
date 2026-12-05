@@ -8,6 +8,8 @@ import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/rendering/layout/css_table/render_css_table.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/perf_budget.dart';
+
 Widget _host(String html, HtmlRenderConfig config) => MaterialApp(
   home: Align(
     alignment: Alignment.topLeft,
@@ -48,8 +50,8 @@ void main() {
     expect(find.textContaining('T99', findRichText: true), findsOneWidget);
     // The boxes used up the budget: the tables render as plain flow.
     expect(find.byType(CssTable), findsNothing);
-    expect(stopwatch.elapsed, lessThan(const Duration(seconds: 3)));
-  });
+    expect(stopwatch.elapsed, lessThan(perfBudget(const Duration(seconds: 3))));
+  }, tags: [perfTag]);
 
   testWidgets('cells use up the box budget of nested tables', (tester) async {
     // Each table level costs its table box and its cells' box: with a

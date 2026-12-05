@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 
+import 'support/perf_budget.dart';
+
 /// A font stack of exactly [length] characters.
 String _stack(int length) {
   final buffer = StringBuffer('"Example Sans"');
@@ -120,8 +122,11 @@ void main() {
       doc.context.substitutionBudget.spentCharacters,
       lessThan(2 * (stack.length + 20)),
     );
-    expect(watch.elapsedMilliseconds, lessThan(200));
-  });
+    expect(
+      watch.elapsedMilliseconds,
+      lessThan(perfBudget(const Duration(milliseconds: 200)).inMilliseconds),
+    );
+  }, tags: [perfTag]);
 
   test('per-document budget bounds 10k elements that each declare tokens', () {
     final stack = _stack(4000);
@@ -146,8 +151,11 @@ void main() {
       resolved,
       CssSubstitutionBudget.defaultMaxCharacters ~/ stack.length,
     );
-    expect(watch.elapsedMilliseconds, lessThan(200));
-  });
+    expect(
+      watch.elapsedMilliseconds,
+      lessThan(perfBudget(const Duration(milliseconds: 200)).inMilliseconds),
+    );
+  }, tags: [perfTag]);
 
   test('elements repeating their parent’s tokens share its substitutions', () {
     // Utility frameworks put the same custom properties on every element

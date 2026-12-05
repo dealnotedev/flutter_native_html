@@ -1,0 +1,5 @@
+label="Delivery forecast" value="" hint="" flags= actions= rect=0,0,300,14
+label="Station" value="" hint="" flags= actions= rect=0,0,98,14
+label="Daily total" value="" hint="" flags= actions= rect=0,0,162,14
+label="North" value="" hint="" flags= actions= rect=0,0,70,14
+label="South" value="" hint="" flags= actions= rect=0,0,70,14

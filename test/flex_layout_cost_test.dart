@@ -17,6 +17,8 @@ import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/rendering/layout/css_flex_box.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/perf_budget.dart';
+
 typedef _Shape = String Function(int depth);
 
 String _nested(int depth, String Function(int level, String inner) wrap) {
@@ -161,12 +163,12 @@ void main() {
       // need about 2^40 item layouts.
       expect(
         stopwatch.elapsed,
-        lessThan(const Duration(seconds: 5)),
+        lessThan(perfBudget(const Duration(seconds: 5))),
         reason: '$name took ${stopwatch.elapsed}',
       );
       expect(find.textContaining('Leaf', findRichText: true), findsOneWidget);
     }
-  });
+  }, tags: [perfTag]);
 
   testWidgets('nested flex containers past maxLayoutNesting become block '
       'flow', (tester) async {

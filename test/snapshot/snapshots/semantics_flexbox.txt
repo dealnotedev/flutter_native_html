@@ -1,0 +1,5 @@
+label="Second card" value="" hint="" flags= actions= rect=0,0,68,28
+label="First card" value="" hint="" flags= actions= rect=0,0,68,42
+label="Third card" value="" hint="" flags= actions= rect=0,0,74,28
+label="First step" value="" hint="" flags= actions= rect=0,0,375,14
+label="Second step" value="" hint="" flags= actions= rect=0,0,375,14

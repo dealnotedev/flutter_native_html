@@ -4,6 +4,8 @@ import 'package:flutter_native_html/src/rendering/layout/paragraph_min_width.dar
 import 'package:flutter_native_html/src/rendering/text_wrapping.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/perf_budget.dart';
+
 Widget _app(String html, {double width = 400, bool fit = false}) => MaterialApp(
   home: Align(
     alignment: Alignment.topLeft,
@@ -80,8 +82,11 @@ void main() {
       expect(ParagraphMinWidth.debugLayoutCount - layouts, 1);
       expect(ParagraphMinWidth.debugLastMeasuredLength, lessThan(200));
       // About 470 ms before; about 50 ms now in debug.
-      expect(stopwatch.elapsedMilliseconds, lessThan(250));
-    });
+      expect(
+        stopwatch.elapsedMilliseconds,
+        lessThan(perfBudget(const Duration(milliseconds: 250)).inMilliseconds),
+      );
+    }, tags: [perfTag]);
   });
 
   group('break opportunities of a paragraph', () {
@@ -95,8 +100,11 @@ void main() {
       // Nine opportunities inside each ten-letter word.
       expect(wrap.minContentBreaks, hasLength(180000));
       // About 90 ms with a regular expression per cluster; about 25 ms now.
-      expect(stopwatch.elapsedMilliseconds, lessThan(80));
-    });
+      expect(
+        stopwatch.elapsedMilliseconds,
+        lessThan(perfBudget(const Duration(milliseconds: 80)).inMilliseconds),
+      );
+    }, tags: [perfTag]);
 
     test('classify non-ASCII clusters like the regular expressions', () {
       // Cyrillic letters do not join: break-all may break between them.

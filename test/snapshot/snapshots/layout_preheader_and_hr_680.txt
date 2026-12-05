@@ -1,0 +1,5 @@
+extent 87.00
+line 0,0,2100,100 21
+line 0,1400,21000,1400 15
+line 0,5900,21000,1400 15
+box 0,4200,68000,300 Color(alpha: 1.0000, red: 0.2000, green: 0.2863, blue: 0.5490, colorSpace: ColorSpace.sRGB)

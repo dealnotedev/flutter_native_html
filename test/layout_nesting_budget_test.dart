@@ -7,6 +7,8 @@ import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_native_html/src/rendering/layout/css_table/render_css_table.dart';
 
+import 'support/perf_budget.dart';
+
 String _nestedTables(int depth) {
   var html = 'Leaf';
   for (var i = depth - 1; i >= 0; i--) {
@@ -191,6 +193,6 @@ void main() {
     expect(find.byType(CssTable), findsNWidgets(32));
     expect(find.textContaining('A99', findRichText: true), findsOneWidget);
     expect(find.textContaining('Leaf', findRichText: true), findsOneWidget);
-    expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
-  });
+    expect(stopwatch.elapsed, lessThan(perfBudget(const Duration(seconds: 5))));
+  }, tags: [perfTag]);
 }

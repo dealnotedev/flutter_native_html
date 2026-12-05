@@ -1,0 +1,10 @@
+label="Disc" value="" hint="" flags= actions= rect=0,0,335,14
+label="Circle" value="" hint="" flags= actions= rect=0,0,335,14
+label="Square" value="" hint="" flags= actions= rect=0,0,335,14
+label="Image marker" value="" hint="" flags= actions= rect=0,0,335,14
+label="7. \nSeven" value="" hint="" flags= actions= rect=0,0,335,14
+label="4. \nFour" value="" hint="" flags= actions= rect=0,0,335,28
+label="a. \nChild" value="" hint="" flags= actions= rect=0,0,295,14
+label="I. \nRoman" value="" hint="" flags= actions= rect=0,0,335,14
+label="Enrollment" value="" hint="" flags= actions= rect=0,0,375,14
+label="By appointment" value="" hint="" flags= actions= rect=0,0,335,14

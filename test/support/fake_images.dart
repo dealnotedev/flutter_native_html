@@ -18,6 +18,12 @@ abstract final class FakeImages {
   static Future<void> init() async {
     _image ??= await createTestImage(width: 40, height: 20, cache: false);
   }
+
+  /// Releases the test bitmap after callers unmount their image widgets.
+  static void dispose() {
+    _image?.dispose();
+    _image = null;
+  }
 }
 
 /// An image provider that counts its loads and decodes [FakeImages.image]

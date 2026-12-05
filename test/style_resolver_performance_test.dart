@@ -8,6 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 
+import 'support/perf_budget.dart';
+
 // The style resolver's caches, measured with deterministic counters
 // (StyleResolverStats). Each expectation is one the previous single-slot,
 // match-every-element resolver exceeded by far more than 10x.
@@ -202,9 +204,12 @@ void main() {
       watch.stop();
       // Matching 202 rules for each of 20000 items took seconds in debug
       // mode; sharing leaves a cache lookup per item.
-      expect(watch.elapsedMilliseconds, lessThan(3000));
+      expect(
+        watch.elapsedMilliseconds,
+        lessThan(perfBudget(const Duration(milliseconds: 3000)).inMilliseconds),
+      );
       expect(resolver.stats.selectorMatches, 2 + _ancestors);
-    });
+    }, tags: [perfTag]);
   });
 
   group('cascade reuse across builds', () {

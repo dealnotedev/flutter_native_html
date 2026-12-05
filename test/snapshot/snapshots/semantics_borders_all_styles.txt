@@ -1,0 +1,9 @@
+label="Solid" value="" hint="" flags= actions= rect=0,0,202,14
+label="Dotted" value="" hint="" flags= actions= rect=0,0,200,14
+label="Dashed" value="" hint="" flags= actions= rect=0,0,200,14
+label="Double" value="" hint="" flags= actions= rect=0,0,196,14
+label="Groove" value="" hint="" flags= actions= rect=0,0,196,14
+label="Ridge" value="" hint="" flags= actions= rect=0,0,196,14
+label="Inset" value="" hint="" flags= actions= rect=0,0,196,14
+label="Outset" value="" hint="" flags= actions= rect=0,0,196,14
+label="Hairline" value="" hint="" flags= actions= rect=0,0,203,14
