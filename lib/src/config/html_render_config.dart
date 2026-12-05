@@ -1076,8 +1076,8 @@ class HtmlRenderConfig {
   final HtmlSelectionConfig? selection;
 
   /// Enables pinch-to-zoom (and double-tap zoom) of the message body. Null,
-  /// the default, leaves the view unzoomable. Read or reset the zoom with
-  /// [HtmlEmailView.zoomController].
+  /// the default, leaves the message at normal scale. Read or reset the
+  /// zoom with the message widget's `zoomController`.
   /// Message viewport tags and CSS never restrict the host's zoom settings.
   final HtmlZoomConfig? zoom;
 

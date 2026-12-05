@@ -65,6 +65,7 @@ import 'html_email_zoom.dart';
 import 'html_quoted_text_controller.dart';
 import 'quote_fold_scope.dart';
 import 'sliver/sliver_capture.dart';
+import 'sliver/sliver_zoom.dart';
 import 'html_email_source.dart';
 import 'html_ink_overflow.dart';
 
@@ -337,9 +338,8 @@ class SliverHtmlEmail extends StatefulWidget {
 /// ```
 ///
 /// Use that form for a thread (one [SliverHtmlEmail] per message, see
-/// there) or for other slivers around the message. Pinch zoom is not
-/// supported ([HtmlRenderConfig.zoom] is ignored, as by [SliverHtmlEmail]);
-/// use `HtmlEmailView` in a scroll view for a zoomable message.
+/// there) or for other slivers around the message. [HtmlRenderConfig.zoom]
+/// scales the message body while the header and footer keep their size.
 class HtmlEmailScrollView extends StatefulWidget {
   /// Renders the raw HTML email body [html].
   const HtmlEmailScrollView({
@@ -1281,7 +1281,7 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
   }) => revealRect(
     target: target,
     rect: rect,
-    viewRoot: _sliver ?? target,
+    viewRoot: _messageRenderObject ?? target,
     scrollables: _revealScrollables.byRenderObject(context),
     mode: mode,
     duration: duration,
@@ -1293,7 +1293,7 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     Duration duration = Duration.zero,
     Curve curve = Curves.easeInOut,
   }) async {
-    final sliver = _sliver;
+    final sliver = _messageRenderObject;
     if (sliver == null || !sliver.attached) return;
     final scrollable = Scrollable.maybeOf(context);
     final viewport = RenderAbstractViewport.maybeOf(sliver);
@@ -1726,19 +1726,32 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
             host: _quotes,
             controller: _quotedTextController,
             toggleBuilder: widget.config.quotedText?.toggleBuilder,
-            child: _DeferredMessage(
-              estimate: _estimate,
-              epoch: () => _epoch,
-              inputs: _widgetInputs,
-              builder: _layout,
-              onLayout: _tracksSize ? _messageLayout : null,
-              measureLayout: widget.config.onRenderReport != null,
-            ),
+            child: _buildMessage(),
           ),
         ),
       ),
     ),
   );
+
+  Widget _buildMessage() {
+    final message = _DeferredMessage(
+      estimate: _estimate,
+      epoch: () => _epoch,
+      inputs: _widgetInputs,
+      builder: _layout,
+      onLayout: _tracksSize ? _messageLayout : null,
+      measureLayout: widget.config.onRenderReport != null,
+    );
+    final zoom = widget.config.zoom;
+    return zoom == null
+        ? message
+        : HtmlSliverZoom(
+            config: zoom,
+            controller: zoomController,
+            direction: widget.config.effectiveDocumentDirection,
+            child: message,
+          );
+  }
 
   /// What the layout callback reads from the widget: a different value
   /// runs it again.
@@ -1844,12 +1857,14 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     content = HtmlDocumentHostBuilders(config: config, child: content);
     return Directionality(
       textDirection: config.effectiveDocumentDirection,
-      child: SliverSemantics(
-        container: true,
-        explicitChildNodes: true,
-        textDirection: config.effectiveDocumentDirection,
-        sliver: content,
-      ),
+      child: config.zoom != null
+          ? content
+          : SliverSemantics(
+              container: true,
+              explicitChildNodes: true,
+              textDirection: config.effectiveDocumentDirection,
+              sliver: content,
+            ),
     );
   }
 
@@ -2362,11 +2377,20 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
   /// The chunk views inflated now, by index.
   final _views = <int, _ChunkViewState>{};
 
-  _RenderDeferredMessage? get _sliver {
-    if (!mounted) return null;
-    final sliver = context.findRenderObject();
-    return sliver is _RenderDeferredMessage ? sliver : null;
-  }
+  RenderObject? get _messageRenderObject =>
+      mounted ? context.findRenderObject() : null;
+
+  _RenderDeferredMessage? get _sliver => switch (_messageRenderObject) {
+    final _RenderDeferredMessage message => message,
+    RenderHtmlSliverZoom(renderedChild: final _RenderDeferredMessage message) =>
+      message,
+    _ => null,
+  };
+
+  double get _visualScale => switch (_messageRenderObject) {
+    RenderHtmlSliverZoom(:final revealScale) => revealScale,
+    _ => 1,
+  };
 
   @override
   ParsedEmail? get document =>
@@ -2440,12 +2464,17 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
       if (box != null) {
         target = viewport.getOffsetToReveal(box, alignment).offset;
       } else {
-        final start = viewport.getOffsetToReveal(sliver, 0).offset;
+        final start = viewport
+            .getOffsetToReveal(_messageRenderObject ?? sliver, 0)
+            .offset;
         final plan = _plan;
         final within = plan == null || plan.builder == null
             ? 0.0
             : plan.startOf(index);
-        target = start + within - alignment * position.viewportDimension;
+        target =
+            start +
+            within * _visualScale -
+            alignment * position.viewportDimension;
       }
       final clamped = target
           .clamp(position.minScrollExtent, position.maxScrollExtent)
@@ -2517,7 +2546,11 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     required Duration duration,
     required Curve curve,
   }) async {
-    if (!await revealNode(element) || !mounted) return false;
+    final initialIndex = chunkIndexOf(element);
+    if (initialIndex == null) return false;
+    if (chunkBox(initialIndex) == null && !await revealNode(element))
+      return false;
+    if (!mounted) return false;
     for (var round = 0; round < 9; round++) {
       final index = chunkIndexOf(element);
       if (index == null) return false;
