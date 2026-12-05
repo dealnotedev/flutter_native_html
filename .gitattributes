@@ -1,3 +1,4 @@
+* text=auto
 *.dart text eol=lf
 *.yaml text eol=lf
 *.yml text eol=lf
@@ -12,6 +13,30 @@ CMakeLists.txt text eol=lf
 *.cpp text eol=lf
 *.h text eol=lf
 *.swift text eol=lf
+*.mjs text eol=lf
+*.js text eol=lf
+*.json text eol=lf
+*.html text eol=lf
+*.css text eol=lf
+*.txt text eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.lock text eol=lf
+*.plist text eol=lf
+*.pbxproj text eol=lf
+*.xcconfig text eol=lf
+*.xcscheme text eol=lf
+*.xcworkspacedata text eol=lf
+*.xcsettings text eol=lf
+*.storyboard text eol=lf
+*.xib text eol=lf
+*.entitlements text eol=lf
+*.kt text eol=lf
+gradlew text eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+*.eml -text
 
 *.png binary
 *.jpg binary
@@ -20,3 +45,10 @@ CMakeLists.txt text eol=lf
 *.ico binary
 *.otf binary
 *.ttf binary
+*.webp binary
+*.woff binary
+*.woff2 binary
+*.pdf binary
+*.jar binary
+*.zip binary
+*.wasm binary

@@ -416,69 +416,23 @@ class DefaultHtmlImageResolver extends HtmlImageResolver {
   /// The policy's decision for a remote image, in the documented order. No
   /// I/O and no DNS happen here.
   HtmlImageResolution _resolveRemote(HtmlImageRequest request, Uri? parsed) {
-    final policy = effectiveRemoteImages;
-    var uri = parsed;
-    if (uri == null || !uri.hasAuthority || uri.host.isEmpty) {
-      return const HtmlImageResolution.unavailable();
-    }
-    if (policy.httpsOnly && uri.scheme == 'http') {
-      uri = Uri(
-        scheme: 'https',
-        userInfo: uri.userInfo,
-        host: uri.host,
-        port: uri.hasPort && uri.port != 80 ? uri.port : null,
-        path: uri.path,
-        query: uri.hasQuery ? uri.query : null,
-        fragment: uri.hasFragment ? uri.fragment : null,
-      );
-    }
-    if (htmlHasBadPort(uri)) {
-      return const HtmlImageResolution.blocked(HtmlImageBlockReason.unsafePort);
-    }
-    if (policy.blockPrivateNetworks && htmlIsPrivateLiteralHost(uri.host)) {
-      return const HtmlImageResolution.blocked(
-        HtmlImageBlockReason.privateNetwork,
-      );
-    }
-    if (policy.blocksHost(uri.host)) {
-      return const HtmlImageResolution.blocked(
-        HtmlImageBlockReason.blockedHost,
-      );
-    }
-    if (policy.skipTrackers && request.looksLikeTracker) {
-      return const HtmlImageResolution.blocked(HtmlImageBlockReason.tracker);
-    }
-    switch (policy.mode) {
-      case HtmlRemoteImageMode.block:
-        return const HtmlImageResolution.blocked();
-      case HtmlRemoteImageMode.allowListed:
-        if (!policy.trustsSender && !policy.allowsHost(uri.host)) {
-          return const HtmlImageResolution.blocked(
-            HtmlImageBlockReason.notAllowListed,
+    final decision = parsed == null
+        ? null
+        : htmlDecideRemoteSource(
+            effectiveRemoteImages,
+            parsed,
+            imageRequest: request,
           );
-        }
-      case HtmlRemoteImageMode.allow:
-        break;
-    }
-    var fetch = uri;
-    String? exemptHost;
-    final rewriter = policy.urlRewriter;
-    if (rewriter != null) {
-      final rewritten = rewriter.rewrite(uri, request);
-      if (rewritten == null ||
-          !rewritten.hasAuthority ||
-          (rewritten.scheme != 'http' && rewritten.scheme != 'https')) {
-        return const HtmlImageResolution.blocked(HtmlImageBlockReason.refused);
-      }
-      fetch = rewritten;
-      exemptHost = htmlNormalizeHost(rewritten.host);
+    if (decision == null) return const HtmlImageResolution.unavailable();
+    if (decision.blockReason case final reason?) {
+      return HtmlImageResolution.blocked(reason);
     }
     return HtmlImageResolution.image(
       _bounded(
         remoteImageProvider(
-          fetch,
-          original: uri,
-          transport: HtmlImageTransport.of(policy, exemptHost: exemptHost),
+          decision.fetch!,
+          original: decision.original!,
+          transport: decision.transport!,
           maxBytes: maxRemoteImageBytes,
         ),
       ),
@@ -655,4 +609,107 @@ final class _ConsentingSubclassResolver extends DefaultHtmlImageResolver {
 
   @override
   int get hashCode => Object.hash(_ConsentingSubclassResolver, inner);
+}
+
+/// A shared policy decision for an image or a font URL. A null decision
+/// means the source was unavailable. A refusal carries only its reason.
+@internal
+class HtmlRemoteSourceDecision {
+  const HtmlRemoteSourceDecision.allowed(
+    this.original,
+    this.fetch,
+    this.transport,
+  ) : blockReason = null;
+
+  const HtmlRemoteSourceDecision.blocked(this.blockReason)
+    : original = null,
+      fetch = null,
+      transport = null;
+
+  final Uri? original;
+  final Uri? fetch;
+  final HtmlImageTransport? transport;
+  final HtmlImageBlockReason? blockReason;
+}
+
+/// Decides whether a known HTTP(S) source can be requested, with no I/O.
+/// Images supply their original request for tracker detection and rewriting.
+@internal
+HtmlRemoteSourceDecision? htmlDecideRemoteSource(
+  HtmlRemoteImagePolicy policy,
+  Uri input, {
+  HtmlImageRequest? imageRequest,
+}) {
+  var uri = input;
+  if (!uri.hasAuthority ||
+      uri.host.isEmpty ||
+      (uri.scheme != 'http' && uri.scheme != 'https')) {
+    return null;
+  }
+  if (policy.httpsOnly && uri.scheme == 'http') {
+    uri = Uri(
+      scheme: 'https',
+      userInfo: uri.userInfo,
+      host: uri.host,
+      port: uri.hasPort && uri.port != 80 ? uri.port : null,
+      path: uri.path,
+      query: uri.hasQuery ? uri.query : null,
+      fragment: uri.hasFragment ? uri.fragment : null,
+    );
+  }
+  if (htmlHasBadPort(uri)) {
+    return const HtmlRemoteSourceDecision.blocked(
+      HtmlImageBlockReason.unsafePort,
+    );
+  }
+  if (policy.blockPrivateNetworks && htmlIsPrivateLiteralHost(uri.host)) {
+    return const HtmlRemoteSourceDecision.blocked(
+      HtmlImageBlockReason.privateNetwork,
+    );
+  }
+  if (policy.blocksHost(uri.host)) {
+    return const HtmlRemoteSourceDecision.blocked(
+      HtmlImageBlockReason.blockedHost,
+    );
+  }
+  if (policy.skipTrackers && (imageRequest?.looksLikeTracker ?? false)) {
+    return const HtmlRemoteSourceDecision.blocked(HtmlImageBlockReason.tracker);
+  }
+  switch (policy.mode) {
+    case HtmlRemoteImageMode.block:
+      return const HtmlRemoteSourceDecision.blocked(
+        HtmlImageBlockReason.remoteContent,
+      );
+    case HtmlRemoteImageMode.allowListed:
+      if (!policy.trustsSender && !policy.allowsHost(uri.host)) {
+        return const HtmlRemoteSourceDecision.blocked(
+          HtmlImageBlockReason.notAllowListed,
+        );
+      }
+    case HtmlRemoteImageMode.allow:
+      break;
+  }
+  var fetch = uri;
+  String? exemptHost;
+  final rewriter = policy.urlRewriter;
+  if (rewriter != null) {
+    final rewritten = rewriter.rewrite(
+      uri,
+      imageRequest ?? HtmlImageRequest(src: input.toString()),
+    );
+    if (rewritten == null ||
+        !rewritten.hasAuthority ||
+        (rewritten.scheme != 'http' && rewritten.scheme != 'https')) {
+      return const HtmlRemoteSourceDecision.blocked(
+        HtmlImageBlockReason.refused,
+      );
+    }
+    fetch = rewritten;
+    exemptHost = htmlNormalizeHost(rewritten.host);
+  }
+  return HtmlRemoteSourceDecision.allowed(
+    uri,
+    fetch,
+    HtmlImageTransport.of(policy, exemptHost: exemptHost),
+  );
 }

@@ -18,13 +18,22 @@
 /// ```
 library;
 
+export 'src/fonts/html_font_loader.dart'
+    show HtmlFontLoader, HtmlFontRequest, HtmlFontSourceKind;
+
 // Widget
 export 'src/widget/html_email_view.dart';
 export 'src/widget/html_email_controller.dart'
     show HtmlEmailController, HtmlFindHighlightStyle, HtmlFindResult;
 export 'src/widget/sliver_html_email.dart'
     show HtmlEmailScrollView, HtmlSliverKeepAlive, SliverHtmlEmail;
-export 'src/widget/html_email_zoom.dart' show HtmlEmailZoom, HtmlZoomController;
+export 'src/widget/html_email_zoom.dart'
+    show
+        HtmlEmailZoom,
+        HtmlZoomController,
+        HtmlZoomIntent,
+        HtmlZoomStep,
+        HtmlZoomValue;
 export 'src/widget/html_quote_toggle.dart'
     show HtmlQuoteToggle, HtmlQuoteToggleInfo;
 export 'src/widget/html_quoted_text_controller.dart'
@@ -43,8 +52,12 @@ export 'src/config/html_memory_budget.dart';
 
 // Configuration & policies
 export 'src/config/html_render_config.dart';
-export 'src/config/html_color_transform.dart';
-export 'src/config/html_image_resolver.dart';
+export 'src/config/html_accessibility_config.dart';
+export 'src/config/html_email_localizations.dart'
+    show DefaultHtmlEmailLocalizations, HtmlEmailLocalizations;
+export 'src/config/html_color_transform.dart' hide htmlRaiseColorContrast;
+export 'src/config/html_image_resolver.dart'
+    hide HtmlRemoteSourceDecision, htmlDecideRemoteSource;
 export 'src/config/html_image_info.dart';
 export 'src/config/html_media_features.dart';
 export 'src/config/html_image_providers.dart'

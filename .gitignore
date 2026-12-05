@@ -53,6 +53,8 @@ app.*.map.json
 
 # Local email regression corpus. Contains private EML files and screenshots.
 /.email_test_store/
+/.local-email-lab/
+/test/_probe/
 
 # Local automation and agent configuration are not part of the public project.
 # The browser-parity harness is kept; its corpus lives in .email_test_store.

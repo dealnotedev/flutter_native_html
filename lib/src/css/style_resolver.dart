@@ -18,6 +18,7 @@ import 'css_tokenizer.dart' show CssIdentToken;
 import 'css_user_styles.dart';
 import 'css_values.dart';
 import 'css_variables.dart';
+import '../accessibility/contrast_floor.dart';
 import '../analysis/media_breakpoints.dart';
 import 'bidi_direction.dart';
 import '../config/html_color_transform.dart';
@@ -47,6 +48,7 @@ class StyleResolver {
     this.brightness = Brightness.light,
     this.canvasColor = const Color(0xffffffff),
     this.colorTransform,
+    this.contrastFloor,
     this.colorStrategy = const HtmlOklabColorTransform(),
     this.paintsBackgroundImage,
     this.paintsElementBackgroundImage,
@@ -98,6 +100,7 @@ class StyleResolver {
   final Brightness brightness;
   final Color canvasColor;
   final EmailColorTransform? colorTransform;
+  final HtmlContrastFloor? contrastFloor;
 
   /// The host's colour transform, also used outside adapted builds to keep
   /// host colours ([linkColor], auto-link colours) readable on a dark
@@ -778,28 +781,44 @@ class StyleResolver {
 
   /// [color] (a colour chosen for the original light presentation, such as
   /// a host link colour) made readable on [element]'s adapted background.
-  Color readableColor(Color color, dom.Element? element) {
+  Color readableColor(
+    Color color,
+    dom.Element? element, {
+    double? fontSize,
+    FontWeight? fontWeight,
+  }) {
     if (_imageBackgrounds.containsKey(element)) return color;
     final background = _backgrounds[element] ?? canvasColor;
     final transform = colorTransform;
-    if (transform != null) {
-      return transform.foreground(
-        color,
-        background,
-        sourceBackground: element == null
-            ? EmailColorTransform.sourceCanvas
-            : _sourceBackdropOf(element),
-      );
-    }
-    if (brightness != Brightness.dark) return color;
-    // An author dark scheme: kept when readable, else made readable.
-    return colorStrategy.text(
-      color,
-      HtmlColorContext(
-        canvas: canvasColor,
-        sourceBackdrop: background,
-        backdrop: background,
-      ),
+    final sourceBackground = transform == null
+        ? background
+        : _sourceBackdropOf(element);
+    final resolved = transform != null
+        ? transform.foreground(
+            color,
+            background,
+            sourceBackground: sourceBackground,
+          )
+        : brightness == Brightness.dark
+        ? colorStrategy.text(
+            color,
+            HtmlColorContext(
+              canvas: canvasColor,
+              sourceBackdrop: background,
+              backdrop: background,
+            ),
+          )
+        : color;
+    final floor = contrastFloor;
+    if (floor == null) return resolved;
+    final size = fontSize ?? rootFontSize;
+    final bold = (fontWeight?.value ?? 400) >= 700;
+    return floor.apply(
+      resolved,
+      background,
+      sourceColor: color,
+      sourceBackground: sourceBackground,
+      large: size >= 24 || (bold && size >= 18.66),
     );
   }
 
@@ -1381,6 +1400,24 @@ class StyleResolver {
         authorColor: authorDark.color,
         authorBorders: authorDark.borders,
       );
+    }
+    final floor = contrastFloor;
+    final foreground = result.color;
+    if (floor != null && foreground != null && !hasImage) {
+      final fontSize = result.fontSize ?? rootFontSize;
+      final isBold = (result.fontWeight?.value ?? 0) >= FontWeight.w700.value;
+      final isLarge = fontSize >= 24 || (isBold && fontSize >= 18.66);
+      final source = transform == null ? null : _sourceStyleFor(element);
+      final raised = floor.apply(
+        foreground,
+        background,
+        sourceColor: source?.color ?? foreground,
+        sourceBackground: transform == null
+            ? background
+            : _sourceBackdropOf(element),
+        large: isLarge,
+      );
+      if (raised != foreground) result = result.merge(HtmlStyle(color: raised));
     }
     return result;
   }

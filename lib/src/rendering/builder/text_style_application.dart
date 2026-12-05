@@ -103,8 +103,11 @@ bool _listeningToFonts = false;
 
 /// The distance from the baseline to the bottom of a line of text in a
 /// block with [style]: the font's descent plus half the extra leading.
-double fontDescent(HtmlStyle style) {
-  final base = paragraphBaseStyle(style);
+double fontDescent(
+  HtmlStyle style, [
+  TextScaler scaler = TextScaler.noScaling,
+]) {
+  final base = _scaleFont(paragraphBaseStyle(style), scaler);
   final known = _fontDescents[base];
   if (known != null) return known;
   final probe = TextPainter(
@@ -154,7 +157,11 @@ final Map<TextStyle, double> _ascentShares = {};
 /// with even leading: with its line height (`height`), the box CSS gives
 /// an inline element (half the leading above, half below); without one,
 /// the font's own content area.
-({double ascent, double descent}) lineMetrics(TextStyle style) {
+({double ascent, double descent}) lineMetrics(
+  TextStyle style, [
+  TextScaler scaler = TextScaler.noScaling,
+]) {
+  style = _scaleFont(style, scaler);
   final known = _lineMetrics[style];
   if (known != null) return known;
   final probe = TextPainter(
@@ -172,6 +179,12 @@ final Map<TextStyle, double> _ascentShares = {};
 }
 
 final Map<TextStyle, ({double ascent, double descent})> _lineMetrics = {};
+
+TextStyle _scaleFont(TextStyle style, TextScaler scaler) {
+  final size = style.fontSize;
+  if (size == null || scaler == TextScaler.noScaling) return style;
+  return style.copyWith(fontSize: scaler.scale(size));
+}
 
 /// Whether every run in [span] has the font metrics of [base] (so the
 /// paragraph needs no separate strut).

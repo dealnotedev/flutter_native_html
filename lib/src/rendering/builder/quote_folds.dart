@@ -20,6 +20,9 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../../accessibility/document_order.dart';
+import '../../accessibility/link_focus.dart';
+import '../../config/html_email_localizations.dart';
 import '../../analysis/html_message_sections.dart';
 import '../../analysis/html_tracker_heuristics.dart';
 import '../../config/html_quoted_text_config.dart';
@@ -399,6 +402,7 @@ class QuoteFolds {
       QuoteFold(
         key: ObjectKey(key),
         foldKey: key,
+        order: session.documentOrder(key).position(key, -1),
         section: decision.section,
         showLabel: config.labelFor(section.kind, expanded: false),
         hideLabel: config.labelFor(section.kind, expanded: true),
@@ -781,6 +785,7 @@ class QuoteFold extends StatefulWidget {
   const QuoteFold({
     super.key,
     required this.foldKey,
+    this.order,
     required this.section,
     required this.showLabel,
     required this.hideLabel,
@@ -792,6 +797,7 @@ class QuoteFold extends StatefulWidget {
 
   /// The section's first node: the key of its expansion state.
   final dom.Node foldKey;
+  final HtmlDocumentPosition? order;
 
   /// The section as plain data.
   final HtmlMessageSection section;
@@ -876,17 +882,48 @@ class _QuoteFoldState extends State<QuoteFold> {
         _scope?.host.report(error, stack);
       }
     }
-    return HtmlQuoteToggle(info);
+    final order = widget.order;
+    final toggle = HtmlQuoteToggle.withTapBands(info, order: order);
+    return order == null
+        ? toggle
+        : FocusTraversalOrder(
+            order: HtmlDocumentFocusOrder(order),
+            child: toggle,
+          );
   }
 
   @override
   Widget build(BuildContext context) {
     final expanded = _shown = _expanded;
+    final strings = HtmlEmailLocalizations.of(context);
+    final configuredLabel = expanded ? widget.hideLabel : widget.showLabel;
+    final signature = widget.section.kind == HtmlMessageSectionKind.signature;
+    final (defaultLabel, translation) = switch ((signature, expanded)) {
+      (false, false) => (
+        HtmlQuotedTextConfig.defaultShowLabel,
+        strings.showQuotedText,
+      ),
+      (false, true) => (
+        HtmlQuotedTextConfig.defaultHideLabel,
+        strings.hideQuotedText,
+      ),
+      (true, false) => (
+        HtmlQuotedTextConfig.defaultShowSignatureLabel,
+        strings.showSignature,
+      ),
+      (true, true) => (
+        HtmlQuotedTextConfig.defaultHideSignatureLabel,
+        strings.hideSignature,
+      ),
+    };
+    final label = configuredLabel == defaultLabel
+        ? translation
+        : configuredLabel;
     final info = HtmlQuoteToggleInfo(
       section: widget.section,
       expanded: expanded,
       onToggle: _toggle,
-      label: expanded ? widget.hideLabel : widget.showLabel,
+      label: label,
       textColor: widget.textColor,
       backdropColor: widget.backdropColor,
       textDirection: widget.textDirection,

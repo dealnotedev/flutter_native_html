@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../../accessibility/aria.dart';
 import '../../config/html_image_request.dart';
 import '../../config/html_image_resolver.dart';
 
@@ -65,7 +66,9 @@ class ListHandler extends HtmlElementHandler {
     HtmlRenderContext context,
   ) {
     final results = context.builder.session.walk.buildGeneric(element, context);
-    if (results.length != 1) return results;
+    if (results.length != 1 || HtmlAria.of(element).presentation) {
+      return results;
+    }
     final result = results.single;
     if (result is! BlockResult) return results;
     return [
@@ -102,6 +105,7 @@ class ListHandler extends HtmlElementHandler {
             ? null
             : (content) => _OutsideMarkerItem(
                 style: style,
+                baseFontSize: ctx.config.baseFontSize,
                 marker: marker,
                 content: content,
                 blockEdges: null,
@@ -144,6 +148,7 @@ class ListHandler extends HtmlElementHandler {
         keepsEmptyLine: true,
         wrapContent: (content) => _OutsideMarkerItem(
           style: style,
+          baseFontSize: ctx.config.baseFontSize,
           marker: marker,
           content: content,
           // Beside blocks, the marker's line extends the border box.
@@ -354,12 +359,14 @@ TextStyle _markerTextStyle(HtmlStyle style) =>
 class _OutsideMarkerItem extends StatelessWidget {
   const _OutsideMarkerItem({
     required this.style,
+    required this.baseFontSize,
     required this.marker,
     required this.content,
     required this.blockEdges,
   });
 
   final HtmlStyle style;
+  final double baseFontSize;
   final _ItemMarker marker;
   final Widget content;
 
@@ -369,7 +376,11 @@ class _OutsideMarkerItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final line = _lineMetrics(style, MediaQuery.textScalerOf(context));
+    final line = _lineMetrics(
+      style,
+      MediaQuery.textScalerOf(context),
+      baseFontSize,
+    );
     return CssListItemBox(
       textDirection: style.textDirection ?? TextDirection.ltr,
       emptyLineHeight: line.height,
@@ -509,10 +520,12 @@ final Map<(TextStyle, TextScaler), double> _ascents = {};
 ({double height, double baseline}) _lineMetrics(
   HtmlStyle style,
   TextScaler scaler,
+  double baseFontSize,
 ) {
   if (style.resolvedFontSize <= 0) {
     // A zero font size: only a fixed line-height gives the line a height.
-    final height = scaler.scale(style.lineHeightPx ?? 0);
+    final height =
+        (style.lineHeightPx ?? 0) * scaler.scale(baseFontSize) / baseFontSize;
     return (height: height, baseline: height / 2);
   }
   if ((style.lineHeightPx ?? style.lineHeight) == 0) {

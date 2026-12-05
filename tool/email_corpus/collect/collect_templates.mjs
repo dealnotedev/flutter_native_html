@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import mjml2html from 'mjml';
+import { mjmlOptions } from './lib/mjml_options.mjs';
 import { Corpus } from './lib/corpus.mjs';
 import { RAW_DIR } from './lib/paths.mjs';
 
@@ -61,7 +62,7 @@ function spread(list, n) {
 
 function compileMjml(file) {
   const src = fs.readFileSync(file, 'utf8');
-  const res = mjml2html(src, { filePath: file, validationLevel: 'soft', keepComments: true });
+  const res = mjml2html(src, { ...mjmlOptions, filePath: file });
   const errs = (res.errors || []).length;
   return { html: res.html, note: `compiled from .mjml with mjml@4${errs ? ` (${errs} soft validation warnings)` : ''}` };
 }

@@ -33,6 +33,8 @@ import '../rendering/layout/chunk_fill.dart';
 import '../rendering/layout/inline_selection.dart';
 import '../rendering/text_wrapping.dart' show withoutSelectionFillers;
 import 'controller/fragment_navigation.dart';
+import 'desktop/keyboard_scrolling.dart';
+import 'desktop/text_cursor_region.dart';
 import 'fallback_horizontal_padding.dart';
 import 'html_document_engine.dart';
 import 'html_email_source.dart';
@@ -274,6 +276,7 @@ class HtmlEmailScrollView extends StatelessWidget {
     this.scrollController,
     this.physics,
     this.primary,
+    this.keyboardScrolling = true,
     this.header,
     this.footer,
     this.keepAlive = HtmlSliverKeepAlive.none,
@@ -289,6 +292,7 @@ class HtmlEmailScrollView extends StatelessWidget {
     this.scrollController,
     this.physics,
     this.primary,
+    this.keyboardScrolling = true,
     this.header,
     this.footer,
     this.keepAlive = HtmlSliverKeepAlive.none,
@@ -307,6 +311,7 @@ class HtmlEmailScrollView extends StatelessWidget {
     this.scrollController,
     this.physics,
     this.primary,
+    this.keyboardScrolling = true,
     this.header,
     this.footer,
     this.keepAlive = HtmlSliverKeepAlive.none,
@@ -336,6 +341,11 @@ class HtmlEmailScrollView extends StatelessWidget {
 
   /// Whether this is the primary scroll view (see [ScrollView.primary]).
   final bool? primary;
+
+  /// Enables browser-style keyboard scrolling when the message has focus.
+  /// A primary mouse click focuses the viewport without adding a Tab stop.
+  /// The ambient [ScrollBehavior] still controls physics and scrollbars.
+  final bool keyboardScrolling;
 
   /// A widget above the message, scrolling with it.
   final Widget? header;
@@ -379,7 +389,14 @@ class HtmlEmailScrollView extends StatelessWidget {
         if (footer case final footer?) SliverToBoxAdapter(child: footer),
       ],
     );
-    return _selectionArea(context, config.effectiveSelection, scroll);
+    final selection = _selectionArea(
+      context,
+      config.effectiveSelection,
+      scroll,
+    );
+    return keyboardScrolling
+        ? HtmlKeyboardScrolling(child: selection)
+        : selection;
   }
 
   /// [child] in the selection area `HtmlEmailView` builds for [selection].
@@ -391,6 +408,7 @@ class HtmlEmailScrollView extends StatelessWidget {
     // Handles and toolbars live in an overlay: without one (a bare
     // `WidgetsApp.builder`) the message is not selectable.
     if (!selection.enabled || Overlay.maybeOf(context) == null) return child;
+    child = HtmlTextCursorRegion(child: child);
     final customMenu = selection.contextMenuBuilder;
     final onChanged = selection.onSelectionChanged;
     Widget result;
@@ -614,6 +632,7 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
   late final _engine = HtmlDocumentEngine(
     config: () => widget.config,
     mounted: () => mounted,
+    onFontsChanged: _sourceChanged,
   );
   HtmlEmailSourceLoader? _source;
   _Plan? _plan;

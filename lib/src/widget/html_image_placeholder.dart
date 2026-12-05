@@ -4,6 +4,9 @@
 import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart';
+
+import '../accessibility/aria.dart';
+import '../config/html_email_localizations.dart';
 import 'package:flutter/widgets.dart';
 
 /// The glyph an [HtmlImagePlaceholder] draws.
@@ -30,6 +33,7 @@ class HtmlImagePlaceholder extends LeafRenderObjectWidget {
   const HtmlImagePlaceholder({
     super.key,
     this.alt,
+    this.imageSemantics,
     required this.foreground,
     this.fixedHeight,
     this.maxAltLines = 3,
@@ -41,6 +45,19 @@ class HtmlImagePlaceholder extends LeafRenderObjectWidget {
 
   /// The alt text shown next to the icon, if any.
   final String? alt;
+
+  /// Accessible name and tooltip while the image is absent.
+  final HtmlImageSemantics? imageSemantics;
+
+  String? get _semanticName =>
+      imageSemantics == null ? alt : imageSemantics!.name;
+
+  String _hint(BuildContext context) {
+    final strings = HtmlEmailLocalizations.of(context);
+    return glyph == HtmlImagePlaceholderGlyph.blocked
+        ? strings.imageBlocked
+        : strings.imageNotLoaded;
+  }
 
   /// The base colour every placeholder colour is derived from.
   final Color foreground;
@@ -66,6 +83,9 @@ class HtmlImagePlaceholder extends LeafRenderObjectWidget {
   RenderHtmlImagePlaceholder createRenderObject(BuildContext context) =>
       RenderHtmlImagePlaceholder(
         alt: alt,
+        semanticName: _semanticName,
+        tooltip: imageSemantics?.tooltip,
+        hint: _hint(context),
         foreground: foreground,
         fixedHeight: fixedHeight,
         maxAltLines: maxAltLines,
@@ -84,6 +104,7 @@ class HtmlImagePlaceholder extends LeafRenderObjectWidget {
   ) {
     renderObject
       ..alt = alt
+      ..setSemantics(_semanticName, imageSemantics?.tooltip, _hint(context))
       ..foreground = foreground
       ..fixedHeight = fixedHeight
       ..maxAltLines = maxAltLines
@@ -101,6 +122,9 @@ class RenderHtmlImagePlaceholder extends RenderBox {
   /// Creates the render object.
   RenderHtmlImagePlaceholder({
     String? alt,
+    String? semanticName,
+    String? tooltip,
+    String? hint,
     required Color foreground,
     double? fixedHeight,
     int maxAltLines = 3,
@@ -110,6 +134,9 @@ class RenderHtmlImagePlaceholder extends RenderBox {
     TextScaler textScaler = TextScaler.noScaling,
     TextDirection textDirection = TextDirection.ltr,
   }) : _alt = _clean(alt),
+       _semanticName = _clean(semanticName),
+       _tooltip = tooltip,
+       _hint = hint,
        _glyph = glyph,
        _foreground = foreground,
        _fixedHeight = fixedHeight,
@@ -139,6 +166,19 @@ class RenderHtmlImagePlaceholder extends RenderBox {
   }
 
   String? _alt;
+  String? _semanticName;
+  String? _tooltip;
+  String? _hint;
+
+  void setSemantics(String? name, String? tooltip, String hint) {
+    name = _clean(name);
+    if (name == _semanticName && tooltip == _tooltip && hint == _hint) return;
+    _semanticName = name;
+    _tooltip = tooltip;
+    _hint = hint;
+    markNeedsSemanticsUpdate();
+  }
+
   set alt(String? value) {
     final cleaned = _clean(value);
     if (cleaned == _alt) return;
@@ -449,12 +489,14 @@ class RenderHtmlImagePlaceholder extends RenderBox {
   @override
   void describeSemanticsConfiguration(SemanticsConfiguration config) {
     super.describeSemanticsConfiguration(config);
-    final alt = _alt;
-    if (alt == null) return;
+    final name = _semanticName;
+    if (name == null) return;
     config
       ..isSemanticBoundary = true
       ..isImage = true
-      ..label = alt
+      ..label = name
+      ..tooltip = _tooltip ?? ''
+      ..hint = _hint ?? ''
       ..textDirection = _textDirection;
   }
 

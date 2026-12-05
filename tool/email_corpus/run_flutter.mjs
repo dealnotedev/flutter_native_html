@@ -40,6 +40,11 @@ const force = args.includes('--force');
 const filter = option('--filter') ? new RegExp(option('--filter')) : null;
 const config = {
   ...flutterConfig,
+  ...(args.includes('--package-defaults') && {
+    baseFontSize: 14, defaultTableCellSpacing: 0, defaultFontFamily: null,
+    packageDefaults: true,
+  }),
+  fitToWidth: args.includes('--fit-to-width'),
   colorMode: option('--color-mode', 'original'),
   brightness: option('--brightness', 'light'),
   textScale: Number(option('--text-scale', '1')),
@@ -75,7 +80,7 @@ if (flutterVersion.status !== 0) {
   throw new Error(`Cannot determine Flutter version: ${flutterVersion.stderr || flutterVersion.error}`);
 }
 const settingsKey = captureSettings(outDir, {
-  config, png, shards, flutterVersion: JSON.parse(flutterVersion.stdout),
+  config, png, flutterVersion: JSON.parse(flutterVersion.stdout),
   inputs: fingerprintFiles([
     path.join(repoDir, 'lib'), path.join(repoDir, 'pubspec.lock'),
     path.join(harnessDir, 'flutter_capture.dart'),
@@ -205,7 +210,11 @@ for (const email of corpus) {
     if (expected.get(key).sourceHash !== sourceHash) throw new Error(`HTML changed during capture: ${email.id}`);
     jobs.push({ id: email.id, file: email.file.replace(/\\/g, '/'), width, key, images, cacheKey, settingsKey, sourceHash });
   }
-  if (jobs.length) emails.push({ jobs, aliases: aliasMap(lists), names: [...new Set(lists.flat())] });
+  const aliases = aliasMap(lists);
+  const names = [...new Set(lists.flat())];
+  const fontsKey = sha256(JSON.stringify([...registrations(aliases, names)].sort()));
+  for (const job of jobs) job.cacheKey = sha256(job.cacheKey + fontsKey);
+  if (jobs.length) emails.push({ jobs, aliases, names });
 }
 
 // Aliases are process-global, so emails that need different faces for the
@@ -218,18 +227,14 @@ for (const email of emails) {
   const fits = (bucket) =>
     [...email.aliases].every(([name, key]) => (bucket.faces.get(name.toLowerCase()) ?? key) === key);
   let bucket = buckets.find((b) => b.emails.length < capacity && fits(b));
-  if (!bucket && buckets.length < shards * 3) {
-    buckets.push((bucket = { emails: [], aliases: new Map(), faces: new Map(), names: new Set() }));
-  }
   if (!bucket) {
-    bucket = buckets.reduce((a, b) => (a.emails.length <= b.emails.length ? a : b));
-    conflicts++;
+    if (buckets.length && !buckets.some(fits)) conflicts++;
+    buckets.push((bucket = { emails: [], aliases: new Map(), faces: new Map(), names: new Set() }));
   }
   bucket.emails.push(email);
   for (const [name, key] of email.aliases) {
     const lower = name.toLowerCase();
     if (!bucket.faces.has(lower)) bucket.faces.set(lower, key);
-    // A conflicting email that landed here anyway keeps the shard's face.
     if (!bucket.aliases.has(name)) bucket.aliases.set(name, bucket.faces.get(lower));
   }
   for (const name of email.names) bucket.names.add(name);
@@ -251,11 +256,9 @@ buckets.forEach((bucket, shard) => {
     fonts: [...registrations(bucket.aliases, bucket.names)].map(([family, files]) => ({ name: family, files })),
     jobs: bucket.emails.flatMap((email) => email.jobs),
   };
-  const fontsKey = sha256(JSON.stringify(spec.fonts));
-  spec.jobs = spec.jobs.filter((job) => {
-    job.cacheKey = sha256(job.cacheKey + fontsKey);
-    return force || !hasCachedCapture(path.join(outDir, job.key), job.cacheKey);
-  });
+  spec.jobs = spec.jobs.filter((job) =>
+    force || !hasCachedCapture(path.join(outDir, job.key), job.cacheKey),
+  );
   if (!spec.jobs.length) return;
   jobCount += spec.jobs.length;
   for (const job of spec.jobs) clearCapture(path.join(outDir, job.key));

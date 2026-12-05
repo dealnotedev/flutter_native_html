@@ -56,10 +56,10 @@ class HtmlQuotedTextConfig {
     this.collapseForwarded = false,
     this.collapseSignatures = false,
     this.toggleBuilder,
-    this.showLabel = 'Show quoted text',
-    this.hideLabel = 'Hide quoted text',
-    this.showSignatureLabel = 'Show signature',
-    this.hideSignatureLabel = 'Hide signature',
+    this.showLabel = defaultShowLabel,
+    this.hideLabel = defaultHideLabel,
+    this.showSignatureLabel = defaultShowSignatureLabel,
+    this.hideSignatureLabel = defaultHideSignatureLabel,
   });
 
   /// Which quoted sections fold: [HtmlQuoteCollapse.trailing] (the
@@ -94,17 +94,33 @@ class HtmlQuotedTextConfig {
   /// selection or copy.
   final HtmlQuoteToggleBuilder? toggleBuilder;
 
+  /// The English default for revealing quoted text.
+  static const defaultShowLabel = 'Show quoted text';
+
+  /// The English default for hiding quoted text.
+  static const defaultHideLabel = 'Hide quoted text';
+
+  /// The English default for revealing a signature.
+  static const defaultShowSignatureLabel = 'Show signature';
+
+  /// The English default for hiding a signature.
+  static const defaultHideSignatureLabel = 'Hide signature';
+
   /// The toggle's label (and its screen reader name) while quoted text or
   /// a forwarded message is folded.
+  /// If left at the English default, follows the message's localizations.
   final String showLabel;
 
   /// The toggle's label while quoted text or a forwarded message is shown.
+  /// If left at the English default, follows the message's localizations.
   final String hideLabel;
 
   /// The toggle's label while a signature is folded.
+  /// If left at the English default, follows the message's localizations.
   final String showSignatureLabel;
 
   /// The toggle's label while a signature is shown.
+  /// If left at the English default, follows the message's localizations.
   final String hideSignatureLabel;
 
   /// The label of a toggle for a section of [kind] that is [expanded].

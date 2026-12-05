@@ -1,6 +1,8 @@
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../../accessibility/aria.dart';
+import '../../accessibility/document_order.dart';
 import '../../config/html_render_config.dart';
 import '../../css/css_length.dart';
 import '../../css/html_style.dart';
@@ -314,6 +316,8 @@ class AnchorHandler extends HtmlElementHandler {
     href,
     element,
     () => context.builder.session.linkTextOf(element, context.style),
+    accessibleText: () =>
+        context.builder.session.linkSemanticsTextOf(element, context.style),
   );
 
   /// The target of [_linkTarget], whose closure captures only its
@@ -325,16 +329,41 @@ class AnchorHandler extends HtmlElementHandler {
     HtmlLinkScope scope,
     String href,
     dom.Element element,
-    String Function() text,
-  ) {
+    String Function() text, {
+    String Function()? accessibleText,
+  }) {
     if (!HtmlLinkTarget.hasHandlers(config)) return null;
     final attributes = attributesOf(element);
     final visible = text();
-    return HtmlLinkTarget.maybeCreate(
+    final order = HtmlDocumentOrder.forNode(element);
+    final info = scope.describe(href, text: visible, attributes: attributes);
+    final aria = HtmlAria.of(element);
+    final content =
+        accessibleText?.call() ??
+        [
+          for (final image in element.getElementsByTagName('img'))
+            ?htmlImageName(image, order).name,
+          visible,
+        ].where((part) => part.isNotEmpty).join(' ');
+    return _createTarget(
       config,
-      () => scope.describe(href, text: visible, attributes: attributes),
+      info,
+      order.position(element),
+      htmlLinkName(info, ariaName: aria.name(order), content: content),
     );
   }
+
+  static HtmlLinkTarget? _createTarget(
+    HtmlRenderConfig config,
+    HtmlLinkInfo info,
+    HtmlDocumentPosition? order,
+    HtmlLinkSemantics semantics,
+  ) => HtmlLinkTarget.maybeCreate(
+    config,
+    () => info,
+    order: order,
+    semantics: semantics,
+  );
 
   /// The tap target the link [element] (with [config]) puts around a box,
   /// or null when it is not an active link: for the boxes a

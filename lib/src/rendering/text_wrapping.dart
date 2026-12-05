@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
+import '../accessibility/paragraph_semantics.dart';
 import 'layout/inline_advances.dart';
 import 'layout/inline_box_fragments.dart';
 import 'link_gestures.dart';
@@ -52,6 +53,9 @@ TextSpan copyTextSpan(
   String? semanticsLabel,
   TextStyle? style,
 }) {
+  if (span is HtmlSemanticsGroupSpan) {
+    return span.withChildren(children ?? span.children ?? const []);
+  }
   if (span is InlineBoxSpan) {
     return span.copy(
       text: text,

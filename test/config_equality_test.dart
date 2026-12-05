@@ -193,6 +193,16 @@ void main() {
       expect(cleared, const HtmlRenderConfig());
     });
 
+    test('font loaders compare by presence and can be cleared', () {
+      const base = HtmlRenderConfig();
+      final a = base.copyWith(fontLoader: HtmlFontRequest.loadWithPolicy);
+      final b = base.copyWith(fontLoader: (_) async => null);
+      expect(a, b);
+      expect(a.hashCode, b.hashCode);
+      expect(a, isNot(base));
+      expect(a.copyWith(clearFontLoader: true), base);
+    });
+
     test('image callbacks and builders compare by presence', () {
       HtmlRenderConfig withImageHooks() => HtmlRenderConfig(
         onImageLongPress: (_) {},

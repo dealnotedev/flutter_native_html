@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../../accessibility/paragraph_semantics.dart';
 import '../../css/css_length.dart';
 import '../../css/css_values.dart' show CssSizingKeyword;
 import '../../css/html_style.dart';
@@ -425,6 +426,7 @@ class FloatLayout {
       shifted = true;
       node = node.child;
     }
+    if (node is HtmlParagraphSemantics) node = node.child;
     if (node is! Text) return paragraph;
     return FloatWrapText(
       paragraph: paragraph,

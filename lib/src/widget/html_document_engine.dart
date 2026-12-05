@@ -21,6 +21,7 @@ import '../css/css_user_styles.dart';
 import '../css/email_color_transform.dart';
 import '../css/html_style.dart';
 import '../css/style_resolver.dart';
+import '../fonts/html_font_session.dart';
 import '../images/image_view_scope.dart';
 import '../parsing/html_email_parser.dart';
 import '../parsing/utf16.dart';
@@ -159,13 +160,29 @@ class HtmlDocumentSession {
 class HtmlDocumentEngine {
   /// An engine reading the current config through [config] and whether its
   /// owner is still mounted through [mounted].
-  HtmlDocumentEngine({required this.config, required this.mounted});
+  HtmlDocumentEngine({
+    required this.config,
+    required this.mounted,
+    this.onFontsChanged,
+  });
 
   /// The current widget config.
   final HtmlRenderConfig Function() config;
 
   /// Whether the owner is mounted.
   final bool Function() mounted;
+
+  /// Schedules a new frame when newly registered fonts change the tree.
+  final VoidCallback? onFontsChanged;
+
+  late final _fonts = HtmlFontSession(
+    onChanged: () {
+      if (!mounted()) return;
+      invalidate();
+      onFontsChanged?.call();
+    },
+    onError: (error, stack) => report_(error, stack, flutterError: false),
+  );
 
   /// The number of message builds (or chunk-build sessions) of all
   /// engines.
@@ -210,6 +227,7 @@ class HtmlDocumentEngine {
   /// A new message reports its colour decision even when it equals the
   /// last one, and its image report.
   void newMessage() {
+    _fonts.reset();
     _colorDecision = null;
     _imageReport = null;
   }
@@ -261,6 +279,7 @@ class HtmlDocumentEngine {
 
   /// Disposes the engine.
   void dispose() {
+    _fonts.reset();
     images.dispose();
     disposeAllRecognizers();
     canvasColor.dispose();
@@ -543,6 +562,7 @@ class HtmlDocumentEngine {
       HtmlMediaBreakpoints.of(
         inputs.document.stylesheet,
         userSheet: CssUserStyles.of(inputs.config).sheet,
+        includeFontFaces: inputs.config.fontLoader != null,
       );
 
   // --- Sessions ---
@@ -579,6 +599,14 @@ class HtmlDocumentEngine {
       brightness: inputs.brightness ?? Brightness.light,
       media: media,
     );
+    final userStyles = CssUserStyles.of(config);
+    final fontAliases = _fonts.aliases(
+      document: parsed,
+      config: config,
+      media: media.copyWith(colorScheme: colors.brightness),
+      userSheet: userStyles.sheet,
+      documentBase: HtmlLinkScope.documentBaseUri(config, inputs.document),
+    );
     final rootFontFamily = inputs.fontFamily;
     final rootStyle = HtmlStyle(
       textDirection: config.effectiveDocumentDirection,
@@ -589,9 +617,9 @@ class HtmlDocumentEngine {
       appFontFamilyFallback: config.fontFamilyFallback.isEmpty
           ? null
           : config.fontFamilyFallback,
+      registeredFontFamilies: fontAliases.isEmpty ? null : fontAliases,
       lineHeight: config.defaultLineHeight,
     );
-    final userStyles = CssUserStyles.of(config);
     _reportUserSheetLimit(userStyles);
     HtmlTreeBuilder? builder;
     final resolver = StyleResolver(

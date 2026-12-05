@@ -21,6 +21,11 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../accessibility/contrast_floor.dart';
+import '../accessibility/document_accessibility.dart';
+import '../accessibility/image_animation.dart';
+import '../config/html_accessibility_config.dart';
+import '../config/html_email_localizations.dart';
 import '../analysis/email_color_policy.dart';
 import '../analysis/html_document_insets.dart';
 import '../analysis/html_plain_text.dart'
@@ -38,6 +43,7 @@ import '../css/email_color_transform.dart';
 import '../css/html_style.dart';
 import '../css/css_user_styles.dart';
 import '../css/style_resolver.dart';
+import '../fonts/html_font_session.dart';
 import '../images/image_view_scope.dart';
 import '../images/image_visibility.dart';
 import '../parsing/html_email_parser.dart';
@@ -60,6 +66,8 @@ import 'controller/find_highlight.dart';
 import 'controller/fragment_navigation.dart';
 import 'controller/image_consent.dart';
 import 'controller/reveal.dart';
+import 'desktop/selection_autoscroll.dart';
+import 'desktop/text_cursor_region.dart';
 import 'fallback_horizontal_padding.dart';
 import 'fit_to_width.dart';
 import 'html_email_controller.dart';
@@ -342,7 +350,8 @@ typedef _ViewInputs = ({
   Brightness? brightness,
   String? fontFamily,
   TextScaler? textScaler,
-  Locale? locale,
+  bool highContrast,
+  Locale? linkDetectionLocale,
 });
 
 /// A built message and what it was built for.
@@ -652,6 +661,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
     }
     final newMessage = _isNewMessage(oldWidget);
     if (newMessage) {
+      _fonts.reset();
       // Per-message controller state: the find, the consent, the targets.
       widget.controller?.handleNewMessage();
       _newMessageForController();
@@ -680,6 +690,8 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
       // call), and its colour decision is reported even when it equals the
       // last.
       _ownZoom?.reset();
+      (widget.zoomController ?? widget.controller?.zoom)
+          ?.interruptViewportAnimation();
       _colorDecision = null;
       _reports?.newMessage();
       _imageReport = null;
@@ -713,6 +725,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
 
   @override
   void dispose() {
+    _fonts.reset();
     widget.controller?.detach(this);
     _consent.dispose();
     _source?.dispose();
@@ -727,6 +740,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
     _ownZoom?.dispose();
     _quotes.dispose();
     _ownQuotes?.dispose();
+    _selectionFocusNode.dispose();
     super.dispose();
   }
 
@@ -780,7 +794,14 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
         }
         final notice = Semantics(
           liveRegion: true,
-          child: Text(config.contentLimitMessage),
+          child: Builder(
+            builder: (context) => Text(
+              config.contentLimitMessage ==
+                      HtmlRenderConfig.defaultContentLimitMessage
+                  ? HtmlEmailLocalizations.of(context).contentTooLarge
+                  : config.contentLimitMessage,
+            ),
+          ),
         );
         // The bounded plain text, like the error fallback's, so the reader
         // still gets the message's words.
@@ -1002,7 +1023,19 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
           config.defaultFontFamily ??
           DefaultTextStyle.of(context).style.fontFamily,
       textScaler: MediaQuery.maybeTextScalerOf(context),
-      locale: Localizations.maybeLocaleOf(context),
+      linkDetectionLocale: config.linkDetector == null
+          ? null
+          : Localizations.maybeLocaleOf(context),
+      highContrast:
+          config.colorMode != HtmlEmailColorMode.original &&
+          switch (config.accessibility.highContrast) {
+            HtmlHighContrastMode.always => true,
+            HtmlHighContrastMode.never => false,
+            HtmlHighContrastMode.followPlatform =>
+              config.mediaFeatures?.prefersHighContrast ??
+                  MediaQuery.maybeHighContrastOf(context) ??
+                  false,
+          },
     );
   }
 
@@ -1019,7 +1052,8 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
       brightness: inputs.brightness,
       fontFamily: inputs.fontFamily,
       textScaler: inputs.textScaler,
-      locale: inputs.locale,
+      highContrast: inputs.highContrast,
+      linkDetectionLocale: inputs.linkDetectionLocale,
     );
     return withoutOverrides(a) == withoutOverrides(b);
   }
@@ -1102,9 +1136,20 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
       // The fallback reports its own size (the content size).
       return HtmlContentSizeReporter(
         onLayout: _noteContentSize,
-        child: _failureWidget(context, failure!),
+        child: Directionality(
+          textDirection: widget.config.effectiveDocumentDirection,
+          child: HtmlDocumentAccessibility(
+            config: widget.config,
+            child: _failureWidget(context, failure!),
+          ),
+        ),
       );
     }
+    _images.animationsPaused = htmlImageAnimationsPaused(
+      context,
+      widget.config.accessibility.imageAnimation,
+      widget.config.mediaFeatures?.prefersReducedMotion,
+    );
     final inputs = _readInputs(document);
     if (!_sameInputs(inputs, _inputs)) _invalidate();
     _inputs = inputs;
@@ -1189,18 +1234,23 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
       _zoomListened = true;
       _zoomController.addListener(_images.visibility.schedule);
     }
-    if (zoom != null) {
-      body = HtmlEmailZoom(
-        config: zoom,
-        controller: _zoomController,
-        child: body,
-      );
-    }
     // Like a browser, the message's base direction is its own (LTR unless
     // configured), not the host app's.
     body = Directionality(
       textDirection: config.effectiveDocumentDirection,
-      child: body,
+      child: HtmlDocumentAccessibility(
+        config: config,
+        document: document,
+        selectionFocusNode: _selectionFocusNode,
+        viewportBuilder: zoom == null
+            ? null
+            : (document) => HtmlEmailZoom(
+                config: zoom,
+                controller: _zoomController,
+                child: document,
+              ),
+        child: body,
+      ),
     );
     // The padding and background of inline boxes (a padded link on the
     // first or last line) are drawn past the view's top and bottom edges,
@@ -1229,8 +1279,9 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
     child = HtmlSelectionStructure(
       key: _selectionStructureKey,
       trimsFinalLineBreak: true,
-      child: child,
+      child: HtmlTextCursorRegion(child: child),
     );
+    child = HtmlSelectionAutoScroll(child: child);
     final onChanged = selection.onSelectionChanged == null
         ? null
         : _selectionChanged;
@@ -1245,6 +1296,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
         null) {
       result = SelectionArea(
         key: _selectionAreaKey,
+        focusNode: _selectionFocusNode,
         contextMenuBuilder: customMenu ?? _materialContextMenu,
         onSelectionChanged: onChanged,
         child: child,
@@ -1261,6 +1313,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
           null;
       result = SelectableRegion(
         key: _selectableRegionKey,
+        focusNode: _selectionFocusNode,
         selectionControls: cupertino
             ? cupertinoTextSelectionHandleControls
             : emptyTextSelectionControls,
@@ -1591,6 +1644,13 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
 
   // --- Message build (during layout) ---
 
+  late final _fonts = HtmlFontSession(
+    onChanged: () {
+      if (mounted) setState(_invalidate);
+    },
+    onError: (error, stack) => _report(error, stack, flutterError: false),
+  );
+
   Widget _layoutDocument(BuildContext layoutContext, double width) {
     final inputs = _inputs!;
     final breakpoints = _breakpoints(inputs);
@@ -1750,6 +1810,14 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
       brightness: inputs.brightness ?? Brightness.light,
       media: media,
     );
+    final userStyles = CssUserStyles.of(config);
+    final fontAliases = _fonts.aliases(
+      document: parsed,
+      config: config,
+      media: media.copyWith(colorScheme: colors.brightness),
+      userSheet: userStyles.sheet,
+      documentBase: HtmlLinkScope.documentBaseUri(config, inputs.document),
+    );
     final rootFontFamily = inputs.fontFamily;
     final rootStyle = HtmlStyle(
       textDirection: config.effectiveDocumentDirection,
@@ -1760,12 +1828,12 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
       appFontFamilyFallback: config.fontFamilyFallback.isEmpty
           ? null
           : config.fontFamilyFallback,
+      registeredFontFamilies: fontAliases.isEmpty ? null : fontAliases,
       // CSS `normal` (font metrics) unless the host asks for another.
       lineHeight: config.defaultLineHeight,
     );
     // The host's user style sheet and custom styles, also seen by the
     // colour policy and the layout analyses.
-    final userStyles = CssUserStyles.of(config);
     _reportUserSheetLimit(userStyles);
     HtmlTreeBuilder? builder;
     final resolver = StyleResolver(
@@ -1789,6 +1857,9 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
             )
           : null,
       colorStrategy: config.colorTransform,
+      contrastFloor: inputs.highContrast
+          ? HtmlContrastFloor(config.accessibility)
+          : null,
       honorsLightOnlyElements:
           config.lightOnlyPolicy != HtmlLightOnlyPolicy.ignore,
       // The background image policy, as the box decoration applies it:
@@ -1870,6 +1941,11 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
         child: FitToWidth(
           declaredWidthHint: tree.maxDeclaredFixedWidth,
           minScale: config.fitToWidthMinScale,
+          textScaleFactor: config.accessibility.textScaleLimitsFitToWidth
+              ? (inputs.textScaler?.scale(config.baseFontSize) ??
+                        config.baseFontSize) /
+                    config.baseFontSize
+              : 1,
           onLayout: diagnostics?.fit,
           child: root,
         ),
@@ -1921,6 +1997,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
       HtmlMediaBreakpoints.of(
         inputs.document.stylesheet,
         userSheet: CssUserStyles.of(inputs.config).sheet,
+        includeFontFaces: inputs.config.fontLoader != null,
       );
 
   /// The user style sheet text last reported as over a limit.
@@ -1959,6 +2036,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
   /// The fragment targets of the current build (null without any).
   HtmlFragmentRegistry? _fragments;
 
+  final _selectionFocusNode = FocusNode(debugLabel: 'HTML email selection');
   final _selectionAreaKey = GlobalKey<SelectionAreaState>();
   final _selectableRegionKey = GlobalKey<SelectableRegionState>();
   final _selectionStructureKey = GlobalKey();
@@ -2403,11 +2481,14 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
         _consent.needsRebuild ||
         (_consent.adapted && _consent.deferredBackgrounds > 0);
     _consent.grant(resolver, includeTrackers: includeTrackers);
+    final fontAliasesChanged =
+        widget.config.fontLoader != null &&
+        _fonts.refreshPolicy(_withImageConsent(widget.config));
     // Every image the reader allowed starts loading now, wherever it is.
     for (final provider in _consent.deferred) {
       _images.prefetch(provider);
     }
-    if (rebuild) setState(_invalidate);
+    if (rebuild || fontAliasesChanged) setState(_invalidate);
     widget.controller?.handleImagesChanged();
     return true;
   }

@@ -27,8 +27,6 @@ class BlockFlow {
 
   final BuildSession session;
 
-  static const _headings = {'h1', 'h2', 'h3', 'h4', 'h5', 'h6'};
-
   /// A `display:block` element without a handler.
   List<HtmlBuildResult> buildBlockElement(
     dom.Element element,
@@ -262,8 +260,6 @@ class BlockFlow {
       verticalMargins: false,
       legendGap: legendGap,
     );
-    final tag = (element?.localName ?? '').toLowerCase();
-    if (_headings.contains(tag)) box = Semantics(header: true, child: box);
     if (wrap != null) box = wrap(box);
     if (!formattingRoot &&
         ownMargins &&
