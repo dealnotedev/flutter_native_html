@@ -1,3 +1,5 @@
+// Kept only for the private parity lab, which vendors this file. The app uses
+// package:html_email_renderer_mime.
 import 'dart:convert';
 import 'dart:typed_data';
 

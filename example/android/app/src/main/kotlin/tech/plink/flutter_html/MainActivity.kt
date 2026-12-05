@@ -74,7 +74,9 @@ class MainActivity : FlutterActivity() {
                 Intent.ACTION_VIEW -> intent.data
                 else -> null
             } ?: return null
-            if (uri.scheme != "content" && uri.scheme != "file") return null
+            if (!isAcceptedEmailUriScheme(uri.scheme)) {
+                return mapOf("error" to "Only files shared by another app can be opened")
+            }
             val (name, size) = fileInfo(uri)
             if (size != null && size > maxInputBytes) throw EmailInputTooLarge()
             val bytes = contentResolver.openInputStream(uri)?.use {
