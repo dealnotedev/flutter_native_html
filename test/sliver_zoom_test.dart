@@ -74,6 +74,88 @@ Future<(HtmlZoomController, ScrollController)> _pumpHost(
 }
 
 void main() {
+  testWidgets('sliver find and fragment navigation pan to offscreen text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = _viewport;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final controller = HtmlEmailController();
+    addTearDown(controller.dispose);
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    final paragraphs = List.generate(
+      100,
+      (i) => '<p>Ordinary paragraph $i</p>',
+    ).join();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HtmlEmailScrollView(
+          controller: controller,
+          scrollController: scroll,
+          header: const SizedBox(key: ValueKey('header'), height: 48),
+          html:
+              '<p>Beacon near start</p>$paragraphs'
+              '<div style="padding-left:270px"><p id="beacon">Beacon</p></div>'
+              '$paragraphs',
+          config: const HtmlRenderConfig(zoom: _zoomConfig),
+        ),
+      ),
+    );
+    await controller.zoom.zoomTo(2);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byKey(const ValueKey('header'))).height, 48);
+    final search = controller.find('Beacon');
+    await tester.pumpAndSettle();
+    expect((await search).matchCount, 2);
+    expect(controller.zoom.offsetX, 0);
+    final next = controller.findNext();
+    await tester.pumpAndSettle();
+    expect((await next).currentIndex, 1);
+    expect(controller.zoom.offsetX, greaterThan(200));
+    expect(scroll.offset, greaterThan(200));
+    expect(
+      controller.debugHighlightRects.current.single.center.dx,
+      inInclusiveRange(0, _viewport.width),
+    );
+    await controller.zoom.zoomTo(2);
+    await tester.pumpAndSettle();
+    expect(controller.zoom.offsetX, 0);
+    final fragment = controller.scrollToFragment('beacon');
+    await tester.pumpAndSettle();
+    expect(await fragment, isTrue);
+    expect(controller.zoom.offsetX, greaterThan(200));
+  });
+
+  testWidgets('a null zoom configuration leaves the public sliver unscaled', (
+    tester,
+  ) async {
+    final zoom = HtmlZoomController();
+    addTearDown(zoom.dispose);
+    await zoom.zoomTo(2);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HtmlEmailScrollView(
+          html: '<p>Ordinary text</p>',
+          zoomController: zoom,
+        ),
+      ),
+    );
+    expect(find.byType(HtmlSliverZoom), findsNothing);
+  });
+  testWidgets('shrinking the sliver clamps the controller and paint offset', (
+    tester,
+  ) async {
+    final (zoom, _) = await _pumpHost(tester);
+    await zoom.zoomTo(2);
+    await tester.pump();
+    await zoom.panTo(400);
+    await tester.pump();
+    expect(zoom.offsetX, 400);
+    tester.view.physicalSize = const Size(250, 400);
+    await tester.pumpAndSettle();
+    expect(zoom.offsetX, 250);
+  });
   testWidgets('scaled sliver geometry preserves width, laziness and layout', (
     tester,
   ) async {

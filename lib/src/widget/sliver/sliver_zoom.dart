@@ -161,6 +161,14 @@ class _HtmlSliverZoomState extends State<HtmlSliverZoom>
   double _offset(double value, double scale) =>
       value.clamp(0.0, _maximum(scale)).toDouble();
 
+  void _reconcileOffset() {
+    if (!mounted) return;
+    final offset = _offset(_controller.offsetX, _controller.scale);
+    if (offset == _controller.offsetX) return;
+    interruptZoom();
+    _controller.setViewportValue(this, _controller.scale, offset);
+  }
+
   @override
   bool canPan(double delta) => delta < 0
       ? _controller.offsetX < _maximum(_controller.scale) - .5
@@ -489,6 +497,7 @@ class _HtmlSliverZoomState extends State<HtmlSliverZoom>
           semantics: _semantics(),
           onPointer: _pointer,
           onPan: panToOffset,
+          onOffsetClamped: _reconcileOffset,
           child: widget.child,
         ),
       ),
@@ -507,6 +516,7 @@ class _ZoomSliver extends SingleChildRenderObjectWidget {
     required this.semantics,
     required this.onPointer,
     required this.onPan,
+    required this.onOffsetClamped,
     required super.child,
   });
 
@@ -516,6 +526,7 @@ class _ZoomSliver extends SingleChildRenderObjectWidget {
   final HtmlZoomSemantics semantics;
   final void Function(PointerEvent) onPointer;
   final _PanTo onPan;
+  final VoidCallback onOffsetClamped;
 
   @override
   RenderHtmlSliverZoom createRenderObject(BuildContext context) =>
@@ -526,6 +537,7 @@ class _ZoomSliver extends SingleChildRenderObjectWidget {
         semantics,
         onPointer,
         onPan,
+        onOffsetClamped,
       );
 
   @override
@@ -539,7 +551,8 @@ class _ZoomSliver extends SingleChildRenderObjectWidget {
       ..direction = direction
       ..semantics = semantics
       .._onPointer = onPointer
-      .._onPan = onPan;
+      .._onPan = onPan
+      .._onOffsetClamped = onOffsetClamped;
   }
 }
 
@@ -553,6 +566,7 @@ class RenderHtmlSliverZoom extends RenderProxySliver {
     this._semantics,
     this._onPointer,
     this._onPan,
+    this._onOffsetClamped,
   );
 
   double _scale;
@@ -561,6 +575,8 @@ class RenderHtmlSliverZoom extends RenderProxySliver {
   HtmlZoomSemantics _semantics;
   void Function(PointerEvent) _onPointer;
   _PanTo _onPan;
+  VoidCallback _onOffsetClamped;
+  bool _clampCallbackPending = false;
   final _transformLayer = LayerHandle<TransformLayer>();
 
   RenderSliver? get renderedChild => child;
@@ -632,6 +648,7 @@ class RenderHtmlSliverZoom extends RenderProxySliver {
     final result = sliver.geometry!;
     if (s == 1) {
       geometry = result;
+      _notifyClampedOffset();
       return;
     }
     if (result.scrollOffsetCorrection case final correction?) {
@@ -652,6 +669,16 @@ class RenderHtmlSliverZoom extends RenderProxySliver {
       cacheExtent: result.cacheExtent * s,
       hasVisualOverflow: true,
     );
+    _notifyClampedOffset();
+  }
+
+  void _notifyClampedOffset() {
+    if (_offset == _visualOffset || _clampCallbackPending) return;
+    _clampCallbackPending = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _clampCallbackPending = false;
+      if (attached) _onOffsetClamped();
+    });
   }
 
   Rect get _paintRect {
