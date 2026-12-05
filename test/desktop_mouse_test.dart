@@ -6,6 +6,25 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/zoom_input.dart';
 
 void main() {
+  testWidgets('a padded inline-block link keeps its click cursor', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HtmlEmailView(
+          html:
+              '<a style="display:inline-block;padding:8px" '
+              'href="https://example.test/route">Open route</a>',
+          config: HtmlRenderConfig(links: HtmlLinkCallbacks(onTap: (_) {})),
+        ),
+      ),
+    );
+    expect(
+      await mouseCursorAt(tester, tester.getCenter(find.text('Open route'))),
+      SystemMouseCursors.click,
+    );
+  });
+
   testWidgets('selectable glyphs have a text cursor and links keep the hand', (
     tester,
   ) async {

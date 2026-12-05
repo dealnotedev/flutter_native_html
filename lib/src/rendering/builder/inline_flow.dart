@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
 import '../../accessibility/document_order.dart';
+import '../../accessibility/paragraph_semantics.dart';
 import '../../analysis/html_message_sections.dart' show indexOfChildNode;
 import '../../config/html_render_config.dart';
 import '../../css/css_background_values.dart' show CssBoxShadow;
@@ -660,8 +661,12 @@ class InlineFlow {
         !_gluedAfter(element)) {
       final content = session.blocks.flow(children, style.withoutTextIndent);
       final text = StringBuffer();
+      var hasSemanticChildren = false;
       for (final child in children) {
         if (child is InlineResult) {
+          hasSemanticChildren |= HtmlParagraphSemantics.needsHtmlSemantics(
+            child.span,
+          );
           text.write(child.span.toPlainText(includeSemanticsLabels: true));
         }
       }
@@ -672,7 +677,9 @@ class InlineFlow {
               _textFragment(
                 wrapBox(content),
                 style,
-                label: wrap == null ? text.toString() : null,
+                label: wrap == null && !hasSemanticChildren
+                    ? text.toString()
+                    : null,
               ),
               _fragmentJoiner,
             ],
