@@ -30,9 +30,11 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../../accessibility/semantics_annotator.dart';
 import '../../config/html_image_request.dart' show HtmlImageKind;
 import '../../config/html_render_config.dart';
 import '../../css/css_length.dart';
+import 'fragment_registry.dart';
 import '../../css/html_style.dart';
 import '../../css/css_background_values.dart' show CssBackgroundBox;
 import '../css_background.dart' show cssColorClip, cssPaintLayers;
@@ -275,6 +277,7 @@ final class HtmlRootChunkPlan {
     }
     // Fragment links find their targets in the rendered document.
     session.documentRoot ??= body;
+    session.quotes?.publishPlan();
     final frame = HtmlChunkFrame._(
       body,
       style,
@@ -300,13 +303,14 @@ final class HtmlRootChunkPlan {
 sealed class _Item {}
 
 class _Run extends _Item {
-  _Run(this.nodes, {this.element, this.style});
+  _Run(this.nodes, {this.element, this.style, this.fold = false});
   final List<dom.Node> nodes;
 
   /// The block-level element of the run (with [style]); null for a run of
   /// inline content.
   final dom.Element? element;
   final HtmlStyle? style;
+  final bool fold;
 
   bool get block => element != null;
 }
@@ -365,6 +369,9 @@ class _Planner {
     if (!block || style.float != null) return false;
     const headings = {'h1', 'h2', 'h3', 'h4', 'h5', 'h6'};
     if (headings.contains(tag)) return false;
+    if (!isBody && htmlOwnSemanticsContainer(element, session.config)) {
+      return false;
+    }
     if (!isBody && session.registry.handlerFor(element) != null) return false;
     if (isBody && session.registry.customHandlerFor(element) != null) {
       return false;
@@ -455,6 +462,15 @@ class _Planner {
     }
 
     for (final node in frame.element.nodes) {
+      final fold = session.quotes?.plannedMembersOf(node);
+      if (fold != null) {
+        if (identical(fold.first, node)) {
+          closeInline();
+          items.add(_Run([...ignorable, ...fold], fold: true));
+          ignorable = <dom.Node>[];
+        }
+        continue;
+      }
       if (node is dom.Element) {
         final style = resolver.resolve(node, inherited);
         final display = style.display;
@@ -567,7 +583,9 @@ class _Planner {
     while (i + 1 < items.length) {
       final a = items[i];
       final b = items[i + 1];
-      if (!unsafe(a) && !unsafe(b)) {
+      if ((a is _Run && a.fold) ||
+          (b is _Run && b.fold) ||
+          (!unsafe(a) && !unsafe(b))) {
         i++;
         continue;
       }
@@ -623,6 +641,7 @@ typedef _ItemMargins = ({
 /// margins of its run, which survive the release.
 final class _LeafState {
   List<Widget>? children;
+  HtmlFragmentRegistry? fragments;
   List<GestureRecognizer> recognizers = const [];
   bool measured = false;
   bool empty = false;
@@ -655,6 +674,8 @@ class HtmlRootChunkBuilder {
   /// Whether leaf [index]'s widgets are held.
   bool isBuilt(int index) => _leaves[index].children != null;
 
+  HtmlFragmentRegistry? fragmentsOf(int index) => _leaves[index].fragments;
+
   /// Releases leaf [index]'s widgets (keeping its margins) and returns its
   /// link recognizers, which the caller disposes.
   List<GestureRecognizer> release(int index) {
@@ -662,6 +683,7 @@ class HtmlRootChunkBuilder {
     final recognizers = state.recognizers;
     state
       ..children = null
+      ..fragments = null
       ..recognizers = const [];
     return recognizers;
   }
@@ -686,26 +708,30 @@ class HtmlRootChunkBuilder {
           : inner();
     }
 
-    final List<HtmlBuildResult> results;
+    final documentFragments = session.fragmentTargets;
+    final fragments = documentFragments?.forChunk();
+    session.fragmentTargets = fragments;
     try {
-      results = nest(0);
+      final flowed = _flow(
+        nest(0),
+        leaf.frame.style,
+        afterContent: leaf.afterContent,
+      );
+      fragments?.finish(_column(flowed.children));
+      state
+        ..children = flowed.children
+        ..fragments = fragments
+        ..measured = true
+        ..empty = flowed.run.isEmpty
+        ..leading = flowed.run.leading
+        ..trailing = flowed.run.trailing;
     } finally {
+      session.fragmentTargets = documentFragments;
       // The recognizers belong to the leaf, not to the session's list.
       final created = session.recognizers.sublist(before);
       session.recognizers.removeRange(before, session.recognizers.length);
       state.recognizers = created;
     }
-    final flowed = _flow(
-      results,
-      leaf.frame.style,
-      afterContent: leaf.afterContent,
-    );
-    state
-      ..children = flowed.children
-      ..measured = true
-      ..empty = flowed.run.isEmpty
-      ..leading = flowed.run.leading
-      ..trailing = flowed.run.trailing;
     leafBuilds++;
     onLeafBuilt?.call(index);
     return state;
@@ -1160,6 +1186,16 @@ class HtmlRootChunkBuilder {
   /// the image builds created.
   List<GestureRecognizer> prefetchImages(dom.Element body) {
     debugPrefetchWalks++;
+    final fragments = session.fragmentTargets;
+    session.fragmentTargets = null;
+    try {
+      return _prefetchImages(body);
+    } finally {
+      session.fragmentTargets = fragments;
+    }
+  }
+
+  List<GestureRecognizer> _prefetchImages(dom.Element body) {
     final resolver = session.resolver;
     final before = session.recognizers.length;
     final parentStyle = resolver.documentParentStyle(body);
@@ -1168,7 +1204,10 @@ class HtmlRootChunkBuilder {
     ];
     while (pending.isNotEmpty) {
       final (element, style) = pending.removeLast();
-      if (style.display == CssDisplay.none) continue;
+      if (style.display == CssDisplay.none ||
+          session.quotes?.hiddenInFold(element) == true) {
+        continue;
+      }
       final tag = (element.localName ?? '').toLowerCase();
       if (tag == 'img') {
         session.walk.buildNode(

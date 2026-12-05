@@ -43,19 +43,37 @@ class HtmlFindHighlights extends ChangeNotifier {
     final changedMatches = !identical(matches, _matches);
     _matches = matches;
     _current = current;
-    if (changedMatches) _layer?.invalidate();
+    if (changedMatches) {
+      _segmentIndexes.clear();
+      for (var i = 0; i < matches.length; i++) {
+        (_segmentIndexes[matches[i].segment] ??= []).add(i);
+      }
+      invalidateLayers();
+    }
     notifyListeners();
   }
 
-  RenderFindHighlightLayer? _layer;
+  final _layers = <RenderFindHighlightLayer>{};
+  final _segmentIndexes = <int, List<int>>{};
+
+  void invalidateLayers() {
+    for (final layer in _layers) {
+      layer.invalidate();
+    }
+  }
 
   /// The global rects of every match and of the current one, as painted.
   ({List<Rect> matches, List<Rect> current}) debugGlobalRects() {
-    final layer = _layer;
-    if (layer == null || !layer.attached) {
-      return (matches: const [], current: const []);
+    final ordered = _layers.where((layer) => layer.attached).toList()
+      ..sort((a, b) => (a._segment ?? 0).compareTo(b._segment ?? 0));
+    final matches = <Rect>[];
+    final current = <Rect>[];
+    for (final layer in ordered) {
+      final rects = layer._globalRects();
+      matches.addAll(rects.matches);
+      current.addAll(rects.current);
     }
-    return layer._globalRects();
+    return (matches: matches, current: current);
   }
 }
 
@@ -74,11 +92,15 @@ class HtmlFindHighlightLayer extends StatelessWidget {
     required this.highlights,
     required this.canvasColor,
     this.onScrollNotification,
+    this.segment,
     required this.child,
   });
 
   /// The highlights; null without a controller.
   final HtmlFindHighlights? highlights;
+
+  /// The one chunk this layer paints. Null paints the entire box view.
+  final int? segment;
 
   /// The colour the message is painted on (light or dark blending).
   final ValueListenable<Color?> canvasColor;
@@ -96,14 +118,14 @@ class HtmlFindHighlightLayer extends StatelessWidget {
           notification is ScrollMetricsNotification) {
         onScrollNotification?.call(notification);
         if (notification is ScrollUpdateNotification) {
-          final layer = highlights?._layer;
-          if (layer != null && layer.attached) layer.invalidate();
+          highlights?.invalidateLayers();
         }
       }
       return false;
     },
     child: _HighlightLayer(
       highlights: highlights,
+      segment: segment,
       canvasColor: canvasColor,
       child: child,
     ),
@@ -114,15 +136,17 @@ class _HighlightLayer extends SingleChildRenderObjectWidget {
   const _HighlightLayer({
     required this.highlights,
     required this.canvasColor,
+    this.segment,
     required Widget super.child,
   });
 
   final HtmlFindHighlights? highlights;
   final ValueListenable<Color?> canvasColor;
+  final int? segment;
 
   @override
   RenderFindHighlightLayer createRenderObject(BuildContext context) =>
-      RenderFindHighlightLayer(highlights, canvasColor);
+      RenderFindHighlightLayer(highlights, canvasColor, segment: segment);
 
   @override
   void updateRenderObject(
@@ -131,6 +155,7 @@ class _HighlightLayer extends SingleChildRenderObjectWidget {
   ) {
     renderObject
       ..highlights = highlights
+      ..segment = segment
       ..canvasColor = canvasColor;
   }
 }
@@ -155,7 +180,18 @@ class _Placement {
 
 /// The render object of the find highlights. Internal.
 class RenderFindHighlightLayer extends RenderProxyBox {
-  RenderFindHighlightLayer(this._highlights, this._canvasColor);
+  RenderFindHighlightLayer(
+    this._highlights,
+    this._canvasColor, {
+    this._segment,
+  });
+
+  int? _segment;
+  set segment(int? value) {
+    if (value == _segment) return;
+    _segment = value;
+    invalidate();
+  }
 
   HtmlFindHighlights? _highlights;
   set highlights(HtmlFindHighlights? value) {
@@ -178,8 +214,7 @@ class RenderFindHighlightLayer extends RenderProxyBox {
   void _attachHighlights() {
     final highlights = _highlights;
     if (highlights == null) return;
-    // The latest layer of the highlights paints them.
-    highlights._layer = this;
+    highlights._layers.add(this);
     highlights.addListener(markNeedsPaint);
   }
 
@@ -187,7 +222,7 @@ class RenderFindHighlightLayer extends RenderProxyBox {
     final highlights = _highlights;
     if (highlights == null) return;
     highlights.removeListener(markNeedsPaint);
-    if (identical(highlights._layer, this)) highlights._layer = null;
+    highlights._layers.remove(this);
   }
 
   @override
@@ -208,7 +243,7 @@ class RenderFindHighlightLayer extends RenderProxyBox {
   final _placements = <RenderParagraph, _Placement?>{};
 
   /// The rects of each match, in the layer's coordinates.
-  List<List<Rect>>? _rects;
+  Map<int, List<Rect>>? _rects;
 
   /// The highlights must be measured again (the matches changed or a
   /// paragraph moved).
@@ -297,11 +332,17 @@ class RenderFindHighlightLayer extends RenderProxyBox {
     return rects;
   }
 
-  List<List<Rect>> _allRects() {
+  Map<int, List<Rect>> _allRects() {
     final cached = _rects;
     if (cached != null) return cached;
     final matches = _highlights?.matches ?? const <FindMatch>[];
-    return _rects = [for (final match in matches) _rectsOf(match)];
+    final segment = _segment;
+    final indexes = segment == null
+        ? Iterable<int>.generate(matches.length)
+        : _highlights?._segmentIndexes[segment] ?? const <int>[];
+    return _rects = {
+      for (final index in indexes) index: _rectsOf(matches[index]),
+    };
   }
 
   ({List<Rect> matches, List<Rect> current}) _globalRects() {
@@ -311,12 +352,12 @@ class RenderFindHighlightLayer extends RenderProxyBox {
     Rect global(Rect rect) => MatrixUtils.transformRect(toGlobal, rect);
     return (
       matches: [
-        for (final rects in all)
+        for (final rects in all.values)
           for (final rect in rects) global(rect),
       ],
-      current: current >= 0 && current < all.length
-          ? [for (final rect in all[current]) global(rect)]
-          : const [],
+      current: [
+        for (final rect in all[current] ?? const <Rect>[]) global(rect),
+      ],
     );
   }
 
@@ -340,8 +381,8 @@ class RenderFindHighlightLayer extends RenderProxyBox {
     final paints = <bool, (Paint, Paint)>{};
     final matches = highlights.matches;
     final canvas = context.canvas;
-    for (var i = 0; i < all.length; i++) {
-      if (all[i].isEmpty) continue;
+    for (final MapEntry(key: i, value: rects) in all.entries) {
+      if (rects.isEmpty) continue;
       final light = i < matches.length
           ? _onLightBackdrop(matches[i], lightCanvas)
           : lightCanvas;
@@ -350,7 +391,7 @@ class RenderFindHighlightLayer extends RenderProxyBox {
         paintFor(style.currentMatchColor, 0.55, light),
       );
       final paint = i == highlights.current ? current : match;
-      for (final rect in all[i]) {
+      for (final rect in rects) {
         canvas.drawRect(rect.shift(offset), paint);
       }
     }

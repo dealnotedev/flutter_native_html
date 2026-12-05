@@ -29,12 +29,16 @@ class QuoteFoldHost {
     required this.controller,
     required this.report,
     this.onFoldChanged,
+    this.onNeedsBuildForKey,
+    this.onFoldChangedAt,
   });
 
   /// A fold of the message was expanded or collapsed (its content was
   /// added to or removed from the tree without a message build): what
   /// indexes the built text (the controller's find) must look again.
   final VoidCallback? onFoldChanged;
+  final ValueChanged<dom.Node>? onNeedsBuildForKey;
+  final ValueChanged<dom.Node>? onFoldChangedAt;
 
   /// Builds the message again (the view schedules it safely).
   final VoidCallback onNeedsBuild;
@@ -66,6 +70,7 @@ class QuoteFoldHost {
     _folds.clear();
     _keys.clear();
     _memberKeys.clear();
+    _indexes.clear();
     if (_published.isNotEmpty) _schedulePublish();
     return this;
   }
@@ -104,6 +109,10 @@ class QuoteFoldHost {
   void requestContent(dom.Node key) {
     if (_disposed) return;
     _built.add(key);
+    if (onNeedsBuildForKey case final build?) {
+      build(key);
+      return;
+    }
     if (_buildRequested) return;
     _buildRequested = true;
     onNeedsBuild();
@@ -113,6 +122,9 @@ class QuoteFoldHost {
 
   final List<HtmlMessageSection> _folds = [];
   final List<dom.Node> _keys = [];
+  final Map<dom.Node, int> _indexes = HashMap.identity();
+
+  Iterable<dom.Node> get keys => _keys;
   List<HtmlMessageSection> _published = const [];
   bool _publishScheduled = false;
 
@@ -143,12 +155,11 @@ class QuoteFoldHost {
     for (final member in members) {
       _memberKeys[member] = key;
     }
-    for (var i = 0; i < _keys.length; i++) {
-      if (identical(_keys[i], key)) {
-        _folds[i] = section;
-        return;
-      }
+    if (_indexes[key] case final index?) {
+      _folds[index] = section;
+      return;
     }
+    _indexes[key] = _keys.length;
     _folds.add(section);
     _keys.add(key);
     _schedulePublish();
@@ -180,6 +191,7 @@ class QuoteFoldHost {
     _folds.clear();
     _keys.clear();
     _memberKeys.clear();
+    _indexes.clear();
     if (_published.isNotEmpty) _schedulePublish();
   }
 

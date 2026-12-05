@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
 import '../config/html_email_localizations.dart';
+import '../config/html_render_config.dart';
 import '../css/css_flex_values.dart';
 import '../css/css_values.dart';
 import '../css/html_style.dart';
@@ -10,6 +11,30 @@ import '../rendering/html_build_result.dart';
 import '../rendering/html_render_context.dart';
 import 'aria.dart';
 import 'paragraph_semantics.dart';
+
+/// Whether splitting a block would split an accessibility container.
+bool htmlOwnSemanticsContainer(dom.Element element, HtmlRenderConfig config) {
+  final attributes = element.attributes;
+  return attributes.containsKey('role') ||
+      attributes.containsKey('aria-label') ||
+      attributes.containsKey('aria-labelledby') ||
+      attributes['aria-hidden'] == 'true' ||
+      const {
+        'h1',
+        'h2',
+        'h3',
+        'h4',
+        'h5',
+        'h6',
+        'ol',
+        'ul',
+        'menu',
+        'dir',
+        'table',
+      }.contains(element.localName) ||
+      (element.localName == 'blockquote' &&
+          config.accessibility.announceQuotes);
+}
 
 /// Translates the supported structural HTML and ARIA attributes into
 /// semantics without changing the visual and selection trees.
