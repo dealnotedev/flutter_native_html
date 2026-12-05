@@ -60,9 +60,7 @@ void main() {
         await tester.pump();
       }
     },
-    experimentalLeakTesting: leakTracked(
-      knownNotDisposed: {for (final type in kKnownHtmlLeaks.keys) type: 6},
-    ),
+    experimentalLeakTesting: leakTracked(),
   );
 
   testWidgets('rebuilds recycle images and document state', (tester) async {

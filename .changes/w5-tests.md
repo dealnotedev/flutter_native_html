@@ -19,6 +19,9 @@ The sorted runtime names of all 191 original render fixes tests match the
 191 passing tests in the split files. The PNGs and text snapshots were
 generated after stage 1 and checked against renderer output on Windows.
 The golden, snapshot, and email layout regression run passed all 191 tests.
+The privacy, link interaction, semantics, and leak run passed all 63 tests
+after the renderer fixes. Eight infrastructure self-tests passed, including
+the comparison tolerance and text snapshot diff.
 A per-fixture visual comparison with Chrome remains pending.
 
 The 19 performance tests passed in 49 seconds on Windows using debug Flutter
@@ -56,14 +59,11 @@ with elapsed-time thresholds now share the `perf` tag and budget scale.
 The 15 cases with the `audit: ` prefix keep their names after dropping
 that prefix.
 
-## Open defects found at the stage 2 base
+## Defects fixed during integration
 
 - `nowrap-rich-link-semantics`. Render a link with a bold child inside
-  `<nobr>`. The semantics tree supplies no link node. The individual
-  nowrap case in the semantics matrix retains the assertion and is skipped.
+  `<nobr>`. The semantics matrix now requires a link node for those spans.
 - `inline-block-link-cursor`. Hover over a padded inline-block link's text.
-  The text cursor appears instead of the click cursor. The hover-only case
-  is skipped, and the same fixture still gates tap and long press.
-- `routed-image-frame`. In a paginated view, the image slot's listener owns
-  an undisposed `ImageInfo` frame and its `Image` clone. Only the paginated
-  leak test allows the six pairs seen in the reference run.
+  The test requires the click cursor. The same fixture gates tap and long press.
+- `routed-image-frame`. The paginated leak test checks that the image slot's
+  listener disposes every `ImageInfo` frame and its `Image` clone.

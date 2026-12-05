@@ -81,8 +81,12 @@ String semanticsSnapshot(WidgetTester tester, Finder finder) {
   return out.toString();
 }
 
-void expectSnapshot(String actual, String name) {
-  final file = File('test/snapshot/snapshots/$name.txt');
+void expectSnapshot(
+  String actual,
+  String name, {
+  String directory = 'test/snapshot/snapshots',
+}) {
+  final file = File('$directory/$name.txt');
   if (autoUpdateGoldenFiles) {
     file.parent.createSync(recursive: true);
     file.writeAsStringSync(actual);

@@ -64,17 +64,14 @@ void main() {
       if (entry.key != 'button') await _expectClickCursor(tester, rect.center);
     });
   }
-  testWidgets(
-    'inline-block link shows a click cursor over the text',
-    (tester) async {
-      await pumpHtmlEmail(
-        tester,
-        contexts['button']!,
-        config: HtmlRenderConfig(links: HtmlLinkCallbacks(onTap: (_) {})),
-      );
-      await _expectClickCursor(tester, textRect(tester, 'Open route').center);
-    },
-    // open: inline-block-link-cursor — hover shows the text cursor.
-    skip: true,
-  );
+  testWidgets('inline-block link shows a click cursor over the text', (
+    tester,
+  ) async {
+    await pumpHtmlEmail(
+      tester,
+      contexts['button']!,
+      config: HtmlRenderConfig(links: HtmlLinkCallbacks(onTap: (_) {})),
+    );
+    await _expectClickCursor(tester, textRect(tester, 'Open route').center);
+  });
 }

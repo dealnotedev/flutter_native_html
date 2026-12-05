@@ -1,17 +1,45 @@
 import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_native_html/src/images/image_fetcher_io.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fixtures.dart';
+import 'support/golden.dart';
 import 'support/hosts.dart';
 import 'support/html_fuzz.dart';
 import 'support/network_sentinel.dart';
 import 'support/painted_shapes.dart';
 import 'support/perf.dart';
 import 'support/render_contract.dart';
+import 'support/snapshots.dart';
 import 'support/synthetic_emails.dart';
+
+Future<Uint8List> _goldenPng(int editedPixels) async {
+  final recorder = ui.PictureRecorder();
+  final canvas = Canvas(recorder);
+  canvas.drawRect(
+    const Rect.fromLTWH(0, 0, 20, 20),
+    Paint()..color = Colors.white,
+  );
+  if (editedPixels > 0) {
+    canvas.drawRect(
+      Rect.fromLTWH(0, 0, editedPixels.toDouble(), 1),
+      Paint()..color = Colors.black,
+    );
+  }
+  final picture = recorder.endRecording();
+  final image = await picture.toImage(20, 20);
+  try {
+    final bytes = (await image.toByteData(format: ui.ImageByteFormat.png))!;
+    return Uint8List.sublistView(bytes);
+  } finally {
+    image.dispose();
+    picture.dispose();
+  }
+}
 
 void main() {
   testWidgets(
@@ -155,6 +183,49 @@ void main() {
     expect(syntheticNewsletter(3), syntheticNewsletter(3));
     expect(syntheticThread(20), syntheticThread(20));
     expect(syntheticPlainText(5).length, 5120);
+  });
+
+  test('golden comparator allows small diffs and describes failures', () async {
+    final directory = await Directory.systemTemp.createTemp('fnh-golden-');
+    addTearDown(() => directory.delete(recursive: true));
+    final comparator = HtmlGoldenComparator(
+      directory.uri.resolve('example.dart'),
+    );
+    final golden = Uri.parse('reference.png');
+    final baseline = await _goldenPng(0);
+    await comparator.update(golden, baseline);
+    expect(await comparator.compare(baseline, golden), isTrue);
+    expect(await comparator.compare(await _goldenPng(1), golden), isTrue);
+    await expectLater(
+      comparator.compare(await _goldenPng(20), golden),
+      throwsA(
+        isA<FlutterError>().having(
+          (error) => error.toString(),
+          'percentages',
+          allOf(contains('5.000%'), contains('0.500%')),
+        ),
+      ),
+    );
+  });
+
+  test('snapshot comparisons normalize CRLF and show geometric changes', () {
+    final directory = Directory.systemTemp.createTempSync('fnh-snapshot-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final file = File('${directory.path}/reference.txt');
+    file.writeAsStringSync('at 12.00\r\n');
+    expectSnapshot('at 12.00\n', 'reference', directory: directory.path);
+    if (autoUpdateGoldenFiles) return;
+    expect(
+      () =>
+          expectSnapshot('at 12.01\n', 'reference', directory: directory.path),
+      throwsA(
+        isA<TestFailure>().having(
+          (error) => error.message,
+          'first changed line',
+          allOf(contains('- at 12.00'), contains('+ at 12.01')),
+        ),
+      ),
+    );
   });
 
   test('fuzz generation, byte limits and minimization are deterministic', () {

@@ -30,36 +30,29 @@ void main() {
   };
 
   for (final entry in contexts.entries) {
-    testWidgets(
-      '${entry.key} exposes one accessible link',
-      (tester) async {
-        final semantics = tester.ensureSemantics();
-        try {
-          final tapped = <HtmlLinkInfo>[];
-          await pumpHtmlEmail(
-            tester,
-            entry.value,
-            config: HtmlRenderConfig(
-              links: HtmlLinkCallbacks(onTap: tapped.add),
-            ),
-          );
-          final links = tester.semantics
-              .simulatedAccessibilityTraversal()
-              .map((node) => node.getSemanticsData())
-              .where((node) => node.flagsCollection.isLink)
-              .toList();
-          expect(links, hasLength(1));
-          expect(links.single.label, 'Find route');
-          expect(links.single.hasAction(ui.SemanticsAction.tap), isTrue);
-          tester.semantics.tap(find.semantics.byLabel('Find route'));
-          expect(tapped.single.text, 'Find route');
-        } finally {
-          semantics.dispose();
-        }
-      },
-      // open: nowrap-rich-link-semantics — no link node for mixed spans.
-      skip: entry.key == 'nowrap run',
-    );
+    testWidgets('${entry.key} exposes one accessible link', (tester) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        final tapped = <HtmlLinkInfo>[];
+        await pumpHtmlEmail(
+          tester,
+          entry.value,
+          config: HtmlRenderConfig(links: HtmlLinkCallbacks(onTap: tapped.add)),
+        );
+        final links = tester.semantics
+            .simulatedAccessibilityTraversal()
+            .map((node) => node.getSemanticsData())
+            .where((node) => node.flagsCollection.isLink)
+            .toList();
+        expect(links, hasLength(1));
+        expect(links.single.label, 'Find route');
+        expect(links.single.hasAction(ui.SemanticsAction.tap), isTrue);
+        tester.semantics.tap(find.semantics.byLabel('Find route'));
+        expect(tapped.single.text, 'Find route');
+      } finally {
+        semantics.dispose();
+      }
+    });
   }
 
   testWidgets('content that is hidden or collapsed is omitted from traversal', (

@@ -4,10 +4,7 @@ import 'package:leak_tracker_flutter_testing/leak_tracker_flutter_testing.dart';
 
 import 'test_environment.dart';
 
-const Map<String, String> kKnownHtmlLeaks = {
-  'ImageInfo': 'open: routed-image-frame — the slot listener retains a frame',
-  'Image': 'open: routed-image-frame — the retained frame owns an image clone',
-};
+const Map<String, String> kKnownHtmlLeaks = {};
 
 void configureHtmlLeakTesting() {
   LeakTesting.enable();
