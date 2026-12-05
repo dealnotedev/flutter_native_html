@@ -1609,6 +1609,25 @@ class RenderCssTable extends RenderBox
     for (var r = 0; r < _rowCount; r++) {
       final cells = byRow[r];
       if (cells == null || cells.isEmpty) continue;
+      var bounds = Rect.fromLTWH(
+        0,
+        _rowTops[r],
+        size.width,
+        _rowHeightsLaidOut[r],
+      );
+      if (bounds.isEmpty) {
+        // A row containing only spanning cells can have zero layout
+        // height. Preserve those cells' visible area in the semantics row.
+        Rect? visibleCells;
+        for (final cell in cells) {
+          if (cell.isInvisible) continue;
+          final rect = _rectOf(cell);
+          if (rect.isEmpty) continue;
+          visibleCells = visibleCells?.expandToInclude(rect) ?? rect;
+        }
+        if (visibleCells == null) continue;
+        bounds = visibleCells;
+      }
       cells.sort((a, b) {
         final order = _rectOf(a).left.compareTo(_rectOf(b).left);
         return _rtl ? -order : order;
@@ -1639,12 +1658,7 @@ class RenderCssTable extends RenderBox
       }
       rowNode
         ..transform = null
-        ..rect = Rect.fromLTWH(
-          0,
-          _rowTops[r],
-          size.width,
-          _rowHeightsLaidOut[r],
-        )
+        ..rect = bounds
         ..updateWith(
           config: SemanticsConfiguration()
             ..indexInParent = r

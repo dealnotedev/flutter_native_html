@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
+import 'package:flutter_native_html/src/rendering/layout/css_table/render_css_table.dart'
+    show CssTable, RenderCssTable;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/semantics.dart';
@@ -48,6 +50,47 @@ void main() {
       expect(columns, hasLength(2));
       expect(columns.map((node) => node.indexInParent), containsAll([0, 2]));
       expect(withRole(SemanticsRole.cell), hasLength(3));
+    } finally {
+      handle.dispose();
+    }
+  });
+
+  testWidgets('a header spanning from a zero-height row stays accessible', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    try {
+      await tester.pumpWidget(
+        _host(
+          '<table style="border-collapse:collapse"><caption>Stations</caption>'
+          '<tr><th>Area</th><th>Visits</th></tr>'
+          '<tr><th scope="row" rowspan="2">West</th></tr>'
+          '<tr><td>Thirty</td></tr></table>',
+        ),
+      );
+
+      final table = tester.renderObject<RenderCssTable>(find.byType(CssTable));
+      expect(table.debugRowHeights, hasLength(3));
+      expect(table.debugRowHeights[1], 0);
+      final rows = withRole(SemanticsRole.row).toList();
+      expect(rows.map((row) => row.indexInParent), unorderedEquals([0, 1, 2]));
+      expect(rows.every((row) => !row.isInvisible), isTrue);
+      SemanticsNode? labelOwner(String label, SemanticsRole role) {
+        for (
+          SemanticsNode? node = nodeLabelled(label);
+          node != null;
+          node = node.parent
+        ) {
+          if (node.getSemanticsData().role == role) return node;
+        }
+        return null;
+      }
+
+      expect([
+        for (final label in ['Area', 'Visits'])
+          labelOwner(label, SemanticsRole.columnHeader),
+      ], unorderedEquals(withRole(SemanticsRole.columnHeader)));
+      expect(labelOwner('West', SemanticsRole.row)?.indexInParent, 1);
     } finally {
       handle.dispose();
     }
