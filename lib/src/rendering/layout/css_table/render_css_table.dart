@@ -45,6 +45,14 @@ enum CssTableVerticalAlign {
 }
 
 /// How a [CssTable] presents itself to accessibility services.
+class HtmlTableCellSemanticsTag extends SemanticsTag {
+  HtmlTableCellSemanticsTag(this.row, this.column)
+    : super('email table cell $row,$column');
+
+  final int row;
+  final int column;
+}
+
 enum CssTableSemantics {
   /// A layout table: no table structure; each cell's content keeps its own
   /// nodes in reading order.
@@ -284,6 +292,8 @@ class CssTable extends MultiChildRenderObjectWidget {
     this.textDirection = TextDirection.ltr,
     this.collapsedBorders,
     this.semantics = CssTableSemantics.layout,
+    this.semanticsLabel,
+    this.semanticsHint,
     this.measureCells = true,
     this.squeezeToFit = false,
     super.children,
@@ -351,6 +361,8 @@ class CssTable extends MultiChildRenderObjectWidget {
 
   /// How the table presents itself to accessibility services.
   final CssTableSemantics semantics;
+  final String? semanticsLabel;
+  final String? semanticsHint;
 
   /// Whether a one-column table measures its cells' intrinsic widths to
   /// size itself. Without, the column fills the width the table is offered
@@ -385,6 +397,8 @@ class CssTable extends MultiChildRenderObjectWidget {
     textDirection: textDirection,
     collapsedBorders: collapsedBorders,
     semantics: semantics,
+    semanticsLabel: semanticsLabel,
+    semanticsHint: semanticsHint,
     measureCells: measureCells,
     squeezeToFit: squeezeToFit,
   );
@@ -410,6 +424,8 @@ class CssTable extends MultiChildRenderObjectWidget {
       ..textDirection = textDirection
       ..collapsedBorders = collapsedBorders
       ..semantics = semantics
+      ..semanticsLabel = semanticsLabel
+      ..semanticsHint = semanticsHint
       ..measureCells = measureCells
       ..squeezeToFit = squeezeToFit;
   }
@@ -455,6 +471,8 @@ class RenderCssTable extends RenderBox
     this._textDirection = TextDirection.ltr,
     this._collapsedBorders,
     this._semantics = CssTableSemantics.layout,
+    this._semanticsLabel,
+    this._semanticsHint,
     this._measureCells = true,
     this._squeezeToFit = false,
   });
@@ -652,6 +670,20 @@ class RenderCssTable extends RenderBox
     if (value == _collapsedBorders) return;
     _collapsedBorders = value;
     markNeedsLayout();
+  }
+
+  String? _semanticsLabel;
+  set semanticsLabel(String? value) {
+    if (value == _semanticsLabel) return;
+    _semanticsLabel = value;
+    markNeedsSemanticsUpdate();
+  }
+
+  String? _semanticsHint;
+  set semanticsHint(String? value) {
+    if (value == _semanticsHint) return;
+    _semanticsHint = value;
+    markNeedsSemanticsUpdate();
   }
 
   CssTableSemantics _semantics;
@@ -1523,6 +1555,9 @@ class RenderCssTable extends RenderBox
     if (_semantics != CssTableSemantics.data) return;
     config
       ..role = SemanticsRole.table
+      ..label = _semanticsLabel ?? ''
+      ..hint = _semanticsHint ?? ''
+      ..textDirection = _textDirection
       ..isSemanticBoundary = true
       ..explicitChildNodes = true;
   }
@@ -1556,6 +1591,13 @@ class RenderCssTable extends RenderBox
     // correction.
     final byRow = <int, List<SemanticsNode>>{};
     for (final child in children) {
+      final tag = child.tags
+          ?.whereType<HtmlTableCellSemanticsTag>()
+          .firstOrNull;
+      if (tag != null) {
+        (byRow[tag.row] ??= []).add(child);
+        continue;
+      }
       final rect = _rectOf(child);
       var row = 0;
       for (var r = 0; r < _rowCount; r++) {
@@ -1587,7 +1629,12 @@ class RenderCssTable extends RenderBox
             );
           cell = wrapper;
         }
-        cell.indexInParent = i;
+        cell.indexInParent =
+            cells[i].tags
+                ?.whereType<HtmlTableCellSemanticsTag>()
+                .firstOrNull
+                ?.column ??
+            i;
         cellNodes.add(cell);
       }
       rowNode

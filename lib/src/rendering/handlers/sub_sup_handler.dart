@@ -61,11 +61,15 @@ class SubSupHandler extends HtmlElementHandler {
     // An inline box, not a block container: no text-indent.
     final content = builder.flow(results, style.withoutTextIndent);
     final parentSize = builder.session.resolver.parentFontSizeOf(element);
+    final scaler =
+        MediaQuery.maybeTextScalerOf(context.buildContext) ??
+        TextScaler.noScaling;
     final shift = verticalAlignShift(
       verticalAlign,
       style,
       parentFontSize: parentSize,
       rootFontSize: builder.session.rootStyle.resolvedFontSize,
+      textScaler: scaler,
     );
     return [
       InlineResult(
@@ -75,7 +79,7 @@ class SubSupHandler extends HtmlElementHandler {
           inline ? content : CssInlineBaseline(child: content),
           verticalAlign: verticalAlign,
           shift: shift ?? 0,
-          dryDescent: inline ? fontDescent(style) : null,
+          dryDescent: inline ? fontDescent(style, scaler) : null,
         ),
       ),
     ];

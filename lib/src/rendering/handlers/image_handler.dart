@@ -5,6 +5,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../../accessibility/aria.dart';
+import '../../config/html_email_localizations.dart';
 import '../../analysis/html_tracker_heuristics.dart';
 import '../../config/html_image_info.dart';
 import '../../config/html_render_config.dart' show HtmlRenderConfig;
@@ -216,6 +218,10 @@ class ImageHandler extends HtmlElementHandler {
     final src = facts.src;
     final density = facts.density;
     final alt = facts.alt;
+    final imageSemantics = htmlImageName(
+      element,
+      context.builder.session.documentOrder(element),
+    );
     final attrs = facts.attributes;
     final padding = facts.padding;
     final borders = facts.borders;
@@ -288,8 +294,11 @@ class ImageHandler extends HtmlElementHandler {
         // CSS `object-fit` defaults to `fill`: a box with another aspect ratio
         // than the bitmap stretches it.
         fit: style.objectFit ?? BoxFit.fill,
-        semanticLabel: alt?.trim().isNotEmpty == true ? alt!.trim() : null,
-        excludeFromSemantics: alt?.trim().isNotEmpty != true,
+        semanticLabel: imageSemantics.name,
+        semanticTooltip: imageSemantics.tooltip,
+        animation: config.accessibility.imageAnimation,
+        prefersReducedMotion: config.mediaFeatures?.prefersReducedMotion,
+        excludeFromSemantics: imageSemantics.name == null,
         animate: style.visibilityHidden != true,
         // Built from plain values, so the image keeps no builder state.
         errorBuilder: _errorBuilder(
@@ -298,6 +307,7 @@ class ImageHandler extends HtmlElementHandler {
           style,
           context.buildContext,
           alt,
+          imageSemantics,
           width: width,
           height: height,
           widthFactor: widthFactor,
@@ -339,6 +349,7 @@ class ImageHandler extends HtmlElementHandler {
       final blocked = _blockedPlaceholder(
         context,
         info,
+        imageSemantics,
         declaredWidth: declaredWidth,
         declaredHeight: declaredHeight,
         widthFactor: widthFactor,
@@ -437,7 +448,7 @@ class ImageHandler extends HtmlElementHandler {
       final map = htmlImageMapFor(element);
       if (map != null) {
         child = HtmlImageMapLayer(
-          areas: _mapAreas(context, map),
+          areas: _mapAreas(context, element, map),
           insets: box,
           cssSize: width != null && height != null ? Size(width, height) : null,
           runtime: runtime,
@@ -636,6 +647,9 @@ class ImageHandler extends HtmlElementHandler {
           element,
         ),
         rootFontSize: context.builder.session.rootStyle.resolvedFontSize,
+        textScaler:
+            MediaQuery.maybeTextScalerOf(context.buildContext) ??
+            TextScaler.noScaling,
       ),
     };
     if (shift != null &&
@@ -814,7 +828,8 @@ class ImageHandler extends HtmlElementHandler {
     HtmlImageInfo info,
     HtmlStyle style,
     BuildContext buildContext,
-    String? alt, {
+    String? alt,
+    HtmlImageSemantics imageSemantics, {
     required double? width,
     required double? height,
     required double? widthFactor,
@@ -825,6 +840,7 @@ class ImageHandler extends HtmlElementHandler {
             style,
             buildContext,
             alt,
+            imageSemantics,
             width: width,
             height: height,
             widthFactor: widthFactor,
@@ -874,7 +890,8 @@ class ImageHandler extends HtmlElementHandler {
   /// image takes no space at all.
   ({Widget child, bool compact})? _blockedPlaceholder(
     HtmlRenderContext context,
-    HtmlImageInfo info, {
+    HtmlImageInfo info,
+    HtmlImageSemantics imageSemantics, {
     required double? declaredWidth,
     required double? declaredHeight,
     required double? widthFactor,
@@ -903,7 +920,8 @@ class ImageHandler extends HtmlElementHandler {
         (style.opacity ?? 1) <= 0 || style.visibilityHidden == true;
     // `alt=""` marks a decorative image: without a declared box there is
     // nothing to tell the reader.
-    final decorative = info.alt != null && info.alt!.trim().isEmpty;
+    final decorative =
+        imageSemantics.name == null && info.alt?.trim().isEmpty == true;
     if (!hasBox && (invisible || decorative)) return null;
 
     final buildContext = context.buildContext;
@@ -953,6 +971,7 @@ class ImageHandler extends HtmlElementHandler {
       return (
         child: HtmlImagePlaceholder(
           alt: info.alt,
+          imageSemantics: imageSemantics,
           foreground: foreground,
           maxAltLines: 1,
           maxContentWidth: 160,
@@ -964,6 +983,7 @@ class ImageHandler extends HtmlElementHandler {
     return (
       child: HtmlImagePlaceholder(
         alt: info.alt,
+        imageSemantics: imageSemantics,
         foreground: foreground,
         // Without a width the box is not fixed by the sizing wrapper.
         fixedHeight: info.width == null && widthFactor == null
@@ -980,9 +1000,10 @@ class ImageHandler extends HtmlElementHandler {
   /// regions that swallow taps for the others. Invalid areas are left out.
   static List<HtmlImageMapArea> _mapAreas(
     HtmlRenderContext context,
+    dom.Element image,
     dom.Element map,
   ) => [
-    for (final area in map.querySelectorAll('area'))
+    for (final (index, area) in map.querySelectorAll('area').indexed)
       if (HtmlAreaShape.parse(
             area.attributes['shape'],
             area.attributes['coords'],
@@ -990,19 +1011,34 @@ class ImageHandler extends HtmlElementHandler {
           case final shape?)
         HtmlImageMapArea(shape, switch (area.attributes['href']) {
           null => const HtmlInertArea(),
-          final href => context.linkBox(
-            context.linkInfo(
-              href,
-              text: area.attributes['alt'] ?? '',
-              attributes: attributesOf(area),
-            ),
-            Semantics(
-              label: area.attributes['alt'] ?? '',
-              child: const SizedBox.expand(),
-            ),
-          ),
+          final href => _linkedArea(context, image, area, href, index),
         }),
   ];
+
+  static Widget _linkedArea(
+    HtmlRenderContext context,
+    dom.Element image,
+    dom.Element area,
+    String href,
+    int index,
+  ) {
+    final alt = area.attributes['alt']?.trim();
+    final info = context.linkInfo(
+      href,
+      text: alt ?? '',
+      attributes: attributesOf(area),
+    );
+    final order = context.builder.session.documentOrder(image);
+    final name = alt == null || alt.isEmpty
+        ? HtmlAria.of(area).name(order)
+        : alt;
+    return context.linkBoxAt(
+      info,
+      const SizedBox.expand(),
+      order.position(image, index),
+      htmlLinkName(info, ariaName: name),
+    );
+  }
 
   /// MIME types of `<picture>` sources the platform decodes.
 
@@ -1291,16 +1327,33 @@ class ImageHandler extends HtmlElementHandler {
   static Widget _failureOf(
     HtmlStyle style,
     BuildContext buildContext,
-    String? alt, {
+    String? alt,
+    HtmlImageSemantics imageSemantics, {
     required double? width,
     required double? height,
     required double? widthFactor,
   }) {
-    if (height == null) return _fallbackOf(style, alt);
+    if (height == null) {
+      final fallback = _fallbackOf(style, alt);
+      return Builder(
+        builder: (context) => Semantics(
+          image: imageSemantics.name != null,
+          label: imageSemantics.name,
+          hint: imageSemantics.name == null
+              ? null
+              : HtmlEmailLocalizations.of(context).imageNotLoaded,
+          tooltip: imageSemantics.tooltip,
+          excludeSemantics: true,
+          child: fallback,
+        ),
+      );
+    }
     bool tiny(double? size) =>
         size != null && size <= HtmlTrackerHeuristics.maxTrackerSide;
     if (tiny(width) || tiny(height)) return const SizedBox.shrink();
-    if (alt != null && alt.trim().isEmpty) return const SizedBox.shrink();
+    if (imageSemantics.name == null && alt?.trim().isEmpty == true) {
+      return const SizedBox.shrink();
+    }
     final textStyle = style.toTextStyle();
     final foreground =
         style.color ??
@@ -1311,6 +1364,7 @@ class ImageHandler extends HtmlElementHandler {
       alt: alt,
       foreground: foreground,
       glyph: HtmlImagePlaceholderGlyph.broken,
+      imageSemantics: imageSemantics,
       fixedHeight: width == null && widthFactor == null ? height : null,
       textStyle: TextStyle(
         fontFamily: textStyle.fontFamily,

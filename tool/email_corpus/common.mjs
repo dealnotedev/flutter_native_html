@@ -6,7 +6,9 @@ import { fileURLToPath } from 'node:url';
 
 export const harnessDir = path.dirname(fileURLToPath(import.meta.url));
 export const repoDir = path.resolve(harnessDir, '..', '..');
-export const storeDir = path.join(repoDir, '.email_test_store', 'corpus');
+export const storeDir = process.env.EMAIL_CORPUS_STORE
+  ? path.resolve(process.env.EMAIL_CORPUS_STORE)
+  : path.join(repoDir, '.email_test_store', 'corpus');
 export const assetsDir = path.join(storeDir, 'assets');
 export const fontsManifest = path.join(storeDir, 'fonts.json');
 
@@ -44,12 +46,11 @@ export const chromeShimCss = [
   // Safari does; Chrome on Windows ignores them. Alias them to Segoe UI.
   systemFontFaces,
   ':where(body){margin:0}', // email clients render the body without UA margin
-  ':where(html){line-height:1.35}', // renderer root line-height (browser: normal)
   ':where(a){color:#1a0dab}', // renderer UA link color
   ':where(img){max-width:100%}', // renderer emulates the near-universal email reset
 ].join('');
 
-/** Renderer settings matching the Chrome defaults (see flutter_capture_test.dart). */
+/** Renderer settings matching Chrome, including the default line-height normal. */
 export const flutterConfig = {
   baseFontSize: 16,
   defaultTableCellSpacing: Number(process.env.TABLE_SPACING ?? 2),
@@ -202,22 +203,53 @@ export function runDir(name) {
   return path.join(storeDir, 'runs', name);
 }
 
-/** Absolute http(s) URLs an email references as images (img, backgrounds, CSS url()). */
-export function imageUrls(html) {
-  const urls = new Set();
-  const add = (raw) => {
+/** Image references with CSS pixel dimensions, when explicitly declared. */
+export function imageRequests(html) {
+  const requests = [];
+  const dimension = (value, inline = false) => {
+    const pattern = inline ? /^(\d+(?:\.\d+)?)px$/i : /^(\d+(?:\.\d+)?)(?:px)?$/i;
+    const number = pattern.exec(value?.trim() ?? '')?.[1];
+    return number == null ? null : Number(number);
+  };
+  const add = (raw, width = null, height = null, relativeSize = false) => {
     const value = raw
       .trim()
       .replace(/^['"]|['"]$/g, '')
       .replace(/&amp;/g, '&')
       .trim();
-    if (/^https?:\/\//i.test(value)) urls.add(value);
-    else if (value.startsWith('//')) urls.add('https:' + value);
+    if (/^https?:\/\//i.test(value)) requests.push({ url: value, width, height, relativeSize });
+    else if (value.startsWith('//')) requests.push({ url: 'https:' + value, width, height, relativeSize });
   };
-  for (const m of html.matchAll(/<img\b[^>]*?\bsrc\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi)) add(m[1]);
+  for (const [tag] of html.matchAll(/<img\b(?:[^'">]|"[^"]*"|'[^']*')*>/gi)) {
+    const attributes = new Map();
+    for (const [, name, value] of tag.matchAll(
+      /\s([^\s=/>]+)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/g,
+    )) {
+      if (!attributes.has(name.toLowerCase())) {
+        attributes.set(name.toLowerCase(), value.replace(/^['"]|['"]$/g, ''));
+      }
+    }
+    const src = attributes.get('src');
+    if (!src) continue;
+    const sizes = new Map();
+    for (const [, side, value] of (attributes.get('style') ?? '').matchAll(
+      /(?:^|;)\s*(width|height)\s*:\s*([^;]+)/gi,
+    )) {
+      sizes.set(side.toLowerCase(), value.replace(/\s*!important$/i, '').trim());
+    }
+    const width = sizes.get('width') ?? attributes.get('width');
+    const height = sizes.get('height') ?? attributes.get('height');
+    const relative = [width, height].some((value) => /^\d+(?:\.\d+)?%$/.test(value?.trim() ?? ''));
+    add(src, dimension(width, sizes.has('width')), dimension(height, sizes.has('height')), relative);
+  }
   for (const m of html.matchAll(/\bbackground\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi)) add(m[1]);
   for (const m of html.matchAll(/url\(\s*("[^"]*"|'[^']*'|[^)]*)\s*\)/gi)) add(m[1]);
-  return [...urls];
+  return requests;
+}
+
+/** Absolute http(s) URLs an email references as images (img, backgrounds, CSS url()). */
+export function imageUrls(html) {
+  return [...new Set(imageRequests(html).map(({ url }) => url))];
 }
 
 /** Lower-cased font family names an email asks for. */

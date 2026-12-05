@@ -19,6 +19,9 @@ class AutoLinks {
   final BuildSession session;
 
   final _anchorDeclarations = <dom.Element?, Map<String, String>>{};
+  final _joinedOrigins = Expando<dom.Node>();
+
+  dom.Node sourceNodeOf(dom.Text text) => _joinedOrigins[text] ?? text;
 
   /// Creates (and keeps for disposal) the recognizer of a link drawn as text.
   HtmlLinkRecognizer linkRecognizer(HtmlLinkTarget link) {
@@ -118,7 +121,9 @@ class AutoLinks {
             buffer.write(softBreak);
           }
         }
-        joined.add(dom.Text(buffer.toString())..parentNode = run.first.parent);
+        final text = dom.Text(buffer.toString())..parentNode = run.first.parent;
+        _joinedOrigins[text] = run.first;
+        joined.add(text);
       }
       run.clear();
     }
@@ -160,18 +165,20 @@ class AutoLinks {
       autoDetected: true,
     );
 
+    Color readable(Color color) => resolver.readableColor(
+      color,
+      parent,
+      fontSize: inherited.resolvedFontSize,
+      fontWeight: inherited.fontWeight,
+    );
     final cfg = session.config.autoLinkColor;
     if (cfg != null) {
-      return _withLinkLine(
-        base,
-        resolver.readableColor(cfg, parent),
-        TextDecoration.underline,
-      );
+      return _withLinkLine(base, readable(cfg), TextDecoration.underline);
     }
     if (inherited.pointerEventsNone ?? false) {
       return _withLinkLine(
         base,
-        resolver.readableColor(defaultBlue, parent),
+        readable(defaultBlue),
         TextDecoration.underline,
       );
     }
@@ -202,9 +209,7 @@ class AutoLinks {
       if (authorDecoration == TextDecoration.none && !hasColor) color = null;
     }
 
-    final resolved = color == null
-        ? base.color
-        : resolver.readableColor(color, parent);
+    final resolved = color == null ? base.color : readable(color);
     return _withLinkLine(base, resolved, decoration);
   }
 

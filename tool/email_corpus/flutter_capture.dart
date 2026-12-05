@@ -18,9 +18,11 @@ void runShard(String specPath) {
       jsonDecode(File(specPath).readAsStringSync()) as Map<String, dynamic>;
   final outDir = spec['outDir'] as String;
   final assetsDir = spec['assetsDir'] as String;
-  final assetIndex =
-      (jsonDecode(File('$assetsDir/index.json').readAsStringSync()) as Map)
-          .cast<String, dynamic>();
+  final assetFile = File('$assetsDir/index.json');
+  final assetIndex = assetFile.existsSync()
+      ? (jsonDecode(assetFile.readAsStringSync()) as Map)
+            .cast<String, dynamic>()
+      : <String, dynamic>{};
   final jobs = (spec['jobs'] as List).cast<Map<String, dynamic>>();
   final cfg = (spec['config'] as Map).cast<String, dynamic>();
   final writePng = spec['png'] as bool? ?? true;
@@ -61,9 +63,18 @@ class _HarnessImages extends HtmlImageResolver {
   final String assetsDir;
   final Map<String, dynamic> index;
   final providers = <String, MemoryImage>{};
-  final urlOf = Map<ImageProvider, String>.identity();
   final missing = <String>{};
+  final backgrounds = <HtmlImageRequest>{};
   static const _inline = DefaultHtmlImageResolver();
+
+  @override
+  HtmlImageResolution resolveRequest(HtmlImageRequest request) {
+    final resolution = resolve(request.src, request.attributes);
+    if (request.kind == HtmlImageKind.background && resolution.hasImage) {
+      backgrounds.add(request);
+    }
+    return resolution;
+  }
 
   @override
   HtmlImageResolution resolve(String src, Map<String, String> attributes) {
@@ -88,7 +99,6 @@ class _HarnessImages extends HtmlImageResolver {
     if (file == null) return null;
     final provider = MemoryImage(File('$assetsDir/$file').readAsBytesSync());
     providers[url] = provider;
-    urlOf[provider] = url;
     return provider;
   }
 }
@@ -182,8 +192,8 @@ Future<void> _captureJob(
       brightness: cfg['brightness'] == 'dark'
           ? Brightness.dark
           : Brightness.light,
-      enableTextSelection: false,
-      fitToWidth: false,
+      enableTextSelection: cfg['packageDefaults'] == true,
+      fitToWidth: cfg['fitToWidth'] == true,
       baseFontSize: (cfg['baseFontSize'] as num).toDouble(),
       defaultTableCellSpacing: (cfg['defaultTableCellSpacing'] as num)
           .toDouble(),
@@ -328,14 +338,27 @@ class _Dumper {
   final Map<String, ui.Image> decoded;
   final words = <Map<String, dynamic>>[];
   final imageBoxes = <Map<String, dynamic>>[];
-  double maxRight = 0;
+  double contentWidth = 0;
+  double boxWidth = 0;
+  int nextTextBlock = 0;
 
   Map<String, dynamic> dump() {
     _visit(root, null, 1);
     return {
       'words': words,
-      'images': imageBoxes,
-      'docWidth': maxRight,
+      'images': [
+        ...imageBoxes,
+        for (final request in images.backgrounds)
+          {
+            'src': request.src,
+            'bg': true,
+            'w': request.declaredWidth,
+            'h': request.declaredHeight,
+          },
+      ],
+      'contentWidth': contentWidth,
+      'boxWidth': boxWidth,
+      'docWidth': boxWidth,
       'docHeight': root.size.height,
     };
   }
@@ -364,10 +387,13 @@ class _Dumper {
         final bounds = _global(node, Offset.zero & node.size);
         clip = clip == null ? bounds : clip.intersect(bounds);
       }
-      final right = _global(node, Offset.zero & node.size).right;
-      if (right > maxRight && node is! RenderRepaintBoundary) {
-        // Only painted leaves count toward horizontal overflow.
-        if (node is RenderParagraph || node is RenderImage) maxRight = right;
+      if (node is RenderDecoratedBox ||
+          node is RenderPhysicalModel ||
+          node is RenderCustomPaint) {
+        final rect = _global(node, node.paintBounds);
+        if (_visible(rect, clip, opacity) && rect.right > boxWidth) {
+          boxWidth = rect.right;
+        }
       }
     }
     if (node is RenderParagraph) {
@@ -377,7 +403,6 @@ class _Dumper {
       return;
     }
     if (node is RenderImage) _image(node, clip, opacity);
-    if (node is RenderDecoratedBox) _decorationImage(node, clip, opacity);
     node.visitChildren((child) => _visit(child, clip, opacity));
   }
 
@@ -437,12 +462,32 @@ class _Dumper {
         : 'rgba(${c(color.r)}, ${c(color.g)}, ${c(color.b)}, ${color.a.toStringAsFixed(2)})';
   }
 
+  Iterable<(int, int)> _wordRanges(String plain) sync* {
+    final eastAsian = RegExp(
+      r'[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff\u{20000}-\u{323af}]',
+      unicode: true,
+    );
+    for (final word in RegExp(r'[^\s￼]+').allMatches(plain)) {
+      final text = word[0]!;
+      if (!eastAsian.hasMatch(text)) {
+        yield (word.start, word.end);
+        continue;
+      }
+      var start = word.start;
+      for (final cluster in text.characters) {
+        yield (start, start + cluster.length);
+        start += cluster.length;
+      }
+    }
+  }
+
   void _paragraph(RenderParagraph p, Rect? clip, double opacity) {
     final plain = p.text.toPlainText(
       includeSemanticsLabels: false,
       includePlaceholders: true,
     );
     final runs = _runs(p.text);
+    final block = nextTextBlock++;
     final children = <RenderObject>[];
     p.visitChildren(children.add);
     // Visit inline widgets (inline-blocks, images) at their text position so
@@ -461,12 +506,12 @@ class _Dumper {
       }
     }
 
-    for (final match in RegExp(r'[^\s￼]+').allMatches(plain)) {
-      flushPlaceholdersBefore(match.start);
-      final word = match.group(0)!.replaceAll('\u200b', '');
+    for (final (start, end) in _wordRanges(plain)) {
+      flushPlaceholdersBefore(start);
+      final word = plain.substring(start, end).replaceAll('\u200b', '');
       if (word.isEmpty) continue;
       final boxes = p.getBoxesForSelection(
-        TextSelection(baseOffset: match.start, extentOffset: match.end),
+        TextSelection(baseOffset: start, extentOffset: end),
       );
       if (boxes.isEmpty) continue;
       var local = boxes.first.toRect();
@@ -476,11 +521,12 @@ class _Dumper {
         tops.add(box.top.round());
       }
       final rect = _global(p, local);
-      final style = _styleAt(runs, match.start);
+      final style = _styleAt(runs, start);
       final fontSize = style.fontSize ?? 14;
       final color = style.color ?? style.foreground?.color;
       if (fontSize < 2 || (color != null && color.a == 0)) continue;
       if (!_visible(rect, clip, opacity)) continue;
+      if (rect.right > contentWidth) contentWidth = rect.right;
       words.add({
         't': word,
         'x': rect.left,
@@ -494,6 +540,7 @@ class _Dumper {
         'c': _color(color),
         'u': style.decoration?.contains(TextDecoration.underline) ?? false,
         'ff': [style.fontFamily, ...?style.fontFamilyFallback].join(','),
+        'b': block,
       });
     }
     flushPlaceholdersBefore(plain.length + 1);
@@ -514,6 +561,7 @@ class _Dumper {
     if (!node.hasSize) return;
     final rect = _global(node, Offset.zero & node.size);
     if (!_visible(rect, clip, opacity)) return;
+    if (rect.right > contentWidth) contentWidth = rect.right;
     imageBoxes.add({
       'src': _urlOfImage(node.image),
       'x': rect.left,
@@ -522,22 +570,6 @@ class _Dumper {
       'h': rect.height,
       'nw': node.image?.width,
       'nh': node.image?.height,
-    });
-  }
-
-  void _decorationImage(RenderDecoratedBox node, Rect? clip, double opacity) {
-    final decoration = node.decoration;
-    if (decoration is! BoxDecoration || decoration.image == null) return;
-    if (!node.hasSize) return;
-    final rect = _global(node, Offset.zero & node.size);
-    if (!_visible(rect, clip, opacity)) return;
-    imageBoxes.add({
-      'src': images.urlOf[decoration.image!.image],
-      'bg': true,
-      'x': rect.left,
-      'y': rect.top,
-      'w': rect.width,
-      'h': rect.height,
     });
   }
 }

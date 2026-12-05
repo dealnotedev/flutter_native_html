@@ -983,17 +983,22 @@ class RenderInlineBoxDecorations extends RenderProxyBox
   /// The rectangles [line] covers over the text line [rect] (the text's
   /// content area): the stroke, in exact px.
   @visibleForTesting
-  static Rect lineStroke(Rect rect, InlineDecorationLine line) {
+  static Rect lineStroke(
+    Rect rect,
+    InlineDecorationLine line, {
+    double? scaledFontSize,
+  }) {
+    final size = scaledFontSize ?? line.fontSize;
     final baseline = rect.top + rect.height * line.ascentShare;
     final double top;
     if (line.line == TextDecoration.underline) {
-      top = baseline + (line.offset ?? line.fontSize / 10);
+      top = baseline + (line.offset ?? size / 10);
     } else if (line.line == TextDecoration.overline) {
       // Above the content area, as Chrome draws a thick overline.
       top = rect.top - line.thickness;
     } else {
       // The strikeout sits about at half the x-height.
-      top = baseline - line.fontSize * 0.3 - line.thickness / 2;
+      top = baseline - size * 0.3 - line.thickness / 2;
     }
     return Rect.fromLTWH(rect.left, top, rect.width, line.thickness);
   }
@@ -1014,7 +1019,11 @@ class RenderInlineBoxDecorations extends RenderProxyBox
       if (line.thickness <= 0) continue;
       final paint = Paint()..color = line.color;
       for (final rect in rects) {
-        final stroke = lineStroke(rect, line).shift(origin);
+        final stroke = lineStroke(
+          rect,
+          line,
+          scaledFontSize: paragraph.textScaler.scale(line.fontSize),
+        ).shift(origin);
         switch (line.style) {
           case TextDecorationStyle.double:
             canvas

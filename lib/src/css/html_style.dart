@@ -498,6 +498,7 @@ class HtmlStyle {
     this.fontFamilies,
     this.fallbackFontFamily,
     this.appFontFamilyFallback,
+    this.registeredFontFamilies,
     this.fontVariantCaps,
     this.fontVariantNumeric,
     this.fontStretch,
@@ -585,6 +586,10 @@ class HtmlStyle {
   /// .fontFamilyFallback`), tried after the CSS families and
   /// [fallbackFontFamily]. Inherited.
   final List<String>? appFontFamilyFallback;
+
+  /// Per-message aliases of CSS font family names, keyed by lowercase name.
+  @internal
+  final Map<String, List<String>>? registeredFontFamilies;
 
   /// The computed `font-variant-caps` (also set by `font-variant` and the
   /// `font` shorthand), inherited. See [fontFeatures].
@@ -846,6 +851,7 @@ class HtmlStyle {
     fontFamilies: fontFamilies,
     fallbackFontFamily: fallbackFontFamily,
     appFontFamilyFallback: appFontFamilyFallback,
+    registeredFontFamilies: registeredFontFamilies,
     fontVariantCaps: fontVariantCaps,
     fontVariantNumeric: fontVariantNumeric,
     fontStretch: fontStretch,
@@ -972,6 +978,8 @@ class HtmlStyle {
       fallbackFontFamily: other.fallbackFontFamily ?? fallbackFontFamily,
       appFontFamilyFallback:
           other.appFontFamilyFallback ?? appFontFamilyFallback,
+      registeredFontFamilies:
+          other.registeredFontFamilies ?? registeredFontFamilies,
       fontVariantCaps: other.fontVariantCaps ?? fontVariantCaps,
       fontVariantNumeric: other.fontVariantNumeric ?? fontVariantNumeric,
       fontStretch: other.fontStretch ?? fontStretch,
@@ -1241,6 +1249,7 @@ class HtmlStyle {
     final appFallback = appFontFamilyFallback ?? const <String>[];
     return <String>{
       for (final family in familiesWithFallback) ...[
+        ...?registeredFontFamilies?[family.toLowerCase()],
         generics.contains(family.toLowerCase())
             ? generic(family.toLowerCase())
             : family,
@@ -1278,6 +1287,7 @@ final class _InheritedKey {
         s.fontStyle,
         s.fallbackFontFamily,
         s.appFontFamilyFallback?.join(','),
+        s.registeredFontFamilies,
         s.fontVariantCaps,
         s.fontVariantNumeric,
         s.fontStretch,

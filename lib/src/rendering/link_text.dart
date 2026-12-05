@@ -30,8 +30,9 @@ const int _maxLinkText = 4096;
 String htmlLinkText(
   dom.Element anchor,
   HtmlStyle anchorStyle,
-  HtmlStyle Function(dom.Element element, HtmlStyle parent) styleOf,
-) {
+  HtmlStyle Function(dom.Element element, HtmlStyle parent) styleOf, {
+  String? Function(dom.Element image)? imageName,
+}) {
   final out = StringBuffer();
   var space = false;
   void separate() => space = true;
@@ -73,12 +74,23 @@ String htmlLinkText(
     if (node is! dom.Element || depth > 256) return;
     final style = styleOf(node, parent);
     if (style.display == CssDisplay.none || _boxHidden(style)) return;
+    if (imageName != null && node.attributes['aria-hidden'] == 'true') return;
     final tag = node.localName;
     if (tag == 'br') {
       separate();
       return;
     }
-    if (tag == 'img') return;
+    if (tag == 'img') {
+      final name = style.visibilityHidden == true
+          ? null
+          : imageName?.call(node);
+      if (name != null) {
+        separate();
+        write(name);
+        separate();
+      }
+      return;
+    }
     final block = switch (style.display) {
       CssDisplay.block ||
       CssDisplay.flex ||

@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import '../../accessibility/paragraph_semantics.dart';
 import '../../css/html_style.dart';
 import '../html_build_result.dart';
 import '../../css/css_length.dart';
@@ -220,6 +221,10 @@ class ParagraphAssembler {
       textHeightBehavior: TextHeightBehavior(leadingDistribution: distribution),
       style: baseStyle,
     );
+    paragraph = HtmlParagraphSemantics.wrap(
+      wrapping?.text ?? source,
+      paragraph,
+    );
     // Text that `vertical-align` moves off the baseline is drawn shifted.
     if (spans.any(hasShiftedText)) {
       paragraph = ShiftedTextOverlay(child: paragraph);
@@ -302,7 +307,8 @@ class ParagraphAssembler {
     }
     // A paragraph of text with nowrap runs kept as boxes of text reads as
     // one line, the runs in place, as its text does in Chrome.
-    if (spans.any(_hasTextFragmentBox)) {
+    if (spans.any(_hasTextFragmentBox) &&
+        !HtmlParagraphSemantics.needsHtmlSemantics(source)) {
       final label = textFragmentLabel(spans);
       if (label != null) {
         paragraph = Semantics(

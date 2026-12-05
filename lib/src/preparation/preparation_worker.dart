@@ -51,6 +51,7 @@ final class PreparationRequest {
     this.linkDetector,
     this.mediaFeatures,
     this.documentDirection,
+    this.hasFontLoader = false,
     this.baseUri,
   });
 
@@ -112,6 +113,9 @@ final class PreparationRequest {
   /// See [baseFontSize].
   final TextDirection? documentDirection;
 
+  /// Whether the host opts into fonts, for analysis warnings only.
+  final bool hasFontLoader;
+
   /// See [baseFontSize].
   final Uri? baseUri;
 
@@ -132,6 +136,7 @@ final class PreparationRequest {
     linkDetector: linkDetector,
     mediaFeatures: mediaFeatures,
     documentDirection: documentDirection,
+    fontLoader: hasFontLoader ? (_) async => null : null,
     baseUri: baseUri,
   );
 }

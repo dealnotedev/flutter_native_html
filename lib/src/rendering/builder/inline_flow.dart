@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../../accessibility/document_order.dart';
 import '../../analysis/html_message_sections.dart' show indexOfChildNode;
 import '../../config/html_render_config.dart';
 import '../../css/css_background_values.dart' show CssBoxShadow;
@@ -109,6 +110,7 @@ class InlineFlow {
         wrapping,
         link,
         link == null ? null : links.linkRecognizer(link),
+        locale: inherited.locale,
         caps: inherited.fontVariantCaps,
         keepAll: inherited.wordBreak == CssWordBreak.keepAll,
         hidden: hidden,
@@ -173,7 +175,11 @@ class InlineFlow {
         results.add(run(transformed(text.substring(last, link.start)), style));
       }
       final visible = text.substring(link.start, link.end);
-      final target = _autoLinkTarget(config, url, visible, link.kind);
+      final origin = node == null ? null : links.sourceNodeOf(node);
+      final order = origin == null
+          ? null
+          : session.documentOrder(origin).position(origin, link.start);
+      final target = _autoLinkTarget(config, url, visible, link.kind, order);
       results.add(run(transformed(visible), linkStyle, target));
       last = link.end;
     }
@@ -319,6 +325,7 @@ class InlineFlow {
     TextWrapping? wrapping,
     HtmlLinkTarget? link,
     HtmlLinkRecognizer? recognizer, {
+    Locale? locale,
     CssFontVariantCaps? caps,
     bool keepAll = false,
     bool hidden = false,
@@ -338,6 +345,7 @@ class InlineFlow {
           wrapping: wrapping,
           text: text,
           style: style,
+          locale: locale,
           recognizer: recognizer,
           mouseCursor: cursor,
           onEnter: hover?.onEnter,
@@ -350,6 +358,7 @@ class InlineFlow {
           wrapping: wrapping,
           text: text,
           style: style,
+          locale: locale,
           recognizer: recognizer,
           mouseCursor: cursor,
           onEnter: hover?.onEnter,
@@ -360,6 +369,7 @@ class InlineFlow {
           ? TextSpan(
               text: text,
               style: style,
+              locale: locale,
               recognizer: recognizer,
               mouseCursor: cursor,
               onEnter: hover?.onEnter,
@@ -370,6 +380,7 @@ class InlineFlow {
               wrapping: wrapping,
               text: text,
               style: style,
+              locale: locale,
               recognizer: recognizer,
               mouseCursor: cursor,
               onEnter: hover?.onEnter,
@@ -408,6 +419,7 @@ class InlineFlow {
     String url,
     String visible,
     HtmlDetectedLinkKind kind,
+    HtmlDocumentPosition? order,
   ) => HtmlLinkTarget.maybeCreate(
     config,
     () => HtmlLinkInfo.fromHref(
@@ -416,6 +428,7 @@ class InlineFlow {
       isAutoDetected: true,
       attributes: {'href': url, 'data-auto-link': kind.name},
     ),
+    order: order,
   );
 
   /// A `display:inline` element without a handler, or one whose handler
@@ -927,6 +940,10 @@ class InlineFlow {
   /// therefore sits 3.5px below its baseline-aligned position where Chrome
   /// puts it 2.4px below (Ahem), and a 12px middle-aligned span is raised
   /// 0.5px where Chrome raises it 1.6px.
+  TextScaler get _textScaler =>
+      MediaQuery.maybeTextScalerOf(session.buildContext) ??
+      TextScaler.noScaling;
+
   double? _parentTextShift(HtmlStyle style, dom.Element element) {
     final value = style.verticalAlign;
     if (value != 'text-top' && value != 'middle' && value != 'text-bottom') {
@@ -939,7 +956,10 @@ class InlineFlow {
     }
     final text = paragraphBaseStyle(style);
     // The element's inline box: zero high at font size 0.
-    final box = fontSize <= 0 ? (ascent: 0.0, descent: 0.0) : lineMetrics(text);
+    final scaler = _textScaler;
+    final box = fontSize <= 0
+        ? (ascent: 0.0, descent: 0.0)
+        : lineMetrics(text, scaler);
     // The parent's text: the content area of the same font (font families
     // are inherited) at the parent's size.
     final parent = lineMetrics(
@@ -951,6 +971,7 @@ class InlineFlow {
         fontWeight: text.fontWeight,
         fontStyle: text.fontStyle,
       ),
+      scaler,
     );
     final shift = switch (value) {
       'text-top' => parent.ascent - box.ascent,
@@ -1015,10 +1036,12 @@ class InlineFlow {
     double? multiple(double size) => style.lineHeightPx != null
         ? style.lineHeightPx! / size
         : style.lineHeight;
-    final box = lineMetrics(text);
-    final glyphs = lineMetrics(font(fontSize));
+    final scaler = _textScaler;
+    final box = lineMetrics(text, scaler);
+    final glyphs = lineMetrics(font(fontSize), scaler);
     final strut = lineMetrics(
       font(parentFontSize, height: multiple(parentFontSize)),
+      scaler,
     );
     // Chrome's line: the strut and the shifted box.
     final chrome =
@@ -1048,7 +1071,8 @@ class InlineFlow {
       }
       e = high;
     }
-    final height = (glyphs.ascent + glyphs.descent + 2 * e) / fontSize;
+    final height =
+        (glyphs.ascent + glyphs.descent + 2 * e) / scaler.scale(fontSize);
     return height.isFinite ? math.max(0.01, height) : null;
   }
 
@@ -1426,6 +1450,7 @@ class InlineFlow {
                   style,
                   parentFontSize: session.resolver.parentFontSizeOf(element),
                   rootFontSize: session.rootStyle.resolvedFontSize,
+                  textScaler: _textScaler,
                 ) ??
                 0,
       clipsOverflow: clipsInlineOverflow(style),
@@ -1452,7 +1477,7 @@ class InlineFlow {
     return edge(style.padding?.bottom) +
         border +
         edge(style.margin?.bottom) +
-        fontDescent(style);
+        fontDescent(style, _textScaler);
   }
 
   /// Combines an element's children into a single [InlineSpan]. Returns `null`

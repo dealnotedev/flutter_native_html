@@ -4,12 +4,15 @@ import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
 import '../analysis/html_render_report.dart';
+import '../fonts/html_font_loader.dart';
 import '../parsing/html_content_limit.dart';
 import '../parsing/html_sanitizer.dart';
 import '../rendering/element_handler.dart';
 import '../rendering/html_link_info.dart';
 import '../rendering/link_detector.dart';
+import 'html_accessibility_config.dart';
 import 'html_color_transform.dart';
+import 'html_email_localizations.dart';
 import 'html_image_info.dart';
 import 'html_image_loading.dart';
 import 'html_memory_budget.dart';
@@ -176,7 +179,9 @@ enum HtmlOverflowStrategy {
   /// lets drag (touch, stylus and trackpad by default; a mouse drag still
   /// selects text) and with horizontal wheel or trackpad scrolling. When a
   /// block scroller reaches its edge, the drag does not continue into the
-  /// pinch-zoom pan or a host pager. Selection, copying, links and
+  /// pinch-zoom pan or a host pager once a drag is underway. A new drag
+  /// toward an edge goes to the zoom pan or a host pager if it can move.
+  /// Selection, copying, links and
   /// `HtmlEmailController.find` (which scrolls a match into view) work
   /// inside block scrollers.
   ///
@@ -187,9 +192,10 @@ enum HtmlOverflowStrategy {
 
 /// Pinch-to-zoom of the message body (see [HtmlRenderConfig.zoom]).
 ///
-/// The zoom is visual: the email keeps its layout and is scaled around the
-/// fingers, as mail apps do. Its reported height grows with the scale, so the
-/// host's vertical scroll view keeps scrolling it with one finger.
+/// Zoom scales the existing layout for every input method. To reflow text
+/// while enlarging it, set [MediaQueryData.textScaler] around the view.
+/// The reported height grows with the scale, so a host vertical scroll view
+/// keeps scrolling the message with one finger.
 @immutable
 class HtmlZoomConfig {
   /// Creates a zoom configuration. [minScale] must be positive and at most
@@ -198,6 +204,12 @@ class HtmlZoomConfig {
     this.minScale = 1.0,
     this.maxScale = 3.0,
     this.doubleTapScale = 2.0,
+    this.smartDoubleTap = true,
+    this.wheelZoom = true,
+    this.keyboardZoom = true,
+    this.zoomLevels = defaultZoomLevels,
+    this.animationDuration = const Duration(milliseconds: 250),
+    this.semanticsLabel,
   }) : assert(minScale > 0 && minScale <= maxScale),
        assert(maxScale < double.infinity),
        assert(
@@ -217,15 +229,103 @@ class HtmlZoomConfig {
   /// and stylus input only, so a mouse double-click keeps selecting words.
   final double? doubleTapScale;
 
+  /// Fits the tapped block when its width makes it a useful zoom target.
+  final bool smartDoubleTap;
+
+  /// Enables Ctrl+wheel and pointer scale signals. Trackpad pinch events
+  /// still zoom, just like touch pinch events.
+  final bool wheelZoom;
+
+  /// Enables Ctrl/Cmd with +, − and 0 while focus is inside the message.
+  /// Host shortcuts can dispatch `HtmlZoomIntent` independently.
+  final bool keyboardZoom;
+
+  /// Stops for keyboard, accessibility and controller zoom steps. Stops
+  /// outside the scale bounds are ignored, and the bounds are always stops.
+  final List<double> zoomLevels;
+
+  /// The default animation duration for double taps and zoom steps.
+  final Duration animationDuration;
+
+  /// Label for the screen reader zoom control, or null to omit the control.
+  final String? semanticsLabel;
+
+  /// Browser-style zoom stops before filtering by the configured bounds.
+  static const List<double> defaultZoomLevels = [
+    0.25,
+    0.33,
+    0.5,
+    0.67,
+    0.75,
+    0.8,
+    0.9,
+    1.0,
+    1.1,
+    1.25,
+    1.5,
+    1.75,
+    2.0,
+    2.5,
+    3.0,
+    4.0,
+    5.0,
+  ];
+
+  /// Copies this configuration with the supplied overrides. Use
+  /// [clearDoubleTapScale] or [clearSemanticsLabel] to clear an optional value.
+  HtmlZoomConfig copyWith({
+    double? minScale,
+    double? maxScale,
+    double? doubleTapScale,
+    bool clearDoubleTapScale = false,
+    bool? smartDoubleTap,
+    bool? wheelZoom,
+    bool? keyboardZoom,
+    List<double>? zoomLevels,
+    Duration? animationDuration,
+    String? semanticsLabel,
+    bool clearSemanticsLabel = false,
+  }) => HtmlZoomConfig(
+    minScale: minScale ?? this.minScale,
+    maxScale: maxScale ?? this.maxScale,
+    doubleTapScale: clearDoubleTapScale
+        ? null
+        : doubleTapScale ?? this.doubleTapScale,
+    smartDoubleTap: smartDoubleTap ?? this.smartDoubleTap,
+    wheelZoom: wheelZoom ?? this.wheelZoom,
+    keyboardZoom: keyboardZoom ?? this.keyboardZoom,
+    zoomLevels: zoomLevels ?? this.zoomLevels,
+    animationDuration: animationDuration ?? this.animationDuration,
+    semanticsLabel: clearSemanticsLabel
+        ? null
+        : semanticsLabel ?? this.semanticsLabel,
+  );
+
   @override
   bool operator ==(Object other) =>
       other is HtmlZoomConfig &&
       other.minScale == minScale &&
       other.maxScale == maxScale &&
-      other.doubleTapScale == doubleTapScale;
+      other.doubleTapScale == doubleTapScale &&
+      other.smartDoubleTap == smartDoubleTap &&
+      other.wheelZoom == wheelZoom &&
+      other.keyboardZoom == keyboardZoom &&
+      listEquals(other.zoomLevels, zoomLevels) &&
+      other.animationDuration == animationDuration &&
+      other.semanticsLabel == semanticsLabel;
 
   @override
-  int get hashCode => Object.hash(minScale, maxScale, doubleTapScale);
+  int get hashCode => Object.hash(
+    minScale,
+    maxScale,
+    doubleTapScale,
+    smartDoubleTap,
+    wheelZoom,
+    keyboardZoom,
+    Object.hashAll(zoomLevels),
+    animationDuration,
+    semanticsLabel,
+  );
 }
 
 /// Text selection of the message body (see [HtmlRenderConfig.selection]).
@@ -291,7 +391,7 @@ class HtmlSelectionConfig {
 /// [onImageLongPress], [onImageSecondaryTap], [onImageError],
 /// [onImageReport], [blockedImageInfoBuilder], [imageErrorBuilder],
 /// [imageLoadingBuilder], [svgBuilder], [onColorDecision],
-/// [onError], [onRenderReport], [onContentSizeChanged], [errorBuilder],
+/// [fontLoader], [onError], [onRenderReport], [onContentSizeChanged], [errorBuilder],
 /// [contentLimitBuilder], the selection callbacks and the deprecated
 /// [onLinkTap], [onImageTap] and [blockedImageBuilder]) are compared by
 /// presence only, so a new closure never rebuilds the message: the view
@@ -307,12 +407,15 @@ class HtmlRenderConfig {
   /// policy: remote images blocked, links reported through [links].
   const HtmlRenderConfig({
     this.imageResolver = const DefaultHtmlImageResolver(),
+    this.fontLoader,
     this.pauseOffscreenImageAnimations = true,
     this.sanitizer = const HtmlSanitizer(),
     this.handlers = const [],
     this.links,
     @Deprecated('Use links: HtmlLinkCallbacks(onTap: ...) instead.')
     this.onLinkTap,
+    this.accessibility = const HtmlAccessibilityConfig(),
+    this.localizations,
     this.linkHitArea = HtmlLinkHitArea.borderBox,
     this.followFragmentLinks = true,
     this.baseUri,
@@ -386,7 +489,7 @@ class HtmlRenderConfig {
     this.onContentSizeChanged,
     this.errorBuilder,
     this.contentLimitBuilder,
-    this.contentLimitMessage = 'Email content is too large to render.',
+    this.contentLimitMessage = defaultContentLimitMessage,
   }) : maxImageHeight = maxImageHeight ?? imageMaxHeight,
        overflow = fitToWidth ? HtmlOverflowStrategy.fitToWidth : overflow,
        assert(
@@ -441,6 +544,13 @@ class HtmlRenderConfig {
   /// Resolves `<img src>` to an image (or blocks it). Defaults to the
   /// privacy-first resolver that suppresses remote images.
   final HtmlImageResolver imageResolver;
+
+  /// Loads CSS `@font-face` sources, or null to keep installed fonts only.
+  /// Remote sources require the same consent and policy as remote images.
+  /// Font parsing adds an attack surface. Opt in per trusted account or
+  /// sender, and use [HtmlFontRequest.loadWithPolicy] to load bounded bytes.
+  /// Flutter selects weight and style from the font file itself.
+  final HtmlFontLoader? fontLoader;
 
   /// In native scroll views, pause images outside the viewport and isolate
   /// visible animation frames from the rest of the document's paint work.
@@ -968,6 +1078,7 @@ class HtmlRenderConfig {
   /// Enables pinch-to-zoom (and double-tap zoom) of the message body. Null,
   /// the default, leaves the view unzoomable. Read or reset the zoom with
   /// [HtmlEmailView.zoomController].
+  /// Message viewport tags and CSS never restrict the host's zoom settings.
   final HtmlZoomConfig? zoom;
 
   /// Folds quoted history (and optionally forwarded messages and
@@ -1049,9 +1160,21 @@ class HtmlRenderConfig {
   /// allows).
   final HtmlContentLimitBuilder? contentLimitBuilder;
 
-  /// The default notice for a message rejected by a parsing limit. Localize
-  /// it, or supply [contentLimitBuilder] for a custom widget.
+  /// The built-in content limit notice.
+  static const defaultContentLimitMessage =
+      'Email content is too large to render.';
+
+  /// The notice for a message rejected by a parsing limit. The English
+  /// default follows [localizations]. Supply [contentLimitBuilder] for a
+  /// custom widget.
   final String contentLimitMessage;
+
+  /// Platform-aware accessibility settings for the rendered message.
+  final HtmlAccessibilityConfig accessibility;
+
+  /// Message-specific translations. Null uses the ambient Flutter delegate
+  /// or the built-in English strings.
+  final HtmlEmailLocalizations? localizations;
 
   /// The text selection settings in effect: [selection], or one derived from
   /// [enableTextSelection].
@@ -1068,6 +1191,8 @@ class HtmlRenderConfig {
   /// set the matching `clear…` flag to reset it to null.
   HtmlRenderConfig copyWith({
     HtmlImageResolver? imageResolver,
+    HtmlFontLoader? fontLoader,
+    bool clearFontLoader = false,
     bool? pauseOffscreenImageAnimations,
     HtmlSanitizer? sanitizer,
     List<HtmlElementHandler>? handlers,
@@ -1179,6 +1304,9 @@ class HtmlRenderConfig {
     HtmlContentLimitBuilder? contentLimitBuilder,
     bool clearContentLimitBuilder = false,
     String? contentLimitMessage,
+    HtmlAccessibilityConfig? accessibility,
+    HtmlEmailLocalizations? localizations,
+    bool clearLocalizations = false,
   }) {
     T? pick<T>(T? value, T? current, bool clear) =>
         clear ? null : (value ?? current);
@@ -1192,6 +1320,7 @@ class HtmlRenderConfig {
     }
     return HtmlRenderConfig(
       imageResolver: imageResolver ?? this.imageResolver,
+      fontLoader: pick(fontLoader, this.fontLoader, clearFontLoader),
       pauseOffscreenImageAnimations:
           pauseOffscreenImageAnimations ?? this.pauseOffscreenImageAnimations,
       sanitizer: sanitizer ?? this.sanitizer,
@@ -1353,6 +1482,10 @@ class HtmlRenderConfig {
         clearContentLimitBuilder,
       ),
       contentLimitMessage: contentLimitMessage ?? this.contentLimitMessage,
+      accessibility: accessibility ?? this.accessibility,
+      localizations: clearLocalizations
+          ? null
+          : localizations ?? this.localizations,
     );
   }
 
@@ -1379,6 +1512,7 @@ class HtmlRenderConfig {
     if (identical(this, other)) return true;
     return other is HtmlRenderConfig &&
         other.imageResolver == imageResolver &&
+        (other.fontLoader == null) == (fontLoader == null) &&
         other.pauseOffscreenImageAnimations == pauseOffscreenImageAnimations &&
         other.sanitizer == sanitizer &&
         listEquals(other.handlers, handlers) &&
@@ -1452,12 +1586,15 @@ class HtmlRenderConfig {
             (onContentSizeChanged == null) &&
         (other.errorBuilder == null) == (errorBuilder == null) &&
         (other.contentLimitBuilder == null) == (contentLimitBuilder == null) &&
-        other.contentLimitMessage == contentLimitMessage;
+        other.contentLimitMessage == contentLimitMessage &&
+        other.accessibility == accessibility &&
+        other.localizations == localizations;
   }
 
   @override
   int get hashCode => Object.hashAll([
     imageResolver,
+    fontLoader == null,
     pauseOffscreenImageAnimations,
     sanitizer,
     Object.hashAll(handlers),
@@ -1531,5 +1668,7 @@ class HtmlRenderConfig {
     errorBuilder == null,
     contentLimitBuilder == null,
     contentLimitMessage,
+    accessibility,
+    localizations,
   ]);
 }

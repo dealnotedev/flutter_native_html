@@ -12,6 +12,9 @@
 build/
 coverage/
 tool/
+packages/
+# This loopback transport test embeds a synthetic TLS key.
+/test/remote_image_transport_test.dart
 *.iml
 /android/
 /ios/

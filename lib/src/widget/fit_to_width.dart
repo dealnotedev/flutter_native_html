@@ -24,6 +24,7 @@ class FitToWidth extends SingleChildRenderObjectWidget {
     super.key,
     required this.declaredWidthHint,
     this.minScale = 0.5,
+    this.textScaleFactor = 1,
     this.scaleDown = true,
     this.viewportWidth,
     this.onLayout,
@@ -36,6 +37,9 @@ class FitToWidth extends SingleChildRenderObjectWidget {
   /// smaller scale, the child is re-laid out at `viewport / minScale` so its
   /// painted extent still fits instead of becoming unreachable overflow.
   final double minScale;
+
+  /// The reader's text magnification at the message's base font size.
+  final double textScaleFactor;
 
   /// Whether oversized content is scaled down (fit to width) or laid out at
   /// its natural width for horizontal panning.
@@ -52,6 +56,7 @@ class FitToWidth extends SingleChildRenderObjectWidget {
   @override
   RenderObject createRenderObject(BuildContext context) =>
       RenderFitToWidth(declaredWidthHint, minScale, scaleDown, viewportWidth)
+        ..textScaleFactor = textScaleFactor
         ..onLayout = onLayout;
 
   @override
@@ -59,6 +64,7 @@ class FitToWidth extends SingleChildRenderObjectWidget {
     renderObject
       ..declaredWidthHint = declaredWidthHint
       ..minScale = minScale
+      ..textScaleFactor = textScaleFactor
       ..scaleDown = scaleDown
       ..viewportWidth = viewportWidth
       ..onLayout = onLayout;
@@ -89,6 +95,13 @@ class RenderFitToWidth extends RenderProxyBox {
   set minScale(double value) {
     if (value == _minScale) return;
     _minScale = value;
+    markNeedsLayout();
+  }
+
+  double _textScaleFactor = 1;
+  set textScaleFactor(double value) {
+    if (value == _textScaleFactor) return;
+    _textScaleFactor = value;
     markNeedsLayout();
   }
 
@@ -158,6 +171,17 @@ class RenderFitToWidth extends RenderProxyBox {
       ? constraints.maxWidth
       : _viewportWidth!;
 
+  double _minimumScaleFor(double available) =>
+      _textScaleFactor <= 1 || !available.isFinite || available <= 0
+      ? _minScale
+      : math.max(
+          _minScale,
+          math.min(
+            _minScale * _textScaleFactor,
+            available / math.max(_declaredWidthHint, available),
+          ),
+        );
+
   ({double width, double scale}) _fit(RenderBox child, double available) {
     if (!available.isFinite) return (width: available, scale: 1);
     final required = _requiredWidth(child);
@@ -166,8 +190,9 @@ class RenderFitToWidth extends RenderProxyBox {
     }
     if (required <= available + 0.5) return (width: available, scale: 1);
     final scale = available / required;
-    return scale < _minScale
-        ? (width: available / _minScale, scale: _minScale)
+    final floor = _minimumScaleFor(available);
+    return scale < floor
+        ? (width: available / floor, scale: floor)
         : (width: required, scale: scale);
   }
 
@@ -249,7 +274,10 @@ class RenderFitToWidth extends RenderProxyBox {
       final painted = _paintedRight(child);
       final extent = math.max(painted, child.size.width);
       if (extent * _scale > available + 0.5) {
-        _scale = math.max(_minScale, math.min(_scale, available / extent));
+        _scale = math.max(
+          _minimumScaleFor(available),
+          math.min(_scale, available / extent),
+        );
       }
       if (_scale < 1 && extent > natural) natural = extent;
     }

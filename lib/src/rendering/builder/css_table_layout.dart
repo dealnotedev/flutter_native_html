@@ -4,6 +4,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../../accessibility/aria.dart';
+import '../../accessibility/document_order.dart';
 import '../../config/html_render_config.dart';
 import '../../css/bidi_direction.dart';
 import '../../css/css_length.dart';
@@ -338,8 +340,9 @@ class CssTableLayout {
       _collectTable(table, ctx, model);
     }
     final rows = [...model.headers, ...model.bodies, ...model.footers];
-    final captionsTop = <Widget>[];
-    final captionsBottom = <Widget>[];
+    dom.Element? tableNamingCaption;
+    final captionsTop = <(dom.Element, Widget)>[];
+    final captionsBottom = <(dom.Element, Widget)>[];
     for (final caption in model.captions) {
       final captionCtx = _context(caption, ctx);
       final side = _captionSide(caption);
@@ -361,14 +364,22 @@ class CssTableLayout {
             ],
         captionCtx.style,
       );
-      (side == 'bottom' ? captionsBottom : captionsTop).add(built);
+      (side == 'bottom' ? captionsBottom : captionsTop).add((caption, built));
     }
+    Widget captionWidget((dom.Element, Widget) caption) =>
+        identical(caption.$1, tableNamingCaption)
+        ? ExcludeSemantics(child: caption.$2)
+        : caption.$2;
     Widget withCaptions(Widget grid) =>
         captionsTop.isEmpty && captionsBottom.isEmpty
         ? grid
         : CssTableWithCaptions(
             top: captionsTop.length,
-            children: [...captionsTop, grid, ...captionsBottom],
+            children: [
+              ...captionsTop.map(captionWidget),
+              grid,
+              ...captionsBottom.map(captionWidget),
+            ],
           );
     if (rows.isEmpty) {
       return CssTableGridResult(
@@ -493,6 +504,17 @@ class CssTableLayout {
               )
               .hasTable,
         );
+    final ariaName = dataTable
+        ? HtmlAria.of(table).name(session.documentOrder(table))
+        : null;
+    tableNamingCaption = dataTable && ariaName == null
+        ? model.captions
+              .where((caption) => caption.text.trim().isNotEmpty)
+              .firstOrNull
+        : null;
+    final semanticsLabel =
+        ariaName ??
+        tableNamingCaption?.text.replaceAll(RegExp(r'\s+'), ' ').trim();
     final sizing = _sizing(
       ctx,
       html: html,
@@ -550,6 +572,8 @@ class CssTableLayout {
       textDirection: direction,
       collapsedBorders: borderGrid,
       semantics: dataTable ? CssTableSemantics.data : CssTableSemantics.layout,
+      semanticsLabel: semanticsLabel,
+      semanticsHint: table.attributes['summary']?.trim(),
       // An HTML table whose cells a stylesheet all turned into blocks or
       // inline-blocks is one column of anonymous cells: it fills its width
       // (where the inline-blocks wrap) without asking their content for
@@ -568,6 +592,16 @@ class CssTableLayout {
       children: children,
     );
     return CssTableGridResult(widget: withCaptions(grid), collapsed: collapse);
+  }
+
+  static bool _isColumnHeader(dom.Element cell, _TableRow row) {
+    if (cell.localName != 'th') return false;
+    final scope = cell.attributes['scope']?.trim().toLowerCase();
+    if (scope == 'row' || scope == 'rowgroup') return false;
+    return scope == 'col' ||
+        scope == 'colgroup' ||
+        row.kind == _GroupKind.header ||
+        row.onlyHeaderCells;
   }
 
   HtmlRenderContext _context(dom.Element element, HtmlRenderContext parent) =>
@@ -1131,7 +1165,7 @@ class CssTableLayout {
       decorated = Padding(padding: collapsedInsets, child: decorated);
     }
     decorated = wrapCellLink(decorated, element, ctx);
-    final header = element.localName == 'th';
+    final header = _isColumnHeader(element, placed.tableRow);
     final facts = session.facts.of(element, style);
     if (dataTable ||
         facts.hasVisibleText ||
@@ -1149,6 +1183,12 @@ class CssTableLayout {
             : null,
         child: decorated,
       );
+      if (dataTable) {
+        decorated = Semantics(
+          tagForChildren: HtmlTableCellSemanticsTag(placed.row, placed.column),
+          child: decorated,
+        );
+      }
     }
     final images = _imageSizing(element, ctx);
     final maxWidthPx = _px(style.maxWidth, style);
@@ -1406,6 +1446,8 @@ class CssTableLayout {
       link.attributes['href']!,
       link.text,
       attributesOf(link),
+      session.documentOrder(link).position(link),
+      HtmlAria.of(link).name(session.documentOrder(link)),
     );
     if (target == null) return child;
     return HtmlLinkBox(
@@ -1423,10 +1465,17 @@ class CssTableLayout {
     String href,
     String text,
     Map<String, String> attributes,
-  ) => HtmlLinkTarget.maybeCreate(
-    config,
-    () => scope.describe(href, text: text, attributes: attributes),
-  );
+    HtmlDocumentPosition? order,
+    String? ariaName,
+  ) {
+    final info = scope.describe(href, text: text, attributes: attributes);
+    return HtmlLinkTarget.maybeCreate(
+      config,
+      () => info,
+      order: order,
+      semantics: htmlLinkName(info, ariaName: ariaName),
+    );
+  }
 
   // --- Collapsed borders ---
 
@@ -1627,6 +1676,9 @@ class _TableRow {
 
   final _GroupKind kind;
   final cells = <_TableCell>[];
+  late final bool onlyHeaderCells = cells.every(
+    (entry) => entry.element?.localName == 'th',
+  );
   int groupEnd = 0;
 
   /// Whether an anonymous cell of the row holds a cell a stylesheet made a

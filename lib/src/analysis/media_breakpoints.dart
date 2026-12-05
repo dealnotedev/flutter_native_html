@@ -19,26 +19,43 @@ class HtmlMediaBreakpoints {
   factory HtmlMediaBreakpoints.of(
     CssStylesheet stylesheet, {
     CssStylesheet? userSheet,
+    bool includeFontFaces = false,
   }) {
-    final document = _cache[stylesheet] ??= _ofSheet(stylesheet);
-    if (userSheet == null || userSheet.mediaDependencies == 0) return document;
-    final user = _cache[userSheet] ??= _ofSheet(userSheet);
+    final cache = includeFontFaces ? _fontCache : _cache;
+    final pairs = includeFontFaces ? _fontPaired : _paired;
+    final document = cache[stylesheet] ??= _ofSheet(
+      stylesheet,
+      includeFontFaces,
+    );
+    if (userSheet == null) return document;
+    final user = cache[userSheet] ??= _ofSheet(userSheet, includeFontFaces);
+    if (user.isEmpty) return document;
     if (document.isEmpty) return user;
-    final merged = _paired[stylesheet] ??= Expando<HtmlMediaBreakpoints>();
+    final merged = pairs[stylesheet] ??= Expando<HtmlMediaBreakpoints>();
     return merged[userSheet] ??= HtmlMediaBreakpoints._([
       ...document._queries,
       ...user._queries,
     ], document.dependencies | user.dependencies);
   }
 
-  static HtmlMediaBreakpoints _ofSheet(CssStylesheet sheet) =>
-      HtmlMediaBreakpoints._([
-        for (final query in sheet.mediaQueries)
-          if (query.dependencies != 0) query,
-      ], sheet.mediaDependencies);
+  static HtmlMediaBreakpoints _ofSheet(CssStylesheet sheet, bool fonts) {
+    final queries = [
+      for (final query in sheet.mediaQueries)
+        if (query.dependencies != 0) query,
+      if (fonts)
+        for (final face in sheet.fontFaces)
+          if (face.media case final media? when media.dependencies != 0) media,
+    ];
+    return HtmlMediaBreakpoints._(
+      queries,
+      queries.fold(0, (bits, query) => bits | query.dependencies),
+    );
+  }
 
   static final _cache = Expando<HtmlMediaBreakpoints>('HtmlMediaBreakpoints');
   static final _paired = Expando<Expando<HtmlMediaBreakpoints>>();
+  static final _fontCache = Expando<HtmlMediaBreakpoints>();
+  static final _fontPaired = Expando<Expando<HtmlMediaBreakpoints>>();
 
   final List<CssMediaQuery> _queries;
 

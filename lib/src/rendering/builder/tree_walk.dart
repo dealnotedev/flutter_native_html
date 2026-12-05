@@ -182,7 +182,12 @@ class TreeWalk {
         if (style.display == CssDisplay.contents) {
           // No box: the children take its place in this run.
           flushAnonymousCells();
-          final built = buildContents(node, style);
+          final ctx = session.contexts.withStyle(node, style);
+          final built = session.accessibility.build(
+            node,
+            ctx,
+            () => buildContents(node, style),
+          );
           session.floats.noteFloats(built);
           results.addAll(built);
           continue;
@@ -244,7 +249,11 @@ class TreeWalk {
       );
       // Fragment targets record what they were rendered as.
       final fragments = session.fragmentTargets?..enter(node);
-      final built = buildElement(node, ctx);
+      final built = session.accessibility.build(
+        node,
+        ctx,
+        () => buildElement(node, ctx),
+      );
       fragments?.built(node, built);
       // HtmlOverflowStrategy.scrollableBlocks: wide blocks scroll alone.
       if (session.scrollableBlocks) {

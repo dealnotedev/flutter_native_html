@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { captureJobs, captureKey, fingerprintFiles, jobKey, runDir, writeJson } from './common.mjs';
+import './test_support.mjs';
+import { captureJobs, captureKey, fingerprintFiles, jobKey, writeJson } from './common.mjs';
 
 function tempDirectory(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'email-capture-'));
@@ -43,17 +44,14 @@ test('a manifest records all widths and rejects duplicate input ids', (t) => {
 });
 
 test('delta exits with an error for a regression or a missing capture', (t) => {
-  const root = runDir('');
-  fs.mkdirSync(root, { recursive: true });
-  const dir = fs.mkdtempSync(path.join(root, 'test-delta-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const old = path.join(dir, 'old');
-  const next = path.join(dir, 'next');
+  const store = tempDirectory(t);
+  const old = path.join(store, 'runs', 'old');
+  const next = path.join(store, 'runs', 'next');
   const compare = () => spawnSync(process.execPath, [
     fileURLToPath(new URL('./delta.mjs', import.meta.url)),
-    path.relative(runDir(''), old),
-    path.relative(runDir(''), next),
-  ], { encoding: 'utf8' });
+    'old',
+    'next',
+  ], { encoding: 'utf8', env: { ...process.env, EMAIL_CORPUS_STORE: store } });
   const oldResults = [{ key: 'a', score: 0 }, { key: 'b', score: 0 }];
   writeJson(path.join(old, 'results.json'), { results: oldResults });
   writeJson(path.join(next, 'results.json'), { results: oldResults });

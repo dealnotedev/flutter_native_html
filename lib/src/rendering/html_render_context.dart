@@ -3,6 +3,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../accessibility/aria.dart';
+import '../accessibility/document_order.dart';
 import '../config/html_image_resolver.dart';
 import '../config/html_render_config.dart';
 import '../css/html_style.dart';
@@ -292,10 +294,51 @@ class HtmlRenderContext {
 
   /// Static so that the description closure, kept while the link is on
   /// screen, captures only [link].
-  static HtmlLinkTarget? _linkTarget(
+  HtmlLinkTarget? _linkTarget(
+    HtmlRenderConfig config,
+    HtmlLinkInfo link, {
+    HtmlDocumentPosition? order,
+    HtmlLinkSemantics? semantics,
+  }) {
+    final node = element;
+    return _newLinkTarget(
+      config,
+      link,
+      order ??
+          (node == null
+              ? null
+              : builder.session.documentOrder(node).position(node)),
+      semantics,
+    );
+  }
+
+  static HtmlLinkTarget? _newLinkTarget(
     HtmlRenderConfig config,
     HtmlLinkInfo link,
-  ) => HtmlLinkTarget.maybeCreate(config, () => link);
+    HtmlDocumentPosition? order,
+    HtmlLinkSemantics? semantics,
+  ) => HtmlLinkTarget.maybeCreate(
+    config,
+    () => link,
+    order: order,
+    semantics: semantics,
+  );
+
+  @internal
+  Widget linkBoxAt(
+    HtmlLinkInfo link,
+    Widget child,
+    HtmlDocumentPosition? position,
+    HtmlLinkSemantics semantics,
+  ) {
+    final target = _linkTarget(
+      config,
+      link,
+      order: position,
+      semantics: semantics,
+    );
+    return target == null ? child : HtmlLinkBox(target: target, child: child);
+  }
 
   /// What this context's element's subtree contains (text, images, tables,
   /// floats, block children...), computed once per element for the whole

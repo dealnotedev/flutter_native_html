@@ -24,27 +24,31 @@ double? verticalAlignShift(
   HtmlStyle style, {
   required double parentFontSize,
   required double rootFontSize,
+  TextScaler textScaler = TextScaler.noScaling,
 }) {
   switch (verticalAlign) {
     case null || 'baseline':
       return 0;
     case 'super':
-      return parentFontSize / 3 + 1;
+      return textScaler.scale(parentFontSize) / 3 + 1;
     case 'sub':
-      return -(parentFontSize / 5 + 1);
+      return -(textScaler.scale(parentFontSize) / 5 + 1);
     case 'top' || 'text-top' || 'bottom' || 'text-bottom' || 'middle':
       return null;
   }
   final length = CssValues.lengthOf(verticalAlign);
   if (length == null) return 0;
-  final fontSize = style.resolvedFontSize;
+  final sourceFontSize = style.resolvedFontSize;
+  final fontSize = textScaler.scale(sourceFontSize);
   final lineHeight =
-      style.lineHeightPx ??
+      (style.lineHeightPx == null || sourceFontSize == 0
+          ? style.lineHeightPx
+          : style.lineHeightPx! * fontSize / sourceFontSize) ??
       (style.lineHeight != null ? style.lineHeight! * fontSize : null) ??
       fontSize * 1.2;
   final px = length.resolve(
     fontSize: fontSize,
-    rootFontSize: rootFontSize,
+    rootFontSize: textScaler.scale(rootFontSize),
     percentBase: lineHeight,
     fallback: 0,
   );
