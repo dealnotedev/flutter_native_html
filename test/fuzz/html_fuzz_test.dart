@@ -21,6 +21,7 @@ void main() {
     testWidgets('$profile generated documents have bounded, usable layouts', (
       tester,
     ) async {
+      stubHostTextActions(tester);
       final initialRss = ProcessInfo.currentRss;
       final semantics = tester.ensureSemantics();
       try {

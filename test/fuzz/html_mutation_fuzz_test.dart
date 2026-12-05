@@ -18,6 +18,7 @@ void main() {
   testWidgets('synthetic fixture mutations reach the renderer safely', (
     tester,
   ) async {
+    stubHostTextActions(tester);
     final random = Random(seed);
     for (var index = 0; index < count; index++) {
       final source = fixtures[random.nextInt(fixtures.length)];

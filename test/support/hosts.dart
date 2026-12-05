@@ -1,7 +1,23 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+/// Completes the host text-action queries from SelectableRegion during fuzzing.
+/// The headless test engine has no Android text-processing service to answer
+/// them. An unanswered request can retain an entire unmounted widget tree.
+void stubHostTextActions(WidgetTester tester) {
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(SystemChannels.processText, (call) async {
+    if (call.method == 'ProcessText.queryTextActions')
+      return <String, String>{};
+    throw MissingPluginException();
+  });
+  addTearDown(() {
+    messenger.setMockMethodCallHandler(SystemChannels.processText, null);
+  });
+}
 
 Widget htmlEmailTestHost(
   Widget child, {
