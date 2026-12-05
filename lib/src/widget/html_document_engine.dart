@@ -17,6 +17,7 @@ import '../config/html_color_transform.dart';
 import '../config/html_email_localizations.dart';
 import '../config/html_image_info.dart';
 import '../config/html_image_report.dart';
+import '../config/html_image_resolver.dart';
 import '../config/html_render_config.dart';
 import '../config/html_svg.dart';
 import '../css/css_selector.dart';
@@ -36,6 +37,7 @@ import '../rendering/html_link_info.dart';
 import '../rendering/html_tree_builder.dart';
 import '../rendering/link_gestures.dart' show HtmlFragmentLinkCallbacks;
 import 'controller/fragment_navigation.dart' show htmlHasInMessageLinks;
+import 'controller/image_consent.dart';
 import 'fit_to_width.dart';
 import 'html_ink_overflow.dart';
 import 'plain_text_fallback.dart';
@@ -238,6 +240,10 @@ class HtmlDocumentEngine {
   final canvasColor = ValueNotifier<Color?>(null);
 
   HtmlEmailColorDecision? _colorDecision;
+
+  HtmlEmailColorDecision? get colorDecision => _colorDecision;
+  void Function(double scale, double naturalWidth)? onFitLayout;
+  Object? lastBuildError;
 
   /// A new message reports its colour decision even when it equals the
   /// last one, and its image report.
@@ -470,6 +476,7 @@ class HtmlDocumentEngine {
 
   QuoteFoldHost? quoteFoldHost;
   HtmlFragmentRegistry? fragmentTargets;
+  HtmlImageResolver? Function()? imageResolverOverride;
 
   /// Starts a new build generation.
   void invalidate() => _generation++;
@@ -724,6 +731,12 @@ class HtmlDocumentEngine {
       quoteFolds: quoteFoldHost?.bind(parsed),
     );
     tree.session.documentRoot = parsed.root;
+    tree.session.imageResolverOverride = imageResolverOverride
+        ?.call()
+        ?.forDocument();
+    HtmlImageConsentScope.peek(layoutContext)
+      ?..beginBuild(config.imageResolver)
+      ..adapted = colors.adapt;
     tree.session.fragmentTargets = fragmentTargets =
         HtmlFragmentRegistry.forRoot(parsed.root);
     // HtmlOverflowStrategy.scrollableBlocks: wide blocks scroll alone.
@@ -773,6 +786,7 @@ class HtmlDocumentEngine {
         child: FitToWidth(
           declaredWidthHint: tree.maxDeclaredFixedWidth,
           minScale: config.fitToWidthMinScale,
+          onLayout: onFitLayout,
           textScaleFactor: config.accessibility.textScaleLimitsFitToWidth
               ? ((_inputs!.textScaler?.scale(config.baseFontSize) ??
                         config.baseFontSize) /
@@ -788,6 +802,7 @@ class HtmlDocumentEngine {
           declaredWidthHint: tree.maxDeclaredFixedWidth,
           scaleDown: false,
           viewportWidth: session.width,
+          onLayout: onFitLayout,
           child: root,
         ),
       ),
@@ -808,6 +823,7 @@ class HtmlDocumentEngine {
     double width,
   ) {
     const owner = #whole;
+    lastBuildError = null;
     disposeRecognizers(owner);
     try {
       return _buildWhole(layoutContext, width, owner);
@@ -850,6 +866,7 @@ class HtmlDocumentEngine {
 
   /// The failure widget of a message whose build threw [error].
   Widget buildFailure(BuildContext context, Object error, StackTrace stack) {
+    lastBuildError = error;
     disposeRecognizers(#whole);
     report_(error, stack);
     canvasColor.value = null;

@@ -305,7 +305,7 @@ class HtmlEmailController extends ChangeNotifier {
   HtmlEmailControllerClient? _suspended;
   bool _disposed = false;
 
-  /// Whether a mounted view is driven by this controller.
+  /// Whether a mounted message widget is driven by this controller.
   bool get isAttached => _client != null;
 
   /// The pinch-zoom state of the view, when its configuration enables
@@ -826,8 +826,10 @@ class HtmlEmailController extends ChangeNotifier {
   ///
   /// Waits for the frame when the message has not been painted yet.
   /// Returns an empty list when detached or when nothing is laid out. The
-  /// caller disposes the images. Not supported by a sliver view. For a PDF
-  /// or printing, hand the images to a package such as `printing`.
+  /// caller disposes the images. Slivers capture offscreen, building each
+  /// chunk that paints in the capture. This can request image providers
+  /// from custom resolvers as those chunks are built. For a PDF or printing,
+  /// hand the images to a package such as `printing`.
   Future<List<ui.Image>> captureImages({
     double pixelRatio = 2,
     double maxTileHeight = 4096,

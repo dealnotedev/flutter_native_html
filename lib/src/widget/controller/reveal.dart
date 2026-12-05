@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import '../../rendering/layout/block_overflow_scroll.dart'
     show RenderBlockScrollViewport;
 import '../html_email_zoom.dart' show HtmlZoomRevealBox;
+import '../sliver/sliver_zoom.dart' show RenderHtmlSliverZoom;
 
 /// How a reveal places its rect.
 enum HtmlRevealMode {
@@ -100,9 +101,19 @@ Future<void> revealRect({
         r.bottom * scale,
       );
     } else {
+      final zoom = parent is RenderHtmlSliverZoom && insideView ? parent : null;
+      final desired = zoom?.panToReveal(
+        r,
+        center: mode == HtmlRevealMode.centerIfNeeded,
+        duration: duration,
+        curve: curve,
+      );
       final transform = Matrix4.identity();
       parent.applyPaintTransform(child, transform);
       r = MatrixUtils.transformRect(transform, r);
+      if (zoom != null && desired != null) {
+        r = r.shift(Offset(zoom.revealOffsetX - desired, 0));
+      }
     }
     final scrollable = scrollables[parent];
     if (parent is RenderBlockScrollViewport && parent.hasSize) {

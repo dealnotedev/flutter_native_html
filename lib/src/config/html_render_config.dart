@@ -1076,8 +1076,8 @@ class HtmlRenderConfig {
   final HtmlSelectionConfig? selection;
 
   /// Enables pinch-to-zoom (and double-tap zoom) of the message body. Null,
-  /// the default, leaves the view unzoomable. Read or reset the zoom with
-  /// [HtmlEmailView.zoomController].
+  /// the default, leaves the message at normal scale. Read or reset the
+  /// zoom with the message widget's `zoomController`.
   /// Message viewport tags and CSS never restrict the host's zoom settings.
   final HtmlZoomConfig? zoom;
 
@@ -1093,7 +1093,7 @@ class HtmlRenderConfig {
   /// A folded section that was never expanded is not built: its images are
   /// not requested and the handlers of its elements are not called. Its
   /// first expansion builds the message once more; later toggles only show
-  /// or hide it. `SliverHtmlEmail` folds nothing.
+  /// or hide it. A sliver builds the expanded section as one chunk.
   final HtmlQuotedTextConfig? quotedText;
 
   // --- Errors ---
@@ -1106,7 +1106,8 @@ class HtmlRenderConfig {
   /// content limits that changed it, its colour decision and timings.
   ///
   /// The view reports after the frame that shows the result (so the
-  /// callback may call `setState`): after the first layout of every build
+  /// callback may call `setState`). A sliver reports its content size once
+  /// every chunk has been laid out. A report follows the first layout of each build
   /// (a new message, a configuration change, a rebuild at a new width or
   /// `@media` interval), again after a frame in which the message's size
   /// changed by half a pixel or more (an image decoded), and once for a
@@ -1142,7 +1143,9 @@ class HtmlRenderConfig {
   /// message after `HtmlOverflowStrategy.fitToWidth` scaling, without
   /// [fallbackHorizontalPadding]; content panned sideways by
   /// `HtmlOverflowStrategy.horizontalScroll` or a block scroller is not
-  /// counted. The error and content-limit fallbacks report their own size.
+  /// counted. Sliver measurements include the fallback gutters and wait
+  /// until all chunks are measured. The error and content-limit fallbacks
+  /// report their own size.
   /// `HtmlEmailController.contentSize` holds the same value.
   ///
   /// Read when it is called and compared by presence only, like the other
