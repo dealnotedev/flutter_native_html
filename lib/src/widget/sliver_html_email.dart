@@ -614,6 +614,7 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
   late final _engine = HtmlDocumentEngine(
     config: () => widget.config,
     mounted: () => mounted,
+    onFontsChanged: _sourceChanged,
   );
   HtmlEmailSourceLoader? _source;
   _Plan? _plan;

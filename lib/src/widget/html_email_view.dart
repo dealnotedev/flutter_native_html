@@ -38,6 +38,7 @@ import '../css/email_color_transform.dart';
 import '../css/html_style.dart';
 import '../css/css_user_styles.dart';
 import '../css/style_resolver.dart';
+import '../fonts/html_font_session.dart';
 import '../images/image_view_scope.dart';
 import '../images/image_visibility.dart';
 import '../parsing/html_email_parser.dart';
@@ -651,6 +652,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
     }
     final newMessage = _isNewMessage(oldWidget);
     if (newMessage) {
+      _fonts.reset();
       // Per-message controller state: the find, the consent, the targets.
       widget.controller?.handleNewMessage();
       _newMessageForController();
@@ -712,6 +714,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
 
   @override
   void dispose() {
+    _fonts.reset();
     widget.controller?.detach(this);
     _consent.dispose();
     _source?.dispose();
@@ -1590,6 +1593,13 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
 
   // --- Message build (during layout) ---
 
+  late final _fonts = HtmlFontSession(
+    onChanged: () {
+      if (mounted) setState(_invalidate);
+    },
+    onError: (error, stack) => _report(error, stack, flutterError: false),
+  );
+
   Widget _layoutDocument(BuildContext layoutContext, double width) {
     final inputs = _inputs!;
     final breakpoints = _breakpoints(inputs);
@@ -1749,6 +1759,14 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
       brightness: inputs.brightness ?? Brightness.light,
       media: media,
     );
+    final userStyles = CssUserStyles.of(config);
+    final fontAliases = _fonts.aliases(
+      document: parsed,
+      config: config,
+      media: media.copyWith(colorScheme: colors.brightness),
+      userSheet: userStyles.sheet,
+      documentBase: HtmlLinkScope.documentBaseUri(config, inputs.document),
+    );
     final rootFontFamily = inputs.fontFamily;
     final rootStyle = HtmlStyle(
       textDirection: config.effectiveDocumentDirection,
@@ -1759,12 +1777,12 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
       appFontFamilyFallback: config.fontFamilyFallback.isEmpty
           ? null
           : config.fontFamilyFallback,
+      registeredFontFamilies: fontAliases.isEmpty ? null : fontAliases,
       // CSS `normal` (font metrics) unless the host asks for another.
       lineHeight: config.defaultLineHeight,
     );
     // The host's user style sheet and custom styles, also seen by the
     // colour policy and the layout analyses.
-    final userStyles = CssUserStyles.of(config);
     _reportUserSheetLimit(userStyles);
     HtmlTreeBuilder? builder;
     final resolver = StyleResolver(
@@ -1920,6 +1938,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
       HtmlMediaBreakpoints.of(
         inputs.document.stylesheet,
         userSheet: CssUserStyles.of(inputs.config).sheet,
+        includeFontFaces: inputs.config.fontLoader != null,
       );
 
   /// The user style sheet text last reported as over a limit.
@@ -2389,11 +2408,14 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
         _consent.needsRebuild ||
         (_consent.adapted && _consent.deferredBackgrounds > 0);
     _consent.grant(resolver, includeTrackers: includeTrackers);
+    final fontAliasesChanged =
+        widget.config.fontLoader != null &&
+        _fonts.refreshPolicy(_withImageConsent(widget.config));
     // Every image the reader allowed starts loading now, wherever it is.
     for (final provider in _consent.deferred) {
       _images.prefetch(provider);
     }
-    if (rebuild) setState(_invalidate);
+    if (rebuild || fontAliasesChanged) setState(_invalidate);
     widget.controller?.handleImagesChanged();
     return true;
   }

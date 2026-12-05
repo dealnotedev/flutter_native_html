@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
 import '../analysis/html_render_report.dart';
+import '../fonts/html_font_loader.dart';
 import '../parsing/html_content_limit.dart';
 import '../parsing/html_sanitizer.dart';
 import '../rendering/element_handler.dart';
@@ -291,7 +292,7 @@ class HtmlSelectionConfig {
 /// [onImageLongPress], [onImageSecondaryTap], [onImageError],
 /// [onImageReport], [blockedImageInfoBuilder], [imageErrorBuilder],
 /// [imageLoadingBuilder], [svgBuilder], [onColorDecision],
-/// [onError], [onRenderReport], [onContentSizeChanged], [errorBuilder],
+/// [fontLoader], [onError], [onRenderReport], [onContentSizeChanged], [errorBuilder],
 /// [contentLimitBuilder], the selection callbacks and the deprecated
 /// [onLinkTap], [onImageTap] and [blockedImageBuilder]) are compared by
 /// presence only, so a new closure never rebuilds the message: the view
@@ -307,6 +308,7 @@ class HtmlRenderConfig {
   /// policy: remote images blocked, links reported through [links].
   const HtmlRenderConfig({
     this.imageResolver = const DefaultHtmlImageResolver(),
+    this.fontLoader,
     this.pauseOffscreenImageAnimations = true,
     this.sanitizer = const HtmlSanitizer(),
     this.handlers = const [],
@@ -441,6 +443,13 @@ class HtmlRenderConfig {
   /// Resolves `<img src>` to an image (or blocks it). Defaults to the
   /// privacy-first resolver that suppresses remote images.
   final HtmlImageResolver imageResolver;
+
+  /// Loads CSS `@font-face` sources, or null to keep installed fonts only.
+  /// Remote sources require the same consent and policy as remote images.
+  /// Font parsing adds an attack surface. Opt in per trusted account or
+  /// sender, and use [HtmlFontRequest.loadWithPolicy] to load bounded bytes.
+  /// Flutter selects weight and style from the font file itself.
+  final HtmlFontLoader? fontLoader;
 
   /// In native scroll views, pause images outside the viewport and isolate
   /// visible animation frames from the rest of the document's paint work.
@@ -1068,6 +1077,8 @@ class HtmlRenderConfig {
   /// set the matching `clear…` flag to reset it to null.
   HtmlRenderConfig copyWith({
     HtmlImageResolver? imageResolver,
+    HtmlFontLoader? fontLoader,
+    bool clearFontLoader = false,
     bool? pauseOffscreenImageAnimations,
     HtmlSanitizer? sanitizer,
     List<HtmlElementHandler>? handlers,
@@ -1192,6 +1203,7 @@ class HtmlRenderConfig {
     }
     return HtmlRenderConfig(
       imageResolver: imageResolver ?? this.imageResolver,
+      fontLoader: pick(fontLoader, this.fontLoader, clearFontLoader),
       pauseOffscreenImageAnimations:
           pauseOffscreenImageAnimations ?? this.pauseOffscreenImageAnimations,
       sanitizer: sanitizer ?? this.sanitizer,
@@ -1379,6 +1391,7 @@ class HtmlRenderConfig {
     if (identical(this, other)) return true;
     return other is HtmlRenderConfig &&
         other.imageResolver == imageResolver &&
+        (other.fontLoader == null) == (fontLoader == null) &&
         other.pauseOffscreenImageAnimations == pauseOffscreenImageAnimations &&
         other.sanitizer == sanitizer &&
         listEquals(other.handlers, handlers) &&
@@ -1458,6 +1471,7 @@ class HtmlRenderConfig {
   @override
   int get hashCode => Object.hashAll([
     imageResolver,
+    fontLoader == null,
     pauseOffscreenImageAnimations,
     sanitizer,
     Object.hashAll(handlers),

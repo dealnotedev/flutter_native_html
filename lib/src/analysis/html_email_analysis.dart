@@ -523,6 +523,7 @@ final class _SendableConfig {
       linkDetector = config.linkDetector,
       mediaFeatures = config.mediaFeatures,
       documentDirection = config.documentDirection,
+      hasFontLoader = config.fontLoader != null,
       baseUri = config.baseUri;
 
   final HtmlSanitizer sanitizer;
@@ -538,6 +539,7 @@ final class _SendableConfig {
   final HtmlLinkDetector? linkDetector;
   final HtmlMediaFeatures? mediaFeatures;
   final TextDirection? documentDirection;
+  final bool hasFontLoader;
   final Uri? baseUri;
 
   HtmlRenderConfig toConfig() => HtmlRenderConfig(
@@ -554,6 +556,7 @@ final class _SendableConfig {
     linkDetector: linkDetector,
     mediaFeatures: mediaFeatures,
     documentDirection: documentDirection,
+    fontLoader: hasFontLoader ? (_) async => null : null,
     baseUri: baseUri,
   );
 }
@@ -1071,7 +1074,7 @@ final class _Analyzer {
           HtmlAnalysisWarningKind.remoteStylesheetIgnored,
           stylesheets,
         ),
-      if (fonts > 0)
+      if (fonts > 0 && config.fontLoader == null)
         HtmlAnalysisWarning(HtmlAnalysisWarningKind.remoteFontIgnored, fonts),
       if (walk.relativeWithoutBase > 0)
         HtmlAnalysisWarning(
