@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import http from 'node:http';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
+import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import './test_support.mjs';
@@ -27,15 +28,41 @@ test('refuses local, benchmark and embedded private addresses', () => {
 });
 
 test('uses the declared pixel sides for trackers', () => {
-  const [small, large, background] = imageRequests(
+  const [small, large, divider, background] = imageRequests(
     '<img src="https://img.example.test/t" width="10" style="width:2px; height:1px">' +
     '<img src="https://img.example.test/t" width="20" height="1">' +
-    '<table background="https://img.example.test/t">',
+    '<table background="https://img.example.test/t">' +
+    '<img src="https://img.example.test/t" width="100%" height="1">',
   );
   assert.equal(isTrackerSize(small.width, small.height), true);
   assert.equal(isTrackerSize(large.width, large.height), false);
   assert.equal(isTrackerSize(background.width, background.height), false);
+  assert.equal(divider.relativeSize, true);
   assert.equal(isTrackerSize(2, null), true);
+});
+
+test('checks the destination of a redirect before opening another connection', async (t) => {
+  const attempts = [];
+  const stub = t.mock.method(http, 'get', (url, options, onResponse) => {
+    attempts.push(url.hostname);
+    options.lookup(url.hostname, { all: true }, (error, addresses) => {
+      assert.ifError(error);
+      assert.deepEqual(addresses, [{ address: '203.0.113.1', family: 4 }]);
+    });
+    assert.deepEqual(options.headers, { 'User-Agent': 'Mozilla/5.0', Accept: 'image/*' });
+    const response = new PassThrough();
+    response.statusCode = 302;
+    response.headers = { location: 'http://127.0.0.1/next' };
+    queueMicrotask(() => onResponse(response));
+    return new EventEmitter();
+  });
+  const result = await fetchPublicImage('http://img.example.test/redirect', {
+    maxBytes: 32, timeoutMs: 300,
+    lookup: async () => [{ address: '203.0.113.1', family: 4 }],
+  });
+  assert.equal(result.status, 'blocked-private');
+  assert.deepEqual(attempts, ['img.example.test']);
+  assert.equal(stub.mock.callCount(), 1);
 });
 
 test('does not connect to loopback or to any host with a private DNS answer', async (t) => {

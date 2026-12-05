@@ -35,7 +35,7 @@
 - Resolved GitHub Actions pins from upstream tags and validated both workflows
   with actionlint. Checked the minimum SDK script, placeholder workspace
   package path, staged privacy guard and coverage fixtures (pass and fail).
-- All 19 public harness tests passed. The synthetic calibration produced 10
+- All 20 public harness tests passed. The synthetic calibration produced 10
   capture pairs with no failed capture or alignment timeout. Dart analysis
   passed for the harness, CI scripts and browser suites. Both release web
   builds and the package publication dry-run passed.

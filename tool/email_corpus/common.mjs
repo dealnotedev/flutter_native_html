@@ -211,14 +211,14 @@ export function imageRequests(html) {
     const number = pattern.exec(value?.trim() ?? '')?.[1];
     return number == null ? null : Number(number);
   };
-  const add = (raw, width = null, height = null) => {
+  const add = (raw, width = null, height = null, relativeSize = false) => {
     const value = raw
       .trim()
       .replace(/^['"]|['"]$/g, '')
       .replace(/&amp;/g, '&')
       .trim();
-    if (/^https?:\/\//i.test(value)) requests.push({ url: value, width, height });
-    else if (value.startsWith('//')) requests.push({ url: 'https:' + value, width, height });
+    if (/^https?:\/\//i.test(value)) requests.push({ url: value, width, height, relativeSize });
+    else if (value.startsWith('//')) requests.push({ url: 'https:' + value, width, height, relativeSize });
   };
   for (const [tag] of html.matchAll(/<img\b(?:[^'">]|"[^"]*"|'[^']*')*>/gi)) {
     const attributes = new Map();
@@ -235,10 +235,12 @@ export function imageRequests(html) {
     for (const [, side, value] of (attributes.get('style') ?? '').matchAll(
       /(?:^|;)\s*(width|height)\s*:\s*([^;]+)/gi,
     )) {
-      sizes.set(side.toLowerCase(), dimension(value.replace(/\s*!important$/i, ''), true));
+      sizes.set(side.toLowerCase(), value.replace(/\s*!important$/i, '').trim());
     }
-    add(src, sizes.has('width') ? sizes.get('width') : dimension(attributes.get('width')),
-      sizes.has('height') ? sizes.get('height') : dimension(attributes.get('height')));
+    const width = sizes.get('width') ?? attributes.get('width');
+    const height = sizes.get('height') ?? attributes.get('height');
+    const relative = [width, height].some((value) => /^\d+(?:\.\d+)?%$/.test(value?.trim() ?? ''));
+    add(src, dimension(width, sizes.has('width')), dimension(height, sizes.has('height')), relative);
   }
   for (const m of html.matchAll(/\bbackground\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi)) add(m[1]);
   for (const m of html.matchAll(/url\(\s*("[^"]*"|'[^']*'|[^)]*)\s*\)/gi)) add(m[1]);

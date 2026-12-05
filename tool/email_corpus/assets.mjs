@@ -26,8 +26,8 @@ const indexFile = path.join(assetsDir, 'index.json');
 const index = readJson(indexFile, {});
 const urls = new Map();
 for (const email of loadCorpus(source)) {
-  for (const { url, width, height } of imageRequests(fs.readFileSync(email.file, 'utf8'))) {
-    urls.set(url, (urls.get(url) ?? true) && isTrackerSize(width, height));
+  for (const { url, width, height, relativeSize } of imageRequests(fs.readFileSync(email.file, 'utf8'))) {
+    urls.set(url, (urls.get(url) ?? true) && !relativeSize && isTrackerSize(width, height));
   }
 }
 fs.mkdirSync(assetsDir, { recursive: true });
