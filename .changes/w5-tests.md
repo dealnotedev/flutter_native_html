@@ -25,11 +25,28 @@ the comparison tolerance and text snapshot diff.
 The integrated sliver run passed 85 tests. It covers plain-text slivers,
 find, quote folding, the privacy of tiled capture, per-message image consent
 in a single view, a sliver and a PageView, and accessibility label parity.
+The combined run with the sliver and MIME lanes passed 450 tests, including
+the split render fixes, goldens, snapshots, and 50 seeds per fuzz profile.
 
 The 19 performance tests passed in 49 seconds on Windows using debug Flutter
 3.47.1 and an Intel Core i7-13700K. Measured medians and final absolute budgets
 are listed together in `test/perf/perf_budgets.dart`. Existing owned tests
 with elapsed-time thresholds now share the `perf` tag and budget scale.
+
+## Chrome comparison
+
+Reviewed 42 Chrome references alongside the 21 fixture goldens at 375 and
+680 px. Chrome uses real glyphs and breaks some lines earlier or later than
+the Flutter test font. Chrome paints missing-image indicators and alt text
+for unavailable references. Flutter uses the golden suite's synthetic image
+provider, folds quotes behind toggles, and strips the media and frame
+controls visible in Chrome's privacy fixture.
+
+The blue max-width block in `block_box_model` is left-aligned in Chrome
+and centered in Flutter. Chrome's absolute note in `floats_and_position`
+is anchored to the fixed-width parent. Flutter places it closer to the
+viewport's right edge. The newsletter's synthetic hero reserves more
+vertical space in Flutter.
 
 ## Renamed tests and fixtures
 
