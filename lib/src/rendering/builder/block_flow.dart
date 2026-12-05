@@ -7,8 +7,10 @@ import '../../css/html_style.dart';
 import '../html_build_result.dart';
 import '../html_render_context.dart';
 import '../layout/block_column.dart';
+import '../layout/fieldset_content.dart';
 import '../layout/float_flow.dart';
 import '../layout/positioned_box.dart' show CssOutlineLayer;
+import '../paint/css_border_painter.dart' show cssBorderInsets;
 import 'build_session.dart';
 import 'float_layout.dart';
 import 'inline_flow.dart';
@@ -32,6 +34,10 @@ class BlockFlow {
     dom.Element element,
     HtmlRenderContext ctx,
   ) {
+    if (element.localName == 'fieldset' && session.canNestBox) {
+      final fieldset = _withLegend(element, ctx);
+      if (fieldset != null) return [fieldset];
+    }
     final results = session.walk.buildBoxChildren(
       element,
       ctx,
@@ -63,6 +69,60 @@ class BlockFlow {
         formattingRoot: ctx.formattingRoot,
       ),
     ];
+  }
+
+  BlockResult? _withLegend(dom.Element element, HtmlRenderContext ctx) {
+    final inherited = ctx.childInherited;
+    dom.Element? legend;
+    HtmlStyle? legendStyle;
+    for (final child in element.children) {
+      if (child.localName != 'legend') continue;
+      final style = session.resolver.resolve(child, inherited);
+      if (style.display == CssDisplay.none ||
+          style.display == CssDisplay.contents) {
+        continue;
+      }
+      legend = child;
+      legendStyle = style;
+      break;
+    }
+    if (legend == null || legendStyle == null) return null;
+    final legendWidget = flow(
+      session.walk.buildNode(legend, inherited, resolvedStyle: legendStyle),
+      legendStyle,
+    );
+    final results = session.walk.buildChildNodes(
+      element,
+      inherited,
+      parentStyle: ctx.style,
+      nodes: element.nodes.where((node) => !identical(node, legend)),
+    );
+    final gap = CssLegendGap();
+    final borders = cssBorderInsets(ctx.style.borders);
+    final padding =
+        ctx.style.padding?.resolve(
+          fontSize: ctx.style.resolvedFontSize,
+          rootFontSize: session.rootStyle.resolvedFontSize,
+        ) ??
+        EdgeInsets.zero;
+    final (:clears, :clearSide) = clearanceOf(element, ctx.style);
+    return flowBlock(
+      element,
+      ctx.style,
+      results,
+      clears: clears,
+      clearSide: clearSide,
+      formattingRoot: ctx.formattingRoot,
+      legendGap: gap,
+      wrapContent: (body) => CssFieldsetContent(
+        gap: gap,
+        insets: borders + padding,
+        topBorder: borders.top,
+        direction: ctx.style.textDirection ?? TextDirection.ltr,
+        legend: legendWidget,
+        body: body,
+      ),
+    );
   }
 
   /// The `clear` of [element] (computed [style]): whether it starts below
@@ -145,6 +205,7 @@ class BlockFlow {
     String? clearSide,
     Widget Function(Widget box)? wrap,
     Widget Function(Widget content)? wrapContent,
+    CssLegendGap? legendGap,
     bool keepsEmptyLine = false,
   }) {
     final flowed = flowContent(results, style);
@@ -195,7 +256,12 @@ class BlockFlow {
       );
     }
     if (wrapContent != null) content = wrapContent(content);
-    var box = session.boxes.decorate(content, style, verticalMargins: false);
+    var box = session.boxes.decorate(
+      content,
+      style,
+      verticalMargins: false,
+      legendGap: legendGap,
+    );
     final tag = (element?.localName ?? '').toLowerCase();
     if (_headings.contains(tag)) box = Semantics(header: true, child: box);
     if (wrap != null) box = wrap(box);

@@ -4,6 +4,8 @@
 /// paints the outline over the content.
 library;
 
+import 'dart:ui' show ClipOp;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
@@ -13,6 +15,7 @@ import '../../css/css_background_values.dart';
 import '../../css/html_style.dart';
 import '../../images/image_report_recorder.dart';
 import '../../images/image_view_scope.dart';
+import '../layout/fieldset_content.dart';
 import 'box_geometry.dart';
 import 'css_background_painter.dart';
 import 'css_border_painter.dart';
@@ -73,6 +76,7 @@ class CssBoxDecoration extends BoxDecoration {
     this.pauseHiddenAnimations = true,
     this.imageScope,
     this.backgroundBox,
+    this.legendGap,
   });
 
   /// The images of the view the box is in: a background image that fails
@@ -82,6 +86,9 @@ class CssBoxDecoration extends BoxDecoration {
 
   /// The render box whose position determines when backgrounds decode.
   final CssBackgroundBoxPosition? backgroundBox;
+
+  /// The fieldset's legend interrupts its top border.
+  final CssLegendGap? legendGap;
 
   /// The borders as CSS describes them; null for none.
   final CssBorders? cssBorders;
@@ -137,6 +144,7 @@ class CssBoxDecoration extends BoxDecoration {
       other.contentInsets == contentInsets &&
       other.pauseHiddenAnimations == pauseHiddenAnimations &&
       identical(other.backgroundBox, backgroundBox) &&
+      identical(other.legendGap, legendGap) &&
       identical(other.imageScope, imageScope);
 
   @override
@@ -148,6 +156,7 @@ class CssBoxDecoration extends BoxDecoration {
     contentInsets,
     pauseHiddenAnimations,
     backgroundBox,
+    legendGap,
   );
 
   @override
@@ -502,12 +511,18 @@ class _CssBoxPainter extends BoxPainter implements HtmlImageSlotHandle {
     final borders = decoration.cssBorders;
     if (borders != null) {
       final ratio = configuration.devicePixelRatio ?? 1;
-      paintCssBorders(
-        canvas,
-        outer,
-        borders,
-        hairline: ratio > 0 ? 1 / ratio : 1,
+      final hairline = ratio > 0 ? 1 / ratio : 1.0;
+      final gap = decoration.legendGap?.across(
+        rect,
+        borders.top?.hairline == true ? hairline : borderInsets.top,
       );
+      if (gap != null && !gap.isEmpty) {
+        canvas
+          ..save()
+          ..clipRect(gap, clipOp: ClipOp.difference, doAntiAlias: false);
+      }
+      paintCssBorders(canvas, outer, borders, hairline: hairline);
+      if (gap != null && !gap.isEmpty) canvas.restore();
     }
   }
 

@@ -1,4 +1,5 @@
 import 'dart:collection';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show internal;
 import 'package:flutter/widgets.dart';
@@ -13,6 +14,7 @@ import 'css_parser.dart';
 import 'css_property_registry.dart';
 import 'css_selector.dart';
 import 'css_stylesheet.dart';
+import 'css_tokenizer.dart' show CssIdentToken;
 import 'css_user_styles.dart';
 import 'css_values.dart';
 import 'css_variables.dart';
@@ -231,6 +233,9 @@ class StyleResolver {
         element,
         mediaEnvironment,
         matchContext: _matches,
+        matchesContainer: stylesheet.hasContainerQueries
+            ? (query) => _matchesContainer(element.parent, query)
+            : null,
       );
     } on CssMatchLimitException catch (error) {
       _matchLimit = error;
@@ -245,12 +250,116 @@ class StyleResolver {
 
   /// The cascade shared with the other resolvers of [stylesheet] in the
   /// same media interval; null for an unbounded width.
-  late final _CascadeSnapshot? _snapshot = _CascadeSnapshot.of(
-    stylesheet,
-    mediaEnvironment,
-    brightness,
-    emulated: _matches.emulatedRootAttributes.isNotEmpty,
-  );
+  late final _CascadeSnapshot? _snapshot = userStyles.sheet.hasContainerQueries
+      ? null
+      : _CascadeSnapshot.of(
+          stylesheet,
+          mediaEnvironment,
+          brightness,
+          emulated: _matches.emulatedRootAttributes.isNotEmpty,
+        );
+
+  final _containerGeometry = <dom.Element, _ContainerGeometry>{};
+
+  bool _matchesContainer(dom.Element? parent, CssContainerQuery query) {
+    if (parent == null) return false;
+    var container = _geometryOf(parent).nearest;
+    while (container != null) {
+      if (query.name == null || container.names.contains(query.name)) {
+        final width = container.width;
+        return width != null &&
+            query.widthCondition.matches(
+              mediaEnvironment.copyWith(width: width),
+            );
+      }
+      container = container.parent;
+    }
+    return false;
+  }
+
+  /// Normal block widths are determined by CSS without measuring descendants.
+  /// Unresolved allocations in shrink-to-fit, flex, grid and table layouts
+  /// have no definite width here.
+  _ContainerGeometry _geometryOf(dom.Element element) {
+    final cached = _containerGeometry[element];
+    if (cached != null) return cached;
+    final parent = element.parent;
+    final containing = parent == null
+        ? _ContainerGeometry(
+            availableWidth.isFinite ? availableWidth : null,
+            null,
+          )
+        : _geometryOf(parent);
+    final declarations = computedDeclarationsFor(element);
+    final type = CssValues.keyword(declarations['container-type'] ?? '');
+    final isContainer = type == 'inline-size' || type == 'size';
+    final display = CssValues.keyword(declarations['display'] ?? '');
+    if (display == 'contents' || display == 'inline') {
+      return _containerGeometry[element] = containing;
+    }
+    final viewport = mediaEnvironment;
+    double? length(String key) {
+      final value = declarations[key];
+      return value == null
+          ? null
+          : CssLength.tryParse(value)?.resolve(
+              fontSize: rootFontSize,
+              rootFontSize: rootFontSize,
+              percentBase: containing.width,
+              viewportWidth: viewport.width,
+              viewportHeight: viewport.height,
+            );
+    }
+
+    final normalBlock = switch (display) {
+      'inline-block' ||
+      'inline-flex' ||
+      'inline-grid' ||
+      'table-cell' ||
+      'table' ||
+      'inline-table' => false,
+      _ => containing.childrenFillWidth,
+    };
+    final margin = (length('margin-left') ?? 0) + (length('margin-right') ?? 0);
+    final padding =
+        (length('padding-left') ?? 0) + (length('padding-right') ?? 0);
+    final border =
+        (length('border-left-width') ?? 0) +
+        (length('border-right-width') ?? 0);
+    final edges = padding + border;
+    final borderBox =
+        CssValues.keyword(declarations['box-sizing'] ?? '') == 'border-box';
+    final declared = length('width');
+    final auto = normalBlock && containing.width != null
+        ? containing.width! - margin - (borderBox ? 0 : edges)
+        : null;
+    final raw = declared ?? auto;
+    final min = length('min-width') ?? 0.0;
+    final max = math.max(min, length('max-width') ?? double.infinity);
+    final width = raw == null || !raw.isFinite
+        ? null
+        : math.max(0.0, raw.clamp(min, max) - (borderBox ? edges : 0));
+    final selected = isContainer
+        ? _MatchedContainer(width, {
+            for (final token in CssValues.words(
+              declarations['container-name'] ?? '',
+            ))
+              if (token case CssIdentToken(:final value) when value != 'none')
+                value,
+          }, containing.nearest)
+        : containing.nearest;
+    return _containerGeometry[element] = _ContainerGeometry(
+      width,
+      selected,
+      childrenFillWidth: !const {
+        'flex',
+        'inline-flex',
+        'grid',
+        'inline-grid',
+        'table',
+      }.contains(display),
+    );
+  }
 
   /// The key under which [element] shares its declarations and style with
   /// its siblings, or null when it must be matched on its own: it has an
@@ -357,6 +466,9 @@ class StyleResolver {
           element,
           mediaEnvironment,
           matchContext: _matches,
+          matchesContainer: sheet.hasContainerQueries
+              ? (query) => _matchesContainer(element.parent, query)
+              : null,
         );
       } on CssMatchLimitException catch (error) {
         _matchLimit = error;
@@ -2210,7 +2322,11 @@ final class _CascadeSnapshot {
     Brightness brightness, {
     bool emulated = false,
   }) {
-    if (stylesheet.isEmpty || !environment.width.isFinite) return null;
+    if (stylesheet.isEmpty ||
+        stylesheet.hasContainerQueries ||
+        !environment.width.isFinite) {
+      return null;
+    }
     final signature = HtmlMediaBreakpoints.of(
       stylesheet,
     ).signature(environment);
@@ -2252,6 +2368,26 @@ final class _CascadeSnapshot {
     ));
     return true;
   }
+}
+
+class _ContainerGeometry {
+  const _ContainerGeometry(
+    this.width,
+    this.nearest, {
+    this.childrenFillWidth = true,
+  });
+
+  final double? width;
+  final _MatchedContainer? nearest;
+  final bool childrenFillWidth;
+}
+
+class _MatchedContainer {
+  const _MatchedContainer(this.width, this.names, this.parent);
+
+  final double? width;
+  final Set<String> names;
+  final _MatchedContainer? parent;
 }
 
 // --- Cascade snapshots computed ahead of a build ---

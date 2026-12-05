@@ -71,6 +71,7 @@ class CssRule {
     required this.declarations,
     required this.order,
     this.media,
+    this.containers = const [],
     this.layer = unlayered,
     this.layerId = -1,
   });
@@ -89,6 +90,9 @@ class CssRule {
   /// The `@media` condition guarding this rule, or null for an unconditional
   /// rule.
   final CssMediaQuery? media;
+
+  /// Size queries that must all match for this rule to participate.
+  final List<CssContainerQuery> containers;
 
   /// The rank of the rule's cascade layer: normal declarations of a higher
   /// rank win, `!important` ones of a lower rank win (CSS Cascade 5).
@@ -109,9 +113,18 @@ class CssRule {
           declarations: declarations,
           order: order,
           media: media,
+          containers: containers,
           layer: rank,
           layerId: layerId,
         );
+}
+
+/// A width condition evaluated in an ancestor size container's content box.
+final class CssContainerQuery {
+  const CssContainerQuery(this.name, this.widthCondition);
+
+  final String? name;
+  final CssMediaQuery widthCondition;
 }
 
 /// The order of a stylesheet's cascade layers when some layer is declared
@@ -248,6 +261,11 @@ class CssStylesheet {
   /// The `@font-face` rules, in source order.
   final List<CssFontFaceRule> fontFaces;
 
+  /// Whether the cascade depends on the width of a size container.
+  late final bool hasContainerQueries = rules.any(
+    (rule) => rule.containers.isNotEmpty,
+  );
+
   /// Whether any rule is inside an `@layer`.
   final bool hasLayers;
 
@@ -308,12 +326,21 @@ class CssStylesheet {
     dom.Element element,
     CssMediaEnvironment environment, {
     CssMatchContext? matchContext,
+    bool Function(CssContainerQuery)? matchesContainer,
   }) {
     final index = _activeRules(environment);
     if (index.isEmpty) return CssDecls.empty;
     final context = matchContext ?? CssMatchContext();
     final matched = <CssRule>[];
     index.collect(context.dataOf(element), context, matched);
+    if (hasContainerQueries) {
+      matched.removeWhere(
+        (rule) =>
+            rule.containers.isNotEmpty &&
+            (matchesContainer == null ||
+                !rule.containers.every(matchesContainer)),
+      );
+    }
     if (matched.isEmpty) return CssDecls.empty;
     return _cascade(matched);
   }

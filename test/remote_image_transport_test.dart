@@ -471,6 +471,29 @@ void main() {
   });
 
   group('private networks', () {
+    test('private names are refused at redirect before DNS', () async {
+      final server = await _Server.start((request, _) async {
+        request.response
+          ..statusCode = HttpStatus.found
+          ..headers.set(HttpHeaders.locationHeader, 'http://printer.lan/x.png');
+        await request.response.close();
+      });
+      addTearDown(server.close);
+      debugHtmlImageLookup = (host) async => fail('unexpected lookup: $host');
+      await expectLater(
+        _fetch(
+          Uri.parse('http://127.0.0.1:${server.port}/redirect'),
+          HtmlImageTransport.of(
+            HtmlRemoteImagePolicy.allowAll,
+            exemptHost: '127.0.0.1',
+          ),
+        ),
+        _fails(
+          HtmlImageLoadFailure.blocked,
+          HtmlImageBlockReason.privateNetwork,
+        ),
+      );
+    });
     test('a DNS answer with a private address is refused', () async {
       final looked = <String>[];
       debugHtmlImageLookup = (host) async {
@@ -580,6 +603,56 @@ void main() {
       expect(looked, isEmpty);
     });
   });
+
+  test(
+    'pinned TLS can use policy roots and a policy certificate callback',
+    () async {
+      final context = SecurityContext()
+        ..useCertificateChainBytes(_certPem.codeUnits)
+        ..usePrivateKeyBytes(_keyPem.codeUnits);
+      final server = await _Server.start(
+        (request, _) => _sendPng(request),
+        context: context,
+      );
+      addTearDown(server.close);
+      final public = InternetAddress('93.184.216.34');
+      debugHtmlImageLookup = (_) async => [public];
+      debugHtmlImageConnectAddress = (vetted) {
+        expect(vetted, public);
+        return InternetAddress.loopbackIPv4;
+      };
+      final uri = Uri.parse('https://proxy.example.test:${server.port}/a.png');
+      const base = HtmlRemoteImagePolicy.allowAll;
+      await expectLater(
+        _fetch(uri, HtmlImageTransport.of(base)),
+        _fails(HtmlImageLoadFailure.connectionFailed),
+      );
+      expect(
+        (await _fetch(
+          uri,
+          HtmlImageTransport.of(
+            base.copyWith(
+              trustedCertificates: [_certPem],
+              trustSystemRoots: false,
+            ),
+          ),
+        )).bytes,
+        _png,
+      );
+      HtmlImageCertificate? received;
+      final trusted = base.copyWith(
+        onBadCertificate: (certificate, host, port) {
+          expect(host, uri.host);
+          expect(port, uri.port);
+          received = certificate;
+          return true;
+        },
+      );
+      expect((await _fetch(uri, HtmlImageTransport.of(trusted))).bytes, _png);
+      expect(received?.subject, contains(uri.host));
+      expect(debugHtmlImageClientCount, 3);
+    },
+  );
 
   group('the app\'s networking', () {
     test('an HttpOverrides proxy carries vetted image requests', () async {

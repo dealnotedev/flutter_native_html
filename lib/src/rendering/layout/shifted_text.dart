@@ -24,7 +24,7 @@ const Color _transparent = Color(0x00000000);
 @immutable
 class _ShiftMarker extends Shadow {
   const _ShiftMarker(
-    this.shift, {
+    this.translation, {
     required this.textColor,
     required this.foreground,
     required this.backgroundColor,
@@ -33,8 +33,8 @@ class _ShiftMarker extends Shadow {
     required this.shadows,
   }) : super(color: _transparent);
 
-  /// How far the text's baseline is raised, in px (negative lowers it).
-  final double shift;
+  /// The paint translation in logical pixels.
+  final Offset translation;
 
   final Color? textColor;
   final Paint? foreground;
@@ -46,7 +46,7 @@ class _ShiftMarker extends Shadow {
   @override
   bool operator ==(Object other) =>
       other is _ShiftMarker &&
-      other.shift == shift &&
+      other.translation == translation &&
       other.textColor == textColor &&
       identical(other.foreground, foreground) &&
       other.backgroundColor == backgroundColor &&
@@ -56,7 +56,7 @@ class _ShiftMarker extends Shadow {
 
   @override
   int get hashCode => Object.hash(
-    shift,
+    translation,
     textColor,
     foreground,
     backgroundColor,
@@ -96,26 +96,38 @@ TextStyle _invisible(TextStyle style, {List<Shadow> shadows = const []}) {
 /// [height] (a line height multiple with even leading) replaces the line
 /// height of the text, so that its lines grow as the shifted text makes
 /// Chrome's grow, and no more.
-InlineSpan? hideShiftedText(InlineSpan span, double shift, {double? height}) {
-  TextStyle hide(TextStyle style) => _invisible(
-    height == null
-        ? style
-        : style.copyWith(
-            height: height,
-            leadingDistribution: TextLeadingDistribution.even,
-          ),
-    shadows: [
-      _ShiftMarker(
-        shift,
-        textColor: style.color,
-        foreground: style.foreground,
-        backgroundColor: style.backgroundColor,
-        background: style.background,
-        decorationColor: style.decorationColor,
-        shadows: style.shadows,
-      ),
-    ],
-  );
+InlineSpan? hideShiftedText(InlineSpan span, double shift, {double? height}) =>
+    hideOffsetText(span, Offset(0, -shift), height: height);
+
+/// Leaves the text in the paragraph and translates its paint by [offset].
+InlineSpan? hideOffsetText(InlineSpan span, Offset offset, {double? height}) {
+  TextStyle hide(TextStyle style) {
+    final original = _markerOf(style);
+    return _invisible(
+      height == null
+          ? style
+          : style.copyWith(
+              height: height,
+              leadingDistribution: TextLeadingDistribution.even,
+            ),
+      shadows: [
+        _ShiftMarker(
+          offset + (original?.translation ?? Offset.zero),
+          textColor: original == null ? style.color : original.textColor,
+          foreground: original == null ? style.foreground : original.foreground,
+          backgroundColor: original == null
+              ? style.backgroundColor
+              : original.backgroundColor,
+          background: original == null ? style.background : original.background,
+          decorationColor: original == null
+              ? style.decorationColor
+              : original.decorationColor,
+          shadows: original == null ? style.shadows : original.shadows,
+        ),
+      ],
+    );
+  }
+
   var supported = true;
   InlineSpan visit(InlineSpan node) {
     if (node is! TextSpan || node is InlineBoxSpan) {
@@ -224,7 +236,7 @@ class _Paint {
 /// The text of a paragraph [root] in which only the text [hideShiftedText]
 /// raised by [shift] is drawn, with its original paint: plain spans of the
 /// same text and layout.
-InlineSpan _overlayText(InlineSpan root, double shift) {
+InlineSpan _overlayText(InlineSpan root, Offset offset) {
   InlineSpan visit(InlineSpan node, _Paint paint, bool shown) {
     if (node is! TextSpan) return node;
     final style = node.style;
@@ -242,8 +254,7 @@ InlineSpan _overlayText(InlineSpan root, double shift) {
           decorationColor: marker.decorationColor,
           shadows: marker.shadows,
         );
-        if (marker.shift == shift) visible = true;
-        if (marker.shift != shift && shown) visible = false;
+        visible = marker.translation == offset;
       } else {
         inherited = paint.withValues(
           color: style.color,
@@ -298,12 +309,20 @@ class RenderShiftedTextOverlay extends RenderProxyBox {
   /// Creates the overlay.
   RenderShiftedTextOverlay();
 
-  final List<(double, TextPainter)> _painters = [];
+  final List<(Offset, TextPainter)> _painters = [];
   Offset _paragraphOffset = Offset.zero;
 
   /// The shifts of the text drawn, one per overlay layout; for tests.
   @visibleForTesting
-  List<double> get debugShifts => [for (final (shift, _) in _painters) shift];
+  List<double> get debugShifts => [
+    for (final (offset, _) in _painters) -offset.dy,
+  ];
+
+  /// The translations of the layers that paint relative or shifted runs.
+  @visibleForTesting
+  List<Offset> get debugOffsets => [
+    for (final (offset, _) in _painters) offset,
+  ];
 
   /// How many overlays were laid out (one per shift and layout); for tests.
   @visibleForTesting
@@ -341,10 +360,11 @@ class RenderShiftedTextOverlay extends RenderProxyBox {
     final paragraph = _paragraph();
     if (paragraph == null || !paragraph.hasSize) return;
     final text = paragraph.text;
-    final shifts = <double>{};
+    final shifts = <Offset>{};
     text.visitChildren((span) {
       if (span is TextSpan) {
-        if (_markerOf(span.style) case final marker?) shifts.add(marker.shift);
+        if (_markerOf(span.style) case final marker?)
+          shifts.add(marker.translation);
       }
       return true;
     });
@@ -428,7 +448,7 @@ class RenderShiftedTextOverlay extends RenderProxyBox {
     if (_painters.isEmpty) return;
     final canvas = context.canvas;
     for (final (shift, painter) in _painters) {
-      painter.paint(canvas, offset + _paragraphOffset + Offset(0, -shift));
+      painter.paint(canvas, offset + _paragraphOffset + shift);
     }
   }
 

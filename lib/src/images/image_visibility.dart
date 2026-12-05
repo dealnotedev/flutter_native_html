@@ -25,6 +25,7 @@ class HtmlImageVisibility {
   final _offsets = <HtmlImageSlotHandle, Rect>{};
   final _distances = <HtmlImageSlotHandle, double>{};
   final _decoding = <HtmlImageSlotHandle>{};
+  final _budgetEvictions = <HtmlImageSlotHandle>{};
   RenderBox? _root;
   ScrollableState? _scrollable;
   bool _offsetsDirty = true;
@@ -61,6 +62,7 @@ class HtmlImageVisibility {
 
   void _scrolled() {
     _holdOffscreen = false;
+    _budgetEvictions.clear();
     schedule();
   }
 
@@ -95,11 +97,13 @@ class HtmlImageVisibility {
     _offsets.remove(slot);
     _distances.remove(slot);
     _decoding.remove(slot);
+    _budgetEvictions.remove(slot);
   }
 
   /// Something was laid out again: the cached offsets are stale.
   void markLayout() {
     _offsetsDirty = true;
+    _budgetEvictions.clear();
     schedule();
   }
 
@@ -186,7 +190,9 @@ class HtmlImageVisibility {
       _distances[slot] = distance;
       if (!slot.defersDecode) continue;
       // Between the two distances an image keeps its state.
-      if (!loading.deferDecoding || distance <= decodeDistance) {
+      if (!loading.deferDecoding ||
+          (distance <= decodeDistance &&
+              (distance == 0 || !_budgetEvictions.contains(slot)))) {
         _decode(slot);
       } else if (distance > loading.releaseDistance) {
         _release(slot);
@@ -215,6 +221,7 @@ class HtmlImageVisibility {
     for (final slot in candidates) {
       if (total <= budget) break;
       total -= slot.decodedBytes;
+      _budgetEvictions.add(slot);
       _release(slot);
     }
   }
@@ -229,6 +236,7 @@ class HtmlImageVisibility {
     _offsets.clear();
     _distances.clear();
     _decoding.clear();
+    _budgetEvictions.clear();
   }
 }
 

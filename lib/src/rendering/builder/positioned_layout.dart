@@ -8,6 +8,7 @@ import '../../css/html_style.dart';
 import '../html_build_result.dart';
 import '../html_render_context.dart';
 import '../layout/positioned_box.dart';
+import '../layout/shifted_text.dart' show hideOffsetText;
 import 'build_session.dart';
 import 'float_layout.dart';
 import 'inline_flow.dart' show InlineBlockResult, PercentInlineBlockResult;
@@ -17,8 +18,7 @@ import 'inline_flow.dart' show InlineBlockResult, PercentInlineBlockResult;
 /// - `position:relative` moves the element's box by its `top`/`left`/
 ///   `right`/`bottom` when it is drawn, without moving anything else, and
 ///   paints it over the non-positioned boxes of its flow in `z-index`
-///   order. Offsets of inline text are not drawn (only of boxes: blocks,
-///   floats, inline-blocks, images).
+///   order. Inline text keeps its normal line positions and paints shifted.
 /// - `position:sticky` is placed as relative (a message does not scroll
 ///   inside itself; at the top a sticky box is where its offsets put it).
 /// - `position:absolute` takes the element out of the flow and places it
@@ -38,6 +38,7 @@ class PositionedLayout {
   // For each positioned box being built (innermost last, the message's
   // first): the absolutely positioned boxes it is the containing block of.
   final _layers = <List<Widget>>[];
+  final _inlineOffsets = <Offset>{};
 
   /// Starts collecting the absolutely positioned boxes of the message.
   void openRoot() => _layers.add([]);
@@ -108,7 +109,46 @@ class PositionedLayout {
       return CssRelativePosition(offsets: offsets, zIndex: zIndex, child: box);
     }
 
-    return [for (final result in results) _wrapResult(result, wrap)];
+    return [
+      for (final result in results)
+        if (result is InlineResult &&
+            result.span is TextSpan &&
+            !offsets.isNone)
+          _moveText(result, offsets, ctx.style)
+        else
+          _wrapResult(result, wrap),
+    ];
+  }
+
+  InlineResult _moveText(
+    InlineResult result,
+    CssBoxOffsets offsets,
+    HtmlStyle style,
+  ) {
+    final needsWidth =
+        offsets.left?.hasPercentage == true ||
+        offsets.right?.hasPercentage == true;
+    final width = needsWidth ? session.availableWidth : null;
+    final height = session.containingBlockHeight;
+    final left = offsets.resolve(offsets.left, width);
+    final right = offsets.resolve(offsets.right, width);
+    final top = offsets.resolve(offsets.top, height);
+    final bottom = offsets.resolve(offsets.bottom, height);
+    final x = style.textDirection == TextDirection.rtl && right != null
+        ? -right
+        : left ?? -(right ?? 0);
+    final offset = Offset(x, top ?? -(bottom ?? 0));
+    // Each distinct translation can require a paragraph overlay. Bound
+    // author-supplied offsets so a long line of unique positions cannot
+    // force one layout per glyph.
+    if (offset == Offset.zero ||
+        (_inlineOffsets.length == 32 && !_inlineOffsets.contains(offset))) {
+      return result;
+    }
+    final shifted = hideOffsetText(result.span, offset);
+    if (shifted == null) return result;
+    _inlineOffsets.add(offset);
+    return InlineResult(shifted, isWhitespaceOnly: result.isWhitespaceOnly);
   }
 
   List<HtmlBuildResult> _absolute(

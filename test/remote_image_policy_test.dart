@@ -47,6 +47,35 @@ HtmlImageBlockReason? _reason(
 const _allow = HtmlRemoteImagePolicy.allowAll;
 
 void main() {
+  test(
+    'single-label and private-suffix hosts are refused before resolution',
+    () {
+      const resolver = DefaultHtmlImageResolver(
+        remoteImages: HtmlRemoteImagePolicy.allowAll,
+      );
+      for (final host in [
+        'intranet',
+        'printer.lan',
+        'nas.home',
+        'x.corp',
+        'box.localdomain',
+        'wiki.intranet',
+        'x.private',
+      ]) {
+        final result = _resolve(resolver, 'http://$host/x.png');
+        expect(
+          result.blockReason,
+          HtmlImageBlockReason.privateNetwork,
+          reason: host,
+        );
+      }
+      expect(
+        _resolve(resolver, 'https://images.example.test/x.png').hasImage,
+        isTrue,
+      );
+    },
+  );
+
   group('modes', () {
     test('the default resolver blocks every remote source', () {
       const resolver = DefaultHtmlImageResolver();

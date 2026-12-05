@@ -25,8 +25,8 @@ import 'css_values.dart';
 ///   the end of the input are closed there.
 ///
 /// `@media` (nested anywhere), `@supports`, `@layer` (cascade layers) and
-/// `@font-face` (collected for a font loader) are understood; `@container`
-/// never matches; `@import`, `@namespace`, `@charset`, `@page`,
+/// `@font-face` (collected for a font loader) and width-based
+/// `@container` queries are understood; `@import`, `@namespace`, `@charset`, `@page`,
 /// `@keyframes` and unknown at-rules are consumed without effect.
 class CssParser {
   const CssParser._();
@@ -319,6 +319,7 @@ typedef _PendingRule = ({
   CssDecls declarations,
   int order,
   CssMediaQuery? media,
+  List<CssContainerQuery> containers,
   _Layer layer,
 });
 
@@ -329,6 +330,7 @@ final class _StylesheetBuilder {
   final CssParseDiagnostics? diagnostics;
   final _rules = <_PendingRule>[];
   final _fontFaces = <CssFontFaceRule>[];
+  List<CssContainerQuery> _containers = const [];
   final _layers = <_Layer>[];
   late final _root = _Layer(_layers);
   var _order = 0;
@@ -378,6 +380,7 @@ final class _StylesheetBuilder {
             declarations: rule.declarations,
             order: rule.order,
             media: rule.media,
+            containers: rule.containers,
             layer: rule.layer.rank,
             layerId: identical(rule.layer, _root) ? -1 : rule.layer.id,
           ),
@@ -443,6 +446,7 @@ final class _StylesheetBuilder {
         declarations: declarations,
         order: _order++,
         media: media,
+        containers: _containers,
         layer: layer,
       ));
       if (full) return end;
@@ -499,6 +503,7 @@ final class _StylesheetBuilder {
           _ruleList(blockStart, blockEnd, media, target, depth + 1);
         }
       case 'font-face':
+        if (_containers.isNotEmpty) break;
         final descriptors = <String, String>{};
         _declarationList(_t, blockStart, blockEnd, (declaration) {
           descriptors[cssAsciiLowerCase(declaration.name)] = declaration.value;
@@ -508,8 +513,27 @@ final class _StylesheetBuilder {
             CssFontFaceRule(Map.unmodifiable(descriptors), media: media),
           );
         }
-      // `@container` is treated as never matching; `@page`, `@keyframes`
-      // and unknown at-rules hold nothing for the message's elements.
+      case 'container':
+        var from = _t.skipWhitespace(start + 1, preludeEnd);
+        if (from >= preludeEnd) break;
+        final String? containerName;
+        if (_t[from] case CssIdentToken(
+          :final value,
+        ) when !cssEqualsIgnoreCase(value, 'not')) {
+          containerName = value;
+          from = _t.skipWhitespace(from + 1, preludeEnd);
+        } else {
+          containerName = null;
+        }
+        final query = CssMediaQueryList.parseTokens(_t, from, preludeEnd);
+        if (query.dependencies != CssMediaDependency.width) break;
+        final enclosing = _containers;
+        _containers = [...enclosing, CssContainerQuery(containerName, query)];
+        try {
+          _ruleList(blockStart, blockEnd, media, layer, depth + 1);
+        } finally {
+          _containers = enclosing;
+        }
       default:
         break;
     }

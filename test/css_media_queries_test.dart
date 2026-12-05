@@ -55,6 +55,22 @@ Widget _host(
 );
 
 void main() {
+  testWidgets('user media queries reuse layout inside a matching interval', (
+    tester,
+  ) async {
+    const config = HtmlRenderConfig(
+      userStyleSheet: '@media (min-width: 420px) { p { font-size: 18px; } }',
+    );
+    const html = '<p>Wait for the width</p>';
+    await tester.pumpWidget(_host(html, width: 400, config: config));
+    final count = HtmlEmailView.debugDocumentBuildCount;
+    await tester.pumpWidget(_host(html, width: 401, config: config));
+    expect(HtmlEmailView.debugDocumentBuildCount, count);
+    await tester.pumpWidget(_host(html, width: 420, config: config));
+    expect(HtmlEmailView.debugDocumentBuildCount, count + 1);
+    expect(_fontSizeOf(tester, 'Wait for the width'), 18);
+  });
+
   // Expected results are what Chrome reports for `matchMedia(query).matches`
   // in a 500x800 viewport at devicePixelRatio 2 with touch emulation.
   group('Media Queries Level 4 evaluation', () {

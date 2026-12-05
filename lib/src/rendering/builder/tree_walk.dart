@@ -109,6 +109,7 @@ class TreeWalk {
     dom.Element element,
     HtmlStyle inherited, {
     HtmlStyle? parentStyle,
+    Iterable<dom.Node>? nodes,
   }) {
     final previousHeight = session.containingBlockHeight;
     final establishesBlock =
@@ -120,7 +121,7 @@ class TreeWalk {
     }
     final List<HtmlBuildResult> results;
     try {
-      results = buildNodes(element.nodes, inherited);
+      results = buildNodes(nodes ?? element.nodes, inherited);
     } finally {
       session.containingBlockHeight = previousHeight;
     }

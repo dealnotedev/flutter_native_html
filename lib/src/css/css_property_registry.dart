@@ -262,6 +262,8 @@ abstract final class CssPropertyRegistry {
     // Box model.
     CssPropertyInfo('display', inherited: false, initial: 'inline'),
     CssPropertyInfo('box-sizing', inherited: false, initial: 'content-box'),
+    CssPropertyInfo('container-type', inherited: false, initial: 'normal'),
+    CssPropertyInfo('container-name', inherited: false, initial: 'none'),
     CssPropertyInfo('width', inherited: false, initial: 'auto'),
     CssPropertyInfo('height', inherited: false, initial: 'auto'),
     CssPropertyInfo('min-width', inherited: false, initial: 'auto'),
@@ -513,6 +515,12 @@ abstract final class CssPropertyRegistry {
     },
     'display': (v) => CssValues.display(v) != null,
     'box-sizing': (v) => CssValues.boxSizing(v) != null,
+    'container-type': (v) =>
+        const {'normal', 'inline-size', 'size'}.contains(CssValues.keyword(v)),
+    'container-name': (v) {
+      final words = CssValues.words(v);
+      return words.isNotEmpty && words.every((part) => part is CssIdentToken);
+    },
     // The intrinsic sizing keywords (`fit-content`, `min-content`,
     // `max-content`, `stretch` and the `-webkit-` forms Chrome accepts) are
     // valid too: `width:600px; width:-webkit-fill-available` fills the

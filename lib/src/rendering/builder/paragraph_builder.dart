@@ -355,6 +355,9 @@ class ParagraphAssembler {
     TextStyle base,
   ) {
     if (span is! TextSpan) return span;
+    final text = span.text;
+    final hasBreak = text?.contains('\n') == true;
+    if (!hasBreak && (span.children?.isEmpty ?? true)) return span;
     final style = span.style == null ? inherited : inherited.merge(span.style);
     List<InlineSpan>? children;
     if (span.children case final original?) {
@@ -365,9 +368,8 @@ class ParagraphAssembler {
         }
       }
     }
-    final text = span.text;
     if (text == null ||
-        !text.contains('\n') ||
+        !hasBreak ||
         (style.fontSize == base.fontSize &&
             style.height == base.height &&
             style.fontFamily == base.fontFamily)) {

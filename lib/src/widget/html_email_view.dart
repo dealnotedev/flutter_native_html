@@ -1907,7 +1907,13 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
     rendered = RepaintBoundary(
       child: ColoredBox(color: canvas, child: rendered),
     );
-    return (widget: rendered, widthDependent: tree.readsAvailableWidth);
+    return (
+      widget: rendered,
+      widthDependent:
+          tree.readsAvailableWidth ||
+          parsed.stylesheet.hasContainerQueries ||
+          userStyles.sheet.hasContainerQueries,
+    );
   }
 
   static HtmlMediaBreakpoints _breakpoints(_ViewInputs inputs) =>

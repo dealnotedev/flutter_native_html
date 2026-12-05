@@ -1343,7 +1343,11 @@ class CssTableLayout {
         }
       }
     }
-    final results = session.walk.buildChildNodes(cell, cellCtx.childInherited);
+    final results = session.walk.buildChildNodes(
+      cell,
+      cellCtx.childInherited,
+      parentStyle: cellCtx.style,
+    );
     final inline = shrinkWrap && results.every((r) => r is InlineResult);
     final content = session.blocks.flow(
       results,

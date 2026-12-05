@@ -137,7 +137,10 @@ class HtmlDocumentSession {
   Color canvas = const Color(0xffffffff);
 
   /// Whether a decision of the build read the exact width.
-  bool get widthDependent => tree.readsAvailableWidth;
+  bool get widthDependent =>
+      tree.readsAvailableWidth ||
+      parsed.stylesheet.hasContainerQueries ||
+      userStyles.sheet.hasContainerQueries;
 }
 
 /// The message pipeline of `HtmlEmailView` (`_HtmlEmailViewState

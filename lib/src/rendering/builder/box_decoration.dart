@@ -14,6 +14,7 @@ import '../css_border_radius.dart';
 import '../link_gestures.dart' show CssBorderBox;
 import '../layout/negative_margin.dart';
 import '../layout/intrinsic_sizing.dart';
+import '../layout/fieldset_content.dart';
 import '../layout/percent_boxes.dart';
 import '../layout/positioned_box.dart' show CssOutlineLayer;
 import '../paint/box_geometry.dart';
@@ -88,12 +89,14 @@ class BoxDecorator {
     HtmlStyle style, {
     bool inline = false,
     bool verticalMargins = true,
+    CssLegendGap? legendGap,
   }) => session.canNestBox
       ? decorateBox(
           content,
           style,
           inline: inline,
           verticalMargins: verticalMargins,
+          legendGap: legendGap,
         )
       : content;
 
@@ -106,6 +109,7 @@ class BoxDecorator {
     required bool inline,
     bool percentagePlaceholder = false,
     bool verticalMargins = true,
+    CssLegendGap? legendGap,
   }) {
     final fontSize = style.resolvedFontSize;
     final rootFontSize = session.rootStyle.resolvedFontSize;
@@ -209,11 +213,12 @@ class BoxDecorator {
         ? null
         : style.outline;
     final cssPainted =
+        legendGap != null ||
         !hidden &&
-        (paintLayers.isNotEmpty ||
-            shadows.isNotEmpty ||
-            colorClip != CssBackgroundBox.borderBox ||
-            cssBordersNeedPainter(style.borders, radius: requestedRadius));
+            (paintLayers.isNotEmpty ||
+                shadows.isNotEmpty ||
+                colorClip != CssBackgroundBox.borderBox ||
+                cssBordersNeedPainter(style.borders, radius: requestedRadius));
     if (!cssPainted) {
       // A hidden box keeps the room of its non-solid sides; a plain
       // BoxDecoration only reserves the solid ones.
@@ -282,6 +287,7 @@ class BoxDecorator {
             pauseHiddenAnimations: session.config.pauseOffscreenImageAnimations,
             imageScope: session.imageScope,
             backgroundBox: backgroundBox,
+            legendGap: legendGap,
           )
         : BoxDecoration(
             color: background,
@@ -309,6 +315,7 @@ class BoxDecorator {
                   session.config.pauseOffscreenImageAnimations,
               imageScope: session.imageScope,
               backgroundBox: backgroundBox,
+              legendGap: legendGap,
             ),
             consentProviders.values,
           )

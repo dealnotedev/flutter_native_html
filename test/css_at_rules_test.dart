@@ -201,7 +201,7 @@ void main() {
   });
 
   group('other at-rules', () {
-    test('@container never matches', () {
+    test('@container without a size container does not match', () {
       expect(
         _color(
           'p { color: blue } @container (min-width: 1px) { p { color: red } } '
@@ -313,4 +313,42 @@ p { font-family: "Example Sans", sans-serif }
     );
     expect(box.size, const Size(120, 40));
   });
+
+  testWidgets(
+    'named container uses its content width, then updates on resize',
+    (tester) async {
+      const html = '''
+<style>
+  .outer { container-type: inline-size; container-name: card; width: 80%; }
+  .inner { container-type: inline-size; width: 100px; }
+  .box { height: 20px; background: #00ff00; }
+  @container card (min-width: 240px) { .box { height: 40px; } }
+  @container (min-width: 200px) { .box { height: 90px; } }
+</style>
+<div class="outer"><div class="inner"><div class="box"></div></div></div>
+''';
+      Future<void> render(double width) => tester.pumpWidget(
+        MaterialApp(
+          home: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: width,
+              child: const HtmlEmailView(html: html),
+            ),
+          ),
+        ),
+      );
+      final box = find.byWidgetPredicate(
+        (widget) =>
+            widget is Container &&
+            widget.decoration is BoxDecoration &&
+            (widget.decoration! as BoxDecoration).color ==
+                const Color(0xff00ff00),
+      );
+      await render(400);
+      expect(tester.getSize(box).height, 40);
+      await render(260);
+      expect(tester.getSize(box).height, 20);
+    },
+  );
 }
