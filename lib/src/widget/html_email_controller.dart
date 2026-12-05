@@ -7,6 +7,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import 'controller/find_document.dart';
 import 'controller/find_highlight.dart';
 import 'controller/find_text.dart';
 import 'controller/reveal.dart';
@@ -121,6 +122,17 @@ abstract interface class HtmlEmailControllerClient {
   /// find highlights are painted; null while nothing is laid out.
   RenderBox? get findRoot;
 
+  /// Searchable parts of the current message, in document order.
+  List<HtmlFindSegment> get findSegments;
+
+  /// Reveals a segment then returns its laid-out box, if available.
+  Future<RenderBox?> layOutSegment(
+    int index, {
+    required double alignment,
+    Duration duration = Duration.zero,
+    Curve curve = Curves.easeInOut,
+  });
+
   /// Changes whenever the message is built again (a new widget tree for
   /// the same or another message).
   int get messageEpoch;
@@ -187,13 +199,13 @@ abstract interface class HtmlEmailControllerClient {
   });
 }
 
-/// Drives an [HtmlEmailView] from outside: find in the message with
+/// Drives `HtmlEmailView`, `SliverHtmlEmail` or `HtmlEmailScrollView` from outside: find in the message with
 /// highlights, navigation to fragments, select all and copy, the content
 /// size, showing the message's remote images without rebuilding it,
 /// retrying failed images and capturing the message as images.
 ///
-/// Pass it to `HtmlEmailView(controller: ...)`. One controller drives one
-/// mounted view at a time; attaching it to a second view while the first
+/// Pass it to the message widget's `controller` parameter. One controller drives
+/// one mounted message at a time; attaching it to a second while the first
 /// is mounted is a programming error (a `FlutterError` reported in debug
 /// builds); the controller then moves to the newest view. Disposing the
 /// view detaches it. While detached, every call does nothing and returns a
@@ -327,9 +339,9 @@ class HtmlEmailController extends ChangeNotifier {
   /// The current find; [HtmlFindResult.none] while there is none.
   HtmlFindResult get findResult => _findResult;
 
-  FindTextIndex? _index;
+  final _findDocument = HtmlFindDocumentIndex();
   int? _indexEpoch;
-  RenderBox? _indexRoot;
+  int _findRevision = 0;
   List<FindMatch> _matches = const [];
 
   /// The pending find request and the callers waiting for it.
@@ -381,6 +393,7 @@ class HtmlEmailController extends ChangeNotifier {
       clearFind();
       return Future.value(HtmlFindResult.none);
     }
+    _findRevision++;
     _pending = (
       query: query,
       caseSensitive: caseSensitive,
@@ -419,21 +432,10 @@ class HtmlEmailController extends ChangeNotifier {
     return result;
   }
 
-  FindTextIndex? _ensureIndex() {
-    final client = _client;
-    final root = client?.findRoot;
-    if (client == null || root == null || !root.attached) return null;
-    final epoch = client.messageEpoch;
-    final index = _index;
-    if (index != null &&
-        _indexEpoch == epoch &&
-        identical(_indexRoot, root) &&
-        index.units.every((unit) => unit.attached)) {
-      return index;
-    }
+  void _setIndexEpoch(int? epoch) {
+    if (epoch == _indexEpoch) return;
     _indexEpoch = epoch;
-    _indexRoot = root;
-    return _index = FindTextIndex.of(root);
+    _findDocument.clear();
   }
 
   HtmlFindResult _runFind(
@@ -443,14 +445,15 @@ class HtmlEmailController extends ChangeNotifier {
     required bool reveal,
     int? keepIndex,
   }) {
-    final index = _ensureIndex();
-    final search =
-        index?.search(
-          query,
-          caseSensitive: caseSensitive,
-          wholeWord: wholeWord,
-        ) ??
-        (matches: const <FindMatch>[], truncated: false);
+    final client = _client;
+    _setIndexEpoch(client?.messageEpoch);
+    final segments = client?.findSegments ?? const <HtmlFindSegment>[];
+    final search = _findDocument.search(
+      segments,
+      query,
+      caseSensitive: caseSensitive,
+      wholeWord: wholeWord,
+    );
     final matches = search.matches;
     final previous = _highlights.currentMatch;
     var current = -1;
@@ -465,7 +468,7 @@ class HtmlEmailController extends ChangeNotifier {
         current = matches.indexWhere((match) => match.isAtOrAfter(previous));
         if (current < 0) current = 0;
       } else {
-        current = _firstVisible(matches);
+        current = _firstVisible(matches, segments);
       }
     }
     _matches = matches;
@@ -478,25 +481,31 @@ class HtmlEmailController extends ChangeNotifier {
       currentIndex: current,
       isTruncated: search.truncated,
     );
-    if (reveal && current >= 0) _revealCurrent(Duration.zero, Curves.linear);
     if (result != _findResult) {
       _findResult = result;
       _notify();
     }
+    if (reveal && current >= 0) _revealCurrent(Duration.zero, Curves.linear);
     return result;
   }
 
   /// The first match whose top is at or below the top of the visible part
   /// of the view (the first match without a scrollable).
-  int _firstVisible(List<FindMatch> matches) {
-    final client = _client;
-    final root = client?.findRoot;
-    final top = client?.visibleTopInFindRoot();
-    if (root == null || top == null) return 0;
+  int _firstVisible(List<FindMatch> matches, List<HtmlFindSegment> segments) {
+    final top = _client?.visibleTopInFindRoot();
+    if (top == null) return 0;
+    final byIndex = {for (final segment in segments) segment.index: segment};
     RenderParagraph? paragraph;
     Matrix4? transform;
     for (var i = 0; i < matches.length; i++) {
       final match = matches[i];
+      final segment = byIndex[match.segment];
+      final offset = segment?.estimatedTop ?? 0;
+      final root = segment?.root;
+      if (match.parts.isEmpty || root == null) {
+        if (offset >= top - 0.5) return i;
+        continue;
+      }
       if (!identical(match.paragraph, paragraph)) {
         paragraph = match.paragraph;
         transform = paragraph.attached ? paragraph.getTransformTo(root) : null;
@@ -505,9 +514,10 @@ class HtmlEmailController extends ChangeNotifier {
             transform,
             Offset.zero & paragraph.size,
           );
-          if (bounds.bottom < top) {
+          if (bounds.bottom + offset < top) {
             // Skip the paragraph's matches at once.
             while (i + 1 < matches.length &&
+                matches[i + 1].parts.isNotEmpty &&
                 identical(matches[i + 1].paragraph, paragraph)) {
               i++;
             }
@@ -518,7 +528,8 @@ class HtmlEmailController extends ChangeNotifier {
       if (transform == null) continue;
       final rect = _matchRect(match);
       if (rect == null) continue;
-      if (MatrixUtils.transformRect(transform, rect).top >= top - 0.5) {
+      if (MatrixUtils.transformRect(transform, rect).top + offset >=
+          top - 0.5) {
         return i;
       }
     }
@@ -547,17 +558,42 @@ class HtmlEmailController extends ChangeNotifier {
     return rect;
   }
 
-  Future<void> _revealCurrent(Duration duration, Curve curve) {
+  Future<void> _revealCurrent(Duration duration, Curve curve) async {
     final client = _client;
-    final match = _highlights.currentMatch;
-    if (client == null || match == null) return Future.value();
+    var match = _highlights.currentMatch;
+    if (client == null || match == null) return;
+    if (match.parts.isEmpty) {
+      final find = _findResult;
+      final revision = _findRevision;
+      final box = await client.layOutSegment(
+        match.segment,
+        alignment: 0.5,
+        duration: duration,
+        curve: curve,
+      );
+      if (box == null ||
+          _disposed ||
+          !identical(_client, client) ||
+          revision != _findRevision) {
+        return;
+      }
+      _runFind(
+        find.query,
+        caseSensitive: find.caseSensitive,
+        wholeWord: find.wholeWord,
+        reveal: false,
+      );
+      match = _highlights.currentMatch;
+      if (match == null || match.parts.isEmpty) return;
+      duration = Duration.zero;
+    }
     final paragraph = match.paragraph;
     final boxes = paragraph.attached && paragraph.hasSize
         ? paragraph.getBoxesForSelection(
             TextSelection(baseOffset: match.start, extentOffset: match.end),
           )
         : const <TextBox>[];
-    if (boxes.isEmpty) return Future.value();
+    if (boxes.isEmpty) return;
     // The first line fragment of the match: a match that wraps is
     // revealed at its start, as Chrome does.
     return client.reveal(
@@ -601,6 +637,7 @@ class HtmlEmailController extends ChangeNotifier {
     if (_client == null || _disposed) return Future.value(HtmlFindResult.none);
     final result = _findResult;
     if (!result.hasMatches || _matches.isEmpty) return Future.value(result);
+    _findRevision++;
     final count = _matches.length;
     final current =
         ((result.currentIndex < 0 ? 0 : result.currentIndex) + delta + count) %
@@ -622,6 +659,7 @@ class HtmlEmailController extends ChangeNotifier {
   /// Removes the find and its highlights; notifies listeners when a find
   /// was active.
   void clearFind() {
+    _findRevision++;
     _pending = null;
     final completer = _pendingCompleter;
     _pendingCompleter = null;
@@ -815,7 +853,7 @@ class HtmlEmailController extends ChangeNotifier {
           FlutterErrorDetails(
             exception: FlutterError.fromParts([
               ErrorSummary(
-                'An HtmlEmailController was attached to two HtmlEmailViews.',
+                'An HtmlEmailController was attached to two HtmlEmailViews, SliverHtmlEmails or HtmlEmailScrollViews.',
               ),
               ErrorDescription(
                 'A controller drives one mounted view at a time. Give each '
@@ -839,7 +877,7 @@ class HtmlEmailController extends ChangeNotifier {
     }
     _suspended = null;
     _client = client;
-    _index = null;
+    _findDocument.clear();
     // The same view, moved (a GlobalKey): its message is unchanged, so an
     // active find runs again on the moved text after the frame.
     if (resumed) handleRebuilt();
@@ -855,7 +893,7 @@ class HtmlEmailController extends ChangeNotifier {
     if (!identical(_client, client)) return;
     _client = null;
     _suspended = client;
-    _index = null;
+    _findDocument.clear();
   }
 
   /// The view [client] no longer uses this controller. Internal.
@@ -881,8 +919,9 @@ class HtmlEmailController extends ChangeNotifier {
   }
 
   void _resetMessageState({required bool notify}) {
-    _index = null;
-    _indexRoot = null;
+    _findDocument.clear();
+    _indexEpoch = null;
+    _findRevision++;
     _pending = null;
     final completer = _pendingCompleter;
     _pendingCompleter = null;
@@ -898,11 +937,29 @@ class HtmlEmailController extends ChangeNotifier {
   /// runs again after the frame. Internal.
   @internal
   void handleRebuilt() {
-    _index = null;
-    if (_findResult == HtmlFindResult.none || _rerunScheduled) return;
+    _findDocument.clear();
+    _scheduleFindRerun(keepIndex: true);
+  }
+
+  /// A subset of the message's parts changed, for example after an
+  /// estimated chunk was laid out or a fold changed.
+  @internal
+  void handleSegmentsChanged(Iterable<int> indexes) {
+    _findDocument.invalidate(indexes);
+    _scheduleFindRerun(keepIndex: false);
+  }
+
+  bool _keepIndexOnRerun = false;
+
+  void _scheduleFindRerun({required bool keepIndex}) {
+    if (_findResult == HtmlFindResult.none) return;
+    _keepIndexOnRerun |= keepIndex;
+    if (_rerunScheduled) return;
     _rerunScheduled = true;
     SchedulerBinding.instance.addPostFrameCallback((_) {
       _rerunScheduled = false;
+      final keepIndex = _keepIndexOnRerun;
+      _keepIndexOnRerun = false;
       final result = _findResult;
       if (_disposed || _client == null || result.query.isEmpty) return;
       _runFind(
@@ -910,7 +967,7 @@ class HtmlEmailController extends ChangeNotifier {
         caseSensitive: result.caseSensitive,
         wholeWord: result.wholeWord,
         reveal: false,
-        keepIndex: result.currentIndex,
+        keepIndex: keepIndex ? result.currentIndex : null,
       );
     });
   }

@@ -54,6 +54,7 @@ import '../rendering/layout/block_overflow_scroll.dart'
     show htmlBlockScrollersUpgrading;
 import '../rendering/layout/inline_selection.dart';
 import '../rendering/layout/layout_nesting.dart';
+import 'controller/find_document.dart';
 import 'controller/content_size.dart';
 import 'controller/find_highlight.dart';
 import 'controller/fragment_navigation.dart';
@@ -1999,6 +2000,19 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
     final box = _findLayerKey.currentContext?.findRenderObject();
     return box is RenderBox && box.attached && box.hasSize ? box : null;
   }
+
+  @override
+  List<HtmlFindSegment> get findSegments => [
+    HtmlFindSegment(index: 0, root: findRoot),
+  ];
+
+  @override
+  Future<RenderBox?> layOutSegment(
+    int index, {
+    required double alignment,
+    Duration duration = Duration.zero,
+    Curve curve = Curves.easeInOut,
+  }) => Future.value(index == 0 ? findRoot : null);
 
   @override
   int get messageEpoch => _messageEpoch;
