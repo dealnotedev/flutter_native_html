@@ -1,6 +1,8 @@
 import 'dart:ui' show SemanticsAction;
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
+import 'package:flutter_native_html/src/accessibility/document_accessibility.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/zoom_input.dart';
@@ -16,9 +18,13 @@ void main() {
       tester,
       zoom,
       config: const HtmlZoomConfig(semanticsLabel: 'Zoom'),
+      direction: TextDirection.rtl,
     );
     final finder = find.bySemanticsLabel('Zoom');
     final node = tester.getSemantics(finder);
+    expect(find.byType(HtmlDocumentSemantics), findsOneWidget);
+    expect(tester.getSemantics(find.byType(HtmlDocumentSemantics)), same(node));
+    expect(node.getSemanticsData().textDirection, TextDirection.rtl);
     expect(node.getSemanticsData().value, '100%');
     expect(node.getSemanticsData().increasedValue, '110%');
     expect(
@@ -39,9 +45,7 @@ void main() {
     final zoom = HtmlZoomController();
     addTearDown(zoom.dispose);
     await pumpZoom(tester, zoom);
-    final box = find.byWidgetPredicate(
-      (widget) => widget.runtimeType.toString() == '_EmailZoomBox',
-    );
+    final box = find.byType(HtmlDocumentSemantics);
     expect(
       tester
           .getSemantics(box)

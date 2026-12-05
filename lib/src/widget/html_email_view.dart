@@ -689,6 +689,8 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
       // call), and its colour decision is reported even when it equals the
       // last.
       _ownZoom?.reset();
+      (widget.zoomController ?? widget.controller?.zoom)
+          ?.interruptViewportAnimation();
       _colorDecision = null;
       _reports?.newMessage();
       _imageReport = null;
@@ -1231,13 +1233,6 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
       _zoomListened = true;
       _zoomController.addListener(_images.visibility.schedule);
     }
-    if (zoom != null) {
-      body = HtmlEmailZoom(
-        config: zoom,
-        controller: _zoomController,
-        child: body,
-      );
-    }
     // Like a browser, the message's base direction is its own (LTR unless
     // configured), not the host app's.
     body = Directionality(
@@ -1246,6 +1241,13 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
         config: config,
         document: document,
         selectionFocusNode: _selectionFocusNode,
+        viewportBuilder: zoom == null
+            ? null
+            : (document) => HtmlEmailZoom(
+                config: zoom,
+                controller: _zoomController,
+                child: document,
+              ),
         child: body,
       ),
     );

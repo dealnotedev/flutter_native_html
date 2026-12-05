@@ -1,4 +1,3 @@
-import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 /// Values and actions for an optional adjustable zoom control.
@@ -10,16 +9,20 @@ class HtmlZoomSemantics {
     this.decreaseTo,
     this.increase,
     this.decrease,
+    this.scrollLeft,
+    this.scrollRight,
   });
 
-  final String label;
+  final String? label;
   final double scale;
   final double? increaseTo;
   final double? decreaseTo;
   final VoidCallback? increase;
   final VoidCallback? decrease;
+  final VoidCallback? scrollLeft;
+  final VoidCallback? scrollRight;
 
-  String get value => _percent(scale);
+  String? get value => label == null ? null : _percent(scale);
 
   String? get increasedValue =>
       increaseTo == null ? null : _percent(increaseTo!);
@@ -47,40 +50,4 @@ class HtmlZoomSemanticsScope extends InheritedWidget {
   @override
   bool updateShouldNotify(HtmlZoomSemanticsScope oldWidget) =>
       oldWidget.semantics != semantics;
-}
-
-/// The zoom-only semantics node. The document remains a separate subtree.
-class HtmlZoomControl extends StatelessWidget {
-  const HtmlZoomControl({
-    super.key,
-    required this.semantics,
-    required this.child,
-  });
-
-  final HtmlZoomSemantics semantics;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => HtmlZoomSemanticsScope(
-    semantics: semantics,
-    child: Stack(
-      fit: StackFit.passthrough,
-      children: [
-        child,
-        Positioned.fill(
-          child: Semantics(
-            container: true,
-            sortKey: const OrdinalSortKey(-1),
-            label: semantics.label,
-            value: semantics.value,
-            increasedValue: semantics.increasedValue,
-            decreasedValue: semantics.decreasedValue,
-            onIncrease: semantics.increase,
-            onDecrease: semantics.decrease,
-            child: const SizedBox.expand(),
-          ),
-        ),
-      ],
-    ),
-  );
 }

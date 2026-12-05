@@ -34,7 +34,7 @@ class HtmlZoomIntent extends Intent {
 }
 
 /// Adds zoom and pan actions while preserving descendant focus traversal.
-class HtmlZoomKeyboard extends StatelessWidget {
+class HtmlZoomKeyboard extends StatefulWidget {
   const HtmlZoomKeyboard({
     super.key,
     required this.keyboardZoom,
@@ -51,6 +51,19 @@ class HtmlZoomKeyboard extends StatelessWidget {
   final Widget child;
 
   @override
+  State<HtmlZoomKeyboard> createState() => _HtmlZoomKeyboardState();
+}
+
+class _HtmlZoomKeyboardState extends State<HtmlZoomKeyboard> {
+  final _viewport = FocusNode(debugLabel: 'HTML zoom viewport');
+
+  @override
+  void dispose() {
+    _viewport.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final apple = switch (defaultTargetPlatform) {
       TargetPlatform.macOS || TargetPlatform.iOS => true,
@@ -59,13 +72,16 @@ class HtmlZoomKeyboard extends StatelessWidget {
     return Actions(
       actions: {
         HtmlZoomIntent: CallbackAction<HtmlZoomIntent>(
-          onInvoke: (intent) => zoom(intent.step),
+          onInvoke: (intent) => widget.zoom(intent.step),
         ),
-        _PanIntent: _PanAction(canPan, pan),
+        _PanIntent: _PanAction(
+          (dx) => _viewport.hasPrimaryFocus && widget.canPan(dx),
+          widget.pan,
+        ),
       },
       child: Shortcuts(
         shortcuts: {
-          if (keyboardZoom) ...{
+          if (widget.keyboardZoom) ...{
             for (final key in [
               LogicalKeyboardKey.equal,
               LogicalKeyboardKey.add,
@@ -106,7 +122,7 @@ class HtmlZoomKeyboard extends StatelessWidget {
           const SingleActivator(LogicalKeyboardKey.arrowRight):
               const _PanIntent(-50),
         },
-        child: HtmlClickFocus(child: child),
+        child: HtmlClickFocus(focusNode: _viewport, child: widget.child),
       ),
     );
   }

@@ -866,25 +866,32 @@ class _HtmlEmailZoomState extends State<HtmlEmailZoom>
       offsetX: _controller.offsetX,
       onViewportChanged: _reconcileViewport,
       onRevealPan: panToOffset,
-      child: RepaintBoundary(
-        child: Semantics(container: true, child: widget.child),
-      ),
+      child: RepaintBoundary(child: widget.child),
     );
-    if (widget.config.semanticsLabel case final label?) {
-      final increase = _controller.stepTarget(true);
-      final decrease = _controller.stepTarget(false);
-      body = HtmlZoomControl(
-        semantics: HtmlZoomSemantics(
-          label: label,
-          scale: _controller.scale,
-          increaseTo: increase,
-          decreaseTo: decrease,
-          increase: increase == null ? null : () => _controller.zoomIn(),
-          decrease: decrease == null ? null : () => _controller.zoomOut(),
-        ),
-        child: body,
-      );
-    }
+    final label = widget.config.semanticsLabel;
+    final increase = label == null ? null : _controller.stepTarget(true);
+    final decrease = label == null ? null : _controller.stepTarget(false);
+    final offset = _controller.offsetX;
+    final box = _box;
+    final max = box?.maxOffsetAtScale(_controller.scale) ?? 0.0;
+    final delta = box == null || !box.hasSize ? 0.0 : box.size.width * 0.8;
+    body = HtmlZoomSemanticsScope(
+      semantics: HtmlZoomSemantics(
+        label: label,
+        scale: _controller.scale,
+        increaseTo: increase,
+        decreaseTo: decrease,
+        increase: increase == null ? null : () => _controller.zoomIn(),
+        decrease: decrease == null ? null : () => _controller.zoomOut(),
+        scrollLeft: offset < max - 0.5
+            ? () => _controller.panTo(math.min(offset + delta, max))
+            : null,
+        scrollRight: offset > 0.5
+            ? () => _controller.panTo(math.max(0.0, offset - delta))
+            : null,
+      ),
+      child: body,
+    );
     body = RawGestureDetector(
       behavior: HitTestBehavior.opaque,
       excludeFromSemantics: true,
@@ -1194,30 +1201,6 @@ class _RenderEmailZoom extends RenderProxyBox implements HtmlZoomRevealBox {
   @override
   Rect? describeApproximatePaintClip(RenderObject child) =>
       _identity ? null : Offset.zero & size;
-
-  @override
-  void describeSemanticsConfiguration(SemanticsConfiguration config) {
-    super.describeSemanticsConfiguration(config);
-    config.isSemanticBoundary = true;
-    if (!hasSize) return;
-    final offset = _paintOffset;
-    final max = maxOffsetAtScale(_scale);
-    final delta = size.width * 0.8;
-    if (offset < max - 0.5) {
-      config.onScrollLeft = () => onRevealPan?.call(
-        math.min(offset + delta, max),
-        Duration.zero,
-        Curves.linear,
-      );
-    }
-    if (offset > 0.5) {
-      config.onScrollRight = () => onRevealPan?.call(
-        math.max(0, offset - delta),
-        Duration.zero,
-        Curves.linear,
-      );
-    }
-  }
 
   @override
   void dispose() {

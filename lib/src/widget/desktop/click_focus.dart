@@ -3,16 +3,18 @@ import 'package:flutter/widgets.dart';
 
 /// Gives a viewport focus on a primary mouse click without adding a Tab stop.
 class HtmlClickFocus extends StatefulWidget {
-  const HtmlClickFocus({super.key, required this.child});
+  const HtmlClickFocus({super.key, required this.child, this.focusNode});
 
   final Widget child;
+  final FocusNode? focusNode;
 
   @override
   State<HtmlClickFocus> createState() => _HtmlClickFocusState();
 }
 
 class _HtmlClickFocusState extends State<HtmlClickFocus> {
-  final _focus = FocusNode(debugLabel: 'HTML email viewport');
+  final _ownFocus = FocusNode(debugLabel: 'HTML email viewport');
+  FocusNode get _focus => widget.focusNode ?? _ownFocus;
 
   @override
   Widget build(BuildContext context) => Focus(
@@ -33,7 +35,7 @@ class _HtmlClickFocusState extends State<HtmlClickFocus> {
 
   @override
   void dispose() {
-    _focus.dispose();
+    _ownFocus.dispose();
     super.dispose();
   }
 }
