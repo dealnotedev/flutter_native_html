@@ -33,7 +33,7 @@ Future<(HtmlZoomController, ScrollController)> _pumpHost(
       home: Material(
         child: CustomScrollView(
           controller: scroll,
-          cacheExtent: 0,
+          scrollCacheExtent: const ScrollCacheExtent.pixels(0),
           slivers: [
             const SliverToBoxAdapter(child: SizedBox(height: 20)),
             HtmlSliverZoom(
