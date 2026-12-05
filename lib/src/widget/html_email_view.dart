@@ -2093,6 +2093,9 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
   }) => Future.value(index == 0 ? findRoot : null);
 
   @override
+  bool get revealInitialFind => true;
+
+  @override
   int get messageEpoch => _messageEpoch;
 
   /// Whether the current build of the message has been laid out.

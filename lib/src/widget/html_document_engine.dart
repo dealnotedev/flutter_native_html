@@ -58,7 +58,16 @@ sealed class HtmlDocumentFailure {
 class HtmlDocumentLimitFailure extends HtmlDocumentFailure {
   /// Creates the failure; the plain text of [source] (at most
   /// [maxCharacters]) is computed when shown.
-  HtmlDocumentLimitFailure(this.exception, this.source, this.maxCharacters);
+  HtmlDocumentLimitFailure(this.exception, this.source, this.maxCharacters)
+    : isPlainText = false;
+
+  HtmlDocumentLimitFailure.plainText(
+    this.exception,
+    this.source,
+    this.maxCharacters,
+  ) : isPlainText = true;
+
+  final bool isPlainText;
 
   /// The limit.
   final HtmlContentLimitException exception;
@@ -70,10 +79,9 @@ class HtmlDocumentLimitFailure extends HtmlDocumentFailure {
   final int maxCharacters;
 
   /// The message's bounded plain text.
-  late final String plainText = plainTextOfHtmlSource(
-    source,
-    maxCharacters: maxCharacters,
-  );
+  late final String plainText = isPlainText
+      ? htmlWellFormed(htmlSafePrefix(source, maxCharacters))
+      : plainTextOfHtmlSource(source, maxCharacters: maxCharacters);
 }
 
 /// Building the message failed.

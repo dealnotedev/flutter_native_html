@@ -141,6 +141,9 @@ abstract interface class HtmlEmailControllerClient {
   /// nothing in it waits for the next frame to become scrollable.
   bool get isMessageLaidOut;
 
+  /// Whether an initial find may move the viewport to this message.
+  bool get revealInitialFind;
+
   /// Calls [callback] after the frame in which the current build of the
   /// message is laid out (after this frame when it already is).
   void whenMessageLaidOut(VoidCallback callback);
@@ -485,7 +488,9 @@ class HtmlEmailController extends ChangeNotifier {
       _findResult = result;
       _notify();
     }
-    if (reveal && current >= 0) _revealCurrent(Duration.zero, Curves.linear);
+    if (reveal && current >= 0 && client?.revealInitialFind == true) {
+      _revealCurrent(Duration.zero, Curves.linear);
+    }
     return result;
   }
 
