@@ -54,6 +54,9 @@ extension MimeEmailViews on MimeEmail {
   SliverHtmlEmail? toSliverHtmlEmail({
     Key? key,
     HtmlRenderConfig config = const HtmlRenderConfig(),
+    HtmlEmailController? controller,
+    HtmlQuotedTextController? quotedTextController,
+    HtmlZoomController? zoomController,
     HtmlPlainTextStyle plainTextStyle = const HtmlPlainTextStyle(),
     bool preferPlainText = false,
     HtmlSliverKeepAlive keepAlive = HtmlSliverKeepAlive.none,
@@ -91,6 +94,9 @@ extension MimeEmailViews on MimeEmail {
           key: key,
           prepared: document,
           config: config,
+          controller: controller,
+          quotedTextController: quotedTextController,
+          zoomController: zoomController,
           keepAlive: keepAlive,
           estimatedExtent: estimatedExtent,
         );
@@ -99,6 +105,9 @@ extension MimeEmailViews on MimeEmail {
         key: key,
         future: failure!,
         config: config,
+        controller: controller,
+        quotedTextController: quotedTextController,
+        zoomController: zoomController,
         keepAlive: keepAlive,
         estimatedExtent: estimatedExtent,
       );
@@ -108,6 +117,9 @@ extension MimeEmailViews on MimeEmail {
       key: key,
       html: source,
       config: config,
+      controller: controller,
+      quotedTextController: quotedTextController,
+      zoomController: zoomController,
       keepAlive: keepAlive,
       estimatedExtent: estimatedExtent,
     );

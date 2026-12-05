@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:charset/charset.dart' as charset;
+import 'package:cp949_codec/cp949_codec.dart' as korean;
 import 'package:enough_convert/enough_convert.dart' as enough;
 import 'package:flutter/foundation.dart'
     show compute, immutable, listEquals, mapEquals, visibleForTesting;

@@ -49,7 +49,7 @@ final class MimeEmailParser {
     _parts.clear();
     _warnings.clear();
     final root = _part(0, source.length, '', 0);
-    final chosen = _select(root);
+    final chosen = _select(root, allowAttachedBody: true);
     final html = chosen.html;
     final references = html == null ? const <String>{} : _cidReferences(html);
     final inline = <MimeEmailInlinePart>[];
@@ -351,7 +351,7 @@ final class MimeEmailParser {
     return text;
   }
 
-  _Choice _select(_RawPart part, {bool rootOfRelated = false}) {
+  _Choice _select(_RawPart part, {bool allowAttachedBody = false}) {
     if (part.opaque) return _Choice();
     final mediaType = part.mediaType;
     if (mediaType == 'multipart/encrypted' ||
@@ -363,7 +363,7 @@ final class MimeEmailParser {
         ..used.add(part);
     }
     if (part.type.type != 'multipart') {
-      if (!rootOfRelated &&
+      if (!allowAttachedBody &&
           part.disposition != 'inline' &&
           (part.fileName != null || part.disposition != null)) {
         return _Choice();
@@ -430,14 +430,14 @@ final class MimeEmailParser {
           _warning(MimeEmailWarningKind.missingRelatedRoot, part.path);
         }
         final selected = root ?? part.children.first;
-        final result = _select(selected, rootOfRelated: true);
+        final result = _select(selected, allowAttachedBody: true);
         result.location ??= _httpLocation(part.location);
         for (final child in part.children) {
           if (!identical(child, selected)) result.inline.add((child, child.id));
         }
         return result;
       case 'signed' || 'report':
-        final result = _select(part.children.first);
+        final result = _select(part.children.first, allowAttachedBody: true);
         if (subtype == 'signed') {
           result.signed = true;
           if (part.children.length > 1) {

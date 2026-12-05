@@ -104,5 +104,6 @@ no DKIM, DMARC or S/MIME verification. Use an independently verified sender for
 `HtmlRemoteImagePolicy.sender`. Parsing a message never follows unsubscribe or
 remote image URLs.
 
-The package uses MIT. Its `charset` dependency uses Apache-2.0 and
-`enough_convert` uses MPL-2.0.
+The package uses MIT. Its `charset` dependency uses Apache-2.0,
+`enough_convert` uses MPL-2.0, and `cp949_codec` uses BSD-3-Clause for
+EUC-KR and Windows-949 decoding.

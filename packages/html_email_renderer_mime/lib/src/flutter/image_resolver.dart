@@ -91,9 +91,7 @@ class MimeEmailImageResolver extends DefaultHtmlImageResolver {
       mimeType:
           result.mimeType ??
           (metadata.mediaType.startsWith('image/') ? metadata.mediaType : null),
-      fileName: metadata.fileName == null
-          ? result.fileName
-          : metadata.safeFileName,
+      fileName: metadata.safeFileName,
     );
   }
 
@@ -175,24 +173,34 @@ String? _location(String value, Uri? base) {
 
 class _InlineIndex {
   _InlineIndex(MimeEmail email) {
+    final imageBytes = <String, Uint8List>{};
+    final contentIds = <String, String>{};
+    final contentLocations = <String, String>{};
+    final relatedParts = <String, MimeEmailInlinePart>{};
     for (final (index, part) in email.inlineParts.indexed) {
       final key =
           part.contentId ?? '$index.location@html-email-renderer-mime.invalid';
-      bytes.putIfAbsent(key, () => part.bytes);
-      parts.putIfAbsent(key, () => part);
-      if (part.contentId != null) ids.putIfAbsent(key.toLowerCase(), () => key);
+      imageBytes.putIfAbsent(key, () => part.bytes);
+      relatedParts.putIfAbsent(key, () => part);
+      if (part.contentId != null) {
+        contentIds.putIfAbsent(key.toLowerCase(), () => key);
+      }
       if (part.contentLocation case final location?) {
         if (_location(location, email.htmlLocation) case final normalized?) {
-          locations.putIfAbsent(normalized, () => key);
+          contentLocations.putIfAbsent(normalized, () => key);
         }
       }
     }
+    bytes = Map.unmodifiable(imageBytes);
+    ids = Map.unmodifiable(contentIds);
+    locations = Map.unmodifiable(contentLocations);
+    parts = Map.unmodifiable(relatedParts);
   }
 
-  final bytes = <String, Uint8List>{};
-  final ids = <String, String>{};
-  final locations = <String, String>{};
-  final parts = <String, MimeEmailInlinePart>{};
+  late final Map<String, Uint8List> bytes;
+  late final Map<String, String> ids;
+  late final Map<String, String> locations;
+  late final Map<String, MimeEmailInlinePart> parts;
 }
 
 final _indexes = Expando<_InlineIndex>();

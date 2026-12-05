@@ -164,7 +164,8 @@ final Map<String, Encoding> _legacy = {
   'koi8-u': const enough.Koi8uCodec(),
   'gbk': charset.gbk,
   'big5': enough.big5,
-  'euc-kr': charset.eucKr,
+  // charset 2.0.1 decodes some common Hangul syllables to unrelated codepoints.
+  'euc-kr': korean.cp949,
   'euc-jp': charset.eucJp,
   'shift_jis': charset.shiftJis,
 };

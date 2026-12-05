@@ -158,7 +158,8 @@ typedef _Warning =
         source[line + 1] == 114 &&
         source[line + 2] == 111 &&
         source[line + 3] == 109 &&
-        source[line + 4] == 32) {
+        source[line + 4] == 32 &&
+        !_mboxHasHeaderColon(source, line + 5, stop)) {
       continue;
     }
     var colon = line;
@@ -181,6 +182,13 @@ typedef _Warning =
   save();
   if (limit != null) warn(MimeEmailWarningKind.limitReached, limit: limit);
   return (MimeEmailHeaders._(fields, Map.unmodifiable(decoded)), cursor);
+}
+
+bool _mboxHasHeaderColon(Uint8List bytes, int start, int end) {
+  for (var index = start; index < end && !_white(bytes[index]); index++) {
+    if (bytes[index] == 58) return true;
+  }
+  return false;
 }
 
 /// Decodes RFC 2047 words in a header, including adjacent encoded words.

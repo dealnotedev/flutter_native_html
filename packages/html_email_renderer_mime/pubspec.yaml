@@ -1,5 +1,5 @@
 name: html_email_renderer_mime
-description: "MIME (RFC 5322, RFC 2045-2049) message parsing for the flutter_native_html e-mail renderer."
+description: "MIME (RFC 5322, RFC 2045-2049) message parsing for the flutter_native_html e-mail renderer: body selection, charsets, transfer encodings, inline images and attachments."
 version: 0.1.0
 publish_to: none
 
@@ -13,6 +13,7 @@ dependencies:
   flutter_native_html:
     path: ../..
   charset: ^2.0.1
+  cp949_codec: ^1.0.2
   enough_convert: ^1.7.1
 
 dev_dependencies:
