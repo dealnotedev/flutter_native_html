@@ -9,6 +9,7 @@ import '../html_render_context.dart';
 import '../layout/block_column.dart';
 import '../layout/fieldset_content.dart';
 import '../layout/float_flow.dart';
+import '../layout/positioned_box.dart' show CssOutlineLayer;
 import '../paint/css_border_painter.dart' show cssBorderInsets;
 import 'build_session.dart';
 import 'float_layout.dart';
@@ -205,7 +206,11 @@ class BlockFlow {
     CssLegendGap? legendGap,
     bool keepsEmptyLine = false,
   }) {
-    final flowed = flowContent(results, style);
+    final flowed = flowContent(
+      results,
+      style,
+      allowVerticalOverflow: formattingRoot && session.flexItemStyle != null,
+    );
     final run = flowed.margins;
     final own = ownMargins
         ? ownMarginsOf(style, session.rootStyle.resolvedFontSize)
@@ -406,6 +411,7 @@ class BlockFlow {
     List<HtmlBuildResult> results,
     HtmlStyle containerStyle, {
     TextWidthBasis textWidthBasis = TextWidthBasis.parent,
+    bool allowVerticalOverflow = false,
   }) {
     // Once a float is built, the flows are float flows: the floats take
     // part in the flow of the blocks after them, up to the nearest
@@ -503,14 +509,24 @@ class BlockFlow {
     }
     flushInline();
     flushColumns();
-    return FlowedContent(out.children, margins);
+    return FlowedContent(
+      out.children,
+      margins,
+      allowVerticalOverflow: allowVerticalOverflow,
+    );
   }
 }
 
 /// The widgets of one flowed run of results, top to bottom, and the
 /// margins at the run's edges.
 class FlowedContent {
-  FlowedContent(this.children, this.margins);
+  FlowedContent(
+    this.children,
+    this.margins, {
+    this.allowVerticalOverflow = false,
+  });
+
+  final bool allowVerticalOverflow;
 
   /// The run's widgets, without its leading and trailing margins.
   final List<Widget> children;
@@ -523,6 +539,8 @@ class FlowedContent {
   /// trailing margins are drawn inside it (the box around the run does not
   /// let them through) or reported by the caller. An empty run has a single
   /// margin, drawn only when neither edge lets it through.
+  /// Flex items can receive a fixed height while their content extends
+  /// beyond it, which the CSS block column handles during layout.
   Widget widget({required bool top, required bool bottom}) {
     final HtmlCollapsedMargin before;
     final HtmlCollapsedMargin after;
@@ -537,7 +555,11 @@ class FlowedContent {
         margin.dependsOnWidth || margin.size < 0;
     if (resolvedInLayout(before) ||
         resolvedInLayout(after) ||
-        children.any((child) => child is CssMarginGap)) {
+        children.any((child) => child is CssMarginGap) ||
+        // A box with an outline is painted after the boxes after it, which
+        // only the block column does.
+        (children.length > 1 &&
+            (allowVerticalOverflow || children.any(_drawsOutline)))) {
       // Negative margins move the content over the box's edges, and
       // percentages resolve against the box's width: a column of gaps.
       final all = [
@@ -550,13 +572,34 @@ class FlowedContent {
     final Widget content = switch (children.length) {
       0 => const SizedBox.shrink(),
       1 => children.single,
-      // CSS block children can extend beyond a fixed-height parent.
-      _ => CssBlockColumn(children: children),
+      _ => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: children,
+      ),
     };
     if (before.size == 0 && after.size == 0) return content;
+    // Padding rather than spacers: like a margin drawn by the child's own
+    // box, it never makes a box of fixed height overflow its flex layout.
     return Padding(
       padding: EdgeInsets.only(top: before.size, bottom: after.size),
       child: content,
     );
+  }
+
+  /// Whether [child] is a block with an outline ([CssOutlineLayer]) under
+  /// the wrappers of a block.
+  static bool _drawsOutline(Widget child) {
+    Widget? node = child;
+    for (var depth = 0; node != null && depth < 6; depth++) {
+      if (node is CssOutlineLayer) return true;
+      node = switch (node) {
+        Semantics(:final child) => child,
+        FloatAvoider(:final child) => child,
+        SingleChildRenderObjectWidget(:final child) => child,
+        _ => null,
+      };
+    }
+    return false;
   }
 }
