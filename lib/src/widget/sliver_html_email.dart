@@ -277,6 +277,10 @@ class SliverHtmlEmail extends StatefulWidget {
   static int get debugMaxCaptureChunks => _maxCaptureChunks;
   static int _maxCaptureChunks = 0;
 
+  /// The count of lazy find models that differed from their rendered text.
+  @visibleForTesting
+  static int debugFindModelMismatches = 0;
+
   /// The number of chunks of the last plan made by any sliver (1 for a
   /// message built as one chunk).
   @visibleForTesting
@@ -736,6 +740,7 @@ class _Plan {
   /// a leaf built only for the gap of the chunk after it.
   final cache = <int, Widget?>{};
   final findModels = <int, List<String>>{};
+  final modelMismatches = <int>{};
   bool prefetched = false;
 
   /// Chunks inflated now.
@@ -900,7 +905,7 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
       _quotes.reset();
       _ownQuotes?.reset();
       _ownZoom?.reset();
-      _layoutRequests.clear();
+      _cancelLayoutRequests();
       _lastDocument = null;
       _plainCache = null;
       _laidOutForController = false;
@@ -916,6 +921,7 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
 
   @override
   void deactivate() {
+    _listenedQuotes?.detachSectionReader(this);
     widget.controller?.suspend(this);
     super.deactivate();
   }
@@ -923,19 +929,18 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
   @override
   void activate() {
     super.activate();
+    _listenedQuotes?.attachSectionReader(this, _requestQuotePlan);
     widget.controller?.attach(this);
   }
 
   @override
   void dispose() {
     widget.controller?.detach(this);
-    final requests = List<VoidCallback>.of(_layoutRequests);
-    _layoutRequests.clear();
-    for (final request in requests) {
-      request();
-    }
+    _cancelLayoutRequests();
     _consent.dispose();
-    _listenedQuotes?.removeListener(_syncQuoteModels);
+    _listenedQuotes
+      ?..removeListener(_syncQuoteModels)
+      ..detachSectionReader(this);
     _quotes.dispose();
     _ownQuotes?.dispose();
     _ownZoom?.dispose();
@@ -979,6 +984,15 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
   // Controller client.
 
   final _layoutRequests = <VoidCallback>[];
+
+  void _cancelLayoutRequests() {
+    final requests = List<VoidCallback>.of(_layoutRequests);
+    _layoutRequests.clear();
+    for (final request in requests) {
+      request();
+    }
+  }
+
   final _revealScrollables = HtmlRevealScrollables();
   final _findLayer = GlobalKey();
   final _singleSelection = GlobalKey();
@@ -1003,8 +1017,24 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
       _hostQuotes(widget) ?? (_ownQuotes ??= HtmlQuotedTextController());
 
   void _listenToQuotes() {
-    _listenedQuotes?.removeListener(_syncQuoteModels);
-    _listenedQuotes = _quotedTextController..addListener(_syncQuoteModels);
+    _listenedQuotes
+      ?..removeListener(_syncQuoteModels)
+      ..detachSectionReader(this);
+    _listenedQuotes = _quotedTextController
+      ..addListener(_syncQuoteModels)
+      ..attachSectionReader(this, _requestQuotePlan);
+  }
+
+  bool _quotePlanRequested = false;
+
+  void _requestQuotePlan() {
+    if (_quotePlanRequested ||
+        isMessageLaidOut ||
+        widget.config.quotedText == null) {
+      return;
+    }
+    _quotePlanRequested = true;
+    whenMessageLaidOut(() => _quotePlanRequested = false);
   }
 
   void _syncQuoteModels() {
@@ -1173,6 +1203,12 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
           index: index,
           root: chunkBox(index),
           estimatedTop: top,
+          cachedModel: plan.findModels[index],
+          onModelMismatch: () {
+            if (plan.modelMismatches.add(index)) {
+              SliverHtmlEmail.debugFindModelMismatches++;
+            }
+          },
           readModel: session == null
               ? null
               : () => plan.findModels.putIfAbsent(index, () {
@@ -1319,10 +1355,20 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     Curve curve = Curves.easeInOut,
   }) async {
     if (!isMessageLaidOut) {
+      final source = (
+        widget.html,
+        widget._plain,
+        widget.prepared,
+        widget.future,
+      );
       final ready = Completer<void>();
       whenMessageLaidOut(ready.complete);
       await ready.future;
-      if (!mounted) return false;
+      if (!mounted ||
+          source !=
+              (widget.html, widget._plain, widget.prepared, widget.future)) {
+        return false;
+      }
     }
     return _SliverFragmentNavigator(
       this,
@@ -1334,18 +1380,40 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
 
   SelectableRegionState? get _selectionRegion => _selectionState?.selection;
 
+  int _selectionRequest = 0;
+
   @override
   bool selectAll() {
     final selection = _selectionRegion;
     if (selection == null || !widget.config.effectiveSelection.enabled) {
       return false;
     }
+    final ticket = ++_selectionRequest;
+    final epoch = _findEpoch;
     selection.selectAll();
+    if (selectedText == null) {
+      // The viewport registers newly built selectables after layout.
+      SchedulerBinding.instance
+        ..addPostFrameCallback((_) {
+          if (!mounted ||
+              ticket != _selectionRequest ||
+              epoch != _findEpoch ||
+              !identical(selection, _selectionRegion) ||
+              selectedText != null) {
+            return;
+          }
+          selection.selectAll();
+        })
+        ..ensureVisualUpdate();
+    }
     return true;
   }
 
   @override
-  void clearSelection() => _selectionRegion?.clearSelection();
+  void clearSelection() {
+    _selectionRequest++;
+    _selectionRegion?.clearSelection();
+  }
 
   @override
   String? get selectedText {
@@ -1482,7 +1550,7 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
       final ready = Completer<void>();
       whenMessageLaidOut(ready.complete);
       await ready.future;
-      if (!stillCurrent()) return const [];
+      if (!mounted || !stillCurrent()) return const [];
     }
     final parsed = document;
     final width = _plan?.builder != null
@@ -1491,8 +1559,9 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     if (parsed == null || width == null || _failure() != null) return const [];
     final quoted = HtmlQuotedTextController();
     for (final key in _quotes.keys) {
-      if (_quotedTextController.isExpandedKey(key))
+      if (_quotedTextController.isExpandedKey(key)) {
         quoted.setExpanded(key, true);
+      }
     }
     _SliverHtmlEmailState? offscreen;
     final captureConfig = widget.config.copyWith(
@@ -2033,8 +2102,9 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
         ? null
         : (Stopwatch()..start());
     final session = _engine.openSession(context, width);
-    if (!_capturing)
+    if (!_capturing) {
       SliverHtmlEmail._debugLastResolverStats = session.resolver.stats;
+    }
     final exhausted = !_completeCascade(session);
     HtmlRootChunkPlan chunks;
     try {
@@ -2461,7 +2531,16 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
       if (position == null || viewport == null) return;
       final box = chunkBox(index);
       final double target;
-      if (box != null) {
+      if (box != null && _visualScale != 1) {
+        final bounds = MatrixUtils.transformRect(
+          box.getTransformTo(viewport),
+          Offset.zero & box.size,
+        );
+        target =
+            position.pixels +
+            bounds.top +
+            alignment * (bounds.height - position.viewportDimension);
+      } else if (box != null) {
         target = viewport.getOffsetToReveal(box, alignment).offset;
       } else {
         final start = viewport
@@ -2471,10 +2550,9 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
         final within = plan == null || plan.builder == null
             ? 0.0
             : plan.startOf(index);
-        target =
-            start +
-            within * _visualScale -
-            alignment * position.viewportDimension;
+        // Align only once the target is laid out. Seeking to its leading
+        // edge first keeps it inside the viewport if its estimate is short.
+        target = start + within * _visualScale;
       }
       final clamped = target
           .clamp(position.minScrollExtent, position.maxScrollExtent)
@@ -2548,14 +2626,15 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
   }) async {
     final initialIndex = chunkIndexOf(element);
     if (initialIndex == null) return false;
-    if (chunkBox(initialIndex) == null && !await revealNode(element))
+    if (chunkBox(initialIndex) == null && !await revealNode(element)) {
       return false;
+    }
     if (!mounted) return false;
     for (var round = 0; round < 9; round++) {
       final index = chunkIndexOf(element);
       if (index == null) return false;
-      final key = _quotes.foldContaining(element);
-      if (key != null && !_quotedTextController.isExpandedKey(key)) {
+      final key = _quotes.closedFoldContaining(element);
+      if (key != null) {
         _quotedTextController.setExpanded(key, true);
         for (var frame = 0; frame < 2; frame++) {
           await SchedulerBinding.instance.endOfFrame;
@@ -2619,9 +2698,14 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
       if (!mounted || focused?.hasFocus != true || !identical(plan, _plan)) {
         return false;
       }
-      if (_views[index]?._focusNode.traversalDescendants.isNotEmpty == true) {
-        return true;
-      }
+      final candidates = _views[index]?._focusNode.traversalDescendants;
+      if (candidates == null || candidates.isEmpty) continue;
+      final order = HtmlDocumentTraversalPolicy().sortDescendants(
+        candidates,
+        focused!,
+      );
+      (forward ? order.first : order.last).requestFocus();
+      return true;
     }
     return false;
   }
@@ -2758,6 +2842,14 @@ class _ChunkList extends SliverList {
   }
 }
 
+typedef _FramePaint = ({
+  int depth,
+  Object frame,
+  Rect rect,
+  Color? color,
+  Border? border,
+});
+
 class _RenderChunkList extends RenderSliverList implements HtmlChunkFillHost {
   _RenderChunkList({required super.childManager, required this.plan});
 
@@ -2794,7 +2886,7 @@ class _RenderChunkList extends RenderSliverList implements HtmlChunkFillHost {
         painted[child] = offset + Offset(childCrossAxisPosition(child), main);
       }
     }
-    final fills = <(int, Rect, Color)>[];
+    final fills = <_FramePaint>[];
     for (final fill in _fills) {
       if (!fill.attached || !fill.hasSize) continue;
       RenderObject node = fill;
@@ -2807,26 +2899,47 @@ class _RenderChunkList extends RenderSliverList implements HtmlChunkFillHost {
         fill.getTransformTo(node),
         fill.fillRect,
       );
-      fills.add((fill.frameDepth, rect.shift(at), fill.color));
+      fills.add((
+        depth: fill.frameDepth,
+        frame: fill.frame,
+        rect: rect.shift(at),
+        color: fill.color,
+        border: fill.border,
+      ));
     }
     if (fills.isEmpty) return;
     fills.sort((a, b) {
-      final depth = a.$1.compareTo(b.$1);
-      return depth != 0 ? depth : a.$2.top.compareTo(b.$2.top);
+      final depth = a.depth.compareTo(b.depth);
+      return depth != 0 ? depth : a.rect.top.compareTo(b.rect.top);
     });
     // The parts of one frame in consecutive chunks are one rectangle, as
     // the view paints it: two edges meeting between pixels would each be
     // anti-aliased and leave a lighter row.
-    final merged = <(int, Rect, Color)>[];
+    final merged = <_FramePaint>[];
     for (final fill in fills) {
       if (merged.isNotEmpty) {
-        final (depth, rect, color) = merged.last;
-        if (depth == fill.$1 &&
-            color == fill.$3 &&
-            (rect.left - fill.$2.left).abs() < 0.01 &&
-            (rect.right - fill.$2.right).abs() < 0.01 &&
-            (rect.bottom - fill.$2.top).abs() < 0.01) {
-          merged.last = (depth, rect.expandToInclude(fill.$2), color);
+        final previous = merged.last;
+        final rect = previous.rect;
+        if (identical(previous.frame, fill.frame) &&
+            previous.color == fill.color &&
+            (rect.left - fill.rect.left).abs() < 0.01 &&
+            (rect.right - fill.rect.right).abs() < 0.01 &&
+            (rect.bottom - fill.rect.top).abs() < 0.01) {
+          final border = previous.border ?? fill.border;
+          merged.last = (
+            depth: previous.depth,
+            frame: previous.frame,
+            rect: rect.expandToInclude(fill.rect),
+            color: previous.color,
+            border: border == null
+                ? null
+                : Border(
+                    left: border.left,
+                    right: border.right,
+                    top: previous.border?.top ?? BorderSide.none,
+                    bottom: fill.border?.bottom ?? BorderSide.none,
+                  ),
+          );
           continue;
         }
       }
@@ -2834,8 +2947,11 @@ class _RenderChunkList extends RenderSliverList implements HtmlChunkFillHost {
     }
     final canvas = context.canvas;
     final paint = Paint();
-    for (final (_, rect, color) in merged) {
-      canvas.drawRect(rect, paint..color = color);
+    for (final frame in merged) {
+      if (frame.color case final color?) {
+        canvas.drawRect(frame.rect, paint..color = color);
+      }
+      frame.border?.paint(canvas, frame.rect);
     }
   }
 

@@ -126,8 +126,8 @@ class HtmlDocumentTraversalPolicy extends ReadingOrderTraversalPolicy {
         if (identical(edge, node)) {
           callback(
             forward ? TraversalDirection.right : TraversalDirection.left,
-          ).then((_) {
-            if (!node.hasFocus) return;
+          ).then((handled) {
+            if (handled || !node.hasFocus) return;
             if (forward) {
               super.next(node);
             } else {

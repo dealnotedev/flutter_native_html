@@ -62,8 +62,11 @@ class HtmlGeometry {
         } else if (object is RenderImage) {
           images.add(rect(topLeft & object.size));
         } else if (includeBoxes && object is RenderHtmlChunkFill) {
-          // A frame background a sliver's chunk list paints for its chunks.
-          painted.add((object.fillRect.shift(topLeft), object.color));
+          final box = object.fillRect.shift(topLeft);
+          if (object.color case final color?) painted.add((box, color));
+          if (object.border case final border?) {
+            painted.addAll(_borderBands(border, box));
+          }
         } else if (includeBoxes && object is RenderDecoratedBox) {
           final decoration = object.decoration;
           final box = topLeft & object.size;
@@ -76,40 +79,7 @@ class HtmlGeometry {
             // What a plain decoration paints: its fill and the band of
             // each visible border side.
             if (decoration.color case final color?) painted.add((box, color));
-            if (border is Border) {
-              void band(BorderSide side, Rect rect) {
-                if (side.style != BorderStyle.none && side.width > 0) {
-                  painted.add((rect, side.color));
-                }
-              }
-
-              band(
-                border.top,
-                Rect.fromLTWH(box.left, box.top, box.width, border.top.width),
-              );
-              band(
-                border.bottom,
-                Rect.fromLTWH(
-                  box.left,
-                  box.bottom - border.bottom.width,
-                  box.width,
-                  border.bottom.width,
-                ),
-              );
-              band(
-                border.left,
-                Rect.fromLTWH(box.left, box.top, border.left.width, box.height),
-              );
-              band(
-                border.right,
-                Rect.fromLTWH(
-                  box.right - border.right.width,
-                  box.top,
-                  border.right.width,
-                  box.height,
-                ),
-              );
-            }
+            if (border is Border) painted.addAll(_borderBands(border, box));
           } else {
             painted.add((box, decoration));
           }
@@ -180,4 +150,36 @@ HtmlGeometry geometryOf(WidgetTester tester, Finder finder) {
     origin: box.localToGlobal(Offset.zero),
     extent: box.size.height,
   );
+}
+
+Iterable<(Rect, Color)> _borderBands(Border border, Rect box) sync* {
+  for (final (side, band) in [
+    (border.top, Rect.fromLTWH(box.left, box.top, box.width, border.top.width)),
+    (
+      border.bottom,
+      Rect.fromLTWH(
+        box.left,
+        box.bottom - border.bottom.width,
+        box.width,
+        border.bottom.width,
+      ),
+    ),
+    (
+      border.left,
+      Rect.fromLTWH(box.left, box.top, border.left.width, box.height),
+    ),
+    (
+      border.right,
+      Rect.fromLTWH(
+        box.right - border.right.width,
+        box.top,
+        border.right.width,
+        box.height,
+      ),
+    ),
+  ]) {
+    if (side.style != BorderStyle.none && side.width > 0 && side.color.a != 0) {
+      yield (band, side.color);
+    }
+  }
 }

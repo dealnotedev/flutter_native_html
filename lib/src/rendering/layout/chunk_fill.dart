@@ -26,14 +26,18 @@ class HtmlChunkFill extends SingleChildRenderObjectWidget {
   /// The content box of a frame at [frameDepth] (0 for the body).
   const HtmlChunkFill({
     super.key,
-    required this.color,
+    this.color,
+    this.border,
+    required this.frame,
     required this.frameDepth,
     required this.insets,
     required super.child,
   });
 
   /// The frame's background colour.
-  final Color color;
+  final Color? color;
+  final Border? border;
+  final Object frame;
 
   /// How deep the frame is: deeper frames paint over outer ones.
   final int frameDepth;
@@ -43,7 +47,13 @@ class HtmlChunkFill extends SingleChildRenderObjectWidget {
 
   @override
   RenderHtmlChunkFill createRenderObject(BuildContext context) =>
-      RenderHtmlChunkFill(color: color, frameDepth: frameDepth, insets: insets);
+      RenderHtmlChunkFill(
+        color: color,
+        border: border,
+        frame: frame,
+        frameDepth: frameDepth,
+        insets: insets,
+      );
 
   @override
   void updateRenderObject(
@@ -52,6 +62,8 @@ class HtmlChunkFill extends SingleChildRenderObjectWidget {
   ) {
     renderObject
       ..color = color
+      ..border = border
+      ..frame = frame
       ..frameDepth = frameDepth
       ..insets = insets;
   }
@@ -63,17 +75,35 @@ class RenderHtmlChunkFill extends RenderProxyBox {
   /// Creates the content box of a frame in a chunk.
   RenderHtmlChunkFill({
     required this._color,
+    required this._border,
+    required this._frame,
     required this._frameDepth,
     required this._insets,
   });
 
   HtmlChunkFillHost? _host;
 
-  Color _color;
+  Color? _color;
+  Border? _border;
+  Object _frame;
+
+  Border? get border => _border;
+  set border(Border? value) {
+    if (value == _border) return;
+    _border = value;
+    _host?.markNeedsPaint();
+  }
+
+  Object get frame => _frame;
+  set frame(Object value) {
+    if (identical(value, _frame)) return;
+    _frame = value;
+    _host?.markNeedsPaint();
+  }
 
   /// See [HtmlChunkFill.color].
-  Color get color => _color;
-  set color(Color value) {
+  Color? get color => _color;
+  set color(Color? value) {
     if (value == _color) return;
     _color = value;
     _host?.markNeedsPaint();
