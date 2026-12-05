@@ -1,8 +1,13 @@
+@Tags(['perf'])
+library;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-// Deterministic budgets for the controller: finds are indexed once per
+import 'support/perf_budget.dart';
+
+// Performance budgets for the controller: finds are indexed once per
 // built message, stepping never rebuilds the message, and block scrollers
 // cost little when nothing overflows. Times are debug-mode times.
 
@@ -35,14 +40,21 @@ void main() {
     first.stop();
     expect(result.matchCount, 2000);
     // The first find indexes the text: well under 100 ms.
-    expect(first.elapsedMilliseconds, lessThan(100));
+    expect(
+      first.elapsed,
+      lessThan(perfBudget(const Duration(milliseconds: 100))),
+    );
 
     for (final query in ['needle 1', 'needle 19', 'lorem', 'zzz']) {
       final later = Stopwatch()..start();
       await controller.find(query);
       later.stop();
       // Later finds reuse the index.
-      expect(later.elapsedMilliseconds, lessThan(30), reason: query);
+      expect(
+        later.elapsed,
+        lessThan(perfBudget(const Duration(milliseconds: 30))),
+        reason: query,
+      );
     }
     expect(controller.findResult.matchCount, 0);
 
@@ -99,8 +111,8 @@ void main() {
       if (b < blocks) blocks = b;
     }
     expect(
-      blocks.inMicroseconds,
-      lessThanOrEqualTo(clip.inMicroseconds * 1.3),
+      blocks,
+      lessThanOrEqualTo(perfBudget(clip * 1.3)),
       reason: 'clip $clip, scrollableBlocks $blocks',
     );
   });
@@ -152,8 +164,8 @@ void main() {
       if (b < blocks) blocks = b;
     }
     expect(
-      blocks.inMicroseconds,
-      lessThanOrEqualTo(clip.inMicroseconds * 1.4),
+      blocks,
+      lessThanOrEqualTo(perfBudget(clip * 1.4)),
       reason: 'clip $clip, scrollableBlocks $blocks',
     );
   });
