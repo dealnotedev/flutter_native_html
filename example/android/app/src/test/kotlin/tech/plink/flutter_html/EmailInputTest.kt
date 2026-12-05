@@ -3,10 +3,21 @@ package tech.plink.flutter_html
 import java.io.ByteArrayInputStream
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EmailInputTest {
+    @Test
+    fun onlyAcceptsContentUris() {
+        assertTrue(isAcceptedEmailUriScheme("content"))
+        assertTrue(isAcceptedEmailUriScheme("CONTENT"))
+        for (scheme in listOf("file", "http", "", null)) {
+            assertFalse(isAcceptedEmailUriScheme(scheme))
+        }
+    }
+
     @Test
     fun acceptsEmptyAndExactLimit() {
         assertArrayEquals(byteArrayOf(), ByteArrayInputStream(byteArrayOf()).readEmailBytes(0))

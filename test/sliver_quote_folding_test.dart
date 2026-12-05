@@ -1,8 +1,43 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('reading sections plans an unreached message without chunks', (
+    tester,
+  ) async {
+    final controller = HtmlEmailController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CustomScrollView(
+            scrollCacheExtent: const ScrollCacheExtent.pixels(0),
+            slivers: [
+              const SliverToBoxAdapter(child: SizedBox(height: 7000)),
+              SliverHtmlEmail(
+                controller: controller,
+                html:
+                    '<p>Reply</p><div class="gmail_quote">'
+                    '<div class="gmail_attr">On Monday, Pat wrote:</div>'
+                    '<blockquote>Earlier needle</blockquote></div>',
+                config: const HtmlRenderConfig(
+                  quotedText: HtmlQuotedTextConfig(),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final chunks = SliverHtmlEmail.debugChunkBuildCount;
+    expect(controller.quotedText.sections, isEmpty);
+    await tester.pumpAndSettle();
+    expect(controller.quotedText.sections, hasLength(1));
+    expect(SliverHtmlEmail.debugChunkBuildCount, chunks);
+  });
+
   testWidgets('first fold expansion updates find without replanning', (
     tester,
   ) async {

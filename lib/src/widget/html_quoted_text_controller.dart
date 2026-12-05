@@ -47,7 +47,28 @@ class HtmlQuotedTextController extends ChangeNotifier {
   /// Published after the frame that built the message, and empty before it
   /// and while `HtmlRenderConfig.quotedText` is null. Listeners are
   /// notified when it changes.
-  List<HtmlMessageSection> get sections => _sections;
+  List<HtmlMessageSection> get sections {
+    _onNeedSections?.call();
+    return _sections;
+  }
+
+  Object? _sectionsOwner;
+  VoidCallback? _onNeedSections;
+
+  /// Installs the request used to plan an unreached lazy message.
+  @internal
+  void attachSectionReader(Object owner, VoidCallback onNeedSections) {
+    _sectionsOwner = owner;
+    _onNeedSections = onNeedSections;
+  }
+
+  /// Removes the request after its lazy message has detached.
+  @internal
+  void detachSectionReader(Object owner) {
+    if (!identical(_sectionsOwner, owner)) return;
+    _sectionsOwner = null;
+    _onNeedSections = null;
+  }
 
   /// Whether [section] (one of [sections]) is shown. False for a section
   /// of no message shown now.
