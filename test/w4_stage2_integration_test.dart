@@ -264,12 +264,7 @@ void main() {
       await tester.pump();
       await _tapText(tester, 'Go to section two');
       expect(scroll.offset, greaterThan(0));
-      // The chunk that builds the heading starts at the top of the
-      // viewport, with the heading's collapsed top margin (0.83em).
-      expect(
-        _paragraphRect(tester, 'Section two').top,
-        moreOrLessEquals(0.83 * 21, epsilon: 0.5),
-      );
+      expect(_paragraphRect(tester, 'Section two').top, closeTo(0, 0.5));
 
       await _tapText(tester, 'Up again');
       expect(scroll.offset, 0);

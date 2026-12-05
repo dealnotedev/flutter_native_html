@@ -28,6 +28,9 @@ class HtmlFragmentRegistry {
 
   HtmlFragmentRegistry._(this.elements);
 
+  /// Tracks one independently built part of the same document.
+  HtmlFragmentRegistry forChunk() => HtmlFragmentRegistry._(elements);
+
   /// The message's fragment elements.
   final HtmlFragmentElements elements;
 
