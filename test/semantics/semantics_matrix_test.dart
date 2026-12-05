@@ -1,5 +1,6 @@
 import 'dart:ui' as ui;
 
+import 'package:flutter/material.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -128,7 +129,7 @@ void main() {
     'dark_light_newsletter',
   ]) {
     testWidgets(
-      '$fixture uses the same labels for raw, document and prepared views',
+      '$fixture uses the same labels for raw, document, prepared and lazy views',
       (tester) async {
         final semantics = tester.ensureSemantics();
         try {
@@ -152,6 +153,16 @@ void main() {
             ),
           );
           await tester.pump();
+          expect(_labels(tester), raw);
+          tester.view.physicalSize = const Size(800, 2400);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+          await tester.pumpWidget(
+            htmlEmailTestHost(
+              HtmlEmailScrollView(html: html),
+              scrollable: false,
+            ),
+          );
           expect(_labels(tester), raw);
         } finally {
           semantics.dispose();

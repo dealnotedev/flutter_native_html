@@ -18,6 +18,8 @@ const kRenderContractExemptions = <String, String>{
   '_RenderChunkList': 'RenderSliverList is covered by sliver tests.',
   '_RenderDeferredMessage':
       'RenderSliver needs a viewport; sliver tests cover its scroll extents.',
+  'RenderHtmlSliverZoom':
+      'A RenderSliver with scaled sliver geometry covered in sliver_zoom_test.dart.',
   'RenderFitToWidth':
       'Dry layout estimates before the geometry needed to pick a scale.',
   'RenderBlockScrollViewport':

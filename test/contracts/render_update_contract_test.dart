@@ -8,6 +8,10 @@ import '../support/snapshots.dart';
 
 typedef _Update = (String, String, String);
 
+const _updateExemptions = <String, String>{
+  '_BandHost': 'Its owning State keeps one shared mutable targets set.',
+};
+
 void main() {
   final pairs = <_Update>[
     for (final prop in [
@@ -89,5 +93,11 @@ class TestWidgetWithUpdate extends MultiChildRenderObjectWidget {
 }
 ''';
     expect(widgetsMissingUpdateIn(source), {'TestWidget'});
+  });
+
+  test('render widgets with fields update their render objects', () {
+    final missing = widgetsMissingUpdate()
+      ..removeWhere((name, _) => _updateExemptions.containsKey(name));
+    expect(missing, isEmpty);
   });
 }

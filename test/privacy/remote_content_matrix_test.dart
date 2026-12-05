@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart' show SystemChannels;
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -80,6 +81,78 @@ final kPrivacyEntryPoints = <String, PrivacyEntryPoint>{
       tester,
       SliverHtmlEmail.future(future: Future.value(prepared), config: config),
     );
+  },
+  'plain text sliver': (tester, html, config) => _sliver(
+    tester,
+    SliverHtmlEmail.plainText(
+      'Visible synthetic https://example.test/a\n$html',
+      config: config,
+    ),
+  ),
+  'sliver find, quote folding and capture': (tester, html, config) async {
+    final controller = HtmlEmailController();
+    final scroll = ScrollController();
+    final imageUrl = RegExp(r'<img src="([^"]+/main)"').firstMatch(html)![1]!;
+    final image = '<img src="$imageUrl" width="40" height="20">';
+    try {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 375,
+              height: 180,
+              child: CustomScrollView(
+                controller: scroll,
+                scrollCacheExtent: const ScrollCacheExtent.pixels(0),
+                slivers: [
+                  SliverHtmlEmail(
+                    html:
+                        '<p>Visible synthetic content</p>$image'
+                        '<blockquote type="cite">Earlier message $image</blockquote>'
+                        '${'<p>Lazy chunk</p>' * 40}'
+                        '<p>Last synthetic marker</p>$image',
+                    config: config.copyWith(
+                      quotedText: const HtmlQuotedTextConfig(
+                        collapse: HtmlQuoteCollapse.all,
+                      ),
+                    ),
+                    controller: controller,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(SliverHtmlEmail.debugLastPlanChunks, greaterThan(20));
+      expect(
+        find.text('Last synthetic marker', findRichText: true),
+        findsNothing,
+      );
+      expect((await controller.find('Last synthetic marker')).matchCount, 1);
+      expect(controller.quotedText.sections, isNotEmpty);
+      controller.quotedText.expandAll();
+      await tester.pumpAndSettle();
+      final before = scroll.offset;
+      final images = (await tester.runAsync(
+        () => controller
+            .captureImages(pixelRatio: 1, maxTileHeight: 100)
+            .timeout(const Duration(seconds: 8)),
+      ))!;
+      try {
+        expect(images.length, greaterThan(2));
+        expect(scroll.offset, before);
+      } finally {
+        for (final image in images) {
+          image.dispose();
+        }
+      }
+    } finally {
+      await tester.pumpWidget(const SizedBox());
+      controller.dispose();
+      scroll.dispose();
+    }
   },
   'self-scrolling email': (tester, html, config) async {
     final scroll = ScrollController();
@@ -319,6 +392,82 @@ void main() {
         }
       } finally {
         await tester.pumpWidget(const SizedBox());
+        await sentinel.stop(tester);
+      }
+    });
+  }
+
+  for (final entry in ['view', 'sliver', 'pages']) {
+    testWidgets('consent stays scoped to its message in $entry', (
+      tester,
+    ) async {
+      final sentinel = await NetworkSentinel.start(tester);
+      final consent = HtmlEmailController();
+      final page = PageController();
+      const config = HtmlRenderConfig(
+        imageResolver: DefaultHtmlImageResolver(
+          remoteImages: HtmlRemoteImagePolicy(blockPrivateNetworks: false),
+        ),
+      );
+      String image(String id) =>
+          '<p>Message $id</p><img src="http://${sentinel.loopbackHost}/$id" '
+          'alt="Synthetic image" width="40" height="20">';
+      Future<void> pump(String id) => switch (entry) {
+        'sliver' => _sliver(
+          tester,
+          SliverHtmlEmail(html: image(id), controller: consent, config: config),
+        ),
+        'pages' => tester.pumpWidget(
+          MaterialApp(
+            home: PageView(
+              controller: page,
+              children: [
+                SingleChildScrollView(
+                  child: HtmlEmailView(
+                    html: image('only-a'),
+                    controller: consent,
+                    config: config,
+                  ),
+                ),
+                SingleChildScrollView(
+                  child: HtmlEmailView(
+                    html: image('private-b'),
+                    config: config,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        _ => _view(
+          tester,
+          HtmlEmailView(html: image(id), controller: consent, config: config),
+        ),
+      };
+      try {
+        await pump('only-a');
+        await sentinel.settle(tester, frames: 3);
+        sentinel.expectNoNetwork();
+        expect(consent.loadRemoteImages(), isTrue);
+        await sentinel.settle(tester);
+        expect(sentinel.requestedPaths, {'/only-a'});
+        if (entry == 'pages') {
+          page.jumpToPage(1);
+          await tester.pumpAndSettle();
+        } else {
+          await pump('private-b');
+        }
+        await sentinel.settle(tester);
+        expect(sentinel.requestedPaths, {'/only-a'});
+        expect(
+          find.text('Message private-b', findRichText: true),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox());
+        consent.dispose();
+        page.dispose();
         await sentinel.stop(tester);
       }
     });
