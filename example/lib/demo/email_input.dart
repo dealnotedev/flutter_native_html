@@ -69,8 +69,9 @@ class DemoEmailInput {
       }
       onDecoded(result);
     } on MimeEmailLimitException {
-      if (operation == _loadRevision)
+      if (operation == _loadRevision) {
         onError('File is too large to render safely');
+      }
     } catch (_) {
       if (operation == _loadRevision) onError('Could not read the email file');
     }

@@ -181,14 +181,16 @@ Message-ID: <flowed@example.com>
 Subject: Flowed plain-text reply
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8; format=flowed; delsp=yes
+Content-Transfer-Encoding: quoted-printable
 
-A message built from plain text that should wrap to the available width.
+A message built from plain text that should wrap to the avail=20
+able width.
  From the library, bring your notebook.
 https://example.com/readers/a/very/long/path/for/the/plain-text/wrapping/demo
 > An earlier reply stays together on a smaller screen.
 >> An earlier note
 >>> The first message
--- 
+--=20
 Bo Sample
 ''';
 
