@@ -32,9 +32,9 @@ import 'package:html/dom.dart' as dom;
 
 import '../../accessibility/semantics_annotator.dart';
 import '../../config/html_image_request.dart' show HtmlImageKind;
+import '../../config/html_image_resolver.dart' show HtmlImageResolver;
 import '../../config/html_render_config.dart';
 import '../../css/css_length.dart';
-import 'fragment_registry.dart';
 import '../../css/html_style.dart';
 import '../../css/css_background_values.dart' show CssBackgroundBox;
 import '../css_background.dart' show cssColorClip, cssPaintLayers;
@@ -45,6 +45,7 @@ import '../layout/block_column.dart';
 import '../layout/chunk_fill.dart';
 import 'build_session.dart';
 import 'float_layout.dart' show FlowFloats;
+import 'fragment_registry.dart';
 import 'inline_flow.dart' show joinMixedInlineBlocks;
 import 'margin_collapse.dart';
 import 'paragraph_builder.dart' show ParagraphAssembler;
@@ -1229,21 +1230,49 @@ class HtmlRootChunkBuilder {
     }
   }
 
-  List<GestureRecognizer> _prefetchImages(dom.Element body) {
-    final resolver = session.resolver;
-    final before = session.recognizers.length;
-    final parentStyle = resolver.documentParentStyle(body);
-    final pending = <(dom.Element, HtmlStyle)>[
-      (body, resolver.resolve(body, parentStyle.inheritedOnly())),
-    ];
-    while (pending.isNotEmpty) {
-      final (element, style) = pending.removeLast();
-      if (style.display == CssDisplay.none ||
-          session.quotes?.hiddenInFold(element) == true) {
-        continue;
+  /// Whether consent changes a background used by the full message's
+  /// colour adaptation. Resolves policy only, including lazy chunks.
+  bool hasConsentingBackground(dom.Element body, HtmlImageResolver consenting) {
+    final parentStyle = session.resolver.documentParentStyle(body);
+    final blocked = session.imageResolver;
+    for (final (element, style) in _renderedStyles(body, parentStyle)) {
+      if (style.visibilityHidden == true) continue;
+      bool changes(String url, HtmlImageKind kind) {
+        final request = session.cssImageRequest(
+          url,
+          kind: kind,
+          element: element,
+          style: style,
+        );
+        return blocked.resolveRequest(request).blockedRemote &&
+            consenting.resolveRequest(request).hasImage;
       }
-      final tag = (element.localName ?? '').toLowerCase();
-      if (tag == 'img') {
+
+      var changed = false;
+      cssPaintLayers(
+        style,
+        resolveUrl: (url) {
+          if (!changed) changed = changes(url, HtmlImageKind.background);
+          return null;
+        },
+      );
+      final marker = style.listStyleImage;
+      if (changed ||
+          (style.display == CssDisplay.listItem &&
+              marker != null &&
+              marker != 'none' &&
+              changes(marker, HtmlImageKind.listMarker))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  List<GestureRecognizer> _prefetchImages(dom.Element body) {
+    final before = session.recognizers.length;
+    final parentStyle = session.resolver.documentParentStyle(body);
+    for (final (element, style) in _renderedStyles(body, parentStyle)) {
+      if (element.localName == 'img') {
         session.walk.buildNode(
           element,
           _inheritedOf(element, parentStyle),
@@ -1271,7 +1300,29 @@ class HtmlRootChunkBuilder {
           style: style,
         );
       }
+    }
+    final created = session.recognizers.sublist(before);
+    session.recognizers.removeRange(before, session.recognizers.length);
+    return created;
+  }
+
+  Iterable<(dom.Element, HtmlStyle)> _renderedStyles(
+    dom.Element body,
+    HtmlStyle parentStyle,
+  ) sync* {
+    final resolver = session.resolver;
+    final pending = <(dom.Element, HtmlStyle)>[
+      (body, resolver.resolve(body, parentStyle.inheritedOnly())),
+    ];
+    while (pending.isNotEmpty) {
+      final (element, style) = pending.removeLast();
+      if (style.display == CssDisplay.none ||
+          session.quotes?.hiddenInFold(element) == true) {
+        continue;
+      }
+      yield (element, style);
       final inherited = style.inheritedOnly();
+      final tag = element.localName;
       final children = element.nodes;
       for (var i = children.length - 1; i >= 0; i--) {
         final child = children[i];
@@ -1285,9 +1336,6 @@ class HtmlRootChunkBuilder {
         pending.add((child, resolver.resolve(child, inherited)));
       }
     }
-    final created = session.recognizers.sublist(before);
-    session.recognizers.removeRange(before, session.recognizers.length);
-    return created;
   }
 
   HtmlStyle _inheritedOf(dom.Element element, HtmlStyle rootParent) {

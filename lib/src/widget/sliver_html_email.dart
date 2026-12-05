@@ -1498,10 +1498,15 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     if (resolver == null) return false;
     final ready = _sliver?._reached == true;
     final plan = _plan;
+    final changedDarkBackground =
+        ready &&
+        _consent.adapted &&
+        (_consent.deferredBackgrounds > 0 ||
+            _hasConsentingBackground(plan, resolver));
     final rebuild =
         ready &&
         (_consent.needsRebuild ||
-            (_consent.adapted && _consent.deferredBackgrounds > 0) ||
+            changedDarkBackground ||
             (config.blockedImagePlaceholder ==
                     HtmlBlockedImagePlaceholder.hidden &&
                 document != null &&
@@ -1525,6 +1530,22 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     }
     widget.controller?.handleImagesChanged();
     return true;
+  }
+
+  bool _hasConsentingBackground(_Plan? plan, HtmlImageResolver resolver) {
+    final builder = plan?.builder;
+    final root = plan?.session?.parsed.root;
+    if (builder == null ||
+        root == null ||
+        resolver is! DefaultHtmlImageResolver) {
+      return false;
+    }
+    try {
+      return builder.hasConsentingBackground(root, resolver);
+    } catch (error, stack) {
+      _engine.report_(error, stack);
+      return false;
+    }
   }
 
   HtmlRenderConfig get _effectiveConfig {
