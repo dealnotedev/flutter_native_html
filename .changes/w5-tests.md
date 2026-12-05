@@ -90,3 +90,9 @@ that prefix.
   The test requires the click cursor. The same fixture gates tap and long press.
 - `routed-image-frame`. The paginated leak test checks that the image slot's
   listener disposes every `ImageInfo` frame and its `Image` clone.
+- The extended fuzz run exposed invisible table rows with spanning headers,
+  RTL float anchors that read descendant sizes during layout, and CSS block
+  content overflowing a fixed-height flex item. Renderer regressions cover
+  all three cases.
+- The headless fuzz tests answer Flutter's platform text-action queries and
+  sample memory after initial cache setup. The memory threshold stays at 256 MiB.

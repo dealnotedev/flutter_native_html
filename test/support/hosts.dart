@@ -10,8 +10,9 @@ import 'package:flutter_test/flutter_test.dart';
 void stubHostTextActions(WidgetTester tester) {
   final messenger = tester.binding.defaultBinaryMessenger;
   messenger.setMockMethodCallHandler(SystemChannels.processText, (call) async {
-    if (call.method == 'ProcessText.queryTextActions')
+    if (call.method == 'ProcessText.queryTextActions') {
       return <String, String>{};
+    }
     throw MissingPluginException();
   });
   addTearDown(() {
