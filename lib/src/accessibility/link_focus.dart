@@ -11,10 +11,12 @@ class HtmlLinkFocusScope extends StatefulWidget {
     required this.child,
     required this.enabled,
     this.onEdge,
+    this.selectionFocusNode,
   });
 
   final Widget child;
   final bool enabled;
+  final FocusNode? selectionFocusNode;
   final Future<bool> Function(TraversalDirection direction)? onEdge;
 
   static HtmlLinkFocusRegistry? of(BuildContext context) => context
@@ -27,7 +29,10 @@ class HtmlLinkFocusScope extends StatefulWidget {
 
 class _HtmlLinkFocusScopeState extends State<HtmlLinkFocusScope> {
   final _registry = HtmlLinkFocusRegistry();
-  late final _policy = HtmlDocumentTraversalPolicy(edge: () => widget.onEdge);
+  late final _policy = HtmlDocumentTraversalPolicy(
+    edge: () => widget.onEdge,
+    selectionFocusNode: () => widget.selectionFocusNode,
+  );
 
   @override
   void dispose() {
@@ -58,9 +63,10 @@ class _LinkFocusInherited extends InheritedWidget {
 /// Orders renderer stops by their source position while retaining reading
 /// order for the host's custom controls.
 class HtmlDocumentTraversalPolicy extends ReadingOrderTraversalPolicy {
-  HtmlDocumentTraversalPolicy({this.edge});
+  HtmlDocumentTraversalPolicy({this.edge, this.selectionFocusNode});
 
   final Future<bool> Function(TraversalDirection direction)? Function()? edge;
+  final FocusNode? Function()? selectionFocusNode;
 
   HtmlDocumentPosition? _position(FocusNode node) {
     if (node is HtmlLinkFocusNode) return node.order;
@@ -78,6 +84,13 @@ class HtmlDocumentTraversalPolicy extends ReadingOrderTraversalPolicy {
     final readingOrder = super
         .sortDescendants(descendants, currentNode)
         .toList();
+    final selection = selectionFocusNode?.call();
+    if (selection != currentNode &&
+        readingOrder.any((node) => node is HtmlLinkFocusNode)) {
+      // Text selection still receives pointer focus and keyboard selection
+      // commands. With links, Tab enters at the first message control.
+      readingOrder.remove(selection);
+    }
     final documentOrder =
         readingOrder.where((node) => _position(node) != null).toList()..sort(
           (a, b) => compareDocumentPositions(_position(a)!, _position(b)!),

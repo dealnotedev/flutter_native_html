@@ -82,4 +82,25 @@ void main() {
       handle.dispose();
     }
   });
+
+  testWidgets('stylized links retain the locale of their text runs', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    try {
+      await tester.pumpWidget(
+        _host(
+          '<p><a lang="ja" href="https://example.test/ja"><b>日本語</b>を読む</a></p>',
+          HtmlRenderConfig(links: HtmlLinkCallbacks(onTap: (_) {})),
+        ),
+      );
+      final data = linkNodes().single.getSemanticsData();
+      final locales = data.attributedLabel.attributes
+          .whereType<LocaleStringAttribute>()
+          .map((attribute) => attribute.locale.languageCode);
+      expect(locales, contains('ja'));
+    } finally {
+      handle.dispose();
+    }
+  });
 }

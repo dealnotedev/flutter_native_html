@@ -647,6 +647,9 @@ class ImageHandler extends HtmlElementHandler {
           element,
         ),
         rootFontSize: context.builder.session.rootStyle.resolvedFontSize,
+        textScaler:
+            MediaQuery.maybeTextScalerOf(context.buildContext) ??
+            TextScaler.noScaling,
       ),
     };
     if (shift != null &&

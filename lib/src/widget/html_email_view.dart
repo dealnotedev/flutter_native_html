@@ -347,8 +347,8 @@ typedef _ViewInputs = ({
   Brightness? brightness,
   String? fontFamily,
   TextScaler? textScaler,
-  Locale? locale,
   bool highContrast,
+  Locale? linkDetectionLocale,
 });
 
 /// A built message and what it was built for.
@@ -735,6 +735,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
     _ownZoom?.dispose();
     _quotes.dispose();
     _ownQuotes?.dispose();
+    _selectionFocusNode.dispose();
     super.dispose();
   }
 
@@ -1017,7 +1018,9 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
           config.defaultFontFamily ??
           DefaultTextStyle.of(context).style.fontFamily,
       textScaler: MediaQuery.maybeTextScalerOf(context),
-      locale: Localizations.maybeLocaleOf(context),
+      linkDetectionLocale: config.linkDetector == null
+          ? null
+          : Localizations.maybeLocaleOf(context),
       highContrast:
           config.colorMode != HtmlEmailColorMode.original &&
           switch (config.accessibility.highContrast) {
@@ -1044,8 +1047,8 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
       brightness: inputs.brightness,
       fontFamily: inputs.fontFamily,
       textScaler: inputs.textScaler,
-      locale: inputs.locale,
       highContrast: inputs.highContrast,
+      linkDetectionLocale: inputs.linkDetectionLocale,
     );
     return withoutOverrides(a) == withoutOverrides(b);
   }
@@ -1240,6 +1243,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
       child: HtmlDocumentAccessibility(
         config: config,
         document: document,
+        selectionFocusNode: _selectionFocusNode,
         child: body,
       ),
     );
@@ -1286,6 +1290,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
         null) {
       result = SelectionArea(
         key: _selectionAreaKey,
+        focusNode: _selectionFocusNode,
         contextMenuBuilder: customMenu ?? _materialContextMenu,
         onSelectionChanged: onChanged,
         child: child,
@@ -1302,6 +1307,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
           null;
       result = SelectableRegion(
         key: _selectableRegionKey,
+        focusNode: _selectionFocusNode,
         selectionControls: cupertino
             ? cupertinoTextSelectionHandleControls
             : emptyTextSelectionControls,
@@ -2024,6 +2030,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
   /// The fragment targets of the current build (null without any).
   HtmlFragmentRegistry? _fragments;
 
+  final _selectionFocusNode = FocusNode(debugLabel: 'HTML email selection');
   final _selectionAreaKey = GlobalKey<SelectionAreaState>();
   final _selectableRegionKey = GlobalKey<SelectableRegionState>();
   final _selectionStructureKey = GlobalKey();

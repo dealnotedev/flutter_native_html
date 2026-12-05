@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../../accessibility/aria.dart';
 import '../../accessibility/document_order.dart';
 import '../../accessibility/semantics_annotator.dart';
 import '../../config/html_image_providers.dart';
@@ -192,6 +193,15 @@ class BuildSession {
   }
 
   final Expando<String> _linkTexts = Expando('link texts');
+  final Expando<String> _linkNames = Expando('link semantics texts');
+
+  String linkSemanticsTextOf(dom.Element anchor, HtmlStyle style) =>
+      _linkNames[anchor] ??= htmlLinkText(
+        anchor,
+        style,
+        (child, parent) => resolver.resolve(child, parent.inheritedOnly()),
+        imageName: (image) => htmlImageName(image, documentOrder(image)).name,
+      );
 
   /// The visible text of the link [anchor] with the computed [style]
   /// ([htmlLinkText]), once per build: what the link callbacks, the images

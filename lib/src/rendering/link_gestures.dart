@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import '../accessibility/aria.dart';
 import '../accessibility/document_order.dart';
 import '../accessibility/link_focus.dart';
+import '../accessibility/paragraph_semantics.dart';
 import '../config/html_accessibility_config.dart';
 import '../config/html_email_localizations.dart';
 import '../config/html_render_config.dart';
@@ -456,31 +457,86 @@ class HtmlLinkGroupSpan extends WrappingTextSpan {
   }) {
     final text = StringBuffer();
     final spoken = StringBuffer();
+    final attributes = <StringAttribute>[];
     var first = true;
+    var trailingSpace = false;
     void flush() {
       if (text.isEmpty) return;
       final override = first ? label : null;
+      final value = spoken.toString();
+      final leading = value.length - value.trimLeft().length;
+      final trimmed = value.trim();
+      final end = leading + trimmed.length;
       collector.add(
         InlineSpanSemanticsInformation(
           text.toString(),
-          semanticsLabel: override ?? _spoken(spoken.toString()),
+          semanticsLabel: override ?? trimmed,
           recognizer: linkRecognizer,
+          stringAttributes: override != null
+              ? const []
+              : [
+                  for (final attribute in attributes)
+                    if (attribute.range.end > leading &&
+                        attribute.range.start < end)
+                      attribute.copy(
+                        range: TextRange(
+                          start:
+                              attribute.range.start.clamp(leading, end) -
+                              leading,
+                          end:
+                              attribute.range.end.clamp(leading, end) - leading,
+                        ),
+                      ),
+                ],
         ),
       );
       first = false;
+      trailingSpace = false;
       text.clear();
       spoken.clear();
+      attributes.clear();
     }
 
-    void visit(InlineSpan span) {
-      if (span is TextSpan) {
+    void visit(InlineSpan span, Locale? locale, bool spellOut) {
+      if (span is HtmlSemanticsGroupSpan) {
+        flush();
+        span.computeSemanticsInformation(
+          collector,
+          inheritedLocale: locale,
+          inheritedSpellOut: spellOut,
+        );
+      } else if (span is TextSpan) {
+        final effectiveLocale = span.locale ?? locale;
+        final effectiveSpellOut = span.spellOut ?? spellOut;
         final value = span.text;
         if (value != null) {
           text.write(value);
-          spoken.write(span.semanticsLabel ?? value);
+          final skip = span is CopyAsTextSpan && span.silent;
+          var run = skip
+              ? ''
+              : (span.semanticsLabel ?? value)
+                    .replaceAll(_invisible, '')
+                    .replaceAll(_whitespace, ' ');
+          if (trailingSpace && run.startsWith(' ')) run = run.substring(1);
+          if (run.isNotEmpty) {
+            final range = TextRange(
+              start: spoken.length,
+              end: spoken.length + run.length,
+            );
+            if (effectiveLocale != null) {
+              attributes.add(
+                LocaleStringAttribute(range: range, locale: effectiveLocale),
+              );
+            }
+            if (effectiveSpellOut) {
+              attributes.add(SpellOutStringAttribute(range: range));
+            }
+            spoken.write(run);
+            trailingSpace = run.endsWith(' ');
+          }
         }
         for (final child in span.children ?? const <InlineSpan>[]) {
-          visit(child);
+          visit(child, effectiveLocale, effectiveSpellOut);
         }
       } else {
         flush();
@@ -488,15 +544,12 @@ class HtmlLinkGroupSpan extends WrappingTextSpan {
       }
     }
 
-    visit(this);
+    visit(this, inheritedLocale, inheritedSpellOut);
     flush();
   }
 
   static final RegExp _invisible = RegExp('[​⁠­]');
   static final RegExp _whitespace = RegExp(r'\s+');
-
-  static String _spoken(String text) =>
-      text.replaceAll(_invisible, '').replaceAll(_whitespace, ' ').trim();
 }
 
 /// Makes [child] (a block, an inline box or an inline image) a link: a click

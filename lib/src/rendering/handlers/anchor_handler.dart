@@ -316,6 +316,8 @@ class AnchorHandler extends HtmlElementHandler {
     href,
     element,
     () => context.builder.session.linkTextOf(element, context.style),
+    accessibleText: () =>
+        context.builder.session.linkSemanticsTextOf(element, context.style),
   );
 
   /// The target of [_linkTarget], whose closure captures only its
@@ -327,19 +329,22 @@ class AnchorHandler extends HtmlElementHandler {
     HtmlLinkScope scope,
     String href,
     dom.Element element,
-    String Function() text,
-  ) {
+    String Function() text, {
+    String Function()? accessibleText,
+  }) {
     if (!HtmlLinkTarget.hasHandlers(config)) return null;
     final attributes = attributesOf(element);
     final visible = text();
     final order = HtmlDocumentOrder.forNode(element);
     final info = scope.describe(href, text: visible, attributes: attributes);
     final aria = HtmlAria.of(element);
-    final content = [
-      for (final image in element.getElementsByTagName('img'))
-        ?htmlImageName(image, order).name,
-      visible,
-    ].where((part) => part.isNotEmpty).join(' ');
+    final content =
+        accessibleText?.call() ??
+        [
+          for (final image in element.getElementsByTagName('img'))
+            ?htmlImageName(image, order).name,
+          visible,
+        ].where((part) => part.isNotEmpty).join(' ');
     return _createTarget(
       config,
       info,

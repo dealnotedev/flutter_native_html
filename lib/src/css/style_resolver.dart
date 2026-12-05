@@ -781,28 +781,44 @@ class StyleResolver {
 
   /// [color] (a colour chosen for the original light presentation, such as
   /// a host link colour) made readable on [element]'s adapted background.
-  Color readableColor(Color color, dom.Element? element) {
+  Color readableColor(
+    Color color,
+    dom.Element? element, {
+    double? fontSize,
+    FontWeight? fontWeight,
+  }) {
     if (_imageBackgrounds.containsKey(element)) return color;
     final background = _backgrounds[element] ?? canvasColor;
     final transform = colorTransform;
-    if (transform != null) {
-      return transform.foreground(
-        color,
-        background,
-        sourceBackground: element == null
-            ? EmailColorTransform.sourceCanvas
-            : _sourceBackdropOf(element),
-      );
-    }
-    if (brightness != Brightness.dark) return color;
-    // An author dark scheme: kept when readable, else made readable.
-    return colorStrategy.text(
-      color,
-      HtmlColorContext(
-        canvas: canvasColor,
-        sourceBackdrop: background,
-        backdrop: background,
-      ),
+    final sourceBackground = transform == null
+        ? background
+        : _sourceBackdropOf(element);
+    final resolved = transform != null
+        ? transform.foreground(
+            color,
+            background,
+            sourceBackground: sourceBackground,
+          )
+        : brightness == Brightness.dark
+        ? colorStrategy.text(
+            color,
+            HtmlColorContext(
+              canvas: canvasColor,
+              sourceBackdrop: background,
+              backdrop: background,
+            ),
+          )
+        : color;
+    final floor = contrastFloor;
+    if (floor == null) return resolved;
+    final size = fontSize ?? rootFontSize;
+    final bold = (fontWeight?.value ?? 400) >= 700;
+    return floor.apply(
+      resolved,
+      background,
+      sourceColor: color,
+      sourceBackground: sourceBackground,
+      large: size >= 24 || (bold && size >= 18.66),
     );
   }
 

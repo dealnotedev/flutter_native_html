@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:flutter/material.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +16,23 @@ class _Strings extends DefaultHtmlEmailLocalizations {
 
   @override
   String get imageBlocked => 'Bild blockiert';
+}
+
+class _Delegate extends LocalizationsDelegate<HtmlEmailLocalizations> {
+  const _Delegate();
+
+  @override
+  bool isSupported(Locale locale) => true;
+
+  @override
+  Future<HtmlEmailLocalizations> load(Locale locale) => SynchronousFuture(
+    locale.languageCode == 'de'
+        ? const _Strings()
+        : const DefaultHtmlEmailLocalizations(),
+  );
+
+  @override
+  bool shouldReload(_Delegate old) => false;
 }
 
 void main() {
@@ -62,4 +80,37 @@ void main() {
       handle.dispose();
     }
   });
+
+  testWidgets(
+    'an ambient locale change relabels without rebuilding the document',
+    (tester) async {
+      final handle = tester.ensureSemantics();
+      try {
+        Widget host(Locale locale) => MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => Localizations.override(
+                context: context,
+                locale: locale,
+                delegates: const [_Delegate()],
+                child: const HtmlEmailView(
+                  html: '<blockquote>Previous message</blockquote>',
+                  config: HtmlRenderConfig(enableTextSelection: false),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpWidget(host(const Locale('en')));
+        expect(nodeLabelled('Quote').label, 'Quote');
+        final builds = HtmlEmailView.debugDocumentBuildCount;
+        await tester.pumpWidget(host(const Locale('de')));
+        await tester.pump();
+        expect(nodeLabelled('Zitat').label, 'Zitat');
+        expect(HtmlEmailView.debugDocumentBuildCount, builds);
+      } finally {
+        handle.dispose();
+      }
+    },
+  );
 }

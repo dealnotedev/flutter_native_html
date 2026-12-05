@@ -12,10 +12,12 @@ class HtmlDocumentAccessibility extends StatelessWidget {
     required this.config,
     required this.child,
     this.document,
+    this.selectionFocusNode,
   });
 
   final HtmlRenderConfig config;
   final Object? document;
+  final FocusNode? selectionFocusNode;
   final Widget child;
 
   @override
@@ -24,6 +26,7 @@ class HtmlDocumentAccessibility extends StatelessWidget {
     child: HtmlLinkFocusScope(
       key: document == null ? null : ObjectKey(document!),
       enabled: config.accessibility.keyboardNavigation,
+      selectionFocusNode: selectionFocusNode,
       child: HtmlTapTargetBands(
         child: HtmlDocumentSemantics(
           direction: config.effectiveDocumentDirection,
