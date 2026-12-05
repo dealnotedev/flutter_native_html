@@ -9,7 +9,6 @@ import '../html_render_context.dart';
 import '../layout/block_column.dart';
 import '../layout/fieldset_content.dart';
 import '../layout/float_flow.dart';
-import '../layout/positioned_box.dart' show CssOutlineLayer;
 import '../paint/css_border_painter.dart' show cssBorderInsets;
 import 'build_session.dart';
 import 'float_layout.dart';
@@ -538,10 +537,7 @@ class FlowedContent {
         margin.dependsOnWidth || margin.size < 0;
     if (resolvedInLayout(before) ||
         resolvedInLayout(after) ||
-        children.any((child) => child is CssMarginGap) ||
-        // A box with an outline is painted after the boxes after it, which
-        // only the block column does.
-        (children.length > 1 && children.any(_drawsOutline))) {
+        children.any((child) => child is CssMarginGap)) {
       // Negative margins move the content over the box's edges, and
       // percentages resolve against the box's width: a column of gaps.
       final all = [
@@ -554,34 +550,13 @@ class FlowedContent {
     final Widget content = switch (children.length) {
       0 => const SizedBox.shrink(),
       1 => children.single,
-      _ => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: children,
-      ),
+      // CSS block children can extend beyond a fixed-height parent.
+      _ => CssBlockColumn(children: children),
     };
     if (before.size == 0 && after.size == 0) return content;
-    // Padding rather than spacers: like a margin drawn by the child's own
-    // box, it never makes a box of fixed height overflow its flex layout.
     return Padding(
       padding: EdgeInsets.only(top: before.size, bottom: after.size),
       child: content,
     );
-  }
-
-  /// Whether [child] is a block with an outline ([CssOutlineLayer]) under
-  /// the wrappers of a block.
-  static bool _drawsOutline(Widget child) {
-    Widget? node = child;
-    for (var depth = 0; node != null && depth < 6; depth++) {
-      if (node is CssOutlineLayer) return true;
-      node = switch (node) {
-        Semantics(:final child) => child,
-        FloatAvoider(:final child) => child,
-        SingleChildRenderObjectWidget(:final child) => child,
-        _ => null,
-      };
-    }
-    return false;
   }
 }

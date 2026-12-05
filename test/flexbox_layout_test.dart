@@ -55,6 +55,19 @@ double _height(WidgetTester tester) =>
     tester.getSize(find.byType(HtmlEmailView)).height;
 
 void main() {
+  testWidgets('a fixed-height flex item allows its blocks to overflow', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      '<div style="display:flex;align-items:flex-start">'
+      '<div style="width:100px;height:20px">'
+      '<div>First</div><div>Second</div><div>Third</div></div>'
+      '<div style="height:60px">Neighbor</div></div>',
+    );
+    expect(_rect(tester, 'Third'), const Rect.fromLTWH(0, 40, 100, 20));
+    expect(_height(tester), 60);
+  });
   group('direction', () {
     testWidgets('a row places fixed-width items from the left', (tester) async {
       // Chrome: a [0,0,50,20], b [50,0,60,20], c [110,0,70,20].
