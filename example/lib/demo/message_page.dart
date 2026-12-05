@@ -261,16 +261,10 @@ class _MessagePageState extends State<MessagePage> {
         unawaited(
           Navigator.of(context).push<void>(
             MaterialPageRoute(
-              builder: (context) => Scaffold(
-                appBar: AppBar(title: const Text('Digest scroll view')),
-                body: HtmlEmailScrollView(
-                  html: entry.mime.html!,
-                  config: config,
-                  header: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Text(isolatedText(entry.subject)),
-                  ),
-                ),
+              builder: (context) => _DigestPage(
+                entry: entry,
+                config: config,
+                automaticImages: _settings.automaticImages,
               ),
             ),
           ),
@@ -627,5 +621,105 @@ class _MessagePageState extends State<MessagePage> {
         ],
       );
     },
+  );
+}
+
+class _DigestPage extends StatefulWidget {
+  const _DigestPage({
+    required this.entry,
+    required this.config,
+    required this.automaticImages,
+  });
+
+  final DemoMailboxEntry entry;
+  final HtmlRenderConfig config;
+  final bool automaticImages;
+
+  @override
+  State<_DigestPage> createState() => _DigestPageState();
+}
+
+class _DigestPageState extends State<_DigestPage> {
+  final _controller = HtmlEmailController();
+  bool _finding = false;
+  late final _config = widget.config.copyWith(
+    blockedImageInfoBuilder: (context, image) => TextButton.icon(
+      icon: const Icon(Icons.image_not_supported_outlined),
+      label: Text(
+        image.alt?.isNotEmpty == true
+            ? 'Load image: ${isolatedText(image.alt!)}'
+            : 'Load image',
+      ),
+      onPressed: _showImages,
+    ),
+    onImageInfoTap: (image) =>
+        unawaited(showImageDetails(context, image, _viewerResolver)),
+    onImageLongPress: _imageActions,
+    onImageSecondaryTap: _imageActions,
+  );
+
+  HtmlImageResolver get _viewerResolver {
+    final resolver = widget.config.imageResolver;
+    return _controller.remoteImagesLoaded
+        ? resolver.allowingRemoteImages() ?? resolver
+        : resolver;
+  }
+
+  void _showImages() {
+    if (_controller.loadRemoteImages()) setState(() {});
+  }
+
+  void _imageActions(HtmlImageInfo image) =>
+      unawaited(showImageActions(context, image, _viewerResolver));
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: const Text('Digest scroll view'),
+      actions: [
+        IconButton(
+          tooltip: 'Find in digest',
+          onPressed: () => setState(() => _finding = true),
+          icon: const Icon(Icons.search),
+        ),
+        if (!widget.automaticImages &&
+            widget.entry.analysis.hasRemoteContent &&
+            !_controller.remoteImagesLoaded)
+          IconButton(
+            tooltip: 'Show images in digest',
+            onPressed: _showImages,
+            icon: const Icon(Icons.image_outlined),
+          ),
+      ],
+    ),
+    body: Column(
+      children: [
+        if (_finding)
+          DemoFindBar(
+            controller: _controller,
+            onClose: () {
+              _controller.clearFind();
+              setState(() => _finding = false);
+            },
+          ),
+        Expanded(
+          child: HtmlEmailScrollView(
+            html: widget.entry.mime.html!,
+            config: _config,
+            controller: _controller,
+            header: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(isolatedText(widget.entry.subject)),
+            ),
+          ),
+        ),
+      ],
+    ),
   );
 }

@@ -10,7 +10,7 @@ plain-text alternatives, remote image consent, link and attachment details,
 analysis and render reports, zoom, clipboard copying and tiled capture.
 Settings cover message colours, overflow, text size, high contrast and
 right-to-left app direction. The workshop thread and long digest use lazy
-slivers.
+slivers with their own search and image consent controls.
 
 All bundled mail and pictures are synthetic. Bundled images use local
 bytes, and remote images in opened files require the reader's consent by
