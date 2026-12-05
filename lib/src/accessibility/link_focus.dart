@@ -81,8 +81,12 @@ class HtmlDocumentTraversalPolicy extends ReadingOrderTraversalPolicy {
     Iterable<FocusNode> descendants,
     FocusNode currentNode,
   ) {
+    final boundaries = descendants.whereType<HtmlDocumentBoundaryFocusNode>();
     final readingOrder = super
-        .sortDescendants(descendants, currentNode)
+        .sortDescendants(
+          descendants.where((node) => node is! HtmlDocumentBoundaryFocusNode),
+          currentNode,
+        )
         .toList();
     final selection = selectionFocusNode?.call();
     if (selection != currentNode &&
@@ -97,8 +101,10 @@ class HtmlDocumentTraversalPolicy extends ReadingOrderTraversalPolicy {
         );
     var index = 0;
     return [
+      ...boundaries.where((node) => node.leading),
       for (final node in readingOrder)
         _position(node) == null ? node : documentOrder[index++],
+      ...boundaries.where((node) => !node.leading),
     ];
   }
 
@@ -140,6 +146,15 @@ class HtmlDocumentTraversalPolicy extends ReadingOrderTraversalPolicy {
     }
     return forward ? super.next(node) : super.previous(node);
   }
+}
+
+/// A non-semantic entry point for a document whose first or last control
+/// has not yet been laid out.
+class HtmlDocumentBoundaryFocusNode extends FocusNode {
+  HtmlDocumentBoundaryFocusNode({required this.leading})
+    : super(skipTraversal: true, debugLabel: 'HTML message traversal entry');
+
+  final bool leading;
 }
 
 int compareDocumentPositions(HtmlDocumentPosition a, HtmlDocumentPosition b) {

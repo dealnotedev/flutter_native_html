@@ -47,6 +47,7 @@ import '../rendering/builder/root_chunks.dart';
 import '../rendering/builder/render_diagnostics.dart';
 import '../rendering/layout/layout_nesting.dart' show layoutNestingExceeded;
 import '../rendering/fragment_targets.dart';
+import '../rendering/link_detector.dart' show DefaultHtmlLinkDetector;
 import '../rendering/layout/chunk_fill.dart';
 import '../rendering/layout/inline_selection.dart';
 import '../rendering/text_wrapping.dart' show withoutSelectionFillers;
@@ -741,6 +742,7 @@ class _Plan {
   final cache = <int, Widget?>{};
   final findModels = <int, List<String>>{};
   final modelMismatches = <int>{};
+  List<int>? focusCandidates;
   bool prefetched = false;
 
   /// Chunks inflated now.
@@ -938,6 +940,8 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     widget.controller?.detach(this);
     _cancelLayoutRequests();
     _consent.dispose();
+    _leadingEntry?.dispose();
+    _trailingEntry?.dispose();
     _listenedQuotes
       ?..removeListener(_syncQuoteModels)
       ..detachSectionReader(this);
@@ -1787,20 +1791,114 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
       enabled: widget.config.accessibility.keyboardNavigation,
       selectionFocusNode: _selectionState?.selectionFocusNode,
       onEdge: _focusAtEdge,
-      child: _SliverFindScope(
-        controller: widget.controller,
-        child: HtmlImageConsentScope(
-          consent: _consent,
-          child: QuoteFoldScope(
-            host: _quotes,
-            controller: _quotedTextController,
-            toggleBuilder: widget.config.quotedText?.toggleBuilder,
-            child: _buildMessage(),
+      child: _withFocusEntries(
+        _SliverFindScope(
+          controller: widget.controller,
+          child: HtmlImageConsentScope(
+            consent: _consent,
+            child: QuoteFoldScope(
+              host: _quotes,
+              controller: _quotedTextController,
+              toggleBuilder: widget.config.quotedText?.toggleBuilder,
+              child: _buildMessage(),
+            ),
           ),
         ),
       ),
     ),
   );
+
+  HtmlDocumentBoundaryFocusNode? _leadingEntry;
+  HtmlDocumentBoundaryFocusNode? _trailingEntry;
+  bool _messageHasFocus = false;
+  bool _focusEntriesScheduled = false;
+
+  Widget _withFocusEntries(Widget child) {
+    if (!widget.config.accessibility.keyboardNavigation || _capturing) {
+      return child;
+    }
+    final leading = _leadingEntry ??= HtmlDocumentBoundaryFocusNode(
+      leading: true,
+    );
+    final trailing = _trailingEntry ??= HtmlDocumentBoundaryFocusNode(
+      leading: false,
+    );
+    return Focus(
+      includeSemantics: false,
+      canRequestFocus: false,
+      skipTraversal: true,
+      onFocusChange: (focused) {
+        _messageHasFocus = focused;
+        scheduleMicrotask(() {
+          if (mounted) _updateFocusEntries();
+        });
+      },
+      child: Focus.withExternalFocusNode(
+        focusNode: leading,
+        includeSemantics: false,
+        onFocusChange: (focused) {
+          if (focused && leading.hasPrimaryFocus)
+            scheduleMicrotask(() {
+              if (mounted && leading.hasPrimaryFocus)
+                unawaited(_enterMessage(leading));
+            });
+        },
+        child: Focus.withExternalFocusNode(
+          focusNode: trailing,
+          includeSemantics: false,
+          onFocusChange: (focused) {
+            if (focused && trailing.hasPrimaryFocus)
+              scheduleMicrotask(() {
+                if (mounted && trailing.hasPrimaryFocus)
+                  unawaited(_enterMessage(trailing));
+              });
+          },
+          child: child,
+        ),
+      ),
+    );
+  }
+
+  void _updateFocusEntries() {
+    final leading = _leadingEntry;
+    final trailing = _trailingEntry;
+    if (leading == null || trailing == null) return;
+    final plan = _plan;
+    final candidates =
+        plan != null &&
+            !_messageHasFocus &&
+            widget.config.accessibility.keyboardNavigation
+        ? _focusCandidates(plan)
+        : const <int>[];
+    leading.skipTraversal =
+        candidates.isEmpty || plan!.mounted.contains(candidates.first);
+    trailing.skipTraversal =
+        candidates.isEmpty || plan!.mounted.contains(candidates.last);
+  }
+
+  List<int> _focusCandidates(_Plan plan) => plan.focusCandidates ??= [
+    for (var index = 0; index < plan.plan.leaves.length; index++)
+      if (_mayContainFocus(plan.plan.leaves[index])) index,
+  ];
+
+  Future<void> _enterMessage(HtmlDocumentBoundaryFocusNode entry) async {
+    final plan = _plan;
+    if (plan != null) {
+      final candidates = _focusCandidates(plan);
+      for (final index in entry.leading ? candidates : candidates.reversed) {
+        if (await _focusCandidate(plan, index, entry, forward: entry.leading))
+          return;
+        if (!mounted || !entry.hasPrimaryFocus || !identical(plan, _plan))
+          return;
+      }
+    }
+    if (!mounted || !entry.hasPrimaryFocus) return;
+    if (entry.leading) {
+      entry.nextFocus();
+    } else {
+      entry.previousFocus();
+    }
+  }
 
   Widget _buildMessage() {
     final message = _DeferredMessage(
@@ -2034,6 +2132,7 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     final plan = _plan;
     if (plan == null) return;
     _plan = null;
+    _scheduleFocusEntries();
     for (final index in List.of(plan.cache.keys)) {
       _evict(plan, index);
     }
@@ -2383,7 +2482,17 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     _deliverLayout();
   }
 
+  void _scheduleFocusEntries() {
+    if (_leadingEntry == null || _focusEntriesScheduled) return;
+    _focusEntriesScheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _focusEntriesScheduled = false;
+      if (mounted) _updateFocusEntries();
+    });
+  }
+
   void _laidOut(_Plan plan) {
+    _scheduleFocusEntries();
     if (_limitScheduled || _visited.isEmpty) return;
     _limitScheduled = true;
     SchedulerBinding.instance.addPostFrameCallback((_) {
@@ -2684,42 +2793,65 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     final plan = _plan;
     if (current == null || plan == null || plan.builder == null) return false;
     final forward = direction == TraversalDirection.right;
-    final step = forward ? 1 : -1;
-    for (
-      var index = current.index + step;
-      index >= 0 && index < plan.plan.length;
-      index += step
-    ) {
-      if (chunkBox(index) != null ||
-          !_mayContainFocus(plan.plan.leaves[index])) {
+    final indexes = _focusCandidates(plan);
+    for (final index in forward ? indexes : indexes.reversed) {
+      if ((forward ? index <= current.index : index >= current.index) ||
+          chunkBox(index) != null) {
         continue;
       }
-      await revealChunk(index, alignment: forward ? 1 : 0);
-      if (!mounted || focused?.hasFocus != true || !identical(plan, _plan)) {
-        return false;
+      if (await _focusCandidate(plan, index, focused!, forward: forward)) {
+        return true;
       }
-      final candidates = _views[index]?._focusNode.traversalDescendants;
-      if (candidates == null || candidates.isEmpty) continue;
-      final order = HtmlDocumentTraversalPolicy().sortDescendants(
-        candidates,
-        focused!,
-      );
-      (forward ? order.first : order.last).requestFocus();
-      return true;
+      if (!mounted || !focused.hasFocus || !identical(plan, _plan))
+        return false;
     }
     return false;
   }
 
+  Future<bool> _focusCandidate(
+    _Plan plan,
+    int index,
+    FocusNode source, {
+    required bool forward,
+  }) async {
+    if (chunkBox(index) == null) {
+      await revealChunk(index, alignment: forward ? 1 : 0);
+    }
+    if (!mounted || !source.hasFocus || !identical(plan, _plan)) return false;
+    final candidates = _views[index]?._focusNode.traversalDescendants;
+    if (candidates == null || candidates.isEmpty) return false;
+    final order = HtmlDocumentTraversalPolicy().sortDescendants(
+      candidates,
+      source,
+    );
+    (forward ? order.first : order.last).requestFocus();
+    return true;
+  }
+
   bool _mayContainFocus(HtmlChunkLeaf leaf) {
+    final config = widget.config;
+    final links = config.links;
+    final opensLinks =
+        links?.onTap != null ||
+        links?.onActivate != null ||
+        links?.onSecondaryTap != null ||
+        // ignore: deprecated_member_use_from_same_package
+        config.onLinkTap != null;
+    final autoLinks = opensLinks && config.autoLinkify;
     final pending = leaf.nodes.toList();
     while (pending.isNotEmpty) {
       final node = pending.removeLast();
       if (_quotes.foldContaining(node) != null) return true;
-      if (node is dom.Text) {
-        if (widget.config.autoLinkify) return true;
+      if (node is dom.Text && autoLinks) {
+        if (config.linkDetector != null ||
+            const DefaultHtmlLinkDetector().detect(node.data).isNotEmpty) {
+          return true;
+        }
       } else if (node is dom.Element) {
+        final href = node.attributes['href'];
         if ((node.localName == 'a' || node.localName == 'area') &&
-            node.attributes.containsKey('href')) {
+            href != null &&
+            (opensLinks || config.followFragmentLinks && href.contains('#'))) {
           return true;
         }
         pending.addAll(node.nodes);
