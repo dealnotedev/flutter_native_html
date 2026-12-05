@@ -78,6 +78,110 @@ void main() {
     expect(tester.getSize(find.byWidget(image)), const Size(200, 200));
   });
 
+  testWidgets('percent padding offsets a linked image in a spanning cell', (
+    tester,
+  ) async {
+    const png = kEncodedPixelPngbf780;
+    await tester.pumpWidget(
+      renderFixHost(
+        '<table cellpadding="0" style="border-collapse:collapse;width:100%">'
+        '<tr><td></td><td rowspan="2"><a href="https://example.test/video">'
+        '<img src="$png" width="560" height="315" alt="Poster" '
+        'style="max-width:100%;margin:auto"></a></td></tr>'
+        '<tr><td colspan="2"><a href="https://example.test/video">'
+        '<img src="$png" width="60" height="60" alt="Play" '
+        'style="max-width:100%;margin:auto;padding-left:45%"></a></td></tr>'
+        '</table>',
+        width: 560,
+      ),
+    );
+    await tester.pump();
+
+    Rect imageRect(String label) => tester.getRect(
+      find.byWidgetPredicate(
+        (widget) => widget is Image && widget.semanticLabel == label,
+      ),
+    );
+
+    final poster = imageRect('Poster');
+    final play = imageRect('Play');
+    expect(play.size, const Size(60, 60));
+    expect(play.left - poster.left, closeTo(0.45 * 560, 1));
+    expect(play.center.dy, closeTo(poster.center.dy, 1));
+  });
+
+  testWidgets('image width and calc padding use the containing block', (
+    tester,
+  ) async {
+    const png = kEncodedPixelPngbf780;
+    for (final (blockWidth, padding, width) in [
+      (300.0, 70.0, 120.0),
+      (200.0, 50.0, 100.0),
+    ]) {
+      await tester.pumpWidget(
+        renderFixHost(
+          '<div style="width:${blockWidth}px">'
+          '<img src="$png" style="display:block;width:50%;max-width:120px;'
+          'margin:0 10px 0 15px;'
+          'padding-left:calc(10px + 20%);padding-top:10%">'
+          '</div>',
+          width: 560,
+        ),
+      );
+      await tester.pump();
+
+      final host = tester.getRect(find.byType(HtmlEmailView));
+      final image = tester.getRect(find.byType(Image));
+      expect(image.left - host.left, closeTo(15 + padding, 0.01));
+      expect(image.top - host.top, closeTo(blockWidth / 10, 0.01));
+      expect(image.width, closeTo(width, 0.01));
+    }
+  });
+
+  testWidgets('percentage padding does not consume the image minimum width', (
+    tester,
+  ) async {
+    const png = kEncodedPixelPngbf780;
+    await tester.pumpWidget(
+      renderFixHost(
+        '<div style="width:300px">'
+        '<img src="$png" width="60" height="60" style="display:block;'
+        'min-width:100px;padding-left:20%">'
+        '</div>',
+        width: 560,
+      ),
+    );
+    await tester.pump();
+
+    final host = tester.getRect(find.byType(HtmlEmailView));
+    final image = tester.getRect(find.byType(Image));
+    expect(image.left - host.left, closeTo(60, 0.01));
+    expect(image.width, closeTo(100, 0.01));
+  });
+
+  testWidgets('relative padding stays inside a border-box image', (
+    tester,
+  ) async {
+    const png = kEncodedPixelPngbf780;
+    await tester.pumpWidget(
+      renderFixHost(
+        '<div style="width:300px">'
+        '<img src="$png" width="120" height="80" style="display:block;'
+        'box-sizing:border-box;border:2px solid black;'
+        'padding-left:20%;padding-top:10%">'
+        '</div>',
+        width: 560,
+      ),
+    );
+    await tester.pump();
+
+    final host = tester.getRect(find.byType(HtmlEmailView));
+    final image = tester.getRect(find.byType(Image));
+    expect(image.left - host.left, closeTo(62, 0.01));
+    expect(image.top - host.top, closeTo(32, 0.01));
+    expect(image.size, const Size(56, 46));
+  });
+
   testWidgets('inline link trims whitespace around an image (no dashes)', (
     tester,
   ) async {

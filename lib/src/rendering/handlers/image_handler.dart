@@ -25,6 +25,7 @@ import '../../widget/fit_to_width.dart';
 import '../../widget/html_image.dart';
 import '../../widget/html_image_placeholder.dart';
 import '../builder/margin_collapse.dart' show marginOf;
+import '../builder/predicates.dart' show clampNonNegative;
 import '../css_border_radius.dart';
 import '../element_handler.dart';
 import '../builder/float_layout.dart' show FloatColumnResult;
@@ -33,6 +34,7 @@ import '../html_link_info.dart';
 import '../html_render_context.dart';
 import '../layout/float_flow.dart';
 import '../layout/inline_vertical_align.dart';
+import '../layout/percent_boxes.dart' show PercentMathSides;
 import 'handler_utils.dart';
 
 /// Renders `<img>` as an inline widget.
@@ -239,6 +241,22 @@ class ImageHandler extends HtmlElementHandler {
     final config = context.config;
     final style = context.style;
     final resolver = context.builder.session.resolver;
+    final margin = style.margin;
+    final leftAuto = margin?.left?.isAuto ?? false;
+    final rightAuto = margin?.right?.isAuto ?? false;
+    double resolveMargin(CssLength? length) =>
+        (length?.resolve(
+                  fontSize: style.resolvedFontSize,
+                  rootFontSize: config.baseFontSize,
+                  fallback: 0,
+                ) ??
+                0)
+            .clamp(0.0, double.infinity);
+    final ml = leftAuto ? 0.0 : resolveMargin(margin?.left);
+    final mr = rightAuto ? 0.0 : resolveMargin(margin?.right);
+    final minWidth = _dimension(context, style.minWidth);
+    final minHeight = _dimension(context, style.minHeight);
+    final cssMaxHeight = _dimension(context, style.maxHeight);
 
     final runtime = HtmlImageRuntime();
 
@@ -379,10 +397,53 @@ class ImageHandler extends HtmlElementHandler {
     if (padding != EdgeInsets.zero) {
       child = Padding(padding: padding, child: child);
     }
+    CssLength? relativeSide(CssLength? length) =>
+        length?.hasPercentage == true ? length : null;
+    final relativeSides = PercentMathSides(
+      left: relativeSide(style.padding?.left),
+      top: relativeSide(style.padding?.top),
+      right: relativeSide(style.padding?.right),
+      bottom: relativeSide(style.padding?.bottom),
+      fontSize: style.resolvedFontSize,
+      rootFontSize: config.baseFontSize,
+    );
+    final borderInsets = box - padding;
+    double? insideBorder(double? limit, double border, double padding) =>
+        limit == null
+        ? null
+        : math.max(0.0, limit + (borderBox ? -border : padding));
+    final relativePadding = relativeSides.isEmpty
+        ? null
+        : (
+            sides: relativeSides,
+            border: borderInsets,
+            borderBox: borderBox,
+            marginWidth: ml + mr,
+            minWidth: insideBorder(
+              minWidth,
+              borderInsets.horizontal,
+              padding.horizontal,
+            ),
+            minHeight: insideBorder(
+              minHeight,
+              borderInsets.vertical,
+              padding.vertical,
+            ),
+            maxHeight: insideBorder(
+              cssMaxHeight,
+              borderInsets.vertical,
+              padding.vertical,
+            ),
+            hardWidthCap: config.maxImageWidth,
+            hardHeightCap: config.maxImageHeight,
+          );
+    // Size and offset the content inside its decoration for relative
+    // padding, so the background and border surround the padded image.
+    final sizingInsets = relativePadding == null ? box : padding;
     // Border, background and opacity of the image box. The radius rounds the
     // border; the image itself is already clipped above.
-    child = context.builder.decorate(
-      child,
+    Widget decorate(Widget content) => context.builder.decorate(
+      content,
       HtmlStyle(
         borders: borders,
         backgroundColor: style.backgroundColor,
@@ -396,6 +457,19 @@ class ImageHandler extends HtmlElementHandler {
       ),
       inline: true,
     );
+    final map = mapped ? htmlImageMapFor(element) : null;
+    Widget mapImage(Widget content, EdgeInsets insets) => HtmlImageMapLayer(
+      areas: _mapAreas(context, element, map!),
+      insets: insets,
+      cssSize: width != null && height != null ? Size(width, height) : null,
+      runtime: runtime,
+      child: content,
+    );
+    if (relativePadding == null) {
+      child = decorate(child);
+    } else if (map != null) {
+      child = mapImage(child, padding);
+    }
 
     // Emulate the near-universal email `img { max-width: 100% }`: an image never
     // overflows its container — it scales down to the available width, keeping
@@ -406,6 +480,7 @@ class ImageHandler extends HtmlElementHandler {
     // (`width:100%`/`width="100%"` with no pixel size) so the image fills its
     // container instead of sitting at its natural bitmap width.
     final fixedAnchorOverflow =
+        relativePadding == null &&
         width != null &&
         widthFactor == null &&
         style.maxWidth == null &&
@@ -428,7 +503,11 @@ class ImageHandler extends HtmlElementHandler {
     );
     // Resolve a percentage against the containing width before applying any
     // absolute cap. Narrowing the incoming constraints would change its basis.
-    final percentageWidthCap = widthFactor == null ? null : maxWidth;
+    final sizeWidthCap = relativePadding != null
+        ? insideBorder(cssMaxWidth, borderInsets.horizontal, padding.horizontal)
+        : widthFactor == null
+        ? null
+        : maxWidth;
     if (fixedAnchorOverflow) {
       child = OverflowBox(
         alignment: Alignment.topLeft,
@@ -437,21 +516,23 @@ class ImageHandler extends HtmlElementHandler {
         maxWidth: width + box.horizontal,
         child: child,
       );
-    } else if (width != null ||
+    } else if (relativePadding != null ||
+        width != null ||
         widthFactor != null ||
         maxWidthFactor != null ||
         (fixedRatio != null && height == null)) {
       child = _MaxWidthFull(
-        naturalWidth: width == null ? null : width + box.horizontal,
-        naturalHeight: height == null ? null : height + box.vertical,
+        naturalWidth: width == null ? null : width + sizingInsets.horizontal,
+        naturalHeight: height == null ? null : height + sizingInsets.vertical,
         // A float's slot is already the percentage of the line: the image
         // fills it.
         widthFactor: widthFactor != null && style.float != null
             ? 1
             : widthFactor,
-        maxWidth: percentageWidthCap,
+        maxWidth: sizeWidthCap,
         maxWidthFactor: maxWidthFactor,
-        maxWidthExtra: borderBox ? 0 : box.horizontal,
+        maxWidthExtra: borderBox ? 0 : sizingInsets.horizontal,
+        relativePadding: relativePadding,
         aspectRatio: height == null ? fixedRatio : null,
         pendingRatio: pendingRatio,
         reservePendingHeight: pending,
@@ -461,30 +542,22 @@ class ImageHandler extends HtmlElementHandler {
       child = _NaturalWidthIntrinsics(child: child);
     }
 
-    if (mapped) {
-      final map = htmlImageMapFor(element);
-      if (map != null) {
-        child = HtmlImageMapLayer(
-          areas: _mapAreas(context, element, map),
-          insets: box,
-          cssSize: width != null && height != null ? Size(width, height) : null,
-          runtime: runtime,
-          child: child,
-        );
-      }
+    if (relativePadding != null) {
+      child = decorate(child);
+    } else if (map != null) {
+      child = mapImage(child, box);
     }
 
     // `min-width` / `min-height` are content-box sizes unless border-box.
-    final minWidth = _dimension(context, style.minWidth);
-    final minHeight = _dimension(context, style.minHeight);
-    if ((minWidth ?? 0) > 0 || (minHeight ?? 0) > 0) {
+    if (relativePadding == null &&
+        ((minWidth ?? 0) > 0 || (minHeight ?? 0) > 0)) {
       child = ConstrainedBox(
         constraints: BoxConstraints(
           minWidth: minWidth == null
               ? 0
               : (minWidth + (borderBox ? 0 : box.horizontal)).clamp(
                   0.0,
-                  percentageWidthCap ?? double.infinity,
+                  sizeWidthCap ?? double.infinity,
                 ),
           minHeight: minHeight == null
               ? 0
@@ -494,11 +567,12 @@ class ImageHandler extends HtmlElementHandler {
       );
     }
 
-    final outerMaxWidth = widthFactor == null ? maxWidth : null;
-    final maxHeight = smaller(
-      config.maxImageHeight,
-      _dimension(context, style.maxHeight),
-    );
+    final outerMaxWidth = widthFactor == null && relativePadding == null
+        ? maxWidth
+        : null;
+    final maxHeight = relativePadding == null
+        ? smaller(config.maxImageHeight, cssMaxHeight)
+        : null;
     if (outerMaxWidth != null || maxHeight != null) {
       child = ConstrainedBox(
         constraints: BoxConstraints(
@@ -545,20 +619,6 @@ class ImageHandler extends HtmlElementHandler {
     // Replaced elements include all four margins in their box. A logo's
     // vertical margins must reserve space just like an icon's right margin
     // before a button label.
-    final m = style.margin;
-    final leftAuto = m?.left?.isAuto ?? false;
-    final rightAuto = m?.right?.isAuto ?? false;
-    double resolveMargin(CssLength? length) =>
-        (length?.resolve(
-                  fontSize: style.resolvedFontSize,
-                  rootFontSize: config.baseFontSize,
-                  fallback: 0,
-                ) ??
-                0)
-            .clamp(0.0, double.infinity);
-    final ml = leftAuto ? 0.0 : resolveMargin(m?.left);
-    final mr = rightAuto ? 0.0 : resolveMargin(m?.right);
-
     // A `display:block` image with an `auto` horizontal margin is a block box
     // positioned by that margin: `margin:0 auto` centres it (the common
     // centred-logo idiom) at its declared or intrinsic width, and a single
@@ -585,15 +645,15 @@ class ImageHandler extends HtmlElementHandler {
             heightFactor: 1.0,
             child: child,
           ),
-          margins: _blockMargins(m, style, config.baseFontSize),
+          margins: _blockMargins(margin, style, config.baseFontSize),
         ),
       ];
     }
 
     // A block image's vertical margins collapse with the blocks around it.
     final collapses = style.display == CssDisplay.block && style.float == null;
-    final mt = collapses ? 0.0 : resolveMargin(m?.top);
-    final mb = collapses ? 0.0 : resolveMargin(m?.bottom);
+    final mt = collapses ? 0.0 : resolveMargin(margin?.top);
+    final mb = collapses ? 0.0 : resolveMargin(margin?.bottom);
     if (ml > 0 || mr > 0 || mt > 0 || mb > 0) {
       child = Padding(
         padding: EdgeInsets.fromLTRB(ml, mt, mr, mb),
@@ -638,7 +698,7 @@ class ImageHandler extends HtmlElementHandler {
         collapses
             ? BlockResult.collapsible(
                 block,
-                margins: _blockMargins(m, style, config.baseFontSize),
+                margins: _blockMargins(margin, style, config.baseFontSize),
               )
             : BlockResult(block),
       ];
@@ -1516,6 +1576,18 @@ class _RenderNaturalWidthIntrinsics extends RenderProxyBox {
   }
 }
 
+typedef _RelativeImagePadding = ({
+  PercentMathSides sides,
+  EdgeInsets border,
+  bool borderBox,
+  double marginWidth,
+  double? minWidth,
+  double? minHeight,
+  double? maxHeight,
+  double? hardWidthCap,
+  double? hardHeightCap,
+});
+
 /// Caps an image at its container width (`max-width: 100%; height: auto`).
 /// It prefers the image's natural width but can shrink all the way down (its
 /// min-intrinsic width is 0, so a table column or a narrow line lets it shrink),
@@ -1533,6 +1605,7 @@ class _MaxWidthFull extends SingleChildRenderObjectWidget {
     this.pendingRatio,
     this.maxWidthFactor,
     this.maxWidthExtra = 0,
+    this.relativePadding,
     required this.reservePendingHeight,
     required Widget child,
   }) : super(child: child);
@@ -1545,6 +1618,7 @@ class _MaxWidthFull extends SingleChildRenderObjectWidget {
   final double? maxWidth;
   final double? maxWidthFactor;
   final double maxWidthExtra;
+  final _RelativeImagePadding? relativePadding;
 
   /// A CSS `aspect-ratio` (width / height) that fixes the height from the
   /// width, overriding the natural size's ratio.
@@ -1566,6 +1640,7 @@ class _MaxWidthFull extends SingleChildRenderObjectWidget {
     maxWidth,
     maxWidthFactor,
     maxWidthExtra,
+    relativePadding,
     aspectRatio,
     pendingRatio,
     reservePendingHeight,
@@ -1583,13 +1658,14 @@ class _MaxWidthFull extends SingleChildRenderObjectWidget {
       ..maxWidth = maxWidth
       ..maxWidthFactor = maxWidthFactor
       ..maxWidthExtra = maxWidthExtra
+      ..relativePadding = relativePadding
       ..aspectRatio = aspectRatio
       ..pendingRatio = pendingRatio
       ..reservePendingHeight = reservePendingHeight;
   }
 }
 
-class _RenderMaxWidthFull extends RenderProxyBox {
+class _RenderMaxWidthFull extends RenderShiftedBox {
   _RenderMaxWidthFull(
     this._naturalWidth,
     this._naturalHeight,
@@ -1597,10 +1673,11 @@ class _RenderMaxWidthFull extends RenderProxyBox {
     this._maxWidth,
     this._maxWidthFactor,
     this._maxWidthExtra,
+    this._relativePadding,
     this._aspectRatio,
     this._pendingRatio,
     this._reservePendingHeight,
-  );
+  ) : super(null);
 
   double? _naturalWidth;
   double? _naturalHeight;
@@ -1608,6 +1685,7 @@ class _RenderMaxWidthFull extends RenderProxyBox {
   double? _maxWidth;
   double? _maxWidthFactor;
   double _maxWidthExtra;
+  _RelativeImagePadding? _relativePadding;
   double? _aspectRatio;
   double? _pendingRatio;
   bool _reservePendingHeight;
@@ -1654,6 +1732,12 @@ class _RenderMaxWidthFull extends RenderProxyBox {
     markNeedsLayout();
   }
 
+  set relativePadding(_RelativeImagePadding? value) {
+    if (value == _relativePadding) return;
+    _relativePadding = value;
+    markNeedsLayout();
+  }
+
   set aspectRatio(double? value) {
     if (value == _aspectRatio) return;
     _aspectRatio = value;
@@ -1667,15 +1751,66 @@ class _RenderMaxWidthFull extends RenderProxyBox {
   }
 
   // Aspect ratio (w/h), or 0 when the height is unknown (height stays intrinsic).
-  double get _ratio {
+  double _ratio(EdgeInsets insets) {
     final fixed = _aspectRatio;
     if (fixed != null && fixed > 0 && fixed.isFinite) return fixed;
-    return (_naturalWidth != null &&
-            _naturalHeight != null &&
-            _naturalHeight! > 0)
-        ? _naturalWidth! / _naturalHeight!
-        : 0;
+    final width = _contentLength(_naturalWidth, insets.horizontal);
+    final height = _contentLength(_naturalHeight, insets.vertical);
+    return width != null && height != null && height > 0 ? width / height : 0;
   }
+
+  double? _contentLength(double? length, double padding) =>
+      length == null || _relativePadding?.borderBox != true
+      ? length
+      : math.max(0.0, length - padding);
+
+  // Outer margins and borders have already deflated the constraints.
+  double _percentBase(double width) {
+    final relative = _relativePadding;
+    return relative == null
+        ? width
+        : width + relative.marginWidth + relative.border.horizontal;
+  }
+
+  EdgeInsets _insetsFor(double width) =>
+      clampNonNegative(_relativePadding?.sides.resolve(_percentBase(width))) ??
+      EdgeInsets.zero;
+
+  BoxConstraints _innerConstraints(BoxConstraints outer, EdgeInsets insets) {
+    final inner = insets == EdgeInsets.zero ? outer : outer.deflate(insets);
+    final relative = _relativePadding;
+    if (relative == null) return inner;
+    final maxWidth = inner.constrainWidth(
+      math.max(0.0, _hardWidthCap - insets.horizontal),
+    );
+    final cssMinWidth = _contentLength(relative.minWidth, insets.horizontal);
+    final cssMinHeight = _contentLength(relative.minHeight, insets.vertical);
+    final cssMaxHeight = _contentLength(relative.maxHeight, insets.vertical);
+    final maxHeight = inner.constrainHeight(
+      math.min(
+        math.max(0.0, _hardHeightCap - insets.vertical),
+        math.max(cssMaxHeight ?? double.infinity, cssMinHeight ?? 0),
+      ),
+    );
+    return inner.copyWith(
+      minWidth: math.min(inner.constrainWidth(cssMinWidth ?? 0), maxWidth),
+      maxWidth: maxWidth,
+      minHeight: math.min(inner.constrainHeight(cssMinHeight ?? 0), maxHeight),
+      maxHeight: maxHeight,
+    );
+  }
+
+  double get _hardWidthCap => math.max(
+    0.0,
+    (_relativePadding?.hardWidthCap ?? double.infinity) -
+        (_relativePadding?.border.horizontal ?? 0),
+  );
+
+  double get _hardHeightCap => math.max(
+    0.0,
+    (_relativePadding?.hardHeightCap ?? double.infinity) -
+        (_relativePadding?.border.vertical ?? 0),
+  );
 
   /// Whether to hold space for an image that has not decoded yet. A failed
   /// image holds none: like a browser, it keeps only its declared box.
@@ -1688,38 +1823,57 @@ class _RenderMaxWidthFull extends RenderProxyBox {
     return ratio != null && ratio > 0 && ratio.isFinite ? width / ratio : width;
   }
 
-  double _resolveWidth(BoxConstraints constraints) {
+  double _resolveWidth(
+    BoxConstraints constraints,
+    EdgeInsets insets,
+    double percentBase,
+  ) {
     // Natural width: the pixel width if known, else the child's own intrinsic
     // (bitmap) width.
     final natural =
-        _naturalWidth ?? child?.getMaxIntrinsicWidth(double.infinity) ?? 0;
-    var width = _widthFactor != null && constraints.maxWidth.isFinite
-        ? constraints.maxWidth * _widthFactor!
+        _contentLength(_naturalWidth, insets.horizontal) ??
+        child?.getMaxIntrinsicWidth(double.infinity) ??
+        0;
+    final relative = _relativePadding;
+    final widthExtra = relative == null
+        ? 0.0
+        : relative.borderBox
+        ? -relative.border.horizontal - insets.horizontal
+        : _maxWidthExtra;
+    var width = _widthFactor != null && percentBase.isFinite
+        ? percentBase * _widthFactor! + widthExtra
         : natural;
-    if (_maxWidth case final cap?) width = math.min(width, cap);
-    if (_maxWidthFactor case final fraction?
-        when constraints.maxWidth.isFinite) {
-      width = math.min(width, constraints.maxWidth * fraction + _maxWidthExtra);
+    final cap = _contentLength(_maxWidth, insets.horizontal);
+    if (cap != null) width = math.min(width, cap);
+    if (_maxWidthFactor case final fraction? when percentBase.isFinite) {
+      width = math.min(
+        width,
+        percentBase * fraction +
+            (relative == null ? _maxWidthExtra : widthExtra),
+      );
     }
     if (constraints.maxWidth.isFinite && width > constraints.maxWidth) {
       width = constraints.maxWidth;
     }
     // A height cap must shrink the width too, preserving the image's aspect.
-    if (_ratio > 0 &&
+    final ratio = _ratio(insets);
+    if (ratio > 0 &&
         constraints.maxHeight.isFinite &&
-        width / _ratio > constraints.maxHeight) {
-      width = constraints.maxHeight * _ratio;
+        width / ratio > constraints.maxHeight) {
+      width = constraints.maxHeight * ratio;
     }
     // A `min-width` enlarges the image; its height follows the ratio.
     if (width < constraints.minWidth) width = constraints.minWidth;
     return width;
   }
 
-  Size _sizeFor(BoxConstraints constraints) {
-    final width = _resolveWidth(constraints);
-    var height = _ratio > 0
-        ? width / _ratio
-        : (_naturalHeight ?? child?.getMaxIntrinsicHeight(width) ?? 0);
+  Size _sizeFor(BoxConstraints constraints, EdgeInsets insets, double width) {
+    final ratio = _ratio(insets);
+    var height = ratio > 0
+        ? width / ratio
+        : (_contentLength(_naturalHeight, insets.vertical) ??
+              child?.getMaxIntrinsicHeight(width) ??
+              0);
     if (_naturalHeight == null && height <= 0 && width > 0 && _pending) {
       // Before an image provider reports its intrinsic size, RenderImage can
       // answer 0 for intrinsic height. Keep percent/fixed-width images visible
@@ -1731,16 +1885,39 @@ class _RenderMaxWidthFull extends RenderProxyBox {
 
   // Min-intrinsic width 0: the image may shrink to fit (CSS max-width:100%).
   @override
-  double computeMinIntrinsicWidth(double height) => 0;
+  double computeMinIntrinsicWidth(double height) {
+    final insets = _insetsFor(double.infinity);
+    final minWidth = _contentLength(
+      _relativePadding?.minWidth,
+      insets.horizontal,
+    );
+    return math.min(_hardWidthCap, (minWidth ?? 0) + insets.horizontal);
+  }
 
   @override
   double computeMaxIntrinsicWidth(double height) {
-    final width = _naturalWidth ?? child?.getMaxIntrinsicWidth(height) ?? 0;
-    return math.min(width, _maxWidth ?? double.infinity);
+    // For intrinsic widths a percentage has no definite containing block.
+    // Absolute terms in calc() still contribute to the measured width.
+    final insets = _insetsFor(double.infinity);
+    final width =
+        _contentLength(_naturalWidth, insets.horizontal) ??
+        child?.getMaxIntrinsicWidth(height) ??
+        0;
+    final cap = _contentLength(_maxWidth, insets.horizontal);
+    final preferred =
+        math.min(width, cap ?? double.infinity) + insets.horizontal;
+    return math.min(
+      _hardWidthCap,
+      math.max(preferred, computeMinIntrinsicWidth(height)),
+    );
   }
 
   @override
   double computeMinIntrinsicHeight(double width) {
+    if (_relativePadding != null) {
+      return computeDryLayout(BoxConstraints(maxWidth: width)).height;
+    }
+    final ratio = _ratio(EdgeInsets.zero);
     if ((_widthFactor != null || _maxWidthFactor != null) && width.isFinite) {
       // A percentage width can enlarge the bitmap. RenderImage's intrinsic
       // height alone never upscales it, but actual layout fixes the width and
@@ -1749,8 +1926,12 @@ class _RenderMaxWidthFull extends RenderProxyBox {
       if (_naturalWidth == null && _naturalHeight != null) {
         return _naturalHeight!;
       }
-      final resolvedWidth = _resolveWidth(BoxConstraints(maxWidth: width));
-      if (_ratio > 0) return resolvedWidth / _ratio;
+      final resolvedWidth = _resolveWidth(
+        BoxConstraints(maxWidth: width),
+        EdgeInsets.zero,
+        width,
+      );
+      if (ratio > 0) return resolvedWidth / ratio;
       final height = child
           ?.getDryLayout(BoxConstraints.tightFor(width: resolvedWidth))
           .height;
@@ -1759,11 +1940,11 @@ class _RenderMaxWidthFull extends RenderProxyBox {
     }
     final natural = _naturalWidth;
     final w = (natural != null && width > natural) ? natural : width;
-    if (_ratio > 0) {
+    if (ratio > 0) {
       // Without a declared width the bitmap's own width is the natural one.
       final intrinsic =
           natural ?? child?.getMaxIntrinsicWidth(double.infinity) ?? 0;
-      return math.min(width, intrinsic) / _ratio;
+      return math.min(width, intrinsic) / ratio;
     }
     final height = child?.getMinIntrinsicHeight(w) ?? 0;
     // Fixed-width pending images reserve space during actual layout too.
@@ -1784,13 +1965,40 @@ class _RenderMaxWidthFull extends RenderProxyBox {
       computeMinIntrinsicHeight(width);
 
   @override
-  Size computeDryLayout(BoxConstraints constraints) => _sizeFor(constraints);
+  Size computeDryLayout(BoxConstraints constraints) {
+    final (inner, insets, width) = _layoutInputs(constraints);
+    return _withPadding(constraints, _sizeFor(inner, insets, width), insets);
+  }
+
+  (BoxConstraints, EdgeInsets, double) _layoutInputs(BoxConstraints outer) {
+    final insets = _insetsFor(outer.maxWidth);
+    final inner = _innerConstraints(outer, insets);
+    return (
+      inner,
+      insets,
+      _resolveWidth(inner, insets, _percentBase(outer.maxWidth)),
+    );
+  }
+
+  Size _withPadding(
+    BoxConstraints constraints,
+    Size content,
+    EdgeInsets insets,
+  ) => constraints.constrain(
+    Size(
+      math.min(content.width + insets.horizontal, _hardWidthCap),
+      math.min(content.height + insets.vertical, _hardHeightCap),
+    ),
+  );
 
   /// The constraints [performLayout] gives the child under [constraints].
-  BoxConstraints _childConstraints(BoxConstraints constraints) {
-    final width = _resolveWidth(constraints);
-    if (_ratio > 0 || _naturalHeight != null) {
-      return BoxConstraints.tight(_sizeFor(constraints));
+  BoxConstraints _childConstraints(
+    BoxConstraints constraints,
+    EdgeInsets insets,
+    double width,
+  ) {
+    if (_ratio(insets) > 0 || _naturalHeight != null) {
+      return BoxConstraints.tight(_sizeFor(constraints, insets, width));
     }
     final child = this.child;
     if (child != null && _pending) {
@@ -1835,41 +2043,27 @@ class _RenderMaxWidthFull extends RenderProxyBox {
   ) {
     final child = this.child;
     if (child == null || _endsWithoutBaseline(child)) return null;
-    return child.getDryBaseline(_childConstraints(constraints), baseline);
+    final (inner, insets, width) = _layoutInputs(constraints);
+    final distance = child.getDryBaseline(
+      _childConstraints(inner, insets, width),
+      baseline,
+    );
+    return distance == null ? null : distance + insets.top;
   }
 
   @override
   void performLayout() {
-    final width = _resolveWidth(constraints);
-    if (_ratio > 0 || _naturalHeight != null) {
-      // Aspect ratio (or a known height) fixes both dimensions.
-      final newSize = _sizeFor(constraints);
-      child?.layout(BoxConstraints.tight(newSize), parentUsesSize: true);
-      size = newSize;
-    } else if (child != null && _pending) {
-      // Height unknown and the image may still be decoding: use its height at
-      // this width (its bitmap's ratio) or, until it has one, a provisional
-      // box. Asking for the intrinsic height makes this box depend on it, so
-      // the decoded ratio still propagates here through the tight layout,
-      // which sizes the image like the box it reserves.
-      var height = child!.getMaxIntrinsicHeight(width);
-      if (height <= 0 && width > 0) height = _pendingHeight(width);
-      final newSize = constraints.constrain(Size(width, height));
-      child!.layout(BoxConstraints.tight(newSize), parentUsesSize: true);
-      size = newSize;
-    } else {
-      // Height unknown (percent width, no height/aspect): fix the width and let
-      // the content choose its own height so it isn't collapsed to zero.
-      child?.layout(
-        BoxConstraints(
-          minWidth: width,
-          maxWidth: width,
-          maxHeight: constraints.maxHeight,
-        ),
-        parentUsesSize: true,
-      );
-      size = constraints.constrain(Size(width, child?.size.height ?? 0));
+    final (inner, insets, width) = _layoutInputs(constraints);
+    final childConstraints = _childConstraints(inner, insets, width);
+    final child = this.child;
+    child?.layout(childConstraints, parentUsesSize: true);
+    if (child != null) {
+      (child.parentData! as BoxParentData).offset = insets.topLeft;
     }
+    final content = childConstraints.constrain(
+      Size(width, child?.size.height ?? 0),
+    );
+    size = _withPadding(constraints, content, insets);
   }
 }
 
