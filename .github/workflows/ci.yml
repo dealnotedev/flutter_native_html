@@ -237,6 +237,14 @@ jobs:
         working-directory: example
       - run: flutter test --no-pub
         working-directory: example
+      - run: flutter pub get
+        working-directory: packages/html_email_renderer_mime
+      - run: dart format --output=none --set-exit-if-changed lib test
+        working-directory: packages/html_email_renderer_mime
+      - run: flutter analyze --no-pub --fatal-infos
+        working-directory: packages/html_email_renderer_mime
+      - run: flutter test --no-pub
+        working-directory: packages/html_email_renderer_mime
 
   android:
     runs-on: ubuntu-latest

@@ -422,7 +422,7 @@ void main() {
       expect(error, isA<HtmlPreparationException>());
       final failure = error! as HtmlPreparationException;
       expect(failure.error, isA<StateError>());
-      expect(failure.plainText, 'First line\nSecond & last');
+      expect(failure.plainText, 'First line\n\nSecond & last');
       expect(failure.stackTrace, isNotNull);
       expect(
         () => prepareHtmlEmailSync(html, config: config),
@@ -430,7 +430,7 @@ void main() {
           isA<HtmlPreparationException>().having(
             (e) => e.plainText,
             'plainText',
-            'First line\nSecond & last',
+            'First line\n\nSecond & last',
           ),
         ),
       );

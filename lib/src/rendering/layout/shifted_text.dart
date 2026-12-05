@@ -363,8 +363,9 @@ class RenderShiftedTextOverlay extends RenderProxyBox {
     final shifts = <Offset>{};
     text.visitChildren((span) {
       if (span is TextSpan) {
-        if (_markerOf(span.style) case final marker?)
+        if (_markerOf(span.style) case final marker?) {
           shifts.add(marker.translation);
+        }
       }
       return true;
     });

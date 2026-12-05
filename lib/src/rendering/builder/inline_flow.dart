@@ -238,26 +238,43 @@ class InlineFlow {
     if (element == null) return false;
     final known = _hiddenBoxes[element];
     if (known != null) return known;
-    final declarations = session.owner.computedDeclarationsFor(element);
     bool zero(String? value) {
       if (value == null) return false;
       final number = _leadingNumber.firstMatch(value);
       return number != null && double.tryParse(number.group(1)!) == 0;
     }
 
-    final clipped = ['overflow', 'overflow-y'].any(
-      (property) => switch (declarations[property]?.trim().toLowerCase()) {
-        'hidden' || 'clip' => true,
-        _ => false,
-      },
-    );
-    final hidden =
-        zero(declarations['opacity']) ||
-        (clipped &&
-            (zero(declarations['max-height']) ||
-                zero(declarations['height']))) ||
-        _insideHiddenBox(element.parent);
-    return _hiddenBoxes[element] = hidden;
+    final unchecked = <dom.Element>[];
+    var hidden = false;
+    for (
+      dom.Element? candidate = element;
+      candidate != null;
+      candidate = candidate.parent
+    ) {
+      if (_hiddenBoxes[candidate] case final cached?) {
+        hidden = cached;
+        break;
+      }
+      unchecked.add(candidate);
+      final declarations = session.owner.computedDeclarationsFor(candidate);
+      final clipped = ['overflow', 'overflow-y'].any(
+        (property) => switch (declarations[property]?.trim().toLowerCase()) {
+          'hidden' || 'clip' => true,
+          _ => false,
+        },
+      );
+      if (zero(declarations['opacity']) ||
+          (clipped &&
+              (zero(declarations['max-height']) ||
+                  zero(declarations['height'])))) {
+        hidden = true;
+        break;
+      }
+    }
+    for (final candidate in unchecked) {
+      _hiddenBoxes[candidate] = hidden;
+    }
+    return hidden;
   }
 
   static const _wordSeparatingTags = {

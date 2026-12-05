@@ -28,6 +28,17 @@ class HtmlSemanticsAnnotator {
     'h6': 6,
   };
 
+  bool needsAnnotation(dom.Element element, HtmlStyle style) {
+    final direction = _direction ?? session.config.effectiveDocumentDirection;
+    return _readingDirection(element, style, direction) != direction ||
+        _headings.containsKey(element.localName) ||
+        (element.localName == 'blockquote' &&
+            session.config.accessibility.announceQuotes) ||
+        element.attributes.containsKey('role') ||
+        element.attributes['aria-hidden'] == 'true' ||
+        element.attributes.containsKey('aria-level');
+  }
+
   List<HtmlBuildResult> build(
     dom.Element element,
     HtmlRenderContext context,
@@ -38,17 +49,7 @@ class HtmlSemanticsAnnotator {
     final isQuote =
         element.localName == 'blockquote' &&
         session.config.accessibility.announceQuotes;
-    final hasAria =
-        element.attributes.containsKey('role') ||
-        element.attributes['aria-hidden'] == 'true' ||
-        element.attributes.containsKey('aria-level');
     final baseHeading = _headings[element.localName];
-    if (ownDirection == direction &&
-        baseHeading == null &&
-        !isQuote &&
-        !hasAria) {
-      return build();
-    }
 
     final aria = HtmlAria.of(element);
     final heading = aria.presentation

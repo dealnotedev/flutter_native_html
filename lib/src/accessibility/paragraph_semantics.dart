@@ -331,7 +331,11 @@ class RenderHtmlParagraphSemantics extends RenderProxyBox {
         textKey = Object();
         if (!laidOut || (target == null && group == null)) continue;
       }
-      if (hidden || run.text.isEmpty) continue;
+      if (hidden ||
+          run.text.isEmpty ||
+          (!run.isPlaceholder && run.semanticsLabel == '')) {
+        continue;
+      }
       final label = run.isPlaceholder ? '' : run.semanticsLabel ?? run.text;
       if (target == null && group == null && label.isEmpty) continue;
       final boxes = _bounds(paragraph, selection);

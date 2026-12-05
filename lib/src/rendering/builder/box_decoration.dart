@@ -411,6 +411,8 @@ class BoxDecorator {
           )
         : content;
     if (!isTableCell &&
+        !style.isFlexContainer &&
+        content is! Table &&
         (height != null || minHeight != null || maxHeight != null)) {
       child = CssLooseBlockHeight(child: child);
     }

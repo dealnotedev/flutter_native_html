@@ -624,16 +624,27 @@ void main() {
     });
 
     testWidgets('host changes no query reads never rebuild', (tester) async {
+      const config = HtmlRenderConfig(
+        accessibility: HtmlAccessibilityConfig(
+          highContrast: HtmlHighContrastMode.never,
+        ),
+        enableTextSelection: false,
+      );
       const html =
           '<style>@media (max-width: 600px) { .lead { font-size: 20px } }'
           '</style><p class="lead">Lead</p>';
       await tester.pumpWidget(
-        _host(html, media: const MediaQueryData(size: Size(400, 800))),
+        _host(
+          html,
+          config: config,
+          media: const MediaQueryData(size: Size(400, 800)),
+        ),
       );
       final builds = HtmlEmailView.debugDocumentBuildCount;
       await tester.pumpWidget(
         _host(
           html,
+          config: config,
           media: const MediaQueryData(
             size: Size(400, 300),
             devicePixelRatio: 3,

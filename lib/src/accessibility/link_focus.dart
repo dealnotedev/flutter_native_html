@@ -280,6 +280,26 @@ class HtmlLinkFocusNode extends FocusNode {
       target.secondaryTap(rect);
       return KeyEventResult.handled;
     }
+    // An inline link can be a descendant of SelectableRegion. Its arrows
+    // belong to focus traversal while the link has primary focus.
+    if (hasPrimaryFocus && !keyboard.isShiftPressed) {
+      final direction = switch (key) {
+        LogicalKeyboardKey.arrowLeft => TraversalDirection.left,
+        LogicalKeyboardKey.arrowRight => TraversalDirection.right,
+        LogicalKeyboardKey.arrowUp => TraversalDirection.up,
+        LogicalKeyboardKey.arrowDown => TraversalDirection.down,
+        _ => null,
+      };
+      final buildContext = context;
+      if (direction != null && buildContext != null) {
+        final intent = DirectionalFocusIntent(direction);
+        final action = Actions.maybeFind<DirectionalFocusIntent>(buildContext);
+        if (action != null && action.isEnabled(intent)) {
+          Actions.of(buildContext).invokeAction(action, intent, buildContext);
+          return KeyEventResult.handled;
+        }
+      }
+    }
     return KeyEventResult.ignored;
   }
 }

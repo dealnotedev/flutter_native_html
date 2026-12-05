@@ -10,8 +10,9 @@
 - **Fixed:** plain-text fallbacks preserve surrogate pairs, replace unpaired
   surrogates and split long lines at safe break points. The main view,
   slivers and preparation failures use the same bounded HTML extraction.
-- **Changed:** serialization strips image functions with dynamic sources and
-  drops custom properties that contain external URL strings.
+- **Changed:** serialization keeps external URLs on anchor links, strips
+  image functions with dynamic sources, and drops custom properties that
+  contain external URL strings.
 - **New:** image policies can provide PEM roots and a certificate callback for
   native connections. A private suffix or single-label host is rejected when
   private-network blocking is enabled.
@@ -29,3 +30,7 @@
   first fieldset legend interrupts the top border, and plain positioned
   inline text paints at its offset without changing line layout. The
   renderer budgets 32 distinct relative text offsets per build.
+- **New:** enable inline, CID or remote `@font-face` sources independently.
+  The defaults cap loading at 4 MiB per font, 16 faces per message, and 64 MiB of
+  registered font data per process. Sources have a 10-second timeout.
+  Native desktop hosts can choose TTF or OTF when WOFF is unavailable.

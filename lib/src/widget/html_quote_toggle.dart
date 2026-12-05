@@ -106,12 +106,8 @@ class HtmlQuoteToggle extends StatefulWidget {
       _order = null;
 
   @internal
-  const HtmlQuoteToggle.withTapBands(
-    this.info, {
-    super.key,
-    HtmlDocumentPosition? order,
-  }) : _registerTapBands = true,
-       _order = order;
+  const HtmlQuoteToggle.withTapBands(this.info, {super.key, this._order})
+    : _registerTapBands = true;
 
   final bool _registerTapBands;
   final HtmlDocumentPosition? _order;

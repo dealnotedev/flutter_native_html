@@ -4,7 +4,44 @@ import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/rendering/layout/final_line_break_trim.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/semantics.dart';
+
 void main() {
+  testWidgets('styled break metrics stay out of semantics, find and text', (
+    tester,
+  ) async {
+    const html =
+        '<a href="https://example.test/">Before'
+        '<span style="font-size:30px"><br></span>After</a>';
+    final controller = HtmlEmailController();
+    final semantics = tester.ensureSemantics();
+    addTearDown(controller.dispose);
+    try {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: HtmlEmailView(
+            html: html,
+            controller: controller,
+            config: HtmlRenderConfig(links: HtmlLinkCallbacks(onTap: (_) {})),
+          ),
+        ),
+      );
+
+      final label = linkNodes().single.label;
+      expect(label, contains('Before'));
+      expect(label, contains('After'));
+      expect(label, isNot(contains('\u200b')));
+      expect((await controller.find('After')).matchCount, 1);
+      expect((await controller.find('\u200b')).matchCount, 0);
+      expect(
+        extractHtmlPlainText(HtmlEmailParser().parse(html)),
+        isNot(contains('\u200b')),
+      );
+    } finally {
+      semantics.dispose();
+    }
+  });
+
   const cases = <(String, double)>[
     (
       '<div style="white-space:pre-wrap">a<span style="font-size:30px">'

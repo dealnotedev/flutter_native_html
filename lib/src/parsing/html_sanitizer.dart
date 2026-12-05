@@ -59,7 +59,8 @@ import 'media_fallback.dart';
 /// (`outerHtml`) for reply quoting, a WebView fallback or storage should use
 /// [HtmlSanitizer.forSerialization] ([serializeSafe]), which also keeps only
 /// known attributes, drops `ping`, `xlink:href` and unknown URL-bearing
-/// attributes, strips `url()` from `style` unless it is `cid:` or `data:`,
+/// attributes, keeps external URLs only on anchor links, restricts images in
+/// HTML and `style` to embedded sources,
 /// replaces image functions that use `var()`, `env()` or `attr()` with
 /// `none`, and removes `<template>`.
 ///
@@ -124,8 +125,9 @@ class HtmlSanitizer {
 
   /// Whether the sanitized DOM is also safe to serialize again: only known
   /// attributes stay (`aria-*` and `data-*` included), `ping`, `xlink:href`
-  /// and unknown URL-bearing attributes go, `style` keeps `url()` only for
-  /// `cid:` and `data:` images, and `<template>` is removed. Image
+  /// and unknown URL-bearing attributes go, external URLs stay on anchor
+  /// links only, and `<template>` is removed. HTML and CSS retain embedded
+  /// `cid:` and `data:` images. Image
   /// functions with a source from `var()`, `env()` or `attr()` become
   /// `none`; custom properties containing foreign URL strings are removed.
   final bool serializeSafe;
@@ -699,6 +701,15 @@ class HtmlSanitizer {
     // detection so obfuscated schemes can't slip through as "relative URLs".
     final normalized = value.replaceAll(RegExp(r'[\x00-\x20]'), '');
     final scheme = _scheme.firstMatch(normalized)?.group(1)?.toLowerCase();
+    final image =
+        ((tag == 'img' || tag == 'source') && attr == 'src') ||
+        _imageAttributes.contains(attr);
+    if (serializeSafe && (tag != 'a' || attr != 'href')) {
+      return !image ||
+          (scheme != 'cid' &&
+              !(allowDataUriImages &&
+                  normalized.toLowerCase().startsWith('data:image/')));
+    }
     if (scheme == null) {
       // No parseable scheme. A colon before the first path separator means the
       // value is an absolute URL with an unrecognizable (obfuscated) scheme —
@@ -708,9 +719,6 @@ class HtmlSanitizer {
       final sep = normalized.indexOf(RegExp(r'[/?#]'));
       return sep < 0 || colon < sep;
     }
-    final image =
-        ((tag == 'img' || tag == 'source') && attr == 'src') ||
-        _imageAttributes.contains(attr);
     if (image) {
       // The image policy, shared with CSS url() backgrounds.
       return switch (scheme) {
