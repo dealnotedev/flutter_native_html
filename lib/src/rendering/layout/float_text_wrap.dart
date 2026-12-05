@@ -453,8 +453,17 @@ class RenderFloatWrapText extends RenderBox
     // The caret at the start of the line: its left end, or its right end
     // in right-to-left text.
     final rtl = box.direction == TextDirection.rtl;
+    // This is a descendant queried during the flow's layout. Its width
+    // constraint reaches the line's visual edge without reading its size.
+    var edge = 0.0;
+    if (rtl) {
+      final constraints = paragraph.constraints;
+      edge = constraints.hasBoundedWidth
+          ? constraints.maxWidth
+          : paragraph.getMaxIntrinsicWidth(double.infinity);
+    }
     final lineStart = paragraph.getPositionForOffset(
-      Offset(rtl ? paragraph.size.width : 0, (box.top + box.bottom) / 2),
+      Offset(edge, (box.top + box.bottom) / 2),
     );
     final startX = paragraph.getOffsetForCaret(lineStart, Rect.zero).dx;
     final before = rtl ? startX - box.right : box.left - startX;

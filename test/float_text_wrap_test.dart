@@ -98,6 +98,18 @@ double _height(WidgetTester tester) =>
     tester.getSize(find.byType(HtmlEmailView)).height;
 
 void main() {
+  testWidgets('a float anchored in RTL text uses its visual line start', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      '<p dir="rtl">שלום<span style="float:left;width:48px">עוגן</span> עולם</p>',
+      width: 375,
+      config: const HtmlRenderConfig(overflow: HtmlOverflowStrategy.fitToWidth),
+    );
+    expect(tester.takeException(), isNull);
+    expect(_word(tester, 'עוגן').dx, lessThan(_word(tester, 'שלום').dx));
+  });
   group('lines beside a float', () {
     testWidgets('an align=left image shortens the lines beside it only', (
       tester,
