@@ -179,7 +179,9 @@ enum HtmlOverflowStrategy {
   /// lets drag (touch, stylus and trackpad by default; a mouse drag still
   /// selects text) and with horizontal wheel or trackpad scrolling. When a
   /// block scroller reaches its edge, the drag does not continue into the
-  /// pinch-zoom pan or a host pager. Selection, copying, links and
+  /// pinch-zoom pan or a host pager once a drag is underway. A new drag
+  /// toward an edge goes to the zoom pan or a host pager if it can move.
+  /// Selection, copying, links and
   /// `HtmlEmailController.find` (which scrolls a match into view) work
   /// inside block scrollers.
   ///
@@ -190,9 +192,10 @@ enum HtmlOverflowStrategy {
 
 /// Pinch-to-zoom of the message body (see [HtmlRenderConfig.zoom]).
 ///
-/// The zoom is visual: the email keeps its layout and is scaled around the
-/// fingers, as mail apps do. Its reported height grows with the scale, so the
-/// host's vertical scroll view keeps scrolling it with one finger.
+/// Zoom scales the existing layout for every input method. To reflow text
+/// while enlarging it, set [MediaQueryData.textScaler] around the view.
+/// The reported height grows with the scale, so a host vertical scroll view
+/// keeps scrolling the message with one finger.
 @immutable
 class HtmlZoomConfig {
   /// Creates a zoom configuration. [minScale] must be positive and at most
@@ -201,6 +204,12 @@ class HtmlZoomConfig {
     this.minScale = 1.0,
     this.maxScale = 3.0,
     this.doubleTapScale = 2.0,
+    this.smartDoubleTap = true,
+    this.wheelZoom = true,
+    this.keyboardZoom = true,
+    this.zoomLevels = defaultZoomLevels,
+    this.animationDuration = const Duration(milliseconds: 250),
+    this.semanticsLabel,
   }) : assert(minScale > 0 && minScale <= maxScale),
        assert(maxScale < double.infinity),
        assert(
@@ -220,15 +229,103 @@ class HtmlZoomConfig {
   /// and stylus input only, so a mouse double-click keeps selecting words.
   final double? doubleTapScale;
 
+  /// Fits the tapped block when its width makes it a useful zoom target.
+  final bool smartDoubleTap;
+
+  /// Enables Ctrl+wheel and pointer scale signals. Trackpad pinch events
+  /// still zoom, just like touch pinch events.
+  final bool wheelZoom;
+
+  /// Enables Ctrl/Cmd with +, − and 0 while focus is inside the message.
+  /// Host shortcuts can dispatch `HtmlZoomIntent` independently.
+  final bool keyboardZoom;
+
+  /// Stops for keyboard, accessibility and controller zoom steps. Stops
+  /// outside the scale bounds are ignored, and the bounds are always stops.
+  final List<double> zoomLevels;
+
+  /// The default animation duration for double taps and zoom steps.
+  final Duration animationDuration;
+
+  /// Label for the screen reader zoom control, or null to omit the control.
+  final String? semanticsLabel;
+
+  /// Browser-style zoom stops before filtering by the configured bounds.
+  static const List<double> defaultZoomLevels = [
+    0.25,
+    0.33,
+    0.5,
+    0.67,
+    0.75,
+    0.8,
+    0.9,
+    1.0,
+    1.1,
+    1.25,
+    1.5,
+    1.75,
+    2.0,
+    2.5,
+    3.0,
+    4.0,
+    5.0,
+  ];
+
+  /// Copies this configuration with the supplied overrides. Use
+  /// [clearDoubleTapScale] or [clearSemanticsLabel] to clear an optional value.
+  HtmlZoomConfig copyWith({
+    double? minScale,
+    double? maxScale,
+    double? doubleTapScale,
+    bool clearDoubleTapScale = false,
+    bool? smartDoubleTap,
+    bool? wheelZoom,
+    bool? keyboardZoom,
+    List<double>? zoomLevels,
+    Duration? animationDuration,
+    String? semanticsLabel,
+    bool clearSemanticsLabel = false,
+  }) => HtmlZoomConfig(
+    minScale: minScale ?? this.minScale,
+    maxScale: maxScale ?? this.maxScale,
+    doubleTapScale: clearDoubleTapScale
+        ? null
+        : doubleTapScale ?? this.doubleTapScale,
+    smartDoubleTap: smartDoubleTap ?? this.smartDoubleTap,
+    wheelZoom: wheelZoom ?? this.wheelZoom,
+    keyboardZoom: keyboardZoom ?? this.keyboardZoom,
+    zoomLevels: zoomLevels ?? this.zoomLevels,
+    animationDuration: animationDuration ?? this.animationDuration,
+    semanticsLabel: clearSemanticsLabel
+        ? null
+        : semanticsLabel ?? this.semanticsLabel,
+  );
+
   @override
   bool operator ==(Object other) =>
       other is HtmlZoomConfig &&
       other.minScale == minScale &&
       other.maxScale == maxScale &&
-      other.doubleTapScale == doubleTapScale;
+      other.doubleTapScale == doubleTapScale &&
+      other.smartDoubleTap == smartDoubleTap &&
+      other.wheelZoom == wheelZoom &&
+      other.keyboardZoom == keyboardZoom &&
+      listEquals(other.zoomLevels, zoomLevels) &&
+      other.animationDuration == animationDuration &&
+      other.semanticsLabel == semanticsLabel;
 
   @override
-  int get hashCode => Object.hash(minScale, maxScale, doubleTapScale);
+  int get hashCode => Object.hash(
+    minScale,
+    maxScale,
+    doubleTapScale,
+    smartDoubleTap,
+    wheelZoom,
+    keyboardZoom,
+    Object.hashAll(zoomLevels),
+    animationDuration,
+    semanticsLabel,
+  );
 }
 
 /// Text selection of the message body (see [HtmlRenderConfig.selection]).
@@ -981,6 +1078,7 @@ class HtmlRenderConfig {
   /// Enables pinch-to-zoom (and double-tap zoom) of the message body. Null,
   /// the default, leaves the view unzoomable. Read or reset the zoom with
   /// [HtmlEmailView.zoomController].
+  /// Message viewport tags and CSS never restrict the host's zoom settings.
   final HtmlZoomConfig? zoom;
 
   /// Folds quoted history (and optionally forwarded messages and

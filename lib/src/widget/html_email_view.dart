@@ -65,6 +65,8 @@ import 'controller/find_highlight.dart';
 import 'controller/fragment_navigation.dart';
 import 'controller/image_consent.dart';
 import 'controller/reveal.dart';
+import 'desktop/selection_autoscroll.dart';
+import 'desktop/text_cursor_region.dart';
 import 'fallback_horizontal_padding.dart';
 import 'fit_to_width.dart';
 import 'html_email_controller.dart';
@@ -1274,8 +1276,9 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
     child = HtmlSelectionStructure(
       key: _selectionStructureKey,
       trimsFinalLineBreak: true,
-      child: child,
+      child: HtmlTextCursorRegion(child: child),
     );
+    child = HtmlSelectionAutoScroll(child: child);
     final onChanged = selection.onSelectionChanged == null
         ? null
         : _selectionChanged;

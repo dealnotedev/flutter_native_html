@@ -27,7 +27,13 @@ export 'src/widget/html_email_controller.dart'
     show HtmlEmailController, HtmlFindHighlightStyle, HtmlFindResult;
 export 'src/widget/sliver_html_email.dart'
     show HtmlEmailScrollView, HtmlSliverKeepAlive, SliverHtmlEmail;
-export 'src/widget/html_email_zoom.dart' show HtmlEmailZoom, HtmlZoomController;
+export 'src/widget/html_email_zoom.dart'
+    show
+        HtmlEmailZoom,
+        HtmlZoomController,
+        HtmlZoomIntent,
+        HtmlZoomStep,
+        HtmlZoomValue;
 export 'src/widget/html_quote_toggle.dart'
     show HtmlQuoteToggle, HtmlQuoteToggleInfo;
 export 'src/widget/html_quoted_text_controller.dart'

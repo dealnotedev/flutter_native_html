@@ -8,6 +8,8 @@ import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
 import '../../css/html_style.dart';
+import '../../widget/zoom/drag_handoff.dart';
+import '../../widget/zoom/zoom_surface.dart';
 import '../builder/predicates.dart' show resolveAbsoluteLength;
 import '../html_build_result.dart';
 import '../html_render_context.dart';
@@ -253,7 +255,10 @@ class _HtmlBlockScrollerState extends State<HtmlBlockScroller>
     final behavior = _behavior!;
     final physics = _physics;
     return _drag ??=
-        HorizontalDragGestureRecognizer(supportedDevices: behavior.dragDevices)
+        HtmlBlockDragRecognizer(
+            supportedDevices: behavior.dragDevices,
+            shouldHandOff: _shouldHandOff,
+          )
           ..onDown = _dragDown
           ..onStart = _dragStart
           ..onUpdate = _dragUpdate
@@ -266,6 +271,14 @@ class _HtmlBlockScrollerState extends State<HtmlBlockScroller>
           ..multitouchDragStrategy = behavior.getMultitouchDragStrategy(context)
           ..dragStartBehavior = DragStartBehavior.start
           ..gestureSettings = _gestureSettings;
+  }
+
+  bool _shouldHandOff(double dx) {
+    final position = _position;
+    if (position == null || htmlCanDragScroll(position, dx)) return false;
+    if (HtmlZoomSurfaceScope.maybeOf(context)?.canPan(dx) ?? false) return true;
+    final host = Scrollable.maybeOf(context, axis: Axis.horizontal)?.position;
+    return host != null && htmlCanDragScroll(host, dx);
   }
 
   void _dragDown(DragDownDetails details) {
@@ -286,6 +299,10 @@ class _HtmlBlockScrollerState extends State<HtmlBlockScroller>
   }
 
   void _pointerScroll(PointerScrollEvent event, ScrollPosition position) {
+    if (HardwareKeyboard.instance.isControlPressed &&
+        (HtmlZoomSurfaceScope.maybeOf(context)?.wheelZoom ?? false)) {
+      return;
+    }
     final behavior = _behavior;
     final physics = _physics;
     if (behavior == null ||
