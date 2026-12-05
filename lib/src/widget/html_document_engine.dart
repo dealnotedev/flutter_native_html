@@ -7,10 +7,14 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../accessibility/contrast_floor.dart';
+import '../accessibility/image_animation.dart';
 import '../analysis/email_color_policy.dart';
 import '../analysis/html_plain_text.dart' show plainTextOfHtmlSource;
 import '../analysis/media_breakpoints.dart';
+import '../config/html_accessibility_config.dart';
 import '../config/html_color_transform.dart';
+import '../config/html_email_localizations.dart';
 import '../config/html_image_info.dart';
 import '../config/html_image_report.dart';
 import '../config/html_render_config.dart';
@@ -26,6 +30,7 @@ import '../images/image_view_scope.dart';
 import '../parsing/html_email_parser.dart';
 import '../parsing/utf16.dart';
 import '../preparation/plain_text_fallback.dart';
+import '../rendering/builder/fragment_registry.dart';
 import '../rendering/fragment_targets.dart';
 import '../rendering/html_link_info.dart';
 import '../rendering/html_tree_builder.dart';
@@ -34,6 +39,7 @@ import 'controller/fragment_navigation.dart' show htmlHasInMessageLinks;
 import 'fit_to_width.dart';
 import 'html_ink_overflow.dart';
 import 'plain_text_fallback.dart';
+import 'quote_fold_scope.dart';
 
 /// Everything a message build reads from its widget and ancestors. Any
 /// change starts a new build generation. A copy of `HtmlEmailView`'s.
@@ -44,7 +50,8 @@ typedef HtmlDocumentInputs = ({
   Brightness? brightness,
   String? fontFamily,
   TextScaler? textScaler,
-  Locale? locale,
+  Locale? linkDetectionLocale,
+  bool highContrast,
 });
 
 /// The reason a message cannot be rendered at all.
@@ -346,7 +353,14 @@ class HtmlDocumentEngine {
         }
         final notice = Semantics(
           liveRegion: true,
-          child: Text(config.contentLimitMessage),
+          child: Builder(
+            builder: (context) => Text(
+              config.contentLimitMessage ==
+                      HtmlRenderConfig.defaultContentLimitMessage
+                  ? HtmlEmailLocalizations.of(context).contentTooLarge
+                  : config.contentLimitMessage,
+            ),
+          ),
         );
         final plainText = failure.plainText;
         if (plainText.isEmpty) return notice;
@@ -454,6 +468,9 @@ class HtmlDocumentEngine {
   /// Changes whenever the message must be built again for the same width.
   int get generation => _generation;
 
+  QuoteFoldHost? quoteFoldHost;
+  HtmlFragmentRegistry? fragmentTargets;
+
   /// Starts a new build generation.
   void invalidate() => _generation++;
 
@@ -485,6 +502,11 @@ class HtmlDocumentEngine {
       }
     }
     images.loading = inputs.config.imageLoading;
+    images.animationsPaused = htmlImageAnimationsPaused(
+      context,
+      inputs.config.accessibility.imageAnimation,
+      inputs.config.mediaFeatures?.prefersReducedMotion,
+    );
     return inputs;
   }
 
@@ -503,7 +525,19 @@ class HtmlDocumentEngine {
           config.defaultFontFamily ??
           DefaultTextStyle.of(context).style.fontFamily,
       textScaler: MediaQuery.maybeTextScalerOf(context),
-      locale: Localizations.maybeLocaleOf(context),
+      linkDetectionLocale: config.linkDetector == null
+          ? null
+          : Localizations.maybeLocaleOf(context),
+      highContrast:
+          config.colorMode != HtmlEmailColorMode.original &&
+          switch (config.accessibility.highContrast) {
+            HtmlHighContrastMode.always => true,
+            HtmlHighContrastMode.never => false,
+            HtmlHighContrastMode.followPlatform =>
+              config.mediaFeatures?.prefersHighContrast ??
+                  MediaQuery.maybeHighContrastOf(context) ??
+                  false,
+          },
     );
   }
 
@@ -517,7 +551,8 @@ class HtmlDocumentEngine {
       brightness: inputs.brightness,
       fontFamily: inputs.fontFamily,
       textScaler: inputs.textScaler,
-      locale: inputs.locale,
+      linkDetectionLocale: inputs.linkDetectionLocale,
+      highContrast: inputs.highContrast,
     );
     return withoutOverrides(a) == withoutOverrides(b);
   }
@@ -650,6 +685,9 @@ class HtmlDocumentEngine {
             )
           : null,
       colorStrategy: config.colorTransform,
+      contrastFloor: inputs.highContrast
+          ? HtmlContrastFloor(config.accessibility)
+          : null,
       honorsLightOnlyElements:
           config.lightOnlyPolicy != HtmlLightOnlyPolicy.ignore,
       paintsBackgroundImage: (url) {
@@ -683,7 +721,11 @@ class HtmlDocumentEngine {
       imageScope: images,
       baseUri: HtmlLinkScope.documentBaseUri(config, inputs.document),
       documentUri: config.baseUri,
+      quoteFolds: quoteFoldHost?.bind(parsed),
     );
+    tree.session.documentRoot = parsed.root;
+    tree.session.fragmentTargets = fragmentTargets =
+        HtmlFragmentRegistry.forRoot(parsed.root);
     // HtmlOverflowStrategy.scrollableBlocks: wide blocks scroll alone.
     tree.session.scrollableBlocks =
         config.overflow == HtmlOverflowStrategy.scrollableBlocks;
@@ -731,6 +773,11 @@ class HtmlDocumentEngine {
         child: FitToWidth(
           declaredWidthHint: tree.maxDeclaredFixedWidth,
           minScale: config.fitToWidthMinScale,
+          textScaleFactor: config.accessibility.textScaleLimitsFitToWidth
+              ? ((_inputs!.textScaler?.scale(config.baseFontSize) ??
+                        config.baseFontSize) /
+                    config.baseFontSize)
+              : 1,
           child: root,
         ),
       ),

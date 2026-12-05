@@ -34,6 +34,10 @@ class HtmlSliverFindModel {
     }
 
     void visit(dom.Node node, HtmlStyle inherited) {
+      if (session.quotes?.hiddenInFold(node) == true) {
+        flush();
+        return;
+      }
       if (node is dom.Text) {
         if (inherited.visibilityHidden == true ||
             inherited.resolvedFontSize <= 0) {

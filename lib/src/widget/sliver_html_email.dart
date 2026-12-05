@@ -21,20 +21,25 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../accessibility/link_focus.dart';
+import '../accessibility/tap_target_bands.dart';
 import '../analysis/html_document_insets.dart';
 import '../analysis/html_plain_text.dart' show extractHtmlPlainText;
 import '../analysis/media_breakpoints.dart';
+import '../config/html_email_localizations.dart';
 import '../config/html_image_resolver.dart';
 import '../config/html_memory_budget.dart';
 import '../config/html_remote_image_policy.dart';
 import '../config/html_render_config.dart';
 import '../css/email_color_transform.dart';
+import '../css/html_style.dart' show CssDisplay;
 import '../css/style_resolver.dart';
 import '../images/image_visibility.dart';
 import '../parsing/html_email_parser.dart';
 import '../plain_text/html_plain_text.dart';
 import '../preparation/prepare_html_email.dart';
 import '../preparation/prewarmed_cascade.dart';
+import '../rendering/builder/fragment_registry.dart';
 import '../rendering/builder/root_chunks.dart';
 import '../rendering/fragment_targets.dart';
 import '../rendering/layout/chunk_fill.dart';
@@ -53,6 +58,7 @@ import 'html_document_engine.dart';
 import 'html_email_controller.dart';
 import 'html_email_zoom.dart';
 import 'html_quoted_text_controller.dart';
+import 'quote_fold_scope.dart';
 import 'html_email_source.dart';
 import 'html_ink_overflow.dart';
 
@@ -141,22 +147,13 @@ enum HtmlSliverKeepAlive {
 /// )
 /// ```
 ///
-/// Links into the message (`<a href="#id">`) scroll the enclosing scroll
-/// view so that the chunk building the target starts at the top of the
-/// viewport (`HtmlEmailView` aligns the target itself), unless
-/// [HtmlRenderConfig.followFragmentLinks] is false.
+/// Links into the message (`<a href="#id">`) scroll the enclosing view
+/// to the target, if [HtmlRenderConfig.followFragmentLinks] is enabled.
 ///
-/// Differences from `HtmlEmailView`: [HtmlRenderConfig.zoom] is ignored
-/// (use `HtmlEmailView` for pinch zoom), [HtmlRenderConfig.onRenderReport]
-/// and [HtmlRenderConfig.onContentSizeChanged] are not called,
-/// [HtmlRenderConfig.quotedText] folds nothing (every section is shown),
-/// there is no `HtmlEmailController` (find, highlights, select all, remote
-/// image consent and capture need `HtmlEmailView`), and the default
-/// [HtmlRenderConfig.memoryBudget] is `HtmlMemoryBudget()`. The canvas
-/// colour is painted once behind the whole sliver. Chunks that are not
-/// built are not in the semantics tree. A `text/plain` body renders
-/// through [SliverHtmlEmail.prepared] with
-/// `PreparedHtmlEmail.fromParsed(parsePlainTextEmail(text))`.
+/// [controller] searches across the message, including chunks outside the
+/// viewport. The default [HtmlRenderConfig.memoryBudget] is
+/// `HtmlMemoryBudget()`. The canvas colour is painted once behind the
+/// whole sliver. Use [SliverHtmlEmail.plainText] for a text/plain body.
 class SliverHtmlEmail extends StatefulWidget {
   /// Renders the raw HTML email body [html].
   const SliverHtmlEmail({
@@ -556,6 +553,7 @@ class HtmlEmailScrollView extends StatefulWidget {
         null) {
       result = SelectionArea(
         key: state._area,
+        focusNode: state.selectionFocusNode,
         contextMenuBuilder: customMenu ?? _materialContextMenu,
         onSelectionChanged: onChanged,
         child: child,
@@ -569,6 +567,7 @@ class HtmlEmailScrollView extends StatefulWidget {
           null;
       result = SelectableRegion(
         key: state._region,
+        focusNode: state.selectionFocusNode,
         selectionControls: cupertino
             ? cupertinoTextSelectionHandleControls
             : emptyTextSelectionControls,
@@ -607,6 +606,13 @@ class HtmlEmailScrollView extends StatefulWidget {
 class _HtmlEmailScrollViewState extends State<HtmlEmailScrollView> {
   final _area = GlobalKey<SelectionAreaState>();
   final _region = GlobalKey<SelectableRegionState>();
+  final selectionFocusNode = FocusNode(debugLabel: 'HTML message selection');
+
+  @override
+  void dispose() {
+    selectionFocusNode.dispose();
+    super.dispose();
+  }
 
   SelectableRegionState? get selection =>
       _area.currentState?.selectableRegion ?? _region.currentState;
@@ -824,6 +830,8 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     WidgetsBinding.instance.addObserver(this);
     // Links into the message scroll to their targets.
     _engine.fragmentNavigator = _SliverFragmentNavigator(this);
+    _engine.quoteFoldHost = _quotes;
+    _listenToQuotes();
     widget.controller?.attach(this);
   }
 
@@ -833,6 +841,11 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     if (!identical(oldWidget.controller, widget.controller)) {
       oldWidget.controller?.detach(this);
       widget.controller?.attach(this);
+    }
+    if (!identical(_hostQuotes(oldWidget), _hostQuotes(widget))) {
+      _listenToQuotes();
+      _quotes.republish();
+      _quoteModelsChanged();
     }
     final config = widget.config;
     final oldConfig = oldWidget.config;
@@ -851,6 +864,8 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
         !identical(oldWidget.future, widget.future)) {
       widget.controller?.handleNewMessage();
       _consent.withdraw();
+      _quotes.reset();
+      _ownQuotes?.reset();
       _ownZoom?.reset();
       _layoutRequests.clear();
       _lastDocument = null;
@@ -884,6 +899,9 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
       request();
     }
     _consent.dispose();
+    _listenedQuotes?.removeListener(_syncQuoteModels);
+    _quotes.dispose();
+    _ownQuotes?.dispose();
     _ownZoom?.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _source?.dispose();
@@ -930,6 +948,79 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
   final _singleSelection = GlobalKey();
   final _consent = HtmlImageConsent();
   HtmlZoomController? _ownZoom;
+  HtmlQuotedTextController? _ownQuotes;
+  HtmlQuotedTextController? _listenedQuotes;
+  final _expandedQuoteKeys = <dom.Node>{};
+  late final _quotes = QuoteFoldHost(
+    onNeedsBuild: rebuildChunks,
+    onNeedsBuildForKey: _requestFoldChunk,
+    onFoldChangedAt: _foldChanged,
+    controller: () => _quotedTextController,
+    report: (error, stack) => _engine.report_(error, stack),
+  );
+
+  HtmlQuotedTextController? _hostQuotes(SliverHtmlEmail source) =>
+      source.quotedTextController ?? source.controller?.quotedText;
+
+  HtmlQuotedTextController get _quotedTextController =>
+      _hostQuotes(widget) ?? (_ownQuotes ??= HtmlQuotedTextController());
+
+  void _listenToQuotes() {
+    _listenedQuotes?.removeListener(_syncQuoteModels);
+    _listenedQuotes = _quotedTextController..addListener(_syncQuoteModels);
+  }
+
+  void _syncQuoteModels() {
+    final expanded = _quotes.keys
+        .where(_quotedTextController.isExpandedKey)
+        .toSet();
+    _quoteModelsChanged([
+      ..._expandedQuoteKeys.difference(expanded),
+      ...expanded.difference(_expandedQuoteKeys),
+    ]);
+    _expandedQuoteKeys
+      ..clear()
+      ..addAll(expanded);
+  }
+
+  void _quoteModelsChanged([Iterable<dom.Node>? keys]) {
+    final plan = _plan;
+    if (plan == null) return;
+    final indexes = keys == null
+        ? plan.findModels.keys.toSet()
+        : keys.map(plan.plan.chunkIndexOf).nonNulls.toSet();
+    for (final index in indexes) {
+      plan.findModels.remove(index);
+    }
+    widget.controller?.handleSegmentsChanged(indexes);
+  }
+
+  void _foldChanged(dom.Node key) {
+    _quoteModelsChanged([key]);
+    _deliverLayout();
+  }
+
+  void _requestFoldChunk(dom.Node key) {
+    final current = _plan;
+    SchedulerBinding.instance
+      ..addPostFrameCallback((_) {
+        if (!mounted || !identical(current, _plan)) return;
+        if (current == null || current.builder == null) {
+          rebuildChunks();
+          return;
+        }
+        final index = current.plan.chunkIndexOf(key);
+        if (index == null) return;
+        _evict(current, index);
+        _views[index]?.refresh();
+        // The following chunk's leading gap depends on the fold's margins.
+        current.cache.remove(index + 1);
+        _views[index + 1]?.refresh();
+        _foldChanged(key);
+      })
+      ..ensureVisualUpdate();
+  }
+
   (_SliverPlainText, int, int)? _plainKey;
   ParsedEmail? _decodedPlain;
   HtmlDocumentFailure? _plainFailure;
@@ -1088,7 +1179,25 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
   Future<void> scrollToTop({
     Duration duration = Duration.zero,
     Curve curve = Curves.easeInOut,
-  }) => revealChunk(0, duration: duration, curve: curve);
+  }) async {
+    final sliver = _sliver;
+    if (sliver == null || !sliver.attached) return;
+    final scrollable = Scrollable.maybeOf(context);
+    final viewport = RenderAbstractViewport.maybeOf(sliver);
+    if (scrollable == null || viewport == null) return;
+    final position = scrollable.position;
+    final target =
+        (_selectionState == null
+                ? viewport.getOffsetToReveal(sliver, 0).offset
+                : position.minScrollExtent)
+            .clamp(position.minScrollExtent, position.maxScrollExtent)
+            .toDouble();
+    if (duration == Duration.zero) {
+      position.jumpTo(target);
+    } else {
+      await position.animateTo(target, duration: duration, curve: curve);
+    }
+  }
 
   @override
   Future<bool> scrollToFragment(
@@ -1102,13 +1211,15 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
       await ready.future;
       if (!mounted) return false;
     }
-    return _SliverFragmentNavigator(this).navigateTo(fragment);
+    return _SliverFragmentNavigator(
+      this,
+    ).navigate(fragment, duration: duration, curve: curve);
   }
 
-  SelectableRegionState? get _selectionRegion => context
-      .getInheritedWidgetOfExactType<_SliverSelectionScope>()
-      ?.state
-      .selection;
+  _HtmlEmailScrollViewState? get _selectionState =>
+      context.getInheritedWidgetOfExactType<_SliverSelectionScope>()?.state;
+
+  SelectableRegionState? get _selectionRegion => _selectionState?.selection;
 
   @override
   bool selectAll() {
@@ -1392,15 +1503,28 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
   // --- Build ---
 
   @override
-  Widget build(BuildContext context) => _SliverFindScope(
-    controller: widget.controller,
-    child: HtmlImageConsentScope(
-      consent: _consent,
-      child: _DeferredMessage(
-        estimate: _estimate,
-        epoch: () => _epoch,
-        inputs: _widgetInputs,
-        builder: _layout,
+  Widget build(BuildContext context) => HtmlEmailLocalizationsScope(
+    strings: widget.config.localizations,
+    child: HtmlLinkFocusScope(
+      enabled: widget.config.accessibility.keyboardNavigation,
+      selectionFocusNode: _selectionState?.selectionFocusNode,
+      onEdge: _focusAtEdge,
+      child: _SliverFindScope(
+        controller: widget.controller,
+        child: HtmlImageConsentScope(
+          consent: _consent,
+          child: QuoteFoldScope(
+            host: _quotes,
+            controller: _quotedTextController,
+            toggleBuilder: widget.config.quotedText?.toggleBuilder,
+            child: _DeferredMessage(
+              estimate: _estimate,
+              epoch: () => _epoch,
+              inputs: _widgetInputs,
+              builder: _layout,
+            ),
+          ),
+        ),
       ),
     ),
   );
@@ -1504,7 +1628,12 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     content = HtmlDocumentHostBuilders(config: config, child: content);
     return Directionality(
       textDirection: config.effectiveDocumentDirection,
-      child: content,
+      child: SliverSemantics(
+        container: true,
+        explicitChildNodes: true,
+        textDirection: config.effectiveDocumentDirection,
+        sliver: content,
+      ),
     );
   }
 
@@ -1541,7 +1670,7 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     if (config.overflow != HtmlOverflowStrategy.horizontalScroll) {
       body = HtmlInkOverflowScope(child: body);
     }
-    return SliverToBoxAdapter(child: body);
+    return SliverToBoxAdapter(child: HtmlTapTargetBands(child: body));
   }
 
   Widget _wholeAt(BuildContext context, double width) {
@@ -1921,6 +2050,10 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
   /// kept alive outside the laid-out range beyond
   /// `HtmlMemoryBudget.maxAliveChunks` are released, farthest first.
   void _laidOut(_Plan plan) {
+    if (widget.controller != null ||
+        widget.config.onContentSizeChanged != null) {
+      _deliverLayout();
+    }
     if (_limitScheduled || _visited.isEmpty) return;
     _limitScheduled = true;
     SchedulerBinding.instance.addPostFrameCallback((_) {
@@ -2088,6 +2221,143 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
       if (identical(_plan, planned) && chunkBox(index) != null) return true;
     }
     return chunkIndexOf(node) != null;
+  }
+
+  HtmlFragmentRegistry? _fragmentsOf(int index) {
+    final builder = _plan?.builder;
+    return builder == null
+        ? _engine.fragmentTargets
+        : builder.fragmentsOf(index);
+  }
+
+  bool _fragmentRendered(dom.Element element) {
+    final index = chunkIndexOf(element);
+    if (index == null) return false;
+    final registry = _fragmentsOf(index);
+    if (registry?.isRendered(element) == true) return true;
+    final session = _plan?.session;
+    if (session == null) return _quotes.foldContaining(element) != null;
+    final ancestors = <dom.Element>[element];
+    final root = session.parsed.root;
+    while (!identical(ancestors.last, root)) {
+      final parent = ancestors.last.parent;
+      if (parent == null) return false;
+      if (parent.localName == 'details' &&
+          !parent.attributes.containsKey('open') &&
+          ancestors.last.localName != 'summary') {
+        return false;
+      }
+      ancestors.add(parent);
+    }
+    final resolver = session.resolver;
+    var inherited = resolver.documentParentStyle(root).inheritedOnly();
+    for (final ancestor in ancestors.reversed) {
+      final computed = resolver.resolve(ancestor, inherited);
+      if (computed.display == CssDisplay.none) return false;
+      inherited = computed.inheritedOnly();
+    }
+    return registry == null ||
+        _quotes.foldContaining(element) != null ||
+        identical(element, root);
+  }
+
+  Future<bool> _revealFragment(
+    dom.Element element, {
+    required Duration duration,
+    required Curve curve,
+  }) async {
+    if (!await revealNode(element) || !mounted) return false;
+    for (var round = 0; round < 9; round++) {
+      final index = chunkIndexOf(element);
+      if (index == null) return false;
+      final key = _quotes.foldContaining(element);
+      if (key != null && !_quotedTextController.isExpandedKey(key)) {
+        _quotedTextController.setExpanded(key, true);
+        for (var frame = 0; frame < 2; frame++) {
+          await SchedulerBinding.instance.endOfFrame;
+          if (!mounted) return false;
+        }
+        continue;
+      }
+      final registry = _fragmentsOf(index);
+      final targetWidget = registry?.widgetOf(element);
+      final chunkContext = _views[index]?.context ?? _findLayer.currentContext;
+      final target = targetWidget != null && chunkContext?.mounted == true
+          ? renderBoxOfWidget(chunkContext!, targetWidget)
+          : null;
+      if (target != null) {
+        await reveal(
+          target,
+          Offset.zero & target.size,
+          mode: HtmlRevealMode.top,
+          duration: duration,
+          curve: curve,
+        );
+        return true;
+      }
+      if (registry?.isAtBottom(element) == true) {
+        if (index + 1 < chunkCount) {
+          await revealChunk(index + 1, duration: duration, curve: curve);
+        } else if (chunkBox(index) case final box?) {
+          await reveal(
+            box,
+            Rect.fromLTWH(0, box.size.height, 0, 0),
+            mode: HtmlRevealMode.top,
+            duration: duration,
+            curve: curve,
+          );
+        }
+        return true;
+      }
+      return identical(element, document?.root);
+    }
+    return false;
+  }
+
+  Future<bool> _focusAtEdge(TraversalDirection direction) async {
+    final focused = FocusManager.instance.primaryFocus;
+    final current = focused?.context
+        ?.findAncestorStateOfType<_ChunkViewState>();
+    final plan = _plan;
+    if (current == null || plan == null || plan.builder == null) return false;
+    final forward = direction == TraversalDirection.right;
+    final step = forward ? 1 : -1;
+    for (
+      var index = current.index + step;
+      index >= 0 && index < plan.plan.length;
+      index += step
+    ) {
+      if (chunkBox(index) != null ||
+          !_mayContainFocus(plan.plan.leaves[index])) {
+        continue;
+      }
+      await revealChunk(index, alignment: forward ? 1 : 0);
+      if (!mounted || focused?.hasFocus != true || !identical(plan, _plan)) {
+        return false;
+      }
+      if (_views[index]?._focusNode.traversalDescendants.isNotEmpty == true) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool _mayContainFocus(HtmlChunkLeaf leaf) {
+    final pending = leaf.nodes.toList();
+    while (pending.isNotEmpty) {
+      final node = pending.removeLast();
+      if (_quotes.foldContaining(node) != null) return true;
+      if (node is dom.Text) {
+        if (widget.config.autoLinkify) return true;
+      } else if (node is dom.Element) {
+        if ((node.localName == 'a' || node.localName == 'area') &&
+            node.attributes.containsKey('href')) {
+          return true;
+        }
+        pending.addAll(node.nodes);
+      }
+    }
+    return false;
   }
 
   // --- Usage ---
@@ -2430,6 +2700,7 @@ class _ChunkViewState extends State<_ChunkView>
   bool _visited = false;
   bool _selected = false;
   bool _focused = false;
+  final _focusNode = FocusNode(debugLabel: 'HTML message chunk');
 
   @override
   bool get wantKeepAlive => _visited || _selected || _focused;
@@ -2466,6 +2737,7 @@ class _ChunkViewState extends State<_ChunkView>
     }
     widget.state._visited.remove(this);
     widget.state._mountedChunk(widget.plan, index, false);
+    _focusNode.dispose();
     super.dispose();
   }
 
@@ -2476,6 +2748,10 @@ class _ChunkViewState extends State<_ChunkView>
     if (!_visited) return;
     _visited = false;
     if (mounted) updateKeepAlive();
+  }
+
+  void refresh() {
+    if (mounted) setState(() {});
   }
 
   void _selectionChanged(bool selected) {
@@ -2503,6 +2779,7 @@ class _ChunkViewState extends State<_ChunkView>
       );
     }
     return Focus(
+      focusNode: _focusNode,
       includeSemantics: false,
       canRequestFocus: false,
       skipTraversal: true,
@@ -2515,7 +2792,7 @@ class _ChunkViewState extends State<_ChunkView>
         segment: index,
         canvasColor: state._engine.canvasColor,
         onScrollNotification: state._revealScrollables.note,
-        child: chunk,
+        child: HtmlTapTargetBands(child: chunk),
       ),
     );
   }
@@ -2882,40 +3159,43 @@ class _RenderDeferredMessage extends RenderSliver
       );
 }
 
-/// Scrolls a sliver to the targets of the links into its message: the
-/// chunk that builds the target is brought to the top of the viewport (the
-/// top of the message for `#` and `#top`).
+/// Scrolls the sliver to destinations within the message.
 class _SliverFragmentNavigator implements HtmlFragmentNavigator {
   _SliverFragmentNavigator(this.state);
 
   final _SliverHtmlEmailState state;
 
   HtmlFragmentTarget? _target(String fragment) {
-    if (!state.mounted || !state.widget.config.followFragmentLinks) {
-      return null;
-    }
+    if (!state.mounted) return null;
     final root = state.document?.root;
     if (root == null) return null;
     return resolveHtmlFragmentIn(
       fragment,
       HtmlFragmentIndex.of(root).elements,
-      isRendered: (element) => state.chunkIndexOf(element) != null,
+      isRendered: state._fragmentRendered,
     );
   }
 
   @override
-  bool canNavigateTo(String fragment) => _target(fragment) != null;
+  bool canNavigateTo(String fragment) =>
+      state.widget.config.followFragmentLinks && _target(fragment) != null;
 
   @override
-  Future<bool> navigateTo(String fragment) async {
+  Future<bool> navigateTo(String fragment) => navigate(fragment);
+
+  Future<bool> navigate(
+    String fragment, {
+    Duration duration = Duration.zero,
+    Curve curve = Curves.easeInOut,
+  }) async {
     switch (_target(fragment)) {
       case null:
         return false;
       case HtmlFragmentTop():
-        await state.revealChunk(0);
+        await state.scrollToTop(duration: duration, curve: curve);
         return true;
       case HtmlFragmentElement(:final element):
-        return state.revealNode(element);
+        return state._revealFragment(element, duration: duration, curve: curve);
     }
   }
 }
