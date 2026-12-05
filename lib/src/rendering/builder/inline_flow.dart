@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../../accessibility/document_order.dart';
 import '../../analysis/html_message_sections.dart' show indexOfChildNode;
 import '../../config/html_render_config.dart';
 import '../../css/css_background_values.dart' show CssBoxShadow;
@@ -173,7 +174,10 @@ class InlineFlow {
         results.add(run(transformed(text.substring(last, link.start)), style));
       }
       final visible = text.substring(link.start, link.end);
-      final target = _autoLinkTarget(config, url, visible, link.kind);
+      final order = node == null
+          ? null
+          : session.documentOrder(node).position(node, link.start);
+      final target = _autoLinkTarget(config, url, visible, link.kind, order);
       results.add(run(transformed(visible), linkStyle, target));
       last = link.end;
     }
@@ -408,6 +412,7 @@ class InlineFlow {
     String url,
     String visible,
     HtmlDetectedLinkKind kind,
+    HtmlDocumentPosition? order,
   ) => HtmlLinkTarget.maybeCreate(
     config,
     () => HtmlLinkInfo.fromHref(
@@ -416,6 +421,7 @@ class InlineFlow {
       isAutoDetected: true,
       attributes: {'href': url, 'data-auto-link': kind.name},
     ),
+    order: order,
   );
 
   /// A `display:inline` element without a handler, or one whose handler

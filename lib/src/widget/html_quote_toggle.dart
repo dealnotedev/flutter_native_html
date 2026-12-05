@@ -1,6 +1,8 @@
+import 'package:flutter/foundation.dart' show internal;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter/widgets.dart';
 
+import '../accessibility/tap_target_bands.dart';
 import '../analysis/html_message_sections.dart';
 
 /// What a toggle of a folded section shows and does (see
@@ -98,7 +100,13 @@ class HtmlQuoteToggleInfo {
 /// it.
 class HtmlQuoteToggle extends StatefulWidget {
   /// The toggle [info] describes.
-  const HtmlQuoteToggle(this.info, {super.key});
+  const HtmlQuoteToggle(this.info, {super.key}) : _registerTapBands = false;
+
+  @internal
+  const HtmlQuoteToggle.withTapBands(this.info, {super.key})
+    : _registerTapBands = true;
+
+  final bool _registerTapBands;
 
   /// What the toggle shows and does.
   final HtmlQuoteToggleInfo info;
@@ -141,11 +149,13 @@ class _HtmlQuoteToggleState extends State<HtmlQuoteToggle> {
   @override
   Widget build(BuildContext context) {
     final info = widget.info;
-    return Semantics(
-      button: true,
+    return HtmlTapTargetBand(
+      registerBand: widget._registerTapBands,
       expanded: info.expanded,
       label: info.label,
       onTap: info.onToggle,
+      onExpand: info.expanded ? null : info.onToggle,
+      onCollapse: info.expanded ? info.onToggle : null,
       child: FocusableActionDetector(
         shortcuts: _shortcuts,
         actions: _actions,

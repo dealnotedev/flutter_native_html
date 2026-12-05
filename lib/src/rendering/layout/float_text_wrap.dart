@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
+import '../../accessibility/paragraph_semantics.dart';
 import '../text_wrapping.dart' show copyTextSpan;
 import 'dry_baseline.dart';
 import 'final_line_break_trim.dart';
@@ -118,7 +119,8 @@ class FloatWrapText extends RenderObjectWidget {
       textHeightBehavior: text.textHeightBehavior,
       selectionColor: text.selectionColor,
     );
-    return wrapSegment?.call(segment) ?? segment;
+    final accessible = HtmlParagraphSemantics.wrap(span, segment);
+    return wrapSegment?.call(accessible) ?? accessible;
   }
 
   @override

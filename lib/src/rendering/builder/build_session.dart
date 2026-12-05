@@ -2,6 +2,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../../accessibility/document_order.dart';
+import '../../accessibility/semantics_annotator.dart';
 import '../../config/html_image_providers.dart';
 import '../../config/html_image_request.dart';
 import '../../config/html_image_resolver.dart';
@@ -107,6 +109,12 @@ class BuildSession {
   /// The root of the document being built (its `<body>`), set when the
   /// build starts; fragment links look their targets up under it.
   dom.Element? documentRoot;
+
+  late final accessibility = HtmlSemanticsAnnotator(this);
+  HtmlDocumentOrder? _documentOrder;
+
+  HtmlDocumentOrder documentOrder(dom.Node node) =>
+      _documentOrder ??= HtmlDocumentOrder.forNode(documentRoot ?? node);
 
   /// Records what the message's fragment targets (elements with an `id`,
   /// `<a name>`) are rendered as, for the view's fragment navigation; null

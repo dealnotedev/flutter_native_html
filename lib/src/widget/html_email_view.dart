@@ -21,6 +21,11 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
+import '../accessibility/contrast_floor.dart';
+import '../accessibility/document_accessibility.dart';
+import '../accessibility/image_animation.dart';
+import '../config/html_accessibility_config.dart';
+import '../config/html_email_localizations.dart';
 import '../analysis/email_color_policy.dart';
 import '../analysis/html_document_insets.dart';
 import '../analysis/html_plain_text.dart'
@@ -343,6 +348,7 @@ typedef _ViewInputs = ({
   String? fontFamily,
   TextScaler? textScaler,
   Locale? locale,
+  bool highContrast,
 });
 
 /// A built message and what it was built for.
@@ -782,7 +788,14 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
         }
         final notice = Semantics(
           liveRegion: true,
-          child: Text(config.contentLimitMessage),
+          child: Builder(
+            builder: (context) => Text(
+              config.contentLimitMessage ==
+                      HtmlRenderConfig.defaultContentLimitMessage
+                  ? HtmlEmailLocalizations.of(context).contentTooLarge
+                  : config.contentLimitMessage,
+            ),
+          ),
         );
         // The bounded plain text, like the error fallback's, so the reader
         // still gets the message's words.
@@ -1005,6 +1018,16 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
           DefaultTextStyle.of(context).style.fontFamily,
       textScaler: MediaQuery.maybeTextScalerOf(context),
       locale: Localizations.maybeLocaleOf(context),
+      highContrast:
+          config.colorMode != HtmlEmailColorMode.original &&
+          switch (config.accessibility.highContrast) {
+            HtmlHighContrastMode.always => true,
+            HtmlHighContrastMode.never => false,
+            HtmlHighContrastMode.followPlatform =>
+              config.mediaFeatures?.prefersHighContrast ??
+                  MediaQuery.maybeHighContrastOf(context) ??
+                  false,
+          },
     );
   }
 
@@ -1022,6 +1045,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
       fontFamily: inputs.fontFamily,
       textScaler: inputs.textScaler,
       locale: inputs.locale,
+      highContrast: inputs.highContrast,
     );
     return withoutOverrides(a) == withoutOverrides(b);
   }
@@ -1104,9 +1128,20 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
       // The fallback reports its own size (the content size).
       return HtmlContentSizeReporter(
         onLayout: _noteContentSize,
-        child: _failureWidget(context, failure!),
+        child: Directionality(
+          textDirection: widget.config.effectiveDocumentDirection,
+          child: HtmlDocumentAccessibility(
+            config: widget.config,
+            child: _failureWidget(context, failure!),
+          ),
+        ),
       );
     }
+    _images.animationsPaused = htmlImageAnimationsPaused(
+      context,
+      widget.config.accessibility.imageAnimation,
+      widget.config.mediaFeatures?.prefersReducedMotion,
+    );
     final inputs = _readInputs(document);
     if (!_sameInputs(inputs, _inputs)) _invalidate();
     _inputs = inputs;
@@ -1202,7 +1237,11 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
     // configured), not the host app's.
     body = Directionality(
       textDirection: config.effectiveDocumentDirection,
-      child: body,
+      child: HtmlDocumentAccessibility(
+        config: config,
+        document: document,
+        child: body,
+      ),
     );
     // The padding and background of inline boxes (a padded link on the
     // first or last line) are drawn past the view's top and bottom edges,
@@ -1806,6 +1845,9 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
             )
           : null,
       colorStrategy: config.colorTransform,
+      contrastFloor: inputs.highContrast
+          ? HtmlContrastFloor(config.accessibility)
+          : null,
       honorsLightOnlyElements:
           config.lightOnlyPolicy != HtmlLightOnlyPolicy.ignore,
       // The background image policy, as the box decoration applies it:
@@ -1887,6 +1929,11 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
         child: FitToWidth(
           declaredWidthHint: tree.maxDeclaredFixedWidth,
           minScale: config.fitToWidthMinScale,
+          textScaleFactor: config.accessibility.textScaleLimitsFitToWidth
+              ? (inputs.textScaler?.scale(config.baseFontSize) ??
+                        config.baseFontSize) /
+                    config.baseFontSize
+              : 1,
           onLayout: diagnostics?.fit,
           child: root,
         ),

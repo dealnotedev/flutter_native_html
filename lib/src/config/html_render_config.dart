@@ -10,7 +10,9 @@ import '../parsing/html_sanitizer.dart';
 import '../rendering/element_handler.dart';
 import '../rendering/html_link_info.dart';
 import '../rendering/link_detector.dart';
+import 'html_accessibility_config.dart';
 import 'html_color_transform.dart';
+import 'html_email_localizations.dart';
 import 'html_image_info.dart';
 import 'html_image_loading.dart';
 import 'html_memory_budget.dart';
@@ -315,6 +317,8 @@ class HtmlRenderConfig {
     this.links,
     @Deprecated('Use links: HtmlLinkCallbacks(onTap: ...) instead.')
     this.onLinkTap,
+    this.accessibility = const HtmlAccessibilityConfig(),
+    this.localizations,
     this.linkHitArea = HtmlLinkHitArea.borderBox,
     this.followFragmentLinks = true,
     this.baseUri,
@@ -388,7 +392,7 @@ class HtmlRenderConfig {
     this.onContentSizeChanged,
     this.errorBuilder,
     this.contentLimitBuilder,
-    this.contentLimitMessage = 'Email content is too large to render.',
+    this.contentLimitMessage = defaultContentLimitMessage,
   }) : maxImageHeight = maxImageHeight ?? imageMaxHeight,
        overflow = fitToWidth ? HtmlOverflowStrategy.fitToWidth : overflow,
        assert(
@@ -1058,9 +1062,21 @@ class HtmlRenderConfig {
   /// allows).
   final HtmlContentLimitBuilder? contentLimitBuilder;
 
-  /// The default notice for a message rejected by a parsing limit. Localize
-  /// it, or supply [contentLimitBuilder] for a custom widget.
+  /// The built-in content limit notice.
+  static const defaultContentLimitMessage =
+      'Email content is too large to render.';
+
+  /// The notice for a message rejected by a parsing limit. The English
+  /// default follows [localizations]. Supply [contentLimitBuilder] for a
+  /// custom widget.
   final String contentLimitMessage;
+
+  /// Platform-aware accessibility settings for the rendered message.
+  final HtmlAccessibilityConfig accessibility;
+
+  /// Message-specific translations. Null uses the ambient Flutter delegate
+  /// or the built-in English strings.
+  final HtmlEmailLocalizations? localizations;
 
   /// The text selection settings in effect: [selection], or one derived from
   /// [enableTextSelection].
@@ -1190,6 +1206,9 @@ class HtmlRenderConfig {
     HtmlContentLimitBuilder? contentLimitBuilder,
     bool clearContentLimitBuilder = false,
     String? contentLimitMessage,
+    HtmlAccessibilityConfig? accessibility,
+    HtmlEmailLocalizations? localizations,
+    bool clearLocalizations = false,
   }) {
     T? pick<T>(T? value, T? current, bool clear) =>
         clear ? null : (value ?? current);
@@ -1365,6 +1384,10 @@ class HtmlRenderConfig {
         clearContentLimitBuilder,
       ),
       contentLimitMessage: contentLimitMessage ?? this.contentLimitMessage,
+      accessibility: accessibility ?? this.accessibility,
+      localizations: clearLocalizations
+          ? null
+          : localizations ?? this.localizations,
     );
   }
 
@@ -1465,7 +1488,9 @@ class HtmlRenderConfig {
             (onContentSizeChanged == null) &&
         (other.errorBuilder == null) == (errorBuilder == null) &&
         (other.contentLimitBuilder == null) == (contentLimitBuilder == null) &&
-        other.contentLimitMessage == contentLimitMessage;
+        other.contentLimitMessage == contentLimitMessage &&
+        other.accessibility == accessibility &&
+        other.localizations == localizations;
   }
 
   @override
@@ -1545,5 +1570,7 @@ class HtmlRenderConfig {
     errorBuilder == null,
     contentLimitBuilder == null,
     contentLimitMessage,
+    accessibility,
+    localizations,
   ]);
 }

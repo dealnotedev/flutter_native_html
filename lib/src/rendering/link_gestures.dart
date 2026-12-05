@@ -1,10 +1,15 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show internal;
+import 'package:flutter/foundation.dart' show internal, kIsWeb;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
+import '../accessibility/aria.dart';
+import '../accessibility/document_order.dart';
+import '../accessibility/link_focus.dart';
+import '../config/html_accessibility_config.dart';
+import '../config/html_email_localizations.dart';
 import '../config/html_render_config.dart';
 import 'html_link_info.dart';
 import 'text_wrapping.dart';
@@ -14,7 +19,13 @@ import 'text_wrapping.dart';
 ///
 /// Callbacks are read from the configuration when a gesture fires.
 class HtmlLinkTarget {
-  HtmlLinkTarget._(this._config, this._describe, [this._withoutTap = false]);
+  HtmlLinkTarget._(
+    this._config,
+    this._describe,
+    this.order,
+    this._semantics, {
+    this._withoutTap = false,
+  });
 
   /// A target for a link described by [describe], or null when [config] has
   /// no link handler at all (the link then renders as plain styled text).
@@ -25,12 +36,14 @@ class HtmlLinkTarget {
   /// other callbacks.
   static HtmlLinkTarget? maybeCreate(
     HtmlRenderConfig config,
-    HtmlLinkInfo Function() describe,
-  ) {
+    HtmlLinkInfo Function() describe, {
+    HtmlDocumentPosition? order,
+    HtmlLinkSemantics? semantics,
+  }) {
     if (!hasHandlers(config)) return null;
     final links = config.links;
     if (links is! HtmlFragmentLinkCallbacks) {
-      return HtmlLinkTarget._(config, describe);
+      return HtmlLinkTarget._(config, describe, order, semantics);
     }
     final info = describe();
     final inMessage = info.fragment != null && info.hasFragmentTarget;
@@ -40,7 +53,13 @@ class HtmlLinkTarget {
         links.onHover == null) {
       return null;
     }
-    return HtmlLinkTarget._(config, () => info, !inMessage);
+    return HtmlLinkTarget._(
+      config,
+      () => info,
+      order,
+      semantics,
+      withoutTap: !inMessage,
+    );
   }
 
   /// Whether taps are not handled although [_config] has an activation
@@ -58,6 +77,39 @@ class HtmlLinkTarget {
 
   /// The link, without a [HtmlLinkInfo.globalRect].
   late final HtmlLinkInfo info = _describe();
+
+  /// Position in the parsed message used to identify its focus stop.
+  final HtmlDocumentPosition? order;
+  final HtmlLinkSemantics? _semantics;
+  late final HtmlLinkSemantics semantics = _semantics ?? htmlLinkName(info);
+
+  Uri? get semanticsUrl {
+    final uri = info.uri;
+    return (_config.accessibility.exposeLinkUrls ?? !kIsWeb) &&
+            !(info.fragment != null && info.hasFragmentTarget) &&
+            uri != null &&
+            uri.isAbsolute
+        ? uri
+        : null;
+  }
+
+  Color? get focusRingColor => _config.accessibility.focusRingColor;
+
+  Map<CustomSemanticsAction, VoidCallback>? semanticsActions(
+    HtmlEmailLocalizations strings,
+    Rect? Function() rect,
+  ) {
+    if (!hasTap && !hasSecondaryTap) return null;
+    final actions =
+        (_config.accessibility.linkActions ??
+        HtmlAccessibilityConfig.defaultLinkActions)(info, strings);
+    if (actions.isEmpty) return null;
+    return {
+      for (final action in actions)
+        CustomSemanticsAction(label: action.label): () =>
+            action.onInvoke(info.withGlobalRect(rect())),
+    };
+  }
 
   /// Live recognizers reporting this link. A link whose recognizers were all
   /// disposed is no longer on screen, even if it never saw a pointer exit.
@@ -221,6 +273,9 @@ class HtmlLinkRecognizer extends TapGestureRecognizer {
 
   Rect? _rectAt(Offset? position) =>
       rectAt != null ? rectAt!(position) : textLinkRectAt(position, this);
+
+  /// The link this recognizer currently represents.
+  HtmlLinkTarget get target => _target;
 
   late HtmlLinkTarget _target;
   var _hasTarget = false;
@@ -484,6 +539,79 @@ class HtmlLinkBox extends StatefulWidget {
 }
 
 class _HtmlLinkBoxState extends State<HtmlLinkBox> {
+  HtmlLinkFocusRegistry? _registry;
+  HtmlLinkFocusNode? _focus;
+  HtmlLinkTarget? _registeredTarget;
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addHighlightModeListener(_highlightChanged);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncFocus(HtmlLinkFocusScope.of(context));
+  }
+
+  @override
+  void didUpdateWidget(HtmlLinkBox oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncFocus(_registry);
+  }
+
+  void _syncFocus(HtmlLinkFocusRegistry? registry) {
+    if (registry == _registry && widget.target == _registeredTarget) return;
+    _unregister();
+    _registry = registry;
+    _registeredTarget = widget.target;
+    _focus = registry?.register(
+      widget.target,
+      context,
+      rect: _rect,
+      reveal: _reveal,
+      onChanged: _focusChanged,
+    );
+  }
+
+  void _focusChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _highlightChanged(FocusHighlightMode _) {
+    if (_focus?.hasFocus == true) _focusChanged();
+  }
+
+  void _reveal() {
+    final area = _hitArea();
+    if (area != null && area.hasSize) {
+      area.showOnScreen(rect: area.linkRect ?? (Offset.zero & area.size));
+    }
+  }
+
+  void _unregister() {
+    final focus = _focus;
+    if (focus != null) _registry?.unregister(focus, _focusChanged);
+    _focus = null;
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeHighlightModeListener(_highlightChanged);
+    _unregister();
+    super.dispose();
+  }
+
+  RenderHtmlLinkHitArea? _hitArea() {
+    RenderObject? node = context.findRenderObject();
+    for (var depth = 0; node != null && depth < 8; depth++) {
+      if (node is RenderHtmlLinkHitArea) return node;
+      node = _soleChild(node);
+    }
+    return null;
+  }
+
   Rect? _rect([Offset? _]) {
     final box = context.findRenderObject();
     if (box is! RenderBox || !box.attached || !box.hasSize) return null;
@@ -504,8 +632,14 @@ class _HtmlLinkBoxState extends State<HtmlLinkBox> {
   Widget build(BuildContext context) {
     final target = widget.target;
     final behavior = widget.behavior;
+    final focus = _focus;
+    final hasRing =
+        focus?.hasFocus == true &&
+        FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
     Widget child = _LinkHitArea(
       ownBox: widget.ownBox && behavior == null,
+      ring: hasRing,
+      ringColor: target.focusRingColor,
       child: widget.child,
     );
     child = RawGestureDetector(
@@ -527,10 +661,19 @@ class _HtmlLinkBoxState extends State<HtmlLinkBox> {
       onExit: target.hasHover ? (_) => target.exit() : null,
       child: child,
     );
+    final semantics = target.semantics;
+    final strings = HtmlEmailLocalizations.of(context);
     return MergeSemantics(
       child: Semantics(
         link: true,
-        linkUrl: target.info.uri,
+        linkUrl: target.semanticsUrl,
+        label: semantics.replacesContent ? semantics.name : null,
+        tooltip: semantics.tooltip,
+        excludeSemantics: semantics.replacesContent,
+        focusable: focus != null,
+        focused: focus?.hasFocus,
+        onFocus: focus?.requestFocus,
+        customSemanticsActions: target.semanticsActions(strings, _rect),
         onTap: target.hasTap ? () => target.tap(_rect()) : null,
         onLongPress: target.hasLongPress
             ? () => target.longPress(_rect())
@@ -574,20 +717,29 @@ class RenderCssBorderBox extends RenderProxyBox {}
 
 /// The hit area of an [HtmlLinkBox].
 class _LinkHitArea extends SingleChildRenderObjectWidget {
-  const _LinkHitArea({required this.ownBox, super.child});
+  const _LinkHitArea({
+    required this.ownBox,
+    required this.ring,
+    this.ringColor,
+    super.child,
+  });
 
   final bool ownBox;
+  final bool ring;
+  final Color? ringColor;
 
   @override
   RenderHtmlLinkHitArea createRenderObject(BuildContext context) =>
-      RenderHtmlLinkHitArea(ownBox: ownBox);
+      RenderHtmlLinkHitArea(ownBox: ownBox)..setFocusRing(ring, ringColor);
 
   @override
   void updateRenderObject(
     BuildContext context,
     RenderHtmlLinkHitArea renderObject,
   ) {
-    renderObject.ownBox = ownBox;
+    renderObject
+      ..ownBox = ownBox
+      ..setFocusRing(ring, ringColor);
   }
 }
 
@@ -614,6 +766,25 @@ class RenderHtmlLinkHitArea extends RenderProxyBox {
     if (value == _ownBox) return;
     _ownBox = value;
     _searched = false;
+  }
+
+  bool _ring = false;
+  Color? _ringColor;
+
+  void setFocusRing(bool ring, Color? color) {
+    if (_ring == ring && _ringColor == color) return;
+    _ring = ring;
+    _ringColor = color;
+    markNeedsPaint();
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    super.paint(context, offset);
+    if (_ring) {
+      final rect = (linkRect ?? (Offset.zero & size)).shift(offset).inflate(2);
+      paintHtmlFocusRing(context.canvas, rect, _ringColor);
+    }
   }
 
   RenderCssBorderBox? _marker;

@@ -10,6 +10,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
+import '../accessibility/image_animation.dart';
+import '../config/html_accessibility_config.dart';
 import '../config/html_image_info.dart';
 import '../config/html_image_providers.dart';
 import '../config/html_remote_image_policy.dart';
@@ -134,6 +136,9 @@ Widget buildHtmlImage({
   BoxFit? fit,
   AlignmentGeometry alignment = Alignment.center,
   String? semanticLabel,
+  String? semanticTooltip,
+  HtmlImageAnimation animation = HtmlImageAnimation.followPlatform,
+  bool? prefersReducedMotion,
   bool excludeFromSemantics = false,
   bool animate = true,
   ImageErrorWidgetBuilder? errorBuilder,
@@ -174,9 +179,13 @@ Widget buildHtmlImage({
         frameBuilder: frameBuilder,
         errorBuilder: slotErrorBuilder,
       );
-      if (!pauseOffscreenAnimations || kIsWeb) return standardImage;
-      if (!animate) return TickerMode(enabled: false, child: standardImage);
-      return _HtmlImage(image: standardImage);
+      return _HtmlImagePresentation(
+        image: standardImage,
+        tooltip: semanticTooltip,
+        pauseOffscreen: pauseOffscreenAnimations,
+        animation: animate ? animation : HtmlImageAnimation.never,
+        prefersReducedMotion: prefersReducedMotion,
+      );
     },
   );
 }
@@ -1208,12 +1217,72 @@ class RenderHtmlImageFailure extends RenderProxyBox {
   }
 }
 
+/// Ordinary images keep Flutter's Image until a pause needs a first-frame
+/// gate. After promotion the same state can hold and resume that frame.
+class _HtmlImagePresentation extends StatefulWidget {
+  const _HtmlImagePresentation({
+    required this.image,
+    required this.pauseOffscreen,
+    required this.animation,
+    this.prefersReducedMotion,
+    this.tooltip,
+  });
+
+  final Image image;
+  final bool pauseOffscreen;
+  final HtmlImageAnimation animation;
+  final bool? prefersReducedMotion;
+  final String? tooltip;
+
+  @override
+  State<_HtmlImagePresentation> createState() => _HtmlImagePresentationState();
+}
+
+class _HtmlImagePresentationState extends State<_HtmlImagePresentation> {
+  bool _managed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    _managed =
+        _managed ||
+        (widget.pauseOffscreen && !kIsWeb) ||
+        htmlImageAnimationsPaused(
+          context,
+          widget.animation,
+          widget.prefersReducedMotion,
+        );
+    if (_managed) {
+      return _HtmlImage(
+        image: widget.image,
+        pauseOffscreen: widget.pauseOffscreen && !kIsWeb,
+        animation: widget.animation,
+        prefersReducedMotion: widget.prefersReducedMotion,
+        tooltip: widget.tooltip,
+      );
+    }
+    final tooltip = widget.tooltip;
+    return tooltip == null || widget.image.excludeFromSemantics
+        ? widget.image
+        : Semantics(tooltip: tooltip, child: widget.image);
+  }
+}
+
 /// Keeps animated images from repainting the rest of the document or running
 /// while clipped out of the viewport.
 class _HtmlImage extends StatefulWidget {
-  const _HtmlImage({required this.image});
+  const _HtmlImage({
+    required this.image,
+    required this.pauseOffscreen,
+    required this.animation,
+    this.prefersReducedMotion,
+    this.tooltip,
+  });
 
   final Image image;
+  final bool pauseOffscreen;
+  final HtmlImageAnimation animation;
+  final bool? prefersReducedMotion;
+  final String? tooltip;
 
   @override
   State<_HtmlImage> createState() => _HtmlImageState();
@@ -1253,9 +1322,7 @@ class _HtmlImageState extends State<_HtmlImage> with WidgetsBindingObserver {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _animationsEnabled =
-        TickerMode.valuesOf(context).enabled &&
-        !(MediaQuery.maybeDisableAnimationsOf(context) ?? false);
+    _readAnimationPolicy();
     _resolveImage();
     _updateSubscription();
   }
@@ -1264,7 +1331,16 @@ class _HtmlImageState extends State<_HtmlImage> with WidgetsBindingObserver {
   void didUpdateWidget(covariant _HtmlImage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.image.image != oldWidget.image.image) _resolveImage();
+    _readAnimationPolicy();
     _updateSubscription();
+  }
+
+  void _readAnimationPolicy() {
+    _animationsEnabled = !htmlImageAnimationsPaused(
+      context,
+      widget.animation,
+      widget.prefersReducedMotion,
+    );
   }
 
   void _resolveImage() {
@@ -1287,7 +1363,9 @@ class _HtmlImageState extends State<_HtmlImage> with WidgetsBindingObserver {
   void _updateSubscription() {
     final shouldListen =
         _error == null &&
-        (_frame == null || _staleFrame || (_animationsEnabled && _visible));
+        (_frame == null ||
+            _staleFrame ||
+            (_animationsEnabled && (!widget.pauseOffscreen || _visible)));
     if (shouldListen && !_listening) {
       final keepAlive = _keepAlive;
       _keepAlive = null;
@@ -1389,6 +1467,7 @@ class _HtmlImageState extends State<_HtmlImage> with WidgetsBindingObserver {
         container: spec.semanticLabel != null,
         image: true,
         label: spec.semanticLabel ?? '',
+        tooltip: widget.tooltip,
         child: image,
       );
     }
@@ -1397,7 +1476,7 @@ class _HtmlImageState extends State<_HtmlImage> with WidgetsBindingObserver {
     if (frameBuilder != null) {
       image = frameBuilder(context, image, _frame == null ? null : 0, false);
     }
-    return _animated
+    return _animated && widget.pauseOffscreen
         ? _AnimatedImageBoundary(
             onVisibilityChanged: _updateVisibility,
             child: image,

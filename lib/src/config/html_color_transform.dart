@@ -504,6 +504,15 @@ class HtmlOklabColorTransform extends HtmlColorTransform {
 }
 
 /// An opaque colour in OKLab (Björn Ottosson, 2020).
+/// Raises contrast by moving OKLab lightness, keeping the input hue.
+@internal
+Color htmlRaiseColorContrast(Color color, Color backdrop, double floor) =>
+    HtmlOklabColorTransform._reach(
+      color,
+      backdrop,
+      floor * HtmlOklabColorTransform._contrastMargin,
+    );
+
 @immutable
 class _Oklab {
   const _Oklab(this.l, this.a, this.b);
