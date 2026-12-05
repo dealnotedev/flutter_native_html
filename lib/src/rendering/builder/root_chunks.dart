@@ -246,9 +246,6 @@ final class HtmlRootChunkPlan {
     bool budgetExhausted = false,
   }) {
     final config = session.config;
-    if (config.overflow != HtmlOverflowStrategy.clip) {
-      return HtmlRootChunkPlan.single(HtmlSingleChunkReason.overflow);
-    }
     if (budgetExhausted) {
       return HtmlRootChunkPlan.single(HtmlSingleChunkReason.selectorBudget);
     }
@@ -260,6 +257,12 @@ final class HtmlRootChunkPlan {
     final style = resolver.resolve(body, parentStyle.inheritedOnly());
     if (style.display == CssDisplay.none) {
       return HtmlRootChunkPlan.single(HtmlSingleChunkReason.notAFrame);
+    }
+    // Fragment links and quoted sections need a root even in a one-piece plan.
+    session.documentRoot ??= body;
+    session.quotes?.publishPlan();
+    if (config.overflow != HtmlOverflowStrategy.clip) {
+      return HtmlRootChunkPlan.single(HtmlSingleChunkReason.overflow);
     }
     final facts = session.facts.of(body, style);
     if (facts.hasFloat) {
@@ -275,9 +278,6 @@ final class HtmlRootChunkPlan {
     if (!planner.isFrame(body, style, isBody: true)) {
       return HtmlRootChunkPlan.single(HtmlSingleChunkReason.notAFrame);
     }
-    // Fragment links find their targets in the rendered document.
-    session.documentRoot ??= body;
-    session.quotes?.publishPlan();
     final frame = HtmlChunkFrame._(
       body,
       style,
@@ -967,18 +967,44 @@ class HtmlRootChunkBuilder {
     }
     final radius = cssBorderRadius(style);
     if (radius != null && radius != BorderRadius.zero) return null;
+    return _fixedInsets(style) ? color : null;
+  }
+
+  static bool _fixedInsets(HtmlStyle style) {
     final padding = style.padding;
-    for (final side in [
-      padding?.top,
-      padding?.right,
-      padding?.bottom,
-      padding?.left,
-    ]) {
-      if (side != null && (side.unit == CssLengthUnit.percent || side.isCalc)) {
-        return null;
-      }
+    return [padding?.top, padding?.right, padding?.bottom, padding?.left].every(
+      (side) =>
+          side == null || (side.unit != CssLengthUnit.percent && !side.isCalc),
+    );
+  }
+
+  static Border? _sharedBorder(HtmlStyle style) {
+    if (style.visibilityHidden == true || !_fixedInsets(style)) return null;
+    final border = style.borders?.toBorder();
+    if (border == null ||
+        [border.top, border.right, border.bottom, border.left].every(
+          (side) => side.style == BorderStyle.none || side.color.a == 0,
+        )) {
+      return null;
     }
-    return color;
+    return border;
+  }
+
+  static CssBorders _invisibleBorders(CssBorders borders) {
+    CssBorderSide? invisible(CssBorderSide? side) => side == null
+        ? null
+        : CssBorderSide(
+            width: side.width,
+            style: side.style,
+            hairline: side.hairline,
+            color: const Color(0x00000000),
+          );
+    return CssBorders(
+      top: invisible(borders.top),
+      right: invisible(borders.right),
+      bottom: invisible(borders.bottom),
+      left: invisible(borders.left),
+    );
   }
 
   /// The padding and borders of a box with [style] around its content.
@@ -1141,15 +1167,23 @@ class HtmlRootChunkBuilder {
       // A plain background colour is painted by the chunk list behind
       // every chunk's content, as the frame paints it once in a view.
       final fill = _sharedFill(boxStyle);
-      if (fill != null) {
+      final border = _sharedBorder(boxStyle);
+      if (fill != null || border != null) {
         content = HtmlChunkFill(
           color: fill,
+          border: border,
+          frame: frame,
           frameDepth: m,
           insets: _contentInsets(boxStyle),
           child: content,
         );
         boxStyle = boxStyle.merge(
-          const HtmlStyle(resets: {'background-color'}),
+          HtmlStyle(
+            borders: border == null
+                ? null
+                : _invisibleBorders(boxStyle.borders!),
+            resets: {if (fill != null) 'background-color'},
+          ),
         );
       }
       content = session.boxes.decorate(

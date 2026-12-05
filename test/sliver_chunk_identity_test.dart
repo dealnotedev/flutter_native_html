@@ -199,9 +199,7 @@ void main() {
     });
   }
 
-  testWidgets('frame backgrounds are painted once, behind every chunk', (
-    tester,
-  ) async {
+  testWidgets('frame backgrounds and borders are painted once', (tester) async {
     // A chunk painted its frame's background over the ink the chunk before
     // it draws below its line boxes; the view paints the background once.
     Future<Uint8List> shot(Widget child) async {
@@ -235,6 +233,8 @@ void main() {
     for (final html in [
       '<div style="background:#eef"><p>One</p><p>Two</p><p>Three</p></div>',
       '<body style="background:#eef"><p>One</p><p>Two</p><p>Three</p></body>',
+      '<div style="border:2px solid #2323f4;margin-left:1.25px">'
+          '<p>First</p><p>Second</p><p>Third</p></div>',
       '<div style="background:#eef">'
           '${'<p style="font-size:30px;line-height:10px">Big gy</p>' * 4}</div>',
       '<div style="background:#f4f4f4;padding:10px"><h1 style="line-height:1">'

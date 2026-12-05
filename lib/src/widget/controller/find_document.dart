@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/rendering.dart';
 
 import 'find_text.dart';
@@ -10,12 +11,16 @@ class HtmlFindSegment {
     this.root,
     this.estimatedTop,
     this.readModel,
+    this.cachedModel,
+    this.onModelMismatch,
   });
 
   final int index;
   final RenderBox? root;
   final double? estimatedTop;
   final List<String> Function()? readModel;
+  final List<String>? cachedModel;
+  final VoidCallback? onModelMismatch;
 
   List<String> modelUnits() => readModel?.call() ?? const [];
 }
@@ -45,6 +50,16 @@ class HtmlFindDocumentIndex {
     final index = root == null
         ? FindTextIndex.model(segment.modelUnits())
         : FindTextIndex.of(root);
+    final model = segment.cachedModel;
+    if (root != null && model != null) {
+      final folded = FindTextIndex.model(model);
+      List<String> searchable(FindTextIndex source) => [
+        for (final unit in source.units) unit.folded(caseSensitive: true).text,
+      ];
+      if (!listEquals(searchable(folded), searchable(index))) {
+        segment.onModelMismatch?.call();
+      }
+    }
     _segments[segment.index] = (root, index);
     return index;
   }

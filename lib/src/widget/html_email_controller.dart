@@ -736,7 +736,9 @@ class HtmlEmailController extends ChangeNotifier {
 
   /// Selects all the message's text, without a toolbar or handles. Returns
   /// false when text selection is disabled, the view has no `Overlay`
-  /// above it or the controller is detached.
+  /// above it or the controller is detached. A bare `SliverHtmlEmail`
+  /// relies on the surrounding selection area. `HtmlEmailScrollView`
+  /// selects its header, built chunks and footer.
   bool selectAll() => _client?.selectAll() ?? false;
 
   /// Clears the selection.
@@ -744,7 +746,8 @@ class HtmlEmailController extends ChangeNotifier {
 
   /// The selected text, structured like a copy (a blank line between
   /// paragraphs, a tab between table cells, hidden text left out); null
-  /// when nothing is selected (or detached).
+  /// when nothing is selected (or detached). A sliver returns the
+  /// selected portion of its message's built chunks.
   String? get selectedText => _client?.selectedText;
 
   /// Copies [selectedText] to the clipboard as plain text and keeps the
@@ -772,7 +775,8 @@ class HtmlEmailController extends ChangeNotifier {
   /// The size the view lays the message out at (see
   /// `HtmlRenderConfig.onContentSizeChanged`): [Size.zero] until the first
   /// layout, then updated after every frame in which it changed. Pinch
-  /// zoom does not change it.
+  /// zoom does not change it. Lazy slivers hold the last exact size while
+  /// a new plan still has unmeasured chunks.
   ValueListenable<Size> get contentSize => _contentSize;
 
   // --- Images ---

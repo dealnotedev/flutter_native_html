@@ -145,6 +145,21 @@ class QuoteFoldHost {
     return null;
   }
 
+  /// Finds the outermost closed fold that must open to show [node].
+  dom.Node? closedFoldContaining(dom.Node node) {
+    final currentController = controller();
+    dom.Node? closed;
+    for (
+      dom.Node? current = node;
+      current != null;
+      current = current.parentNode
+    ) {
+      final key = _memberKeys[current];
+      if (key != null && !currentController.isExpandedKey(key)) closed = key;
+    }
+    return closed;
+  }
+
   /// Notes that this build drew a toggle for [section], whose first node is
   /// [key] and whose top-level nodes are [members].
   void noteFold(
