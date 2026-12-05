@@ -64,37 +64,4 @@ jobs:
       - run: bash .github/scripts/run_tagged_tests.sh fuzz --no-pub --dart-define=FNH_FUZZ_SEEDS=2000
 
   parity-calibration:
-    runs-on: windows-latest
-    timeout-minutes: 30
-    continue-on-error: true
-    defaults:
-      run:
-        shell: bash
-    env:
-      PUPPETEER_SKIP_DOWNLOAD: '1'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-flutter
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '22'
-      - run: flutter pub get --no-example
-      - run: npm ci --ignore-scripts
-        working-directory: tool/email_corpus
-      - run: echo "EMAIL_CORPUS_STORE=$RUNNER_TEMP/email-corpus" >> "$GITHUB_ENV"
-      - name: Compare synthetic calibration pages
-        working-directory: tool/email_corpus
-        run: |
-          node fonts.mjs
-          node chrome_capture.mjs calibration --run ci-calibration
-          node run_flutter.mjs calibration --run ci-calibration
-          node compare.mjs --run ci-calibration --corpus calibration
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
-        with:
-          name: parity-calibration
-          path: ${{ runner.temp }}/email-corpus/runs/ci-calibration
-          retention-days: 14
-          if-no-files-found: ignore
+    uses: ./.github/workflows/parity-calibration.yml

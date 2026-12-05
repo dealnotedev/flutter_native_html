@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart' show Key;
 import 'package:flutter_native_html/flutter_native_html.dart';
 
 import '../parsing/mime_email.dart';
+import 'image_resolver.dart';
 
 final _plainDocuments =
     Expando<
@@ -14,6 +15,11 @@ final _plainDocuments =
 /// Creates renderer widgets for a parsed MIME message.
 extension MimeEmailViews on MimeEmail {
   /// Displays the selected body in a normal box view.
+  ///
+  /// The HTML view uses the message's location as its default base URI and
+  /// resolves its inline parts locally when [config] uses the stock image
+  /// resolver. Supply `imageResolver()` with a remote image policy to customize
+  /// loading while retaining the message's inline resources.
   HtmlEmailView? toHtmlEmailView({
     Key? key,
     HtmlRenderConfig config = const HtmlRenderConfig(),
@@ -42,7 +48,7 @@ extension MimeEmailViews on MimeEmail {
     return HtmlEmailView(
       key: key,
       html: source,
-      config: config,
+      config: _htmlConfig(config),
       controller: controller,
       quotedTextController: quotedTextController,
       zoomController: zoomController,
@@ -50,7 +56,7 @@ extension MimeEmailViews on MimeEmail {
   }
 
   /// Displays the selected body in a sliver, reusing prepared plain text
-  /// between builds.
+  /// between builds. Uses the same MIME defaults as [toHtmlEmailView].
   SliverHtmlEmail? toSliverHtmlEmail({
     Key? key,
     HtmlRenderConfig config = const HtmlRenderConfig(),
@@ -116,12 +122,24 @@ extension MimeEmailViews on MimeEmail {
     return SliverHtmlEmail(
       key: key,
       html: source,
-      config: config,
+      config: _htmlConfig(config),
       controller: controller,
       quotedTextController: quotedTextController,
       zoomController: zoomController,
       keepAlive: keepAlive,
       estimatedExtent: estimatedExtent,
     );
+  }
+
+  HtmlRenderConfig _htmlConfig(HtmlRenderConfig config) {
+    final baseUri = config.baseUri ?? htmlLocation;
+    final resolver =
+        inlineParts.isNotEmpty &&
+            identical(config.imageResolver, const DefaultHtmlImageResolver())
+        ? imageResolver(baseUri: baseUri)
+        : null;
+    return baseUri == config.baseUri && resolver == null
+        ? config
+        : config.copyWith(baseUri: baseUri, imageResolver: resolver);
   }
 }

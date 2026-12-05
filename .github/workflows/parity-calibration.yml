@@ -1,0 +1,76 @@
+name: Synthetic email parity
+
+on:
+  workflow_call:
+    inputs:
+      require-structure:
+        description: Fail on missing content and invalid captures for the checked-in fixtures.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    continue-on-error: ${{ !inputs.require-structure }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      PUPPETEER_SKIP_DOWNLOAD: '1'
+      WIDTHS: '375,680'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-flutter
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - run: flutter pub get --no-example
+      - run: flutter pub get
+        working-directory: example
+      - run: npm ci --ignore-scripts
+        working-directory: tool/email_corpus
+      - run: echo "EMAIL_CORPUS_STORE=$RUNNER_TEMP/email-corpus" >> "$GITHUB_ENV"
+      - name: Compare synthetic calibration pages
+        working-directory: tool/email_corpus
+        env:
+          REQUIRE_STRUCTURE: ${{ inputs.require-structure }}
+        run: |
+          args=()
+          if [[ "$REQUIRE_STRUCTURE" == true ]]; then
+            args+=(--require-structure calibration/required.json)
+          fi
+          node fonts.mjs
+          node seed_calibration_assets.mjs
+          node chrome_capture.mjs calibration --run ci-calibration --concurrency 1
+          node run_flutter.mjs calibration --run ci-calibration --shards 2
+          node compare.mjs --run ci-calibration --corpus calibration "${args[@]}"
+      - name: Compare MIME and forwarded messages
+        if: ${{ !cancelled() }}
+        working-directory: tool/email_corpus
+        env:
+          REQUIRE_STRUCTURE: ${{ inputs.require-structure }}
+          WIDTHS: '390,1280'
+        run: |
+          manifest=mime_fixtures/manifest.jsonl
+          args=()
+          if [[ "$REQUIRE_STRUCTURE" == true ]]; then
+            args+=(--require-structure "$manifest")
+          fi
+          node chrome_capture.mjs "$manifest" --run ci-mime --concurrency 1
+          node run_flutter.mjs "$manifest" --run ci-mime --shards 2
+          node compare.mjs --run ci-mime --corpus "$manifest" "${args[@]}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: parity-calibration
+          path: |
+            ${{ runner.temp }}/email-corpus/runs/ci-calibration
+            ${{ runner.temp }}/email-corpus/runs/ci-mime
+          retention-days: 14
+          if-no-files-found: ignore

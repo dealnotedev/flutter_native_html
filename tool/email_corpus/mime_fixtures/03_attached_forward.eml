@@ -1,0 +1,44 @@
+From: Workshop Desk <workshop@example.test>
+To: Sample Reader <reader@example.test>
+Date: Mon, 3 Mar 2025 10:00:00 +0000
+Message-ID: <03_attached_forward@example.test>
+Subject: Fwd: Catalog draft
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="catalog-forward-attachment"
+
+--catalog-forward-attachment
+Content-Type: text/html; charset=UTF-8
+
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"></head>
+<body>
+<section style="font-family:Arial,sans-serif;font-size:14px;line-height:20px;color:#202124">
+  <p>The original draft is attached for review.</p>
+  <p>Please use the current catalog at the welcome desk.</p>
+</section>
+</body>
+</html>
+--catalog-forward-attachment
+Content-Type: message/rfc822; name="earlier-catalog.eml"
+Content-Disposition: attachment; filename="earlier-catalog.eml"
+
+From: Workshop Desk <workshop@example.test>
+To: Sample Reader <reader@example.test>
+Date: Mon, 3 Mar 2025 10:00:00 +0000
+Message-ID: <attached-catalog-original@example.test>
+Subject: Catalog draft
+MIME-Version: 1.0
+Content-Type: text/html; charset=UTF-8
+
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"></head>
+<body>
+<section style="font-family:Arial,sans-serif;font-size:14px;line-height:20px;color:#202124">
+  <p>Archive draft text belongs to the attached message.</p>
+</section>
+</body>
+</html>
+
+--catalog-forward-attachment--

@@ -1,12 +1,10 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/cupertino.dart'
     show
         CupertinoAdaptiveTextSelectionToolbar,
         CupertinoLocalizations,
-        CupertinoTheme,
         cupertinoTextSelectionHandleControls;
 import 'package:flutter/foundation.dart' show internal;
 import 'package:flutter/gestures.dart';
@@ -21,45 +19,27 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
-import '../accessibility/contrast_floor.dart';
 import '../accessibility/document_accessibility.dart';
-import '../accessibility/image_animation.dart';
-import '../config/html_accessibility_config.dart';
-import '../config/html_email_localizations.dart';
-import '../analysis/email_color_policy.dart';
 import '../analysis/html_document_insets.dart';
-import '../analysis/html_plain_text.dart'
-    show extractHtmlPlainText, plainTextOfHtmlSource;
+import '../analysis/html_plain_text.dart' show extractHtmlPlainText;
 import '../analysis/html_render_report.dart';
 import '../analysis/media_breakpoints.dart';
-import '../config/html_color_transform.dart';
-import '../config/html_image_info.dart';
 import '../config/html_image_report.dart';
 import '../config/html_render_config.dart';
-import '../config/html_svg.dart';
-import '../css/css_selector.dart';
-import '../css/css_stylesheet.dart';
-import '../css/email_color_transform.dart';
-import '../css/html_style.dart';
-import '../css/css_user_styles.dart';
 import '../css/style_resolver.dart';
-import '../fonts/html_font_session.dart';
 import '../images/image_view_scope.dart';
 import '../images/image_visibility.dart';
 import '../parsing/html_email_parser.dart';
-import '../parsing/utf16.dart';
 import '../plain_text/html_plain_text.dart';
 import '../preparation/prepare_html_email.dart';
-import '../rendering/fragment_targets.dart';
-import '../rendering/html_link_info.dart';
 import '../rendering/builder/fragment_registry.dart';
 import '../rendering/builder/render_diagnostics.dart';
-import '../rendering/link_gestures.dart' show HtmlFragmentLinkCallbacks;
-import '../rendering/html_tree_builder.dart';
+import '../rendering/fragment_targets.dart';
 import '../rendering/layout/block_overflow_scroll.dart'
     show htmlBlockScrollersUpgrading;
 import '../rendering/layout/inline_selection.dart';
 import '../rendering/layout/layout_nesting.dart';
+import 'controller/capture.dart';
 import 'controller/find_document.dart';
 import 'controller/content_size.dart';
 import 'controller/find_highlight.dart';
@@ -69,13 +49,12 @@ import 'controller/reveal.dart';
 import 'desktop/selection_autoscroll.dart';
 import 'desktop/text_cursor_region.dart';
 import 'fallback_horizontal_padding.dart';
-import 'fit_to_width.dart';
+import 'html_document_engine.dart';
 import 'html_email_controller.dart';
 import 'html_email_source.dart';
 import 'html_email_zoom.dart';
 import 'html_ink_overflow.dart';
 import 'html_quoted_text_controller.dart';
-import 'plain_text_fallback.dart';
 import 'quote_fold_scope.dart';
 
 /// A native (no-WebView) widget that renders an HTML email body.
@@ -342,18 +321,6 @@ class HtmlEmailView extends StatefulWidget {
   State<HtmlEmailView> createState() => _HtmlEmailViewState();
 }
 
-/// Everything a message build reads from the widget and its ancestors.
-/// Any change starts a new build generation.
-typedef _ViewInputs = ({
-  ParsedEmail document,
-  HtmlRenderConfig config,
-  Brightness? brightness,
-  String? fontFamily,
-  TextScaler? textScaler,
-  bool highContrast,
-  Locale? linkDetectionLocale,
-});
-
 /// A built message and what it was built for.
 class _BuiltDocument {
   _BuiltDocument({
@@ -377,76 +344,22 @@ class _BuiltDocument {
   final bool widthDependent;
 }
 
-/// The reason a message cannot be rendered at all.
-sealed class _Failure {
-  const _Failure();
-}
-
-class _LimitFailure extends _Failure {
-  _LimitFailure(this.exception, this.source, this.maxCharacters);
-  final HtmlContentLimitException exception;
-
-  /// The rejected HTML and the most characters its plain text is taken
-  /// from (computed only when the default notice shows it).
-  final String source;
-  final int maxCharacters;
-  late final String plainText = plainTextOfHtmlSource(
-    source,
-    maxCharacters: maxCharacters,
-  );
-}
-
-/// A plain-text body over a parse limit: its plain text is the text itself
-/// (at most the character limit of it).
-class _PlainTextLimitFailure extends _LimitFailure {
-  _PlainTextLimitFailure(super.exception, super.source, super.maxCharacters);
-
-  @override
-  String get plainText => htmlWellFormed(htmlSafePrefix(source, maxCharacters));
-}
-
-class _ErrorFailure extends _Failure {
-  const _ErrorFailure(this.error, this.plainText);
-  final Object error;
-  final String plainText;
-}
-
 class _HtmlEmailViewState extends State<HtmlEmailView>
+    with WidgetsBindingObserver
     implements HtmlEmailControllerClient {
-  ParsedEmail? _parsed;
-  String? _parsedSource;
-  _Failure? _parseFailure;
+  ParsedEmail? _parsedPlainText;
+  HtmlDocumentFailure? _parseFailure;
 
-  _ViewInputs? _inputs;
-  int _generation = 0;
+  late final _engine = HtmlDocumentEngine(
+    config: () => widget.config,
+    mounted: () => mounted,
+    onFontsChanged: () => setState(() => _estimator = null),
+  );
+
+  HtmlDocumentInputs? get _inputs => _engine.inputs;
+  int get _generation => _engine.generation;
+  ValueNotifier<Color?> get _canvasColor => _engine.canvasColor;
   _BuiltDocument? _document;
-
-  /// The host's media features, without the layout width.
-  CssMediaEnvironment? _media;
-
-  /// The only state kept from a build: the link recognizers it created.
-  List<GestureRecognizer> _recognizers = const [];
-
-  final _canvasColor = ValueNotifier<Color?>(null);
-
-  /// The colour decision last reported to `HtmlRenderConfig.onColorDecision`.
-  HtmlEmailColorDecision? _colorDecision;
-
-  /// Reports [decision] after the current frame (the view decides during
-  /// layout) when it differs from the last one.
-  void _reportColorDecision(HtmlEmailColorDecision decision) {
-    if (decision == _colorDecision) return;
-    _colorDecision = decision;
-    if (widget.config.onColorDecision == null) return;
-    SchedulerBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _colorDecision != decision) return;
-      try {
-        widget.config.onColorDecision?.call(decision);
-      } catch (error, stack) {
-        _report(error, stack);
-      }
-    });
-  }
 
   HtmlInsetsEstimator? _estimator;
 
@@ -471,18 +384,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
 
   // --- Images ---
 
-  /// The view's images: the fetches it retains (cancelled on dispose), its
-  /// image report, its failed images and their visibility.
-  late final _images = HtmlImageViewScope(
-    onReportChanged: _scheduleImageReport,
-  );
-
-  /// Releases offscreen images on memory pressure.
-  late final _memoryObserver = _ImageMemoryObserver(_images);
-
-  /// The image report last given to `HtmlRenderConfig.onImageReport`.
-  HtmlImageReport? _imageReport;
-  bool _imageReportScheduled = false;
+  HtmlImageViewScope get _images => _engine.images;
 
   /// The view's current image report (also delivered through
   /// `HtmlRenderConfig.onImageReport`).
@@ -494,27 +396,6 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
   @internal
   @override
   int retryFailedImages() => _images.retryFailedImages();
-
-  /// Reports the image report after the current frame when it changed: at
-  /// most once per frame, never equal to the last one reported.
-  void _scheduleImageReport() {
-    if (_imageReportScheduled || widget.config.onImageReport == null) return;
-    _imageReportScheduled = true;
-    SchedulerBinding.instance
-      ..addPostFrameCallback((_) {
-        _imageReportScheduled = false;
-        if (!mounted) return;
-        final report = _images.recorder.report;
-        if (report == _imageReport) return;
-        _imageReport = report;
-        try {
-          widget.config.onImageReport?.call(report);
-        } catch (error, stack) {
-          _report(error, stack);
-        }
-      })
-      ..ensureVisualUpdate();
-  }
 
   HtmlZoomController? _ownZoom;
 
@@ -560,7 +441,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
     setState(_invalidate);
   }
 
-  /// The plain-text conversion [_parsed] was made with.
+  /// The plain-text conversion [_parsedPlainText] was made with.
   ({
     String text,
     HtmlPlainTextFormat format,
@@ -583,17 +464,16 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
       maxCharacters: config.maxHtmlCharacters,
       maxDomNodes: config.maxDomNodes,
     );
-    if ((_parsed != null || _parseFailure != null) && _plainTextKey == key) {
-      return _parsed;
+    if ((_parsedPlainText != null || _parseFailure != null) &&
+        _plainTextKey == key) {
+      return _parsedPlainText;
     }
     _plainTextKey = key;
-    _parsed = null;
+    _parsedPlainText = null;
     _parseFailure = null;
-    // The HTML cache never holds a plain-text document.
-    _parsedSource = null;
     final watch = _reports == null ? null : (Stopwatch()..start());
     try {
-      _parsed = parsePlainTextEmail(
+      _parsedPlainText = parsePlainTextEmail(
         text,
         format: key.format,
         delSp: key.delSp,
@@ -602,7 +482,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
         maxDomNodes: key.maxDomNodes,
       );
     } on HtmlContentLimitException catch (exception, stack) {
-      _parseFailure = _PlainTextLimitFailure(
+      _parseFailure = HtmlDocumentLimitFailure.plainText(
         exception,
         text,
         config.maxHtmlCharacters,
@@ -610,10 +490,10 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
       _report(exception, stack, flutterError: false);
     } catch (error, stack) {
       _report(error, stack);
-      _parseFailure = _ErrorFailure(error, text);
+      _parseFailure = HtmlDocumentErrorFailure(error, text);
     }
     if (watch != null) _reports?.parseTime = watch.elapsed;
-    return _parsed;
+    return _parsedPlainText;
   }
 
   /// Whether [oldWidget] showed another plain-text message.
@@ -626,10 +506,14 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(_memoryObserver);
-    _fragmentNavigator = _ViewFragmentNavigator(this);
+    WidgetsBinding.instance.addObserver(this);
+    _engine.fragmentNavigator = _ViewFragmentNavigator(this);
+    _engine.quoteFoldHost = _quotes;
     _attachController(widget.controller);
   }
+
+  @override
+  void didHaveMemoryPressure() => _images.didHaveMemoryPressure();
 
   /// Whether the widget shows another message than [oldWidget] did: new
   /// HTML, a new `text/plain` body (text, format, delSp or style), or
@@ -661,7 +545,8 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
     }
     final newMessage = _isNewMessage(oldWidget);
     if (newMessage) {
-      _fonts.reset();
+      _engine.newMessage();
+      _parseFailure = null;
       // Per-message controller state: the find, the consent, the targets.
       widget.controller?.handleNewMessage();
       _newMessageForController();
@@ -676,25 +561,21 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
         oldWidget.config.maxDomDepth != widget.config.maxDomDepth ||
         oldWidget.config.maxDataUriCharacters !=
             widget.config.maxDataUriCharacters) {
-      _parsed = null; // re-parse on next build
+      _engine.forgetParse();
       _parseFailure = null;
     }
     // A plain-text message is parsed again.
     if (_plainTextChanged(oldWidget)) {
-      _parsed = null;
+      _parsedPlainText = null;
       _parseFailure = null;
       _plainTextKey = null;
     }
     if (newMessage) {
-      // A new message starts unzoomed (a host controller is the host's
-      // call), and its colour decision is reported even when it equals the
-      // last.
+      // A new message starts unzoomed (a host controller is the host's call).
       _ownZoom?.reset();
       (widget.zoomController ?? widget.controller?.zoom)
           ?.interruptViewportAnimation();
-      _colorDecision = null;
       _reports?.newMessage();
-      _imageReport = null;
       // It starts with its sections folded (a host controller is the
       // host's call).
       _ownQuotes?.reset();
@@ -725,18 +606,15 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
 
   @override
   void dispose() {
-    _fonts.reset();
     widget.controller?.detach(this);
     _consent.dispose();
     _source?.dispose();
     _reports?.dispose();
-    WidgetsBinding.instance.removeObserver(_memoryObserver);
+    WidgetsBinding.instance.removeObserver(this);
     if (_zoomListened) {
       _zoomController.removeListener(_images.visibility.schedule);
     }
-    _images.dispose();
-    _disposeRecognizers();
-    _canvasColor.dispose();
+    _engine.dispose();
     _ownZoom?.dispose();
     _quotes.dispose();
     _ownQuotes?.dispose();
@@ -744,152 +622,24 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
     super.dispose();
   }
 
-  void _disposeRecognizers() {
-    for (final recognizer in _recognizers) {
-      recognizer.dispose();
-    }
-    _recognizers = const [];
-  }
-
-  // --- Errors ---
-
-  void _report(Object error, StackTrace stack, {bool flutterError = true}) {
-    if (flutterError) {
-      FlutterError.reportError(
-        FlutterErrorDetails(
-          exception: error,
-          stack: stack,
-          library: 'flutter_native_html',
-          context: ErrorDescription('while rendering an HTML email'),
-        ),
-      );
-    }
-    final onError = widget.config.onError;
-    if (onError == null) return;
-    try {
-      onError(error, stack);
-    } catch (callbackError, callbackStack) {
-      FlutterError.reportError(
-        FlutterErrorDetails(
-          exception: callbackError,
-          stack: callbackStack,
-          library: 'flutter_native_html',
-          context: ErrorDescription('in HtmlRenderConfig.onError'),
-        ),
-      );
-    }
-  }
-
-  Widget _failureWidget(BuildContext context, _Failure failure) {
-    final config = widget.config;
-    switch (failure) {
-      case _LimitFailure(:final exception):
-        final builder = config.contentLimitBuilder;
-        if (builder != null) {
-          try {
-            return builder(context, exception);
-          } catch (error, stack) {
-            _report(error, stack);
-          }
-        }
-        final notice = Semantics(
-          liveRegion: true,
-          child: Builder(
-            builder: (context) => Text(
-              config.contentLimitMessage ==
-                      HtmlRenderConfig.defaultContentLimitMessage
-                  ? HtmlEmailLocalizations.of(context).contentTooLarge
-                  : config.contentLimitMessage,
-            ),
-          ),
-        );
-        // The bounded plain text, like the error fallback's, so the reader
-        // still gets the message's words.
-        final plainText = failure.plainText;
-        if (plainText.isEmpty) return notice;
-        return _withSelection(
-          context,
-          config.effectiveSelection,
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              notice,
-              const SizedBox(height: 12),
-              HtmlPlainTextFallback(plainText),
-            ],
-          ),
-        );
-      case _ErrorFailure(:final error, plainText: final rawText):
-        final plainText = htmlWellFormed(rawText);
-        final builder = config.errorBuilder;
-        if (builder != null) {
-          try {
-            return builder(context, error, plainText);
-          } catch (builderError, stack) {
-            _report(builderError, stack);
-          }
-        }
-        return HtmlPlainTextFallback(plainText);
-    }
-  }
-
-  // --- Parsing ---
+  void _report(Object error, StackTrace stack, {bool flutterError = true}) =>
+      _engine.report_(error, stack, flutterError: flutterError);
 
   ParsedEmail? _ensureParsed() {
     if (_sourceActive) return _sourceDocument();
     final plainText = widget.plainText;
     if (plainText != null) return _ensurePlainText(plainText);
-    final prepared = widget.document;
-    if (prepared != null) {
+    if (widget.document case final document?) {
       _parseFailure = null;
-      return prepared;
+      return document;
     }
-    if ((_parsed != null || _parseFailure != null) &&
-        _parsedSource == widget.html) {
-      return _parsed;
-    }
-    final config = widget.config;
-    _parsed = null;
-    _parseFailure = null;
-    _parsedSource = widget.html;
-    // Inline data: images have their own allowance; the parser applies the
-    // exact split once it has scanned the markup.
-    final length = widget.html.length;
-    if (length > config.maxHtmlCharacters + config.maxDataUriCharacters) {
-      final exception = HtmlContentLimitException(
-        HtmlContentLimit.htmlCharacters,
-        observed: length - config.maxDataUriCharacters,
-        allowed: config.maxHtmlCharacters,
-      );
-      _parseFailure = _LimitFailure(
-        exception,
-        widget.html,
-        config.maxHtmlCharacters,
-      );
-      // A rejection is expected input, not a bug: onError only.
-      _report(exception, StackTrace.current, flutterError: false);
-      return null;
-    }
-    final watch = _reports == null ? null : (Stopwatch()..start());
-    try {
-      _parsed = HtmlEmailParser.fromConfig(config).parse(widget.html);
-    } on HtmlContentLimitException catch (exception, stack) {
-      _parseFailure = _LimitFailure(
-        exception,
-        widget.html,
-        config.maxHtmlCharacters,
-      );
-      _report(exception, stack, flutterError: false);
-    } catch (error, stack) {
-      _report(error, stack);
-      _parseFailure = _ErrorFailure(
-        error,
-        _plainTextOfSource(widget.html, config.maxHtmlCharacters),
-      );
-    }
+    final watch = _reports != null && !_engine.hasParsed(widget.html)
+        ? (Stopwatch()..start())
+        : null;
+    final parsed = _engine.parse(widget.html);
+    _parseFailure = _engine.parseFailure;
     if (watch != null) _reports?.parseTime = watch.elapsed;
-    return _parsed;
+    return parsed;
   }
 
   // --- Prepared, future and background sources ---
@@ -902,7 +652,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
   bool _sourceActive = false;
 
   /// The failure of [_source]'s message, made once per error.
-  (Object, _Failure)? _sourceFailure;
+  (Object, HtmlDocumentFailure)? _sourceFailure;
 
   void _sourceChanged() {
     if (mounted) setState(() {});
@@ -929,8 +679,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
     final background =
         ownHtml &&
         preparesInBackground(widget.html, config) &&
-        !((_parsed != null || _parseFailure != null) &&
-            _parsedSource == widget.html);
+        !_engine.hasParsed(widget.html);
     if (widget.prepared == null && widget.future == null && !background) {
       _source?.clear();
       _sourceActive = false;
@@ -988,113 +737,18 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
     }
     final config = widget.config;
     final failure = switch (error) {
-      HtmlContentLimitException() => _LimitFailure(
+      HtmlContentLimitException() => HtmlDocumentLimitFailure(
         error,
         widget.prepared == null && widget.future == null ? widget.html : '',
         config.maxHtmlCharacters,
       ),
-      HtmlPreparationException(:final error, :final plainText) => _ErrorFailure(
-        error,
-        plainText,
-      ),
-      _ => _ErrorFailure(error, ''),
+      HtmlPreparationException(:final error, :final plainText) =>
+        HtmlDocumentErrorFailure(error, plainText),
+      _ => HtmlDocumentErrorFailure(error, ''),
     };
     _sourceFailure = (error, failure);
     _parseFailure = failure;
     return null;
-  }
-
-  // --- Inputs ---
-
-  _ViewInputs _readInputs(ParsedEmail document) {
-    final config = widget.config;
-    // Aspect-specific lookups: only these values (not, say, the keyboard
-    // inset or every frame of a theme animation) can start a new build.
-    final followsHost =
-        config.colorMode == HtmlEmailColorMode.auto &&
-        config.brightness == null;
-    return (
-      document: document,
-      config: config,
-      brightness: followsHost
-          ? CupertinoTheme.maybeBrightnessOf(context) ?? Brightness.light
-          : null,
-      fontFamily:
-          config.defaultFontFamily ??
-          DefaultTextStyle.of(context).style.fontFamily,
-      textScaler: MediaQuery.maybeTextScalerOf(context),
-      linkDetectionLocale: config.linkDetector == null
-          ? null
-          : Localizations.maybeLocaleOf(context),
-      highContrast:
-          config.colorMode != HtmlEmailColorMode.original &&
-          switch (config.accessibility.highContrast) {
-            HtmlHighContrastMode.always => true,
-            HtmlHighContrastMode.never => false,
-            HtmlHighContrastMode.followPlatform =>
-              config.mediaFeatures?.prefersHighContrast ??
-                  MediaQuery.maybeHighContrastOf(context) ??
-                  false,
-          },
-    );
-  }
-
-  /// Whether [a] and [b] build the same message. Media feature overrides
-  /// are left out: they start a new build only when they change a media
-  /// query result (see [build]).
-  static bool _sameInputs(_ViewInputs a, _ViewInputs? b) {
-    if (b == null) return false;
-    if (a == b) return true;
-    if (a.config.mediaFeatures == b.config.mediaFeatures) return false;
-    _ViewInputs withoutOverrides(_ViewInputs inputs) => (
-      document: inputs.document,
-      config: inputs.config.copyWith(clearMediaFeatures: true),
-      brightness: inputs.brightness,
-      fontFamily: inputs.fontFamily,
-      textScaler: inputs.textScaler,
-      highContrast: inputs.highContrast,
-      linkDetectionLocale: inputs.linkDetectionLocale,
-    );
-    return withoutOverrides(a) == withoutOverrides(b);
-  }
-
-  /// The host's media features that the message's `@media` queries read,
-  /// with [HtmlRenderConfig.mediaFeatures] applied. Only those aspects of
-  /// [MediaQuery] are looked up, so other changes never rebuild the view.
-  CssMediaEnvironment _readMedia(_ViewInputs inputs) {
-    final overrides = widget.config.mediaFeatures;
-    final breakpoints = _breakpoints(inputs);
-    bool reads(int bits) => breakpoints.dependsOn(bits);
-    return CssMediaEnvironment.resolve(
-      width: 0,
-      // The height drives height media features and the viewport-height
-      // units (`vh`); it is read (and the view rebuilt when it changes) only
-      // when the message uses one of them.
-      height:
-          overrides?.viewportHeight == null &&
-              (reads(
-                    CssMediaDependency.height | CssMediaDependency.deviceHeight,
-                  ) ||
-                  inputs.document.usesViewportHeightUnits)
-          ? MediaQuery.maybeSizeOf(context)?.height
-          : null,
-      devicePixelRatio:
-          overrides?.devicePixelRatio == null &&
-              reads(CssMediaDependency.resolution)
-          ? MediaQuery.maybeDevicePixelRatioOf(context)
-          : null,
-      disableAnimations:
-          overrides?.prefersReducedMotion == null &&
-              reads(CssMediaDependency.reducedMotion)
-          ? MediaQuery.maybeDisableAnimationsOf(context)
-          : null,
-      highContrast:
-          overrides?.prefersHighContrast == null &&
-              reads(CssMediaDependency.contrast)
-          ? MediaQuery.maybeHighContrastOf(context)
-          : null,
-      overrides: overrides,
-    );
   }
 
   // --- Build ---
@@ -1122,11 +776,11 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
       if (reports != null) {
         final diagnostics = reports.startBuild();
         switch (failure!) {
-          case _LimitFailure(:final exception):
+          case HtmlDocumentLimitFailure(:final exception):
             diagnostics
               ..outcome = HtmlRenderOutcome.rejected
               ..limitException = exception;
-          case _ErrorFailure(:final error):
+          case HtmlDocumentErrorFailure(:final error):
             diagnostics
               ..outcome = HtmlRenderOutcome.failed
               ..error = error;
@@ -1135,48 +789,39 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
       }
       // The fallback reports its own size (the content size).
       return HtmlContentSizeReporter(
-        onLayout: _noteContentSize,
+        onLayout: _messageLaidOut,
         child: Directionality(
           textDirection: widget.config.effectiveDocumentDirection,
           child: HtmlDocumentAccessibility(
             config: widget.config,
-            child: _failureWidget(context, failure!),
+            child: _engine.failureWidget(
+              context,
+              failure!,
+              withSelection: (child) => _withSelection(
+                context,
+                widget.config.effectiveSelection,
+                child,
+              ),
+            ),
           ),
         ),
       );
     }
-    _images.animationsPaused = htmlImageAnimationsPaused(
+    final previousMedia = _engine.media;
+    final previousGeneration = _generation;
+    final cached = _document;
+    final inputs = _engine.update(
       context,
-      widget.config.accessibility.imageAnimation,
-      widget.config.mediaFeatures?.prefersReducedMotion,
+      document,
+      builtWidth: cached?.width,
+      builtMedia: cached?.media,
     );
-    final inputs = _readInputs(document);
-    if (!_sameInputs(inputs, _inputs)) _invalidate();
-    _inputs = inputs;
-    final media = _readMedia(inputs);
-    final previous = _media;
-    if (media != previous) {
-      _media = media;
+    final media = _engine.media!;
+    if (previousGeneration != _generation || media != previousMedia) {
       _estimator = null;
-      // Rebuild only when a media query result changes at the built width,
-      // or the height `vh` units resolve against does.
-      final cached = _document;
-      if (cached != null &&
-          cached.generation == _generation &&
-          (!cached.width.isFinite ||
-              _breakpoints(
-                    inputs,
-                  ).signature(media.copyWith(width: cached.width)) !=
-                  cached.media ||
-              (document.usesViewportHeightUnits &&
-                  media.height != previous?.height))) {
-        _invalidate();
-      }
     }
     final config = inputs.config;
-    _images.loading = config.imageLoading;
-
-    Widget body = _HostBuilders(
+    Widget body = HtmlDocumentHostBuilders(
       config: config,
       child: HtmlImageRoot(
         scope: _images,
@@ -1263,7 +908,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
   }
 
   void _invalidate() {
-    _generation++;
+    _engine.invalidate();
     _estimator = null;
   }
 
@@ -1356,307 +1001,9 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
     buttonItems: state.contextMenuButtonItems,
   );
 
-  // --- Callbacks read at event time ---
-
-  /// The config handed to the tree builder: its callbacks forward to the
-  /// current widget's, so a host closure recreated on every build takes
-  /// effect without rebuilding the message.
-  ///
-  /// Each forwarder is installed only when the host's callback is set:
-  /// whether a callback exists decides what is built (recognizers, hover
-  /// regions, tap targets), and [HtmlRenderConfig] equality compares
-  /// callbacks by presence, so a change in presence rebuilds the message.
-  HtmlRenderConfig _builderConfig(HtmlRenderConfig config) {
-    final links = config.links;
-    // Every activation (tap, click, screen reader tap) goes through
-    // [_activateLink], which calls the host's `onActivate`, `onTap` or
-    // deprecated `onLinkTap` and runs the in-message default action.
-    final activates =
-        links?.onTap != null ||
-        links?.onActivate != null ||
-        // ignore: deprecated_member_use_from_same_package
-        config.onLinkTap != null;
-    // Without a host tap handler, links into the message still scroll
-    // there: only they get a tap target.
-    final followsFragments =
-        !activates && config.followFragmentLinks && _hasInMessageLinks(config);
-    if (followsFragments) {
-      return _builderConfigWithFragments(config);
-    }
-    return config.copyWith(
-      links: links == null && !activates
-          ? null
-          : HtmlLinkCallbacks(
-              onTap: links?.onTap == null ? null : _linkCallbackTap,
-              onLongPress: links?.onLongPress == null
-                  ? null
-                  : _linkCallbackLongPress,
-              onSecondaryTap: links?.onSecondaryTap == null
-                  ? null
-                  : _linkCallbackSecondaryTap,
-              onHover: links?.onHover == null ? null : _linkCallbackHover,
-              onActivate: activates ? _activateLink : null,
-            ),
-      clearLinks: links == null && !activates,
-      // ignore: deprecated_member_use_from_same_package
-      onLinkTap: config.onLinkTap == null ? null : _linkTap,
-      onImageInfoTap: config.onImageInfoTap == null ? null : _imageInfoTap,
-      // ignore: deprecated_member_use_from_same_package
-      onImageTap: config.onImageTap == null ? null : _imageTap,
-      onImageLongPress: config.onImageLongPress == null
-          ? null
-          : _imageLongPress,
-      onImageSecondaryTap: config.onImageSecondaryTap == null
-          ? null
-          : _imageSecondaryTap,
-      onImageError: config.onImageError == null ? null : _imageErrorCallback,
-      imageLoadingBuilder: config.imageLoadingBuilder == null
-          ? null
-          : _imageLoading,
-      svgBuilder: config.svgBuilder == null ? null : _svg,
-      blockedImageInfoBuilder: config.blockedImageInfoBuilder == null
-          ? null
-          : _blockedImageInfo,
-      // ignore: deprecated_member_use_from_same_package
-      blockedImageBuilder: config.blockedImageBuilder == null
-          ? null
-          : _blockedImage,
-      imageErrorBuilder: config.imageErrorBuilder == null ? null : _imageError,
-    );
-  }
-
-  void _linkCallbackTap(HtmlLinkInfo link) =>
-      widget.config.links?.onTap?.call(link);
-
-  void _linkCallbackLongPress(HtmlLinkInfo link) =>
-      widget.config.links?.onLongPress?.call(link);
-
-  void _linkCallbackSecondaryTap(HtmlLinkInfo link) =>
-      widget.config.links?.onSecondaryTap?.call(link);
-
-  void _linkCallbackHover(HtmlLinkInfo? link) =>
-      widget.config.links?.onHover?.call(link);
-
-  /// Scrolls the view to a fragment of the message; null while the view
-  /// cannot scroll itself (the controller installs one). Links into the
-  /// message use it as their default action.
-  HtmlFragmentNavigator? _fragmentNavigator;
-
-  HtmlFragmentNavigator? get _navigator =>
-      HtmlFragmentNavigator.debugOverride ?? _fragmentNavigator;
-
-  /// Whether [link] points into the message at a target the view can
-  /// scroll to now.
-  bool _navigatesInMessage(HtmlLinkInfo link) {
-    final fragment = link.fragment;
-    if (fragment == null || !link.hasFragmentTarget) return false;
-    final navigator = _navigator;
-    return navigator != null && navigator.canNavigateTo(fragment);
-  }
-
-  /// The single routing of link activations (taps, clicks and screen
-  /// reader taps on anchors, auto-detected links, button cells and the
-  /// links of custom handlers), read at event time.
-  ///
-  /// With the host's `onActivate`, it is called and `onTap` is not; a false
-  /// result (now or later) runs the link's in-message default action. An
-  /// exception or a failed future is reported and counts as handled; a
-  /// result after the view is disposed does nothing. Without it, a link
-  /// into the message the view can scroll to is scrolled to, and every
-  /// other link goes to `onTap` or the deprecated `onLinkTap`.
-  bool _activateLink(HtmlLinkInfo link) {
-    final config = widget.config;
-    final activate = config.links?.onActivate;
-    if (activate != null) {
-      FutureOr<bool> result;
-      try {
-        result = activate(link);
-      } catch (error, stack) {
-        _report(error, stack);
-        return true;
-      }
-      if (result is Future<bool>) {
-        result.then(
-          (handled) {
-            if (!handled && mounted) _defaultLinkAction(link);
-          },
-          onError: (Object error, StackTrace stack) {
-            if (mounted) _report(error, stack);
-          },
-        );
-      } else if (!result) {
-        _defaultLinkAction(link);
-      }
-      return true;
-    }
-    if (_navigatesInMessage(link)) {
-      _navigate(link.fragment!);
-      return true;
-    }
-    final tap = config.links?.onTap;
-    if (tap != null) {
-      tap(link);
-      return true;
-    }
-    // ignore: deprecated_member_use_from_same_package
-    final legacy = config.onLinkTap;
-    // The legacy callback receives a string hosts pass to Uri.parse.
-    if (legacy != null && Uri.tryParse(link.url) != null) {
-      legacy(link.url, link.attributes);
-    }
-    return true;
-  }
-
-  /// The in-message default action of [link]: scroll to its fragment when
-  /// it points into the message. The view never opens URLs.
-  void _defaultLinkAction(HtmlLinkInfo link) {
-    if (_navigatesInMessage(link)) _navigate(link.fragment!);
-  }
-
-  void _navigate(String fragment) {
-    final navigator = _navigator;
-    if (navigator == null) return;
-    navigator
-        .navigateTo(fragment)
-        .then<void>(
-          (_) {},
-          onError: (Object error, StackTrace stack) {
-            _report(error, stack);
-          },
-        );
-  }
-
-  void _linkTap(String url, Map<String, String> attributes) =>
-      // ignore: deprecated_member_use_from_same_package
-      widget.config.onLinkTap?.call(url, attributes);
-
-  void _imageInfoTap(HtmlImageInfo info) =>
-      widget.config.onImageInfoTap?.call(info);
-
-  void _imageTap(String src, Map<String, String> attributes) =>
-      // ignore: deprecated_member_use_from_same_package
-      widget.config.onImageTap?.call(src, attributes);
-
-  void _imageLongPress(HtmlImageInfo info) =>
-      widget.config.onImageLongPress?.call(info);
-
-  void _imageSecondaryTap(HtmlImageInfo info) =>
-      widget.config.onImageSecondaryTap?.call(info);
-
-  void _imageErrorCallback(HtmlImageInfo info, Object error) =>
-      widget.config.onImageError?.call(info, error);
-
-  /// Calls the host's current [HtmlRenderConfig.imageLoadingBuilder]
-  /// inside the loading image's build: a new closure rebuilds only the
-  /// images still loading.
-  Widget _imageLoading(
-    BuildContext context,
-    HtmlImageInfo info,
-    ImageChunkEvent? progress,
-  ) {
-    final builder = _HostBuilders.of(
-      context,
-      _HostBuilder.imageLoading,
-    )?.imageLoadingBuilder;
-    if (builder == null) return const SizedBox.shrink();
-    try {
-      return builder(context, info, progress);
-    } catch (error, stack) {
-      _report(error, stack);
-      return const SizedBox.shrink();
-    }
-  }
-
-  /// Calls the host's current [HtmlRenderConfig.svgBuilder] inside the SVG
-  /// image's build: a new closure rebuilds only the SVG images.
-  Widget? _svg(BuildContext context, HtmlSvgImage svg) {
-    final builder = _HostBuilders.of(context, _HostBuilder.svg)?.svgBuilder;
-    if (builder == null) return null;
-    try {
-      return builder(context, svg);
-    } catch (error, stack) {
-      _report(error, stack);
-      return null;
-    }
-  }
-
-  /// Invokes the host's placeholder builder inside its own [Builder], so its
-  /// inherited lookups (for example `MediaQuery.of`) rebuild only the
-  /// placeholder. The builder is read from [_HostBuilders], so a new closure
-  /// rebuilds the placeholders (and only them) although the equal config
-  /// keeps the message.
-  Widget _blockedImageInfo(BuildContext _, HtmlImageInfo info) => Builder(
-    builder: (context) {
-      final builder = _HostBuilders.of(
-        context,
-        _HostBuilder.blockedImageInfo,
-      )?.blockedImageInfoBuilder;
-      if (builder == null) return const SizedBox.shrink();
-      try {
-        return builder(context, info);
-      } catch (error, stack) {
-        _report(error, stack);
-        return const SizedBox.shrink();
-      }
-    },
-  );
-
-  /// Like [_blockedImageInfo], for the deprecated
-  /// [HtmlRenderConfig.blockedImageBuilder].
-  Widget _blockedImage(
-    BuildContext _,
-    String src,
-    Map<String, String> attributes,
-  ) => Builder(
-    builder: (context) {
-      // ignore: deprecated_member_use_from_same_package
-      final builder = _HostBuilders.of(
-        context,
-        _HostBuilder.blockedImage,
-      )?.blockedImageBuilder;
-      if (builder == null) return const SizedBox.shrink();
-      try {
-        return builder(context, src, attributes);
-      } catch (error, stack) {
-        _report(error, stack);
-        return const SizedBox.shrink();
-      }
-    },
-  );
-
-  /// Calls the host's current [HtmlRenderConfig.imageErrorBuilder] when an
-  /// image fails, guarding the message against a throwing builder. [context]
-  /// is the failed image's, which rebuilds when the host passes a new
-  /// closure.
-  Widget _imageError(BuildContext context, HtmlImageInfo info, Object error) {
-    final builder = _HostBuilders.of(
-      context,
-      _HostBuilder.imageError,
-    )?.imageErrorBuilder;
-    if (builder == null) return const SizedBox.shrink();
-    try {
-      return builder(context, info, error);
-    } catch (builderError, stack) {
-      _report(builderError, stack);
-      return const SizedBox.shrink();
-    }
-  }
-
-  // --- Message build (during layout) ---
-
-  late final _fonts = HtmlFontSession(
-    onChanged: () {
-      if (mounted) setState(_invalidate);
-    },
-    onError: (error, stack) => _report(error, stack, flutterError: false),
-  );
-
   Widget _layoutDocument(BuildContext layoutContext, double width) {
     final inputs = _inputs!;
-    final breakpoints = _breakpoints(inputs);
-    final media = width.isFinite
-        ? breakpoints.signature(_media!.copyWith(width: width))
-        : HtmlMediaSignature.none;
+    final media = _engine.signatureAt(width);
     final cached = _document;
     if (cached != null && cached.generation == _generation) {
       if (cached.width == width) {
@@ -1680,63 +1027,48 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
       }
     }
 
-    _disposeRecognizers();
     _document = null;
     // A new widget tree: the find index and the scrollers are rebuilt.
     _messageEpoch++;
     widget.controller?.handleRebuilt();
-    Widget built;
-    var widthDependent = true;
     final diagnostics = _reports?.startBuild();
     final watch = diagnostics == null ? null : (Stopwatch()..start());
-    try {
-      final result = _buildDocument(
-        layoutContext,
-        inputs,
-        width,
-        diagnostics: diagnostics,
-      );
-      built = result.widget;
-      widthDependent = result.widthDependent;
-    } on CssMatchLimitException catch (error, stack) {
-      // A pathological stylesheet exhausted the selector budget: render the
-      // message with its inline styles only instead of refusing it.
-      _report(error, stack, flutterError: false);
-      diagnostics?.limitException = error;
-      _disposeRecognizers();
-      try {
-        final result = _buildDocument(
-          layoutContext,
-          inputs,
-          width,
-          withoutAuthorCss: true,
-          diagnostics: diagnostics,
-        );
-        built = result.widget;
-        widthDependent = result.widthDependent;
-      } catch (error, stack) {
-        built = _buildFailure(
-          layoutContext,
-          inputs.document,
-          error,
-          stack,
-          diagnostics,
-        );
-      }
-    } catch (error, stack) {
-      built = _buildFailure(
-        layoutContext,
-        inputs.document,
-        error,
-        stack,
-        diagnostics,
-      );
+    _engine.onFitLayout = diagnostics?.fit;
+    final (widget: built, :session) = _engine.buildWhole(
+      layoutContext,
+      width,
+      imageResolver: _consent.resolver,
+      failureText: widget.plainText,
+      onBuildAttempt: () => HtmlEmailView._documentBuildCount++,
+    );
+    if (session != null) {
+      HtmlEmailView._debugLastResolverStats = session.resolver.stats;
     }
     if (diagnostics != null) {
+      final facts = inputs.document.facts;
       diagnostics
         ..build = watch!.elapsed
-        ..nodeCount = inputs.document.facts.nodeCount
-        ..unsupportedFeatures = inputs.document.facts.unsupportedFeatures;
+        ..nodeCount = facts.nodeCount
+        ..unsupportedFeatures = facts.unsupportedFeatures
+        ..limitException =
+            _engine.lastWholeSelectorLimit ??
+            session?.resolver.matchLimitReached;
+      if (session == null) {
+        diagnostics
+          ..outcome = HtmlRenderOutcome.failed
+          ..error = _engine.lastBuildError;
+      } else {
+        final tree = session.tree;
+        diagnostics
+          ..colorDecision = _engine.colorDecision
+          ..limits.addAll([
+            ...session.parsed.limits.applied,
+            if (diagnostics.limitException != null)
+              HtmlContentLimit.selectorBudget,
+            if (tree.session.boxNestingExceeded) HtmlContentLimit.boxNesting,
+            if (layoutNestingExceeded(tree)) HtmlContentLimit.layoutNesting,
+          ]);
+      }
       _reports!.finishBuild(diagnostics);
     }
     _document = _BuiltDocument(
@@ -1745,274 +1077,9 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
       width: width,
       element: layoutContext,
       media: media,
-      widthDependent: widthDependent,
+      widthDependent: session?.widthDependent ?? true,
     );
     return built;
-  }
-
-  Widget _buildFailure(
-    BuildContext context,
-    ParsedEmail document,
-    Object error,
-    StackTrace stack, [
-    RenderDiagnostics? diagnostics,
-  ]) {
-    diagnostics
-      ?..outcome = HtmlRenderOutcome.failed
-      ..error = error;
-    _disposeRecognizers();
-    _report(error, stack);
-    _canvasColor.value = null;
-    // A message that failed to render reports no images.
-    _images.beginBuild();
-    String plainText;
-    try {
-      // A plain-text message falls back to its own text.
-      plainText = widget.plainText ?? _plainTextOf(document.root);
-    } catch (_) {
-      plainText = '';
-    }
-    return _failureWidget(context, _ErrorFailure(error, plainText));
-  }
-
-  ({Widget widget, bool widthDependent}) _buildDocument(
-    BuildContext layoutContext,
-    _ViewInputs inputs,
-    double width, {
-    bool withoutAuthorCss = false,
-    RenderDiagnostics? diagnostics,
-  }) {
-    HtmlEmailView._documentBuildCount++;
-    // After the reader's consent, the message's images use the consenting
-    // resolver (also for the colour policy's background probe).
-    final config = _withImageConsent(inputs.config);
-    final media = _media!.copyWith(width: width);
-    // The image requests of this build replace the previous build's.
-    _images.beginBuild(inputs.document);
-    var parsed = inputs.document;
-    if (withoutAuthorCss) {
-      parsed = ParsedEmail(
-        root: parsed.root,
-        stylesheet: CssStylesheet(const []),
-        colorScheme: parsed.colorScheme,
-        lineHeightQuirk: parsed.lineHeightQuirk,
-        allowDataUriImages: parsed.allowDataUriImages,
-        limits: parsed.limits,
-        facts: parsed.facts,
-      );
-    }
-    // The colour policy has a selector budget of its own (and degrades to
-    // the light presentation), so dark mode never rejects a message.
-    final colors = resolveEmailColorPolicy(
-      parsed,
-      width: width,
-      config: config,
-      brightness: inputs.brightness ?? Brightness.light,
-      media: media,
-    );
-    final userStyles = CssUserStyles.of(config);
-    final fontAliases = _fonts.aliases(
-      document: parsed,
-      config: config,
-      media: media.copyWith(colorScheme: colors.brightness),
-      userSheet: userStyles.sheet,
-      documentBase: HtmlLinkScope.documentBaseUri(config, inputs.document),
-    );
-    final rootFontFamily = inputs.fontFamily;
-    final rootStyle = HtmlStyle(
-      textDirection: config.effectiveDocumentDirection,
-      fontSize: config.baseFontSize,
-      color: config.defaultColor ?? colors.text,
-      fontFamilies: rootFontFamily != null ? [rootFontFamily] : null,
-      fallbackFontFamily: config.fallbackFontFamily,
-      appFontFamilyFallback: config.fontFamilyFallback.isEmpty
-          ? null
-          : config.fontFamilyFallback,
-      registeredFontFamilies: fontAliases.isEmpty ? null : fontAliases,
-      // CSS `normal` (font metrics) unless the host asks for another.
-      lineHeight: config.defaultLineHeight,
-    );
-    // The host's user style sheet and custom styles, also seen by the
-    // colour policy and the layout analyses.
-    _reportUserSheetLimit(userStyles);
-    HtmlTreeBuilder? builder;
-    final resolver = StyleResolver(
-      stylesheet: parsed.stylesheet,
-      rootStyle: rootStyle,
-      availableWidth: width,
-      brightness: colors.brightness,
-      matchContext: CssMatchContext(
-        maxVisits: config.maxCssMatchVisits,
-        // Rules written for Outlook.com's dark mode apply when adapted.
-        emulatedRootAttributes: colors.adapt
-            ? EmailColorTransform.clientDarkMarkers
-            : const {},
-      ),
-      media: media,
-      canvasColor: colors.canvas,
-      colorTransform: colors.adapt
-          ? EmailColorTransform(
-              darkBackgroundColor: colors.canvas,
-              strategy: config.colorTransform,
-            )
-          : null,
-      colorStrategy: config.colorTransform,
-      contrastFloor: inputs.highContrast
-          ? HtmlContrastFloor(config.accessibility)
-          : null,
-      honorsLightOnlyElements:
-          config.lightOnlyPolicy != HtmlLightOnlyPolicy.ignore,
-      // The background image policy, as the box decoration applies it:
-      // the same request (element, kind, declared size), never counted in
-      // the image report.
-      paintsBackgroundImage: (url) {
-        final session = builder?.session;
-        return session == null ||
-            session.resolveCssImageRequest(url, record: false).hasImage;
-      },
-      paintsElementBackgroundImage: (url, element, style) {
-        final session = builder?.session;
-        return session == null ||
-            session
-                .resolveCssImageRequest(
-                  url,
-                  element: element,
-                  style: style,
-                  record: false,
-                )
-                .hasImage;
-      },
-      linkColor: config.linkColor,
-      documentColorScheme: parsed.colorScheme,
-      userStyles: userStyles,
-    );
-    HtmlEmailView._debugLastResolverStats = resolver.stats;
-
-    final tree = builder = HtmlTreeBuilder(
-      config: _builderConfig(config),
-      buildContext: layoutContext,
-      rootStyle: rootStyle,
-      resolver: resolver,
-      lineHeightQuirk: parsed.lineHeightQuirk,
-      allowDataUriImages: parsed.allowDataUriImages,
-      imageScope: _images,
-      baseUri: HtmlLinkScope.documentBaseUri(config, inputs.document),
-      documentUri: config.baseUri,
-      quoteFolds: _quotes.bind(inputs.document),
-    );
-    // Fragment targets record what they render as (no widgets added).
-    tree.session.fragmentTargets = _fragments = HtmlFragmentRegistry.forRoot(
-      parsed.root,
-    );
-    // Blocked images note what the reader's consent would show.
-    _consent.beginBuild(config.imageResolver);
-    tree.session.scrollableBlocks =
-        config.overflow == HtmlOverflowStrategy.scrollableBlocks;
-    final Widget root;
-    try {
-      root = tree.buildRoot(parsed.root);
-    } finally {
-      // Keep only the link registry; the builder and its style caches are
-      // released with this frame.
-      _recognizers = List.of(tree.recognizers);
-    }
-    // A pathological stylesheet spent the selector budget: the resolver
-    // kept the rules matched so far and inline styles for the rest.
-    if (resolver.matchLimitReached case final limit?) {
-      _report(limit, StackTrace.current, flutterError: false);
-      diagnostics?.limitException ??= limit;
-    }
-    if (diagnostics != null) {
-      diagnostics.limits
-        ..addAll(parsed.limits.applied)
-        ..addAll({
-          if (withoutAuthorCss || resolver.matchLimitReached != null)
-            HtmlContentLimit.selectorBudget,
-          if (tree.session.boxNestingExceeded) HtmlContentLimit.boxNesting,
-          if (layoutNestingExceeded(tree)) HtmlContentLimit.layoutNesting,
-        });
-    }
-    Widget rendered = switch (config.overflow) {
-      // On a narrow viewport, present an oversized (non-responsive) email
-      // whole by scaling it to fit, like a mobile mail client. Responsive
-      // emails resolve their widths to percentages and normally stay at
-      // scale 1; genuinely oversized minimum layouts are shrunk.
-      HtmlOverflowStrategy.fitToWidth => HtmlInkOverflowClip(
-        child: FitToWidth(
-          declaredWidthHint: tree.maxDeclaredFixedWidth,
-          minScale: config.fitToWidthMinScale,
-          textScaleFactor: config.accessibility.textScaleLimitsFitToWidth
-              ? (inputs.textScaler?.scale(config.baseFontSize) ??
-                        config.baseFontSize) /
-                    config.baseFontSize
-              : 1,
-          onLayout: diagnostics?.fit,
-          child: root,
-        ),
-      ),
-      HtmlOverflowStrategy.horizontalScroll => SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        primary: false,
-        child: FitToWidth(
-          declaredWidthHint: tree.maxDeclaredFixedWidth,
-          scaleDown: false,
-          viewportWidth: width,
-          onLayout: diagnostics?.fit,
-          child: root,
-        ),
-      ),
-      // Like a WebView frame, the message never paints over the host UI
-      // around the view (a negative margin, a fixed 600px table).
-      HtmlOverflowStrategy.clip => HtmlInkOverflowClip(child: root),
-      // Clipped like [clip]; the blocks wider than their space scroll on
-      // their own (the builder wraps them).
-      HtmlOverflowStrategy.scrollableBlocks => HtmlInkOverflowClip(child: root),
-    };
-    var canvas = colors.canvas;
-    final html = parsed.root.parent;
-    if (html != null) {
-      final background = resolver
-          .resolve(html, rootStyle.inheritedOnly())
-          .backgroundColor;
-      if (background != null) canvas = Color.alphaBlend(background, canvas);
-    }
-    _canvasColor.value = canvas;
-    _consent.adapted = colors.adapt;
-    final decision = colors.decision(canvasColor: canvas);
-    _reportColorDecision(decision);
-    diagnostics?.colorDecision = decision;
-    rendered = RepaintBoundary(
-      child: ColoredBox(color: canvas, child: rendered),
-    );
-    return (
-      widget: rendered,
-      widthDependent:
-          tree.readsAvailableWidth ||
-          parsed.stylesheet.hasContainerQueries ||
-          userStyles.sheet.hasContainerQueries,
-    );
-  }
-
-  static HtmlMediaBreakpoints _breakpoints(_ViewInputs inputs) =>
-      HtmlMediaBreakpoints.of(
-        inputs.document.stylesheet,
-        userSheet: CssUserStyles.of(inputs.config).sheet,
-        includeFontFaces: inputs.config.fontLoader != null,
-      );
-
-  /// The user style sheet text last reported as over a limit.
-  String? _reportedUserSheet;
-
-  /// Reports, once per text, a user style sheet ignored for being over the
-  /// `maxCssCharacters` or `maxCssRules` limit.
-  void _reportUserSheetLimit(CssUserStyles userStyles) {
-    final limit = userStyles.sheetLimit;
-    final text = widget.config.userStyleSheet;
-    if (limit == null || text == null || identical(text, _reportedUserSheet)) {
-      return;
-    }
-    _reportedUserSheet = text;
-    _report(limit, StackTrace.current, flutterError: false);
   }
 
   // --- Controller ---
@@ -2034,7 +1101,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
   final _findLayerKey = GlobalKey(debugLabel: 'HtmlEmailView find layer');
 
   /// The fragment targets of the current build (null without any).
-  HtmlFragmentRegistry? _fragments;
+  HtmlFragmentRegistry? get _fragments => _engine.fragmentTargets;
 
   final _selectionFocusNode = FocusNode(debugLabel: 'HTML email selection');
   final _selectionAreaKey = GlobalKey<SelectionAreaState>();
@@ -2066,12 +1133,6 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
 
   /// The reader's consent to this message's remote images.
   final _consent = HtmlImageConsent();
-
-  /// [config] with the consenting resolver once the reader agreed.
-  HtmlRenderConfig _withImageConsent(HtmlRenderConfig config) {
-    final resolver = _consent.resolver;
-    return resolver == null ? config : config.copyWith(imageResolver: resolver);
-  }
 
   @override
   RenderBox? get findRoot {
@@ -2380,32 +1441,6 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
     return Future.wait(moves).then((_) {});
   }
 
-  /// Whether the message has a link into itself with a target.
-  bool _hasInMessageLinks(HtmlRenderConfig config) {
-    final email = _inputs?.document;
-    return email != null && htmlHasInMessageLinks(config, email);
-  }
-
-  /// [_builderConfig] for a host without tap handlers on a message with
-  /// links into itself: those links (only) are tappable and scroll.
-  HtmlRenderConfig _builderConfigWithFragments(HtmlRenderConfig config) {
-    final links = config.links;
-    final built = config.copyWith(
-      links: HtmlFragmentLinkCallbacks(
-        onActivate: _activateLink,
-        onLongPress: links?.onLongPress == null ? null : _linkCallbackLongPress,
-        onSecondaryTap: links?.onSecondaryTap == null
-            ? null
-            : _linkCallbackSecondaryTap,
-        onHover: links?.onHover == null ? null : _linkCallbackHover,
-      ),
-    );
-    // The other callbacks forward like [_builderConfig]'s.
-    return _builderConfig(
-      built.copyWith(followFragmentLinks: false),
-    ).copyWith(links: built.links, followFragmentLinks: true);
-  }
-
   // Selection.
 
   SelectableRegionState? get _selectableRegion {
@@ -2444,9 +1479,9 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
   @override
   String get plainText {
     switch (_parseFailure) {
-      case _LimitFailure(:final plainText):
+      case HtmlDocumentLimitFailure(:final plainText):
         return plainText;
-      case _ErrorFailure(:final plainText):
+      case HtmlDocumentErrorFailure(:final plainText):
         return plainText;
       case null:
         break;
@@ -2454,7 +1489,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
     // A plain-text message is its own plain text.
     final source = widget.plainText;
     if (source != null) return source;
-    final document = widget.document ?? _inputs?.document ?? _parsed;
+    final document = widget.document ?? _inputs?.document ?? _parsedPlainText;
     if (document == null) return '';
     if (identical(_plainTextSource, document) && _plainText != null) {
       return _plainText!;
@@ -2484,9 +1519,9 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
         _consent.needsRebuild ||
         (_consent.adapted && _consent.deferredBackgrounds > 0);
     _consent.grant(resolver, includeTrackers: includeTrackers);
-    final fontAliasesChanged =
-        widget.config.fontLoader != null &&
-        _fonts.refreshPolicy(_withImageConsent(widget.config));
+    final fontAliasesChanged = _engine.refreshFontPolicy(
+      widget.config.copyWith(imageResolver: resolver),
+    );
     // Every image the reader allowed starts loading now, wherever it is.
     for (final provider in _consent.deferred) {
       _images.prefetch(provider);
@@ -2502,9 +1537,9 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
   // Capture.
 
   @override
-  Future<List<ui.Image>> captureImages({
-    required double pixelRatio,
-    required double maxTileHeight,
+  Future<bool> captureImageTiles(
+    HtmlCaptureSession capture, {
+    required bool reportErrors,
   }) async {
     RenderRepaintBoundary? boundary() {
       // The message root's repaint boundary, below the find highlights
@@ -2525,36 +1560,44 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
     }
 
     var target = boundary();
-    if (target == null) return const [];
+    if (target == null) return false;
     // ignore: invalid_use_of_protected_member
     if (SchedulerBinding.instance.hasScheduledFrame || target.layer == null) {
-      await SchedulerBinding.instance.endOfFrame;
-      if (!mounted) return const [];
+      await capture.waitFor(SchedulerBinding.instance.endOfFrame);
+      if (!mounted || !capture.isActive) return false;
       target = boundary();
     }
     // The boundary's own layer, captured in tiles (toImage takes it whole).
     // ignore: invalid_use_of_protected_member
     final layer = target?.layer;
     if (target == null || layer is! OffsetLayer || !target.hasSize) {
-      return const [];
+      return false;
     }
-    final size = target.size;
-    if (size.isEmpty) return const [];
-    final tileHeight = (maxTileHeight / pixelRatio).floorToDouble().clamp(
-      1.0,
-      double.infinity,
-    );
-    final images = <ui.Image>[];
+    final boundaryToCapture = target;
+    final size = boundaryToCapture.size;
+    if (!size.isFinite || size.isEmpty) return false;
+    final epoch = messageEpoch;
+    final config = widget.config;
+    final consentResolver = _consent.resolver;
+    bool stillCurrent() =>
+        mounted &&
+        messageEpoch == epoch &&
+        config == widget.config &&
+        identical(consentResolver, _consent.resolver) &&
+        boundaryToCapture.attached &&
+        boundaryToCapture.size == size;
+    final tileHeight = capture.tileHeightFor(size.width);
+    if (tileHeight <= 0) return false;
     for (var top = 0.0; top < size.height; top += tileHeight) {
       final height = math.min(tileHeight, size.height - top);
-      images.add(
-        await layer.toImage(
-          Rect.fromLTWH(0, top, size.width, height),
-          pixelRatio: pixelRatio,
-        ),
+      final delivered = await capture.deliver(
+        layer,
+        Rect.fromLTWH(0, top, size.width, height),
+        stillCurrent: stillCurrent,
       );
+      if (!delivered) return false;
     }
-    return images;
+    return true;
   }
 }
 
@@ -2570,144 +1613,6 @@ class _ViewFragmentNavigator implements HtmlFragmentNavigator {
 
   @override
   Future<bool> navigateTo(String fragment) => state.scrollToFragment(fragment);
-}
-
-// --- Plain text extraction for the error fallback ---
-
-const _blockTags = {
-  'address',
-  'article',
-  'aside',
-  'blockquote',
-  'br',
-  'dd',
-  'div',
-  'dl',
-  'dt',
-  'figcaption',
-  'figure',
-  'footer',
-  'h1',
-  'h2',
-  'h3',
-  'h4',
-  'h5',
-  'h6',
-  'header',
-  'hr',
-  'li',
-  'main',
-  'nav',
-  'ol',
-  'p',
-  'pre',
-  'section',
-  'table',
-  'tr',
-  'ul',
-};
-
-final _spaces = RegExp(r'[ \t\r\f ]+');
-final _blankLines = RegExp(r'\n\s*\n\s*(\n\s*)+');
-
-String _normalizePlainText(String text) => text
-    .split('\n')
-    .map((line) => line.replaceAll(_spaces, ' ').trim())
-    .join('\n')
-    .replaceAll(_blankLines, '\n\n')
-    .trim();
-
-/// A best-effort plain text of [root]: text content with line breaks at
-/// block boundaries.
-String _plainTextOf(dom.Element root) {
-  final buffer = StringBuffer();
-  void visit(dom.Node node) {
-    if (node is dom.Text) {
-      buffer.write(node.data.replaceAll('\n', ' '));
-      return;
-    }
-    if (node is! dom.Element) return;
-    final tag = node.localName;
-    if (tag == 'script' || tag == 'style' || tag == 'head') return;
-    final block = _blockTags.contains(tag);
-    if (block) buffer.write('\n');
-    for (final child in node.nodes) {
-      visit(child);
-    }
-    if (tag == 'td' || tag == 'th') buffer.write(' ');
-    if (block) buffer.write('\n');
-  }
-
-  visit(root);
-  return _normalizePlainText(buffer.toString());
-}
-
-/// Plain text of raw [html] that could not be parsed.
-String _plainTextOfSource(String html, int maxCharacters) =>
-    plainTextOfHtmlSource(html, maxCharacters: maxCharacters);
-
-// --- Host builders ---
-
-/// The host builders a widget in the message can depend on.
-enum _HostBuilder {
-  blockedImageInfo,
-  blockedImage,
-  imageError,
-  imageLoading,
-  svg,
-}
-
-/// Gives the message's widgets the host's current builder callbacks.
-///
-/// [HtmlRenderConfig] compares callbacks by presence, so a config that only
-/// carries a new closure keeps the built message. Event callbacks are read
-/// when the event happens; a builder's output, though, is already on screen.
-/// The widgets that run a host builder depend on that builder here, and are
-/// built again (alone) when the host passes a different one.
-class _HostBuilders extends InheritedModel<_HostBuilder> {
-  const _HostBuilders({required this.config, required super.child});
-
-  final HtmlRenderConfig config;
-
-  Object? _builder(_HostBuilder aspect) => switch (aspect) {
-    _HostBuilder.blockedImageInfo => config.blockedImageInfoBuilder,
-    // ignore: deprecated_member_use_from_same_package
-    _HostBuilder.blockedImage => config.blockedImageBuilder,
-    _HostBuilder.imageError => config.imageErrorBuilder,
-    _HostBuilder.imageLoading => config.imageLoadingBuilder,
-    _HostBuilder.svg => config.svgBuilder,
-  };
-
-  /// The current [config], registering [context] as depending on the
-  /// builder named by [aspect].
-  static HtmlRenderConfig? of(BuildContext context, _HostBuilder aspect) =>
-      InheritedModel.inheritFrom<_HostBuilders>(
-        context,
-        aspect: aspect,
-      )?.config;
-
-  @override
-  bool updateShouldNotify(_HostBuilders oldWidget) => _HostBuilder.values.any(
-    (aspect) => _builder(aspect) != oldWidget._builder(aspect),
-  );
-
-  @override
-  bool updateShouldNotifyDependent(
-    _HostBuilders oldWidget,
-    Set<_HostBuilder> dependencies,
-  ) => dependencies.any(
-    (aspect) => _builder(aspect) != oldWidget._builder(aspect),
-  );
-}
-
-/// Releases a view's offscreen images when the system runs low on memory.
-class _ImageMemoryObserver with WidgetsBindingObserver {
-  _ImageMemoryObserver(this.images);
-
-  final HtmlImageViewScope images;
-
-  @override
-  void didHaveMemoryPressure() => images.didHaveMemoryPressure();
 }
 
 // --- Layout builder that answers intrinsics ---

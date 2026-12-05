@@ -1,0 +1,41 @@
+From: Workshop Desk <workshop@example.test>
+To: Sample Reader <reader@example.test>
+Date: Mon, 3 Mar 2025 10:00:00 +0000
+Message-ID: <01_cid_related@example.test>
+Subject: Cedar Room directions
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="workshop-alternatives"
+
+--workshop-alternatives
+Content-Type: text/plain; charset=UTF-8
+
+This plain alternative should stay separate.
+--workshop-alternatives
+Content-Type: multipart/related; boundary="workshop-map-branch"; type="text/html"; start="<workshop-body@images.example.test>"
+
+--workshop-map-branch
+Content-Type: image/png
+Content-ID: <workshop-map@images.example.test>
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgoAAAANSUhEUgAAAAwAAAAJCAYAAAAGuM1UAAAAfUlEQVR4AV3BsQ0CUQxEwYf023AV
+1LSpi9nUFVGHmyADLHHSyTOP9+v54Scsts5ihMXlhMXWWYyw2A43ncUIi62zGIefzmKExdZZjLAY
+p7MIi62zGGFxd8LirrMYYbF1Foe/zmKExdZZjLA4ncUIi62zGGFxOWGxdRYjLLYvq24yPU64GPgA
+AAAASUVORK5CYII=
+--workshop-map-branch
+Content-Type: text/html; charset=UTF-8
+Content-ID: <workshop-body@images.example.test>
+
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"></head>
+<body>
+<section style="font-family:Arial,sans-serif;font-size:14px;line-height:20px;color:#202124">
+  <p>The workshop begins in Cedar Room.</p>
+  <img src="cid:workshop-map@images.example.test" width="36" height="27" alt="Cedar Room workshop map" style="display:block">
+  <p><a href="https://workshop.example.test/room-cedar">Read the Cedar Room directions.</a></p>
+</section>
+</body>
+</html>
+--workshop-map-branch--
+--workshop-alternatives--

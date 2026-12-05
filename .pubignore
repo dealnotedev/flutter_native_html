@@ -7,14 +7,22 @@
 .agents/
 .codex/
 .github/
+.changes/
+.roadmap/
 .local-email-lab/
 .email_test_store/
 build/
 coverage/
 tool/
 packages/
-# This loopback transport test embeds a synthetic TLS key.
-/test/remote_image_transport_test.dart
+# Development tests depend on repository fixtures and fonts.
+/test/
+/dart_test.yaml
+/AGENTS.md
+/dump.html
+/dump_html.dart
+/slice.html
+/extract.dart
 *.iml
 /android/
 /ios/
@@ -22,10 +30,7 @@ packages/
 /macos/
 /windows/
 /web/
-example/build/
-example/.dart_tool/
-example/coverage/
-example/android/.gradle/
-example/android/local.properties
-example/ios/Pods/
+# The full demo uses the companion package via a repository-only path.
+/example/*
+!/example/example.dart
 pubspec_overrides.yaml

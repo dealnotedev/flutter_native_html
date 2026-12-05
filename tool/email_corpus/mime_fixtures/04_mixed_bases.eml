@@ -1,0 +1,68 @@
+From: Workshop Desk <workshop@example.test>
+To: Sample Reader <reader@example.test>
+Date: Mon, 3 Mar 2025 10:00:00 +0000
+Message-ID: <04_mixed_bases@example.test>
+Subject: North and south schedules
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="regional-schedules"
+
+--regional-schedules
+Content-Type: multipart/related; boundary="north-schedule"; type="text/html"
+
+--north-schedule
+Content-Type: text/html; charset=UTF-8
+Content-Location: https://north.example.test/scheduler/index.html
+
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><base href="../shared/"></head>
+<body>
+<section style="font-family:Arial,sans-serif;font-size:14px;line-height:20px;color:#202124">
+  <p>The north route starts beside the clock tower.</p>
+  <img src="art/map.png" width="48" height="33" alt="North route map" style="display:block">
+  <p><a href="schedule.html">Open the north schedule.</a></p>
+</section>
+</body>
+</html>
+--north-schedule
+Content-Type: image/png
+Content-Location: https://north.example.test/shared/art/map.png
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgoAAAANSUhEUgAAABAAAAALCAYAAAB24g05AAAArklEQVR4AV3BwUlAAQxEwSekou0k
+5WwFOVhMOsnNWjzqDyh8MvPx9f35wyNruNpiZQ1XW6zIGq62WFnD1RYra1jBS1usrOFqi5U1vAWP
+tlhZw9UWK2u42iLaImu42mJlDVdbrKwhsoa3tlhZw9UWK2v4F/xpi5U1XG2xsoYr2mJlDVdbrKzh
+aosVWcPVFitruNpiZQ0reGmLlTVcbbGyhrfg0RYra7jaYmUNV1v8Am3KUYA0jusmAAAAAElFTkSu
+QmCC
+--north-schedule--
+--regional-schedules
+Content-Type: multipart/related; boundary="south-schedule"; type="text/html"
+Content-Location: https://south.example.test/portal/
+
+--south-schedule
+Content-Type: text/html; charset=UTF-8
+Content-Location: agenda/index.html
+
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"></head>
+<body>
+<section style="font-family:Arial,sans-serif;font-size:14px;line-height:20px;color:#202124">
+  <p>The south route starts beside the river gate.</p>
+  <img src="art/map.png" width="42" height="39" alt="South route map" style="display:block">
+  <p><a href="schedule.html">Open the south schedule.</a></p>
+</section>
+</body>
+</html>
+--south-schedule
+Content-Type: image/png
+Content-Location: https://south.example.test/portal/agenda/art/map.png
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgoAAAANSUhEUgAAAA4AAAANCAYAAACZ3F9/AAAAtElEQVR4AV3BsU0AAQwEwUVy6LII
+3YQrcwGkV9olRPCWQHp55uP76/OHh8Zc1cnSmCs05qpOlsZc1ckKXqqTpTFXdbI0ZgWP6mRpzFWd
+LI15i+pEY67qZGnMVZ2ExrxVJ0tjrupkaUzwpzpZGnNVJ0tj/kV1sjTmqk6WxlyhMVd1sjTmqk5W
+8FKdLI25qpOlMSt4VCdLY67qZGnMW1QnGnNVJ0tjruokNOatOlkac1UnS2N+AfuoVmDLCg9tAAAA
+AElFTkSuQmCC
+--south-schedule--
+--regional-schedules--

@@ -27,7 +27,10 @@ DemoMailboxEntry decodeEmailFile((String, Uint8List) input) {
     ),
     _ => parseMimeEmail(
       bytes,
-      options: const MimeEmailParseOptions(maxMessageBytes: maxEmailInputBytes),
+      options: const MimeEmailParseOptions(
+        maxMessageBytes: maxEmailInputBytes,
+        decodeAttachments: false,
+      ),
     ),
   };
   return DemoMailboxEntry.fromMime(mime, openedFile: name);

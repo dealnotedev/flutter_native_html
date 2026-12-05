@@ -17,6 +17,10 @@ const _pixel =
 final _source = Uri.parse('https://images.example.test/picture.png');
 
 void main() {
+  test('the web resolver advertises browser-managed transport', () {
+    expect(HtmlRemoteImagePolicy.transport, HtmlRemoteImageTransport.browser);
+  });
+
   test(
     'the web remote provider is a NetworkImage with the element fallback',
     () async {

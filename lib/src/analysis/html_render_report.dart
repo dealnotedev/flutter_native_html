@@ -23,6 +23,33 @@ enum HtmlRenderOutcome {
   failed,
 }
 
+/// Why a sliver laid out its message as a single chunk.
+enum HtmlSingleChunkReason {
+  /// The overflow strategy needs to measure the whole message.
+  overflow,
+
+  /// Calculating the fallback side padding needs the laid-out content.
+  fallbackPadding,
+
+  /// The document has no root block that can be split.
+  notAFrame,
+
+  /// The document uses floats.
+  floats,
+
+  /// The document uses positioned elements.
+  positioned,
+
+  /// Negative vertical margins may move a box over a neighbouring chunk.
+  negativeMargin,
+
+  /// The selector budget was reached while planning the chunks.
+  selectorBudget,
+
+  /// Fewer than two pieces of content can be laid out separately.
+  tooSmall,
+}
+
 /// Where the time of one message build went.
 @immutable
 class HtmlRenderTimings {
@@ -83,6 +110,8 @@ class HtmlRenderReport {
     this.nodeCount = 0,
     this.colorDecision,
     this.images,
+    this.chunkCount,
+    this.singleChunkReason,
     this.timings = const HtmlRenderTimings(),
   });
 
@@ -142,6 +171,13 @@ class HtmlRenderReport {
   /// change.
   final HtmlImageReport? images;
 
+  /// The number of planned chunks for a rendered sliver. Null for a box view
+  /// or when rendering failed.
+  final int? chunkCount;
+
+  /// Why a rendered sliver uses one chunk. Null for a split or box view.
+  final HtmlSingleChunkReason? singleChunkReason;
+
   /// Where the time went.
   final HtmlRenderTimings timings;
 
@@ -160,6 +196,8 @@ class HtmlRenderReport {
       other.nodeCount == nodeCount &&
       other.colorDecision == colorDecision &&
       other.images == images &&
+      other.chunkCount == chunkCount &&
+      other.singleChunkReason == singleChunkReason &&
       other.timings == timings;
 
   @override
@@ -176,6 +214,8 @@ class HtmlRenderReport {
     nodeCount,
     colorDecision,
     images,
+    chunkCount,
+    singleChunkReason,
     timings,
   );
 
@@ -189,6 +229,8 @@ class HtmlRenderReport {
       '${limitsApplied.isEmpty ? '' : ', limits: ${limitsApplied.map((l) => l.name).join('+')}'}'
       '${error == null ? '' : ', error: ${error.runtimeType}'}'
       ', nodes: $nodeCount'
+      '${chunkCount == null ? '' : ', chunks: $chunkCount'}'
+      '${singleChunkReason == null ? '' : ' (${singleChunkReason!.name})'}'
       '${images == null ? '' : ', $images'}'
       ', $timings)';
 }

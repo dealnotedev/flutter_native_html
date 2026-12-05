@@ -23,6 +23,8 @@ export 'src/fonts/html_font_loader.dart'
 
 // Widget
 export 'src/widget/html_email_view.dart';
+export 'src/widget/controller/capture.dart'
+    show HtmlCaptureCancellationToken, HtmlCapturePixelLimitException;
 export 'src/widget/html_email_controller.dart'
     show HtmlEmailController, HtmlFindHighlightStyle, HtmlFindResult;
 export 'src/widget/sliver_html_email.dart'
@@ -43,7 +45,11 @@ export 'src/widget/html_quoted_text_controller.dart'
 export 'src/config/html_quoted_text_config.dart'
     show HtmlQuoteCollapse, HtmlQuotedTextConfig, HtmlQuoteToggleBuilder;
 export 'src/plain_text/html_plain_text.dart'
-    show HtmlPlainTextFormat, HtmlPlainTextStyle, parsePlainTextEmail;
+    show
+        HtmlPlainTextFormat,
+        HtmlPlainTextStyle,
+        normalizeHtmlPlainText,
+        parsePlainTextEmail;
 
 // Preparation ahead of rendering (background isolates, prewarmed cascade)
 export 'src/preparation/prepare_html_email.dart';
@@ -75,6 +81,7 @@ export 'src/config/html_image_loading.dart';
 export 'src/config/html_svg.dart';
 export 'src/parsing/html_sanitizer.dart' hide HtmlSanitizerLog;
 export 'src/parsing/html_email_parser.dart';
+export 'src/parsing/html_part_urls.dart' show rewriteHtmlPartUrls;
 export 'src/parsing/url_normalizer.dart' show HtmlNormalizedUrl;
 export 'src/rendering/html_link_info.dart';
 export 'src/rendering/html_link_targets.dart' show HtmlMailtoInfo, HtmlTelInfo;

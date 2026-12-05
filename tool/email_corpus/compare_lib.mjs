@@ -181,16 +181,21 @@ export function compareJob(key, chrome, flutter, alignmentOptions) {
   if (missingReal.length) add('missing', missingReal.length);
   if (extraReal.length) add('extra', extraReal.length);
 
-  // Images: match by src.
+  // MIME fixtures use distinct intrinsic sizes so we can compare an
+  // embedded browser reference with an image decoded from a CID.
+  const mimeImages = chrome.capture?.mime && flutter.capture?.mime;
+  const imageKey = (image) => mimeImages && image.nw > 0 && image.nh > 0
+    ? `size:${image.nw}×${image.nh}` : image.src;
   const fImages = new Map();
   const fBackgrounds = new Set();
   for (const img of flutter.images ?? []) {
-    if (!img.src) continue;
     if (img.bg) {
-      fBackgrounds.add(img.src);
+      if (img.src) fBackgrounds.add(img.src);
     } else {
-      if (!fImages.has(img.src)) fImages.set(img.src, []);
-      fImages.get(img.src).push(img);
+      const key = imageKey(img);
+      if (!key) continue;
+      if (!fImages.has(key)) fImages.set(key, []);
+      fImages.get(key).push(img);
     }
   }
   const imageIssues = [];
@@ -200,7 +205,7 @@ export function compareJob(key, chrome, flutter, alignmentOptions) {
       if (!fBackgrounds.has(img.src)) imageIssues.push({ kind: 'bg-missing', src: img.src, c: img });
       continue;
     }
-    const list = fImages.get(img.src);
+    const list = fImages.get(imageKey(img));
     const match = list?.shift();
     if (!match) {
       imageIssues.push({ kind: img.bg ? 'bg-missing' : 'img-missing', src: img.src, c: img });
@@ -251,6 +256,49 @@ export function compareJob(key, chrome, flutter, alignmentOptions) {
     missingWords: missingReal.slice(0, 60).map((i) => cw[i]),
     extraWords: extraReal.slice(0, 60).map((i) => fw[i]),
   };
+}
+
+/** Structural checks for controlled fixtures. Layout scores are diagnostic. */
+export function checkStructure(result, chrome, flutter, expected, referenceName = 'Chrome') {
+  const problems = [];
+  if (result.missing) problems.push(`${result.missing} missing visible words`);
+  if (result.errors?.length) problems.push(`${result.errors.length} renderer errors`);
+  if (flutter.pendingImages) problems.push(`${flutter.pendingImages} undecoded images`);
+
+  const phrase = (text) => norm(text).replace(/\s+/g, ' ').trim();
+  const required = expected.visibleText ?? [expected.text];
+  for (const [name, dump] of [[referenceName, chrome], ['Flutter', flutter]]) {
+    const text = phrase(dump.words.map((word) => word.t).join(' '));
+    for (const label of required) {
+      if (!text.includes(phrase(label))) problems.push(`${name} is missing required text: ${label}`);
+    }
+    for (const label of expected.hiddenText ?? []) {
+      if (text.includes(phrase(label))) problems.push(`${name} shows attachment-only text: ${label}`);
+    }
+    if (expected.links && JSON.stringify(dump.links) !== JSON.stringify(expected.links)) {
+      problems.push(`${name} has different link targets from the fixture`);
+    }
+    if (expected.images) {
+      const sizes = (dump.images ?? [])
+        .filter((image) => !image.bg && image.w > 0 && image.h > 0)
+        .map((image) => [image.nw, image.nh]);
+      const requiredSizes = expected.images.map(({ width, height }) => [width, height]);
+      if (JSON.stringify(sizes) !== JSON.stringify(requiredSizes)) {
+        problems.push(`${name} has different decoded images from the fixture (expected ${JSON.stringify(requiredSizes)}, captured ${JSON.stringify(sizes)})`);
+      }
+    }
+    if (expected.decodedImage) {
+      const { src, width, height } = expected.decodedImage;
+      if (!dump.images?.some((image) => !image.bg && image.src === src &&
+          image.w > 0 && image.h > 0 && image.nw === width && image.nh === height)) {
+        problems.push(`${name} is missing the decoded ${width}×${height} image: ${src}`);
+      }
+    }
+  }
+  if (expected.attachments && JSON.stringify(flutter.attachments) !== JSON.stringify(expected.attachments)) {
+    problems.push('Flutter has different attachments from the fixture');
+  }
+  return problems;
 }
 
 /** Compare renderer overflows independently for glyphs/images and paint boxes. */

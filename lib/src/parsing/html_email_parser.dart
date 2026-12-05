@@ -170,10 +170,6 @@ class HtmlEmailParser {
   /// as ordinary HTML characters.
   final int maxDataUriCharacters;
 
-  /// How many nested `<noscript>` levels are parsed as fallback content.
-  /// Deeper ones are dropped: each level would re-parse its content again.
-  static const int _maxNoscriptLevels = 4;
-
   ParsedEmail parse(String htmlSource) {
     final length = htmlSource.length;
     if (length > maxHtmlCharacters + maxDataUriCharacters) {
@@ -339,7 +335,7 @@ class HtmlEmailParser {
     while (pending.isNotEmpty) {
       final (node, level) = pending.removeLast();
       if (node is dom.Element && node.localName == 'noscript') {
-        if (level >= _maxNoscriptLevels) {
+        if (level >= htmlNoscriptLevels) {
           node.remove();
           continue;
         }

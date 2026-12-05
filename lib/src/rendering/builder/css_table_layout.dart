@@ -1191,10 +1191,14 @@ class CssTableLayout {
       }
     }
     final images = _imageSizing(element, ctx);
-    final maxWidthPx = _px(style.maxWidth, style);
     // A px `min-width` is the cell's least border-box width, like the
-    // widest unbreakable content (Chrome).
+    // widest unbreakable content (Chrome). An authored minimum also wins
+    // when the two width bounds conflict.
     final minWidthPx = _px(style.minWidth, style);
+    final authoredMax = _px(style.maxWidth, style);
+    final maxWidthPx = authoredMax == null
+        ? null
+        : math.max(authoredMax, minWidthPx ?? 0);
     final minWidth = math.max(
       images.hard > 0 ? images.hard + horizontalExtra : 0.0,
       minWidthPx == null || minWidthPx <= 0

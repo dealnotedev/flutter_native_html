@@ -1,32 +1,25 @@
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
+import '../controller/capture.dart';
+
 /// Paints a lazy offscreen viewport and advances through it one tile at a
 /// time. The pipeline prepares layers without submitting anything to a view.
-Future<List<ui.Image>> captureHtmlSliver({
+Future<bool> captureHtmlSliver({
   required BuildContext context,
   required double width,
-  required double pixelRatio,
-  required double maxTileHeight,
+  required HtmlCaptureSession capture,
   required Widget Function(ScrollController scroll) build,
   required double? Function() messageExtent,
   required bool Function() hasPendingImages,
   required bool Function() stillCurrent,
 }) async {
   final view = View.maybeOf(context);
-  if (view == null ||
-      !width.isFinite ||
-      width <= 0 ||
-      !pixelRatio.isFinite ||
-      pixelRatio <= 0 ||
-      !maxTileHeight.isFinite ||
-      maxTileHeight <= 0) {
-    return const [];
-  }
-  final tile = math.max(1.0, (maxTileHeight / pixelRatio).floorToDouble());
+  if (view == null || !width.isFinite || width <= 0) return false;
+  final tile = capture.tileHeightFor(width);
+  if (tile <= 0) return false;
   final viewportSize = Size(width, tile);
   final boundary = RenderRepaintBoundary();
   final focus = FocusManager();
@@ -44,7 +37,6 @@ Future<List<ui.Image>> captureHtmlSliver({
   pipeline.rootNode = render;
   render.prepareInitialFrame();
   RenderObjectToWidgetElement<RenderBox>? element;
-  final images = <ui.Image>[];
 
   void frame() {
     widgets.buildScope(element!);
@@ -82,7 +74,8 @@ Future<List<ui.Image>> captureHtmlSliver({
     var top = 0.0;
     while (stillCurrent() && scroll.hasClients) {
       final extent = messageExtent();
-      if (extent == null || top >= extent - 0.0001) break;
+      if (extent == null) return false;
+      if (top >= extent - 0.0001) return top > 0;
       final position = scroll.position;
       void seek() {
         final offset = top
@@ -101,37 +94,29 @@ Future<List<ui.Image>> captureHtmlSliver({
         if (!stillCurrent()) break;
         seek();
       }
-      if (!stillCurrent()) break;
+      if (!stillCurrent()) return false;
       // Newly measured chunks can change the estimated scroll extent.
       seek();
       final exact = messageExtent();
-      if (exact == null || top >= exact - 0.0001) break;
+      if (exact == null) return false;
+      if (top >= exact - 0.0001) return top > 0;
       final inViewport = math.max(0.0, top - position.pixels);
       final height = math.min(tile - inViewport, exact - top);
-      if (height <= 0) break;
+      if (height <= 0) return false;
       // The tile takes only the message, cropping the last viewport when
       // its scroll position was clamped at the end of the document.
       // ignore: invalid_use_of_protected_member
       final layer = boundary.layer;
-      if (layer is! OffsetLayer) break;
-      images.add(
-        await layer.toImage(
-          Rect.fromLTWH(0, inViewport, width, height),
-          pixelRatio: pixelRatio,
-        ),
+      if (layer is! OffsetLayer) return false;
+      final delivered = await capture.deliver(
+        layer,
+        Rect.fromLTWH(0, inViewport, width, height),
+        stillCurrent: stillCurrent,
       );
+      if (!delivered) return false;
       top += height;
     }
-    if (stillCurrent()) return images;
-    for (final image in images) {
-      image.dispose();
-    }
-    return const [];
-  } catch (_) {
-    for (final image in images) {
-      image.dispose();
-    }
-    rethrow;
+    return false;
   } finally {
     if (element != null) {
       RenderObjectToWidgetAdapter<RenderBox>(

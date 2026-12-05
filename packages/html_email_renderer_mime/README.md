@@ -17,9 +17,8 @@ dependencies:
 
 ## Render an EML message
 
-Read the file or response stream within the message size limit. Parse and create
-the render configuration when the message changes, then reuse the configuration
-and controller across widget builds.
+Read the file or response stream within the message size limit. Parse when the
+message changes, then reuse the result and controller across widget builds.
 
 ```dart
 import 'package:flutter_native_html/flutter_native_html.dart';
@@ -27,14 +26,10 @@ import 'package:html_email_renderer_mime/html_email_renderer_mime.dart';
 
 final bytes = await readMimeEmailBytes(messageStream);
 final email = await parseMimeEmailInBackground(bytes);
-final config = HtmlRenderConfig(
-  baseUri: email.htmlLocation,
-  imageResolver: email.imageResolver(),
-);
 final controller = HtmlEmailController();
 
 // In build(): the view is null when no displayable body is available.
-final view = email.toHtmlEmailView(config: config, controller: controller);
+final view = email.toHtmlEmailView(controller: controller);
 ```
 
 Use `parseMimeEmailStream` to read and parse a stream directly. Background parsing
@@ -42,15 +37,32 @@ uses Flutter's `compute`, which runs on the current event loop on the web.
 Dispose the controller when its owner is disposed. `toSliverHtmlEmail` provides
 the corresponding view for a `CustomScrollView`.
 
+Both helpers use the message location as a default base URI and replace the
+stock image resolver with a MIME resolver when the message carries inline
+resources. They honor a supplied base URI and a configured or custom resolver.
+To customize remote image loading while keeping local MIME lookups, create
+`HtmlRenderConfig(imageResolver: email.imageResolver(remoteImages: policy))`.
+
 ## Body selection
 
-For an alternative, the parser selects the last usable HTML variant and keeps a
-plain-text variant for switching. For a related group it selects the `start`
-part or falls back to the first part, and indexes local image resources. In a
-mixed message it composes eligible body parts in message order and keeps files
-as attachments. Signed messages expose their body and signature separately.
-Encrypted messages are opaque. Plain-text view helpers carry the selected
-part's `format=flowed` and `delsp` parameters to the renderer.
+For an alternative, the parser selects the last usable HTML variant, keeps an
+authored plain-text variant for switching, and resolves related images from the
+selected variant. For a related group it selects the `start` part or falls back
+to the first part. In a mixed message it composes eligible body parts in message
+order and keeps files as attachments. The plain-text composition uses authored
+text where available and extracts readable text from each HTML-only body part.
+It applies `format=flowed` and `delsp` to each authored part before joining the
+text. For a single plain-text part, the view helpers carry those parameters to
+the renderer. Signed messages expose their body and signature separately.
+Encrypted messages are opaque.
+
+When several HTML parts are displayed together, each part resolves its links
+and image URLs using its own MIME Content-Location and any HTML base. Relative
+MIME locations can inherit the enclosing part's location. When a part has no
+base at either level, the host's `HtmlRenderConfig.baseUri` can resolve its
+remaining relative URLs. The composed HTML shares a CSS cascade and a fragment
+namespace. Use unique anchor IDs across the source parts for unambiguous
+fragment navigation.
 
 ## Character encodings
 
@@ -71,14 +83,38 @@ Applications can add decoders through `MimeEmailCharsets`.
 
 The resolver satisfies `cid:` and matching Content-Location references from
 local parts before applying the renderer's remote image policy. It also resolves
-relative locations against the message base. Use `inlineImageBytes` for direct
-viewers. The image report's `hasBlockedRemoteContent` is the signal for a
+relative locations within their related group. In mixed HTML, matched images
+use branch-specific CID aliases when the body is assembled. Read the authored
+header in `contentId` and use `scopedContentId`, when present, with
+`inlineImageBytes` for direct viewers. The direct bytes helper also accepts
+an authored CID that identifies a single resource. The image report's
+`hasBlockedRemoteContent` is the signal for a
 **Show images** action, since HTML-only analysis also sees URLs fulfilled by MIME.
 
 Each attachment exposes its media type, section path, optional bytes and
 `safeFileName` for a proposed local filename. Apply your own collision handling
 when saving it. Set `decodeAttachments: false` when listing message metadata
-and estimated sizes.
+and estimated sizes. To keep the encoded bytes and decode only when someone
+opens an attachment, enable `retainAttachmentSource` with eager decoding off.
+
+```dart
+final email = await parseMimeEmailInBackground(
+  bytes,
+  options: const MimeEmailParseOptions(
+    decodeAttachments: false,
+    retainAttachmentSource: true,
+  ),
+);
+final attachment = email.attachments.first;
+final content = attachment.readBytes(maxDecodedBytes: 8 * 1024 * 1024);
+```
+
+The parser copies the encoded attachment ranges so the caller can release the
+original message buffer. `canReadBytes` identifies readable attachments.
+`readBytes()` returns read-only content synchronously and does not cache a lazy
+decode. The `maxDecodedBytes` limit caps its output buffer, and the message byte
+limit bounds the encoded source. Local resources used to render the message
+remain available in either attachment mode.
 
 ## Limits and warnings
 

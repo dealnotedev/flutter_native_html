@@ -50,23 +50,50 @@ final class MimeEmailParser {
     _warnings.clear();
     final root = _part(0, source.length, '', 0);
     final chosen = _select(root, allowAttachedBody: true);
-    final html = chosen.html;
+    final chosenInline = <_RawPart, _InlineReference>{
+      for (final resource in chosen.allInline)
+        if (resource.part.isExportable &&
+            !chosen.used.contains(resource.part) &&
+            !chosen.discarded.contains(resource.part))
+          resource.part: resource,
+    };
+    final htmlParts = chosen.htmlParts.take(2).toList();
+    final scopesUrls = htmlParts.length > 1;
+    final composer = chosen.composed
+        ? _MixedHtml(_parts, chosenInline, scopesUrls)
+        : null;
+    final html = composer?.compose(chosen) ?? chosen.html;
+    final plain = chosen.plain ?? _plainComposition(chosen.composition);
     final references = html == null ? const <String>{} : _cidReferences(html);
+    final referenceImages = references.isEmpty
+        ? const <_RawPart>{}
+        : _cidFallbackImages(root);
     final inline = <MimeEmailInlinePart>[];
     final attachments = <MimeEmailAttachment>[];
     final seen = <String>{};
-    final chosenInline = <_RawPart, String?>{
-      for (final (raw, id) in chosen.inline) raw: id,
+    final chosenIds = {
+      if (!scopesUrls)
+        for (final resource in chosenInline.values)
+          if (resource.id case final id?) id.toLowerCase(),
     };
 
     for (final part in _parts) {
-      if (part.children.isNotEmpty || chosen.used.contains(part)) continue;
-      if (part.mediaType.startsWith('multipart/') && !part.opaque) continue;
-      final id = chosenInline.containsKey(part) ? chosenInline[part] : part.id;
-      final key = id?.toLowerCase();
+      if (!part.isExportable ||
+          chosen.used.contains(part) ||
+          chosen.discarded.contains(part)) {
+        continue;
+      }
+      final resource = chosenInline[part];
+      final related = resource != null;
+      final id = related ? resource.id : part.id;
+      final scopedId = composer?.aliases[part];
+      final key = (scopedId ?? id)?.toLowerCase();
       final referenced = key != null && references.contains(key);
-      final related = chosenInline.containsKey(part);
-      if (related || (referenced && part.mediaType.startsWith('image/'))) {
+      final fallback =
+          referenced &&
+          referenceImages.contains(part) &&
+          !chosenIds.contains(key);
+      if (related || fallback) {
         if (key != null && !seen.add(key)) {
           _warning(MimeEmailWarningKind.duplicateContentId, part.path);
           continue;
@@ -75,6 +102,7 @@ final class MimeEmailParser {
           MimeEmailInlinePart._(
             partPath: part.path,
             contentId: id,
+            scopedContentId: scopedId,
             contentLocation: part.location,
             mediaType: part.mediaType,
             fileName: part.fileName,
@@ -84,13 +112,22 @@ final class MimeEmailParser {
         );
         if (referenced || part.location != null || id != part.id) continue;
       }
-      if (chosen.discarded.contains(part) ||
-          (chosen.encrypted && identical(part, root))) {
+      if (chosen.encrypted && identical(part, root)) {
         continue;
       }
       final decoded = options.decodeAttachments ? _decodedCopy(part) : null;
+      final retained =
+          !options.decodeAttachments && options.retainAttachmentSource
+          ? (
+              bytes: Uint8List.fromList(
+                Uint8List.sublistView(source, part.start, part.end),
+              ).asUnmodifiableView(),
+              encoding: part.encoding,
+            )
+          : null;
       attachments.add(
         MimeEmailAttachment._(
+          retained,
           partPath: part.path,
           fileName: part.fileName,
           mediaType: part.mediaType,
@@ -116,7 +153,7 @@ final class MimeEmailParser {
 
     final kind = html != null
         ? MimeEmailBodyKind.html
-        : chosen.plain != null
+        : plain != null
         ? MimeEmailBodyKind.plainText
         : MimeEmailBodyKind.none;
     final unsubscribe = [
@@ -144,9 +181,11 @@ final class MimeEmailParser {
           'list-unsubscribe=one-click',
       bodyKind: kind,
       html: html,
-      plainText: chosen.plain,
+      plainText: plain,
       isComposedBody: chosen.composed,
-      htmlLocation: chosen.location,
+      htmlLocation: htmlParts.length == 1
+          ? htmlParts.single.location ?? chosen.location
+          : chosen.location,
       inlineParts: List.unmodifiable(inline),
       attachments: List.unmodifiable(attachments),
       isSigned: chosen.signed,
@@ -354,8 +393,14 @@ final class MimeEmailParser {
     return text;
   }
 
-  _Choice _select(_RawPart part, {bool allowAttachedBody = false}) {
+  _Choice _select(
+    _RawPart part, {
+    bool allowAttachedBody = false,
+    Uri? enclosingLocation,
+  }) {
     if (part.opaque) return _Choice();
+    final location =
+        _httpLocation(part.location, enclosingLocation) ?? enclosingLocation;
     final mediaType = part.mediaType;
     if (mediaType == 'multipart/encrypted' ||
         mediaType == 'application/pkcs7-mime' ||
@@ -380,7 +425,8 @@ final class MimeEmailParser {
           }
           return _Choice()
             ..html = html
-            ..location = _httpLocation(part.location)
+            ..htmlPath = part.path
+            ..location = location
             ..used.add(part);
         case 'text/plain':
           final format = HtmlPlainTextFormat.fromContentType(
@@ -404,19 +450,23 @@ final class MimeEmailParser {
       case 'alternative':
         final result = _Choice();
         for (final child in part.children) {
-          final next = _select(child);
+          final next = _select(child, enclosingLocation: location);
           result
             ..plain = next.plain ?? result.plain
             ..signed |= next.signed
             ..encrypted |= next.encrypted
             ..used.addAll(next.used)
             ..discarded.addAll(next.discarded);
-          if (next.html != null) {
-            result.discarded.addAll(result.inline.map((entry) => entry.$1));
+          if (next.hasHtml) {
+            part.selectedChild = child;
+            result.discarded.addAll(
+              result.allInline.map((entry) => entry.part),
+            );
             result
               ..html = next.html
+              ..htmlPath = next.htmlPath
               ..location = next.location
-              ..composed = next.composed
+              ..composition = next.composition
               ..inline.clear()
               ..inline.addAll(next.inline);
           }
@@ -433,14 +483,26 @@ final class MimeEmailParser {
           _warning(MimeEmailWarningKind.missingRelatedRoot, part.path);
         }
         final selected = root ?? part.children.first;
-        final result = _select(selected, allowAttachedBody: true);
-        result.location ??= _httpLocation(part.location);
+        part.selectedChild = selected;
+        final result = _select(
+          selected,
+          allowAttachedBody: true,
+          enclosingLocation: location,
+        );
         for (final child in part.children) {
-          if (!identical(child, selected)) result.inline.add((child, child.id));
+          if (!identical(child, selected)) {
+            result.inline.add(
+              _InlineReference(child, child.id, location ?? result.location),
+            );
+          }
         }
         return result;
       case 'signed' || 'report':
-        final result = _select(part.children.first, allowAttachedBody: true);
+        final result = _select(
+          part.children.first,
+          allowAttachedBody: true,
+          enclosingLocation: location,
+        );
         if (subtype == 'signed') {
           result.signed = true;
           if (part.children.length > 1) {
@@ -449,12 +511,12 @@ final class MimeEmailParser {
         }
         return result;
       default:
-        return _mixed(part);
+        return _mixed(part, location);
     }
   }
 
-  _Choice _mixed(_RawPart part) {
-    final result = _Choice();
+  _Choice _mixed(_RawPart part, Uri? location) {
+    final result = _Choice()..location = location;
     final displays = <_Choice>[];
     for (final child in part.children) {
       final _Choice choice;
@@ -463,59 +525,113 @@ final class MimeEmailParser {
         final id =
             child.id ?? '${child.path}.inline@html-email-renderer-mime.invalid';
         final name = _escape(child.fileName ?? '');
+        result.inline.add(_InlineReference(child, id, location));
         choice = _Choice()
           ..html =
               '<div><img src="cid:${_escape(id)}" alt="$name" style="max-width:100%"></div>'
-          ..inline.add((child, id));
+          ..htmlPath = child.path;
       } else {
-        choice = _select(child);
+        choice = _select(child, enclosingLocation: location);
       }
       result
         ..used.addAll(choice.used)
         ..discarded.addAll(choice.discarded)
-        ..inline.addAll(choice.inline)
-        ..location ??= choice.location
         ..signed |= choice.signed
         ..encrypted |= choice.encrypted;
-      if (choice.html != null || choice.plain != null) displays.add(choice);
+      if (choice.hasHtml || choice.plain != null) {
+        displays.add(choice);
+      } else {
+        result.inline.addAll(choice.inline);
+      }
     }
     if (displays.length == 1) {
       final selected = displays.single;
       result
         ..html = selected.html
+        ..htmlPath = selected.htmlPath
         ..plain = selected.plain
-        ..composed = selected.composed;
+        ..location = selected.location ?? location
+        ..composition = selected.composition
+        ..inline.addAll(selected.inline);
     } else if (displays.length > 1) {
-      final html = StringBuffer();
-      final plain = StringBuffer();
-      MimeEmailPlainText? firstPlain;
-      for (final selected in displays) {
-        final text = selected.plain;
-        if (text != null) {
-          if (plain.isNotEmpty) plain.writeln();
-          plain.write(text.text);
-          firstPlain ??= text;
-        }
-        html.write(
-          selected.html ??
-              '<div style="white-space:pre-wrap">${_escape(text!.text)}</div>',
-        );
-      }
-      result
-        ..composed = true
-        ..html = html.toString()
-        ..plain = firstPlain == null
-            ? null
-            : MimeEmailPlainText._(
-                plain.toString(),
-                HtmlPlainTextFormat.fixed,
-                false,
-                null,
-                firstPlain.partPath,
-              );
+      result.composition = displays;
     }
     return result;
   }
+}
+
+// Preserve loose CID attachments in mixed messages without admitting images
+// from a different MIME representation. Related siblings are indexed from
+// the selected related group and take precedence over loose attachments.
+Set<_RawPart> _cidFallbackImages(_RawPart root) {
+  final images = <_RawPart>{};
+  final pending = [root];
+  while (pending.isNotEmpty) {
+    final part = pending.removeLast();
+    if (part.mediaType.startsWith('image/')) images.add(part);
+    if (part.children.isEmpty) continue;
+    switch (part.type.subtype) {
+      case 'alternative' || 'related':
+        if (part.selectedChild case final child?) pending.add(child);
+      case 'signed' || 'report':
+        pending.add(part.children.first);
+      case 'encrypted':
+        break;
+      default:
+        pending.addAll(part.children);
+    }
+  }
+  return images;
+}
+
+MimeEmailPlainText? _plainComposition(List<_Choice> parts) {
+  final body = StringBuffer();
+  String? firstPath;
+
+  void append(String text, String path) {
+    if (text.isEmpty) return;
+    if (body.isNotEmpty) body.writeln();
+    body.write(text);
+    firstPath ??= path;
+  }
+
+  void collect(_Choice part) {
+    if (part.plain case final authored? when authored.text.isNotEmpty) {
+      append(part.fixedPlain!, authored.partPath);
+    } else if (part.composed) {
+      part.composition.forEach(collect);
+    } else if ((part.html, part.htmlPath) case (final source?, final path?)) {
+      final text = analyzeHtmlEmail(
+        source,
+        config: HtmlRenderConfig(baseUri: part.location, autoLinkify: false),
+        options: const HtmlAnalysisOptions(
+          plainText: HtmlPlainTextOptions(
+            listMarkers: true,
+            imageAlt: true,
+            linkTargets: true,
+            quotePrefixes: true,
+          ),
+          previewLength: 0,
+          maxResources: 0,
+          maxLinks: 0,
+          inlineCssDiagnostics: false,
+        ),
+      ).plainText;
+      append(text, path);
+    }
+  }
+
+  parts.forEach(collect);
+  final path = firstPath;
+  return path == null
+      ? null
+      : MimeEmailPlainText._(
+          body.toString(),
+          HtmlPlainTextFormat.fixed,
+          false,
+          null,
+          path,
+        );
 }
 
 class _RawPart {
@@ -544,11 +660,15 @@ class _RawPart {
   final int end;
   final bool opaque;
   final children = <_RawPart>[];
+  _RawPart? selectedChild;
   Uint8List? decoded;
   Uint8List? exported;
   bool detachedSignature = false;
 
   String get mediaType => type.mediaType;
+
+  bool get isExportable =>
+      children.isEmpty && (type.type != 'multipart' || opaque);
 
   MimeEmailPart metadata() => MimeEmailPart._(
     path: path,
@@ -566,14 +686,42 @@ class _RawPart {
 
 class _Choice {
   String? html;
+  String? htmlPath;
   MimeEmailPlainText? plain;
   Uri? location;
-  bool composed = false;
+  List<_Choice> composition = const [];
   bool signed = false;
   bool encrypted = false;
   final used = <_RawPart>{};
   final discarded = <_RawPart>{};
-  final inline = <(_RawPart, String?)>[];
+  final inline = <_InlineReference>[];
+
+  bool get composed => composition.isNotEmpty;
+
+  bool get hasHtml => html != null || composed;
+
+  Iterable<_Choice> get htmlParts sync* {
+    if (html != null) yield this;
+    for (final part in composition) {
+      yield* part.htmlParts;
+    }
+  }
+
+  Iterable<_InlineReference> get allInline sync* {
+    for (final part in composition) {
+      yield* part.allInline;
+    }
+    yield* inline;
+  }
+
+  late final String? fixedPlain = switch (plain) {
+    final body? => normalizeHtmlPlainText(
+      body.text,
+      format: body.format,
+      delSp: body.delSp,
+    ),
+    null => null,
+  };
 }
 
 MimeEmailAttachmentKind _attachmentKind(_RawPart part) =>
@@ -587,8 +735,12 @@ MimeEmailAttachmentKind _attachmentKind(_RawPart part) =>
       _ => MimeEmailAttachmentKind.file,
     };
 
-Uri? _httpLocation(String? value) {
-  final uri = value == null ? null : Uri.tryParse(value);
+Uri? _httpLocation(String? value, Uri? enclosingLocation) {
+  if (value == null) return null;
+  var url = HtmlNormalizedUrl.parse(value);
+  if (url.isEmpty || url.isFragment) return null;
+  if (enclosingLocation != null) url = url.resolveAgainst(enclosingLocation);
+  final uri = url.uri;
   return uri != null &&
           uri.host.isNotEmpty &&
           (uri.scheme == 'https' || uri.scheme == 'http')

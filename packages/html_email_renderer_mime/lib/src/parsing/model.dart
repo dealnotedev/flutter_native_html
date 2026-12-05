@@ -19,9 +19,12 @@ enum MimeEmailLimit {
 
   /// Number of RFC 2231 sections of one parameter.
   parameterSections,
+
+  /// Decoded bytes returned by a single attachment read.
+  attachmentBytes,
 }
 
-/// The message could not be read within its byte limit.
+/// A message or an attachment could not be read within its byte limit.
 final class MimeEmailLimitException implements Exception {
   /// Records the limit and the measured and permitted quantities.
   const MimeEmailLimitException(
@@ -66,6 +69,7 @@ class MimeEmailParseOptions {
     this.maxDepth = 32,
     this.maxParameterSections = 64,
     this.decodeAttachments = true,
+    this.retainAttachmentSource = false,
     this.fallbackCharset = 'windows-1252',
     this.charsets = const MimeEmailCharsets(),
   }) : assert(maxMessageBytes > 0),
@@ -99,6 +103,11 @@ class MimeEmailParseOptions {
   /// Whether to keep the decoded bytes of attachments.
   final bool decodeAttachments;
 
+  /// Whether to keep a copy of each attachment's encoded bytes for explicit
+  /// reads through [MimeEmailAttachment.readBytes]. Applies only when
+  /// [decodeAttachments] is false. Inline resources have their own storage.
+  final bool retainAttachmentSource;
+
   /// Charset used when neither the declared label nor UTF-8 can decode bytes.
   final String fallbackCharset;
 
@@ -114,6 +123,7 @@ class MimeEmailParseOptions {
     int? maxDepth,
     int? maxParameterSections,
     bool? decodeAttachments,
+    bool? retainAttachmentSource,
     String? fallbackCharset,
     MimeEmailCharsets? charsets,
   }) => MimeEmailParseOptions(
@@ -124,6 +134,8 @@ class MimeEmailParseOptions {
     maxDepth: maxDepth ?? this.maxDepth,
     maxParameterSections: maxParameterSections ?? this.maxParameterSections,
     decodeAttachments: decodeAttachments ?? this.decodeAttachments,
+    retainAttachmentSource:
+        retainAttachmentSource ?? this.retainAttachmentSource,
     fallbackCharset: fallbackCharset ?? this.fallbackCharset,
     charsets: charsets ?? this.charsets,
   );
@@ -136,6 +148,7 @@ class MimeEmailParseOptions {
     maxDepth,
     maxParameterSections,
     decodeAttachments,
+    retainAttachmentSource,
     fallbackCharset,
     charsets,
   );
@@ -372,6 +385,7 @@ final class MimeEmailInlinePart {
   const MimeEmailInlinePart._({
     required this.partPath,
     required this.contentId,
+    this.scopedContentId,
     required this.contentLocation,
     required this.mediaType,
     required this.fileName,
@@ -384,6 +398,11 @@ final class MimeEmailInlinePart {
 
   /// The identifier, without angle brackets.
   final String? contentId;
+
+  /// The CID used in the composed HTML for this resource, without angle
+  /// brackets. A mixed document gives each related resource a distinct
+  /// identifier so its local reference survives composition.
+  final String? scopedContentId;
 
   /// The location, when declared.
   final String? contentLocation;
@@ -403,8 +422,15 @@ final class MimeEmailInlinePart {
   /// Whether the selected body refers to this part by CID.
   final bool isReferenced;
 
-  Object get _key =>
-      (partPath, contentId, contentLocation, mediaType, fileName, isReferenced);
+  Object get _key => (
+    partPath,
+    contentId,
+    scopedContentId,
+    contentLocation,
+    mediaType,
+    fileName,
+    isReferenced,
+  );
 
   @override
   bool operator ==(Object other) =>
@@ -423,7 +449,8 @@ final class MimeEmailInlinePart {
 /// A part the host can offer outside the message body.
 @immutable
 final class MimeEmailAttachment {
-  const MimeEmailAttachment._({
+  const MimeEmailAttachment._(
+    this._source, {
     required this.partPath,
     required this.fileName,
     required this.mediaType,
@@ -433,6 +460,8 @@ final class MimeEmailAttachment {
     required this.isInline,
     required this.kind,
   });
+
+  final ({Uint8List bytes, String encoding})? _source;
 
   /// The part's IMAP section number.
   final String partPath;
@@ -449,8 +478,36 @@ final class MimeEmailAttachment {
   /// The decoded size, or an estimate if decoding was skipped.
   final int size;
 
-  /// Decoded bytes, null when attachment decoding is disabled.
+  /// Eagerly decoded bytes, null when attachment decoding is disabled.
   final Uint8List? bytes;
+
+  /// Whether [readBytes] can return this attachment's contents.
+  bool get canReadBytes => bytes != null || _source != null;
+
+  /// Returns the decoded contents as read-only bytes, or null when the parse
+  /// retained only metadata. An on-demand decode is synchronous and does not
+  /// keep the result in the message.
+  ///
+  /// A nonnegative [maxDecodedBytes] bounds the output buffer for the decode
+  /// and throws [MimeEmailLimitException] with [MimeEmailLimit.attachmentBytes]
+  /// when the decoded size exceeds it. The message byte limit bounds the
+  /// encoded input. This method performs no file or network access.
+  Uint8List? readBytes({int? maxDecodedBytes}) {
+    if (maxDecodedBytes != null) {
+      RangeError.checkNotNegative(maxDecodedBytes, 'maxDecodedBytes');
+    }
+    if (bytes case final eager?) {
+      _checkAttachmentSize(eager.length, maxDecodedBytes);
+      return eager;
+    }
+    final source = _source;
+    if (source == null) return null;
+    return _transfer(
+      source.bytes,
+      source.encoding,
+      maxDecodedBytes: maxDecodedBytes,
+    ).$1.asUnmodifiableView();
+  }
 
   /// The normalized identifier, if declared.
   final String? contentId;
@@ -468,10 +525,17 @@ final class MimeEmailAttachment {
   bool operator ==(Object other) =>
       other is MimeEmailAttachment &&
       other._key == _key &&
-      listEquals(other.bytes, bytes);
+      listEquals(other.bytes, bytes) &&
+      other._source?.encoding == _source?.encoding &&
+      listEquals(other._source?.bytes, _source?.bytes);
 
   @override
-  int get hashCode => Object.hash(_key, bytes?.length);
+  int get hashCode => Object.hash(
+    _key,
+    bytes?.length,
+    _source?.encoding,
+    _source?.bytes.length,
+  );
 
   @override
   String toString() =>
@@ -690,7 +754,9 @@ final class MimeEmail {
   /// Whether multiple parts were assembled into the HTML body.
   final bool isComposedBody;
 
-  /// An absolute HTTP or HTTPS base for the selected HTML part.
+  /// An absolute HTTP or HTTPS base for the selected HTML part. In a composed
+  /// body the separate part bases are already applied to their URLs, and this
+  /// is the common enclosing base, when present.
   final Uri? htmlLocation;
 
   /// Related resources available to the selected body.

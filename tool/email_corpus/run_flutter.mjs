@@ -11,6 +11,7 @@ import {
   captureJobs,
   captureKey,
   captureSettings,
+  captureSourceHash,
   clearCapture,
   fingerprintFiles,
   flutterConfig,
@@ -60,6 +61,10 @@ if (!Number.isFinite(config.textScale) || config.textScale <= 0) {
   throw new Error('--text-scale must be a positive number');
 }
 const outDir = path.join(runDir(run), 'flutter');
+const corpus = loadCorpus(source).filter((email) => !filter || filter.test(email.id));
+const hasMime = corpus.some((email) => email.emlFile);
+const projectDir = hasMime ? path.join(repoDir, 'example') : repoDir;
+const mimeAdapter = path.join(repoDir, 'example', 'test', 'support', 'email_corpus_mime.dart');
 const fonts = readJson(fontsManifest);
 const assetIndex = readJson(path.join(assetsDir, 'index.json'), {});
 const assetsFor = assetFingerprint(assetIndex);
@@ -74,7 +79,7 @@ function flutterCommand(args) {
 }
 const [versionCommand, versionArgs] = flutterCommand(['--version', '--machine']);
 const flutterVersion = spawnSync(versionCommand, versionArgs, {
-  cwd: repoDir, encoding: 'utf8',
+  cwd: projectDir, encoding: 'utf8',
 });
 if (flutterVersion.status !== 0) {
   throw new Error(`Cannot determine Flutter version: ${flutterVersion.stderr || flutterVersion.error}`);
@@ -84,7 +89,13 @@ const settingsKey = captureSettings(outDir, {
   inputs: fingerprintFiles([
     path.join(repoDir, 'lib'), path.join(repoDir, 'pubspec.lock'),
     path.join(harnessDir, 'flutter_capture.dart'),
+    path.join(harnessDir, 'flutter_layout.dart'),
     path.join(harnessDir, 'common.mjs'), path.join(harnessDir, 'run_flutter.mjs'),
+    ...(hasMime ? [
+      mimeAdapter, path.join(repoDir, 'packages', 'html_email_renderer_mime', 'lib'),
+      path.join(repoDir, 'packages', 'html_email_renderer_mime', 'pubspec.yaml'),
+      path.join(projectDir, 'pubspec.lock'),
+    ] : []),
     fontsManifest,
     ...Object.values(fonts.families).flatMap((family) => family.faces.map((face) => face.file)),
   ]),
@@ -195,20 +206,22 @@ function registrations(aliases, names) {
   return out;
 }
 
-const corpus = loadCorpus(source).filter((email) => !filter || filter.test(email.id));
 const expected = captureJobs(corpus, outDir);
 const emails = [];
 for (const email of corpus) {
   const html = fs.readFileSync(email.file, 'utf8');
-  const sourceHash = sha256(html);
+  const sourceHash = captureSourceHash(email, html);
   const cacheKey = captureKey(settingsKey, sourceHash, assetsFor(html));
-  const images = imageUrls(html).filter((url) => assetIndex[url]?.file);
+  const images = email.emlFile ? [] : imageUrls(html).filter((url) => assetIndex[url]?.file);
   const lists = familyLists(html);
   const jobs = [];
   for (const width of widths) {
     const key = jobKey(email.id, width);
-    if (expected.get(key).sourceHash !== sourceHash) throw new Error(`HTML changed during capture: ${email.id}`);
-    jobs.push({ id: email.id, file: email.file.replace(/\\/g, '/'), width, key, images, cacheKey, settingsKey, sourceHash });
+    if (expected.get(key).sourceHash !== sourceHash) throw new Error(`Fixture changed during capture: ${email.id}`);
+    jobs.push({
+      id: email.id, file: email.file.replace(/\\/g, '/'), width, key, images, cacheKey, settingsKey, sourceHash,
+      ...(email.emlFile ? { eml: email.emlFile.replace(/\\/g, '/') } : {}),
+    });
   }
   const aliases = aliasMap(lists);
   const names = [...new Set(lists.flat())];
@@ -239,7 +252,9 @@ for (const email of emails) {
   }
   for (const name of email.names) bucket.names.add(name);
 }
-const genRoot = path.join(harnessDir, '_gen');
+const genRoot = hasMime
+  ? path.join(projectDir, '.dart_tool', 'email_corpus')
+  : path.join(harnessDir, '_gen');
 fs.mkdirSync(genRoot, { recursive: true });
 const genDir = fs.mkdtempSync(path.join(genRoot, 'shards-'));
 process.on('exit', () => fs.rmSync(genDir, { recursive: true, force: true }));
@@ -265,8 +280,14 @@ buckets.forEach((bucket, shard) => {
   const specFile = path.join(genDir, `${name}.json`).replace(/\\/g, '/');
   fs.writeFileSync(specFile, JSON.stringify(spec));
   const testFile = path.join(genDir, `${name}_test.dart`);
-  fs.writeFileSync(testFile, `import '../../flutter_capture.dart';\n\nvoid main() => runShard(${JSON.stringify(specFile)});\n`);
-  testFiles.push(path.relative(repoDir, testFile).replace(/\\/g, '/'));
+  const importPath = (file) => JSON.stringify(path.relative(genDir, file).replace(/\\/g, '/'));
+  const imports = [
+    `import ${importPath(path.join(harnessDir, 'flutter_capture.dart'))};`,
+    ...(hasMime ? [`import ${importPath(mimeAdapter)};`] : []),
+  ];
+  const prepareMime = hasMime ? ', prepareMime: prepareCorpusMime' : '';
+  fs.writeFileSync(testFile, `${imports.join('\n')}\n\nvoid main() => runShard(${JSON.stringify(specFile)}${prepareMime});\n`);
+  testFiles.push(path.relative(projectDir, testFile).replace(/\\/g, '/'));
 });
 console.log(`${jobCount} flutter jobs in ${testFiles.length} shards (${conflicts} emails with alias conflicts)`);
 if (!testFiles.length) process.exit(0);
@@ -276,7 +297,7 @@ const [testCommand, testArgs] = flutterCommand([
   'test', `--concurrency=${shards}`, '--reporter=compact', '--no-pub', ...testFiles,
 ]);
 const child = spawn(testCommand, testArgs, {
-  cwd: repoDir, stdio: ['ignore', 'pipe', 'pipe'],
+  cwd: projectDir, stdio: ['ignore', 'pipe', 'pipe'],
 });
 const log = fs.createWriteStream(path.join(outDir, '_flutter.log'));
 child.stdout.pipe(log);

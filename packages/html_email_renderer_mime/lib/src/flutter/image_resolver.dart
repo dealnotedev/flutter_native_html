@@ -39,19 +39,7 @@ class MimeEmailImageResolver extends DefaultHtmlImageResolver {
   final Map<String, MimeEmailInlinePart> relatedParts;
 
   String? _canonical(String source, Uri? documentBaseUri) {
-    if (source.length >= 4 && source.substring(0, 4).toLowerCase() == 'cid:') {
-      var id = source.substring(4);
-      try {
-        id = Uri.decodeComponent(id);
-      } on FormatException {
-        // Leave a malformed escape literal.
-      } on ArgumentError {
-        // Leave a malformed escape literal.
-      }
-      id = id.trim();
-      if (id.startsWith('<') && id.endsWith('>')) {
-        id = id.substring(1, id.length - 1).trim();
-      }
+    if (_authoredCid(source) case final id?) {
       return inlineAttachments.containsKey(id)
           ? id
           : contentIds[id.toLowerCase()];
@@ -157,6 +145,25 @@ class MimeEmailImageResolver extends DefaultHtmlImageResolver {
   );
 }
 
+String? _authoredCid(String source) {
+  if (source.length < 4 || source.substring(0, 4).toLowerCase() != 'cid:') {
+    return null;
+  }
+  var id = source.substring(4);
+  try {
+    id = Uri.decodeComponent(id);
+  } on FormatException {
+    // Leave a malformed escape literal.
+  } on ArgumentError {
+    // Leave a malformed escape literal.
+  }
+  id = id.trim();
+  if (id.startsWith('<') && id.endsWith('>')) {
+    id = id.substring(1, id.length - 1).trim();
+  }
+  return id;
+}
+
 String? _location(String value, Uri? base) {
   try {
     final uri = Uri.parse(value);
@@ -179,9 +186,15 @@ class _InlineIndex {
     final relatedParts = <String, MimeEmailInlinePart>{};
     for (final (index, part) in email.inlineParts.indexed) {
       final key =
-          part.contentId ?? '$index.location@html-email-renderer-mime.invalid';
+          part.scopedContentId ??
+          part.contentId ??
+          '$index.location@html-email-renderer-mime.invalid';
       imageBytes.putIfAbsent(key, () => part.bytes);
       relatedParts.putIfAbsent(key, () => part);
+      if (part.scopedContentId != null) {
+        contentIds.putIfAbsent(key.toLowerCase(), () => key);
+        continue;
+      }
       if (part.contentId != null) {
         contentIds.putIfAbsent(key.toLowerCase(), () => key);
       }
@@ -238,11 +251,23 @@ extension MimeEmailImages on MimeEmail {
     );
   }
 
-  /// Returns a local part's encoded bytes without a network request.
+  /// Returns a local part's encoded bytes without a network request. An
+  /// authored CID in a mixed body is also accepted when it identifies just
+  /// one resource.
   HtmlImageBytes? inlineImageBytes(String src, {Uri? documentBaseUri}) {
     final resolver = imageResolver();
     final id = resolver._canonical(src, documentBaseUri);
-    final part = resolver.relatedParts[id];
+    var part = resolver.relatedParts[id];
+    if (_authoredCid(src)?.toLowerCase() case final original?
+        when part == null) {
+      final matches = inlineParts
+          .where((image) => image.contentId?.toLowerCase() == original)
+          .iterator;
+      if (matches.moveNext()) {
+        final first = matches.current;
+        if (!matches.moveNext()) part = first;
+      }
+    }
     return part == null
         ? null
         : HtmlImageBytes(

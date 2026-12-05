@@ -74,6 +74,8 @@ void main() {
     expect(reports.single.contentSize, sizes.single);
     expect(reports.single.nodeCount, greaterThan(2));
     expect(reports.single.colorDecision, isNotNull);
+    expect(reports.single.chunkCount, 2);
+    expect(reports.single.singleChunkReason, isNull);
   });
 
   testWidgets('a long sliver reports its estimated size as unknown', (
@@ -103,5 +105,40 @@ void main() {
     expect(sizes, isEmpty);
     expect(reports, hasLength(1));
     expect(reports.single.contentSize, isNull);
+    expect(reports.single.chunkCount, 300);
+  });
+
+  testWidgets('a whole-message sliver reports why it could not split', (
+    tester,
+  ) async {
+    final reports = <HtmlRenderReport>[];
+    Future<void> show(String html, HtmlOverflowStrategy overflow) async {
+      reports.clear();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CustomScrollView(
+            slivers: [
+              SliverHtmlEmail(
+                html: html,
+                config: HtmlRenderConfig(
+                  overflow: overflow,
+                  onRenderReport: reports.add,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(reports.last.chunkCount, 1);
+    }
+
+    await show(
+      '<div style="float:left">Badge</div><p>Message</p><p>Footer</p>',
+      HtmlOverflowStrategy.clip,
+    );
+    expect(reports.last.singleChunkReason, HtmlSingleChunkReason.floats);
+    await show('<p>Message</p><p>Footer</p>', HtmlOverflowStrategy.fitToWidth);
+    expect(reports.last.singleChunkReason, HtmlSingleChunkReason.overflow);
   });
 }

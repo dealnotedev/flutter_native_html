@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+### Public preview
+
+- Select inline resources from the chosen MIME alternative and preserve the
+  full reading body when switching a mixed message to plain text. Make MIME
+  attachment decoding optionally lazy and bounded.
+- Resolve each HTML part's links and embedded resources in its own MIME context
+  before combining a mixed message.
+- Use the same document engine for box and sliver views, including link
+  activation, callbacks, failures and render policy. Discard pending link
+  actions when their message changes.
+- Add `waitForLayout`, `isLaidOut` and `copyDocumentText` to
+  `HtmlEmailController`. The full copy includes offscreen sliver chunks.
+- Report the sliver chunk count and the reason for a single-chunk layout.
+  Expose the built-in image transport so apps can select a suitable policy
+  on native platforms and the web.
+- Keep a table cell's authored minimum width when it exceeds its maximum.
+- Resolve a percentage image width against its containing block before
+  applying the CSS or configured pixel cap, preserving the image's aspect ratio.
+- Add bounded, cancellable tiled capture. The host can consume and release
+  one tile at a time for image export or printing.
+- Document CSS and platform support and package a standalone example that
+  runs with the core renderer. Gate pull requests on structural parity of
+  the synthetic Chromium comparison fixtures, including original EML files
+  with CID images and inline or attached forwards.
+
 - Share column geometry across partial table spans and measure nested rowspan
   tables before laying out their containing row. Render captions and apply
   custom row and cell handlers inside tables.

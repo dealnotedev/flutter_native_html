@@ -7,12 +7,21 @@ import 'package:enough_convert/enough_convert.dart' as enough;
 import 'package:flutter/foundation.dart'
     show compute, immutable, listEquals, mapEquals, visibleForTesting;
 import 'package:flutter_native_html/flutter_native_html.dart'
-    show HtmlPlainTextFormat;
+    show
+        HtmlAnalysisOptions,
+        HtmlNormalizedUrl,
+        HtmlPlainTextFormat,
+        HtmlPlainTextOptions,
+        HtmlRenderConfig,
+        analyzeHtmlEmail,
+        normalizeHtmlPlainText,
+        rewriteHtmlPartUrls;
 
 part 'address.dart';
 part 'charset.dart';
 part 'content_type.dart';
 part 'headers.dart';
+part 'mixed_html.dart';
 part 'model.dart';
 part 'parser.dart';
 part 'transfer_encoding.dart';

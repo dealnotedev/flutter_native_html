@@ -7,6 +7,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import 'controller/capture.dart';
 import 'controller/find_document.dart';
 import 'controller/find_highlight.dart';
 import 'controller/find_text.dart';
@@ -195,10 +196,10 @@ abstract interface class HtmlEmailControllerClient {
   /// See [HtmlEmailController.retryFailedImages].
   int retryFailedImages();
 
-  /// See [HtmlEmailController.captureImages].
-  Future<List<ui.Image>> captureImages({
-    required double pixelRatio,
-    required double maxTileHeight,
+  /// See [HtmlEmailController.captureImageTiles].
+  Future<bool> captureImageTiles(
+    HtmlCaptureSession capture, {
+    required bool reportErrors,
   });
 }
 
@@ -307,6 +308,33 @@ class HtmlEmailController extends ChangeNotifier {
 
   /// Whether a mounted message widget is driven by this controller.
   bool get isAttached => _client != null;
+
+  /// Whether the attached message is ready for layout-dependent operations
+  /// such as find and fragment navigation. A sliver may still have unbuilt
+  /// offscreen chunks.
+  bool get isLaidOut => _client?.isMessageLaidOut ?? false;
+
+  Completer<bool>? _layoutWaiter;
+
+  /// Waits for the current message or its fallback to lay out. Completes
+  /// with false when detached, disposed, or the message changes while waiting.
+  Future<bool> waitForLayout() {
+    final client = _client;
+    if (client == null || _disposed) return Future.value(false);
+    if (_canRunNow(client)) return Future.value(true);
+    if (_layoutWaiter case final pending?) return pending.future;
+    final waiter = _layoutWaiter = Completer<bool>();
+    client.whenMessageLaidOut(() {
+      if (identical(_layoutWaiter, waiter)) _completeLayoutWait(true);
+    });
+    return waiter.future;
+  }
+
+  void _completeLayoutWait(bool value) {
+    final waiter = _layoutWaiter;
+    _layoutWaiter = null;
+    waiter?.complete(value);
+  }
 
   /// The pinch-zoom state of the view, when its configuration enables
   /// zoom (`HtmlRenderConfig.zoom`). An `HtmlEmailView.zoomController`
@@ -768,6 +796,16 @@ class HtmlEmailController extends ChangeNotifier {
   /// is `''`.
   String get plainText => _client?.plainText ?? '';
 
+  /// Copies the full message as [plainText], including any parts of a sliver
+  /// that are outside the viewport. Completes with false when detached or
+  /// when the message has no text. Keeps the scroll position and selection.
+  Future<bool> copyDocumentText() async {
+    final text = plainText;
+    if (text.isEmpty) return false;
+    await Clipboard.setData(ClipboardData(text: text));
+    return true;
+  }
+
   // --- Content size ---
 
   final _contentSize = ValueNotifier<Size>(Size.zero);
@@ -833,17 +871,119 @@ class HtmlEmailController extends ChangeNotifier {
   /// caller disposes the images. Slivers capture offscreen, building each
   /// chunk that paints in the capture. This can request image providers
   /// from custom resolvers as those chunks are built. For a PDF or printing,
-  /// hand the images to a package such as `printing`.
+  /// use [captureImageTiles] to process and release each image in turn.
   Future<List<ui.Image>> captureImages({
     double pixelRatio = 2,
     double maxTileHeight = 4096,
-  }) {
-    final client = _client;
-    if (client == null || _disposed) return Future.value(const []);
-    return client.captureImages(
-      pixelRatio: pixelRatio,
-      maxTileHeight: maxTileHeight,
+  }) async {
+    if (!_validCaptureSize(pixelRatio, maxTileHeight)) return const [];
+    final images = <ui.Image>[];
+    var completed = false;
+    try {
+      completed = await _captureTiles(
+        HtmlCaptureSession(
+          pixelRatio: pixelRatio,
+          maxTileHeight: maxTileHeight,
+          onTile: (image) => images.add(image.clone()),
+        ),
+        reportErrors: true,
+      );
+      return completed ? images : const [];
+    } finally {
+      if (!completed) {
+        for (final image in images) {
+          image.dispose();
+        }
+      }
+    }
+  }
+
+  /// Captures the message at zoom scale 1 and delivers tiles top to bottom.
+  /// The exported image omits find highlights.
+  ///
+  /// The controller awaits [onTile] before capturing the next image and
+  /// disposes the tile when the callback finishes. Call `image.clone()` to
+  /// retain an image beyond the callback, then dispose that clone yourself.
+  ///
+  /// The sum of the tiles' physical pixel areas can reach [maxPixels]. The
+  /// next tile that would exceed it throws [HtmlCapturePixelLimitException]
+  /// before it is allocated. Callback errors propagate to the caller.
+  ///
+  /// Returns true when every tile was delivered. Returns false if no message
+  /// could be captured, [cancellationToken] was cancelled, or the controller
+  /// detached or changed messages. A false result can follow earlier tiles.
+  ///
+  /// Set [maxTileHeight] in physical pixels and [pixelRatio] in physical
+  /// pixels per logical pixel. Both must be finite and positive, and
+  /// [maxTileHeight] must accommodate one logical pixel at [pixelRatio].
+  Future<bool> captureImageTiles(
+    FutureOr<void> Function(ui.Image image) onTile, {
+    double pixelRatio = 2,
+    double maxTileHeight = 4096,
+    int maxPixels = 32 * 1024 * 1024,
+    HtmlCaptureCancellationToken? cancellationToken,
+  }) async {
+    if (!pixelRatio.isFinite || pixelRatio <= 0) {
+      throw ArgumentError.value(
+        pixelRatio,
+        'pixelRatio',
+        'must be finite and positive',
+      );
+    }
+    if (!_validCaptureSize(pixelRatio, maxTileHeight) ||
+        maxTileHeight.floorToDouble() < pixelRatio) {
+      throw ArgumentError.value(
+        maxTileHeight,
+        'maxTileHeight',
+        'must be finite and accommodate at least one logical pixel',
+      );
+    }
+    if (maxPixels <= 0) {
+      throw ArgumentError.value(maxPixels, 'maxPixels', 'must be positive');
+    }
+    return _captureTiles(
+      HtmlCaptureSession(
+        pixelRatio: pixelRatio,
+        maxTileHeight: maxTileHeight.floorToDouble(),
+        onTile: onTile,
+        maxPixels: maxPixels,
+        cancellationToken: cancellationToken,
+      ),
     );
+  }
+
+  static bool _validCaptureSize(double pixelRatio, double maxTileHeight) =>
+      pixelRatio.isFinite &&
+      pixelRatio > 0 &&
+      maxTileHeight.isFinite &&
+      maxTileHeight > 0 &&
+      (maxTileHeight / pixelRatio).isFinite;
+
+  final _captures = <HtmlCaptureSession>{};
+
+  Future<bool> _captureTiles(
+    HtmlCaptureSession capture, {
+    bool reportErrors = false,
+  }) async {
+    final client = _client;
+    try {
+      if (client == null || _disposed || !capture.isActive) return false;
+      _captures.add(capture);
+      final completed = await client.captureImageTiles(
+        capture,
+        reportErrors: reportErrors,
+      );
+      return completed && capture.isActive;
+    } finally {
+      _captures.remove(capture);
+      capture.close();
+    }
+  }
+
+  void _cancelCaptures() {
+    for (final capture in _captures) {
+      capture.cancel();
+    }
   }
 
   // --- Attachment (internal) ---
@@ -902,6 +1042,8 @@ class HtmlEmailController extends ChangeNotifier {
   @internal
   void suspend(HtmlEmailControllerClient client) {
     if (!identical(_client, client)) return;
+    _completeLayoutWait(false);
+    _cancelCaptures();
     _client = null;
     _suspended = client;
     _findDocument.clear();
@@ -930,6 +1072,8 @@ class HtmlEmailController extends ChangeNotifier {
   }
 
   void _resetMessageState({required bool notify}) {
+    _completeLayoutWait(false);
+    _cancelCaptures();
     _findDocument.clear();
     _indexEpoch = null;
     _findRevision++;
@@ -1023,6 +1167,8 @@ class HtmlEmailController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _completeLayoutWait(false);
+    _cancelCaptures();
     _client = null;
     _suspended = null;
     final completer = _pendingCompleter;

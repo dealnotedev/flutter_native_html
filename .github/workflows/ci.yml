@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [master, 'feature/**']
+    branches: [master, 'feature/**', 'codex/public_preview']
   pull_request:
   workflow_dispatch:
 
@@ -32,7 +32,7 @@ jobs:
         working-directory: example
       - name: Check Dart formatting
         run: |
-          paths=(lib test example/lib example/test tool/email_corpus/flutter_capture.dart .github/scripts)
+          paths=(lib test example/example.dart example/lib example/test example/tool tool/email_corpus/flutter_{capture,layout}.dart .github/scripts)
           if [[ -d packages ]]; then paths+=(packages); fi
           dart format --output=none --set-exit-if-changed "${paths[@]}"
       - run: flutter analyze --no-pub --fatal-infos
@@ -331,3 +331,8 @@ jobs:
       - run: echo "EMAIL_CORPUS_STORE=$RUNNER_TEMP/email-corpus" >> "$GITHUB_ENV"
       - run: npm test
         working-directory: tool/email_corpus
+
+  parity-calibration:
+    uses: ./.github/workflows/parity-calibration.yml
+    with:
+      require-structure: true

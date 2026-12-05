@@ -1,0 +1,11 @@
+{
+  "01_paragraphs": { "text": "a fixed line height of twenty pixels" },
+  "02_headings_lists": { "text": "quoted text in a blockquote element" },
+  "03_centered_table": { "text": "read more" },
+  "04_two_columns": { "text": "right column with another sentence" },
+  "05_default_fonts": { "text": "default font text without any font family" },
+  "06_local_image": {
+    "text": "pick up a copy at the welcome desk",
+    "decodedImage": { "src": "https://assets.example.test/workshop-badge.png", "width": 8, "height": 8 }
+  }
+}

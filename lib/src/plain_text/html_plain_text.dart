@@ -276,6 +276,39 @@ class HtmlPlainTextStyle {
       'maxQuoteDepth: $maxQuoteDepth)';
 }
 
+/// Normalizes decoded `text/plain` for composition with other text parts.
+///
+/// Converts line breaks to LF, removes control characters and a final line
+/// break, and joins flowed lines according to [format] and [delSp]. Quoted
+/// lines keep their depth as `>` prefixes in the returned fixed text. Unlike
+/// [parsePlainTextEmail], this function creates no parse tree.
+String normalizeHtmlPlainText(
+  String text, {
+  HtmlPlainTextFormat format = HtmlPlainTextFormat.fixed,
+  bool delSp = false,
+}) {
+  final source = htmlWellFormed(text);
+  if (format == HtmlPlainTextFormat.fixed) {
+    return normalizePlainTextBody(source);
+  }
+  final lines = decodePlainText(
+    source,
+    flowed: true,
+    delSp: delSp,
+    maxDepth: source.length,
+  );
+  final result = StringBuffer();
+  for (final (index, line) in lines.indexed) {
+    if (index > 0) result.writeln();
+    if (line.depth > 0) {
+      result.write('>' * line.depth);
+      if (line.text.isNotEmpty) result.write(' ');
+    }
+    result.write(line.text);
+  }
+  return result.toString();
+}
+
 /// Converts a `text/plain` body into a document [HtmlEmailView.document]
 /// (and [HtmlEmailView.plainText], which calls it) renders.
 ///

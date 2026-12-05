@@ -43,8 +43,7 @@ import 'html_ink_overflow.dart';
 import 'plain_text_fallback.dart';
 import 'quote_fold_scope.dart';
 
-/// Everything a message build reads from its widget and ancestors. Any
-/// change starts a new build generation. A copy of `HtmlEmailView`'s.
+/// Everything a message build reads from its widget and ancestors.
 @internal
 typedef HtmlDocumentInputs = ({
   ParsedEmail document,
@@ -118,7 +117,6 @@ class HtmlDocumentSession {
     required this.rootStyle,
     required this.userStyles,
     required this.width,
-    required this.media,
     required this.withoutAuthorCss,
   });
 
@@ -144,9 +142,6 @@ class HtmlDocumentSession {
   /// The layout width.
   final double width;
 
-  /// The `@media` results of the build.
-  final HtmlMediaSignature media;
-
   /// Whether the author CSS was dropped (exhausted selector budget).
   final bool withoutAuthorCss;
 
@@ -161,10 +156,7 @@ class HtmlDocumentSession {
       userStyles.sheet.hasContainerQueries;
 }
 
-/// The message pipeline of `HtmlEmailView` (`_HtmlEmailViewState
-/// ._buildDocument` and its helpers) for one document, shared by
-/// `SliverHtmlEmail`. A behaviour-identical copy: the view keeps its own
-/// pipeline until the integration switches it to this engine.
+/// The message pipeline shared by the box and sliver views.
 ///
 /// It owns the inputs read from the widget and its ancestors (aspect
 /// specific lookups), the media environment (only the [MediaQuery]
@@ -244,6 +236,7 @@ class HtmlDocumentEngine {
   HtmlEmailColorDecision? get colorDecision => _colorDecision;
   void Function(double scale, double naturalWidth)? onFitLayout;
   Object? lastBuildError;
+  CssMatchLimitException? lastWholeSelectorLimit;
 
   /// A new message reports its colour decision even when it equals the
   /// last one, and its image report.
@@ -251,7 +244,18 @@ class HtmlDocumentEngine {
     _fonts.reset();
     _colorDecision = null;
     _imageReport = null;
+    _messageEpoch++;
+    _inputs = null;
+    _media = null;
+    invalidate();
+    fragmentTargets = null;
   }
+
+  int _messageEpoch = 0;
+
+  /// Reconsiders the registered fonts when the reader allows remote resources.
+  bool refreshFontPolicy(HtmlRenderConfig config) =>
+      config.fontLoader != null && _fonts.refreshPolicy(config);
 
   void _reportColorDecision(HtmlEmailColorDecision decision) {
     if (decision == _colorDecision) return;
@@ -418,9 +422,7 @@ class HtmlDocumentEngine {
   /// Parses [html] as the view does (the length check, then
   /// `HtmlEmailParser.fromConfig`), once per source.
   ParsedEmail? parse(String html) {
-    if ((_parsed != null || _parseFailure != null) && _parsedSource == html) {
-      return _parsed;
-    }
+    if (hasParsed(html)) return _parsed;
     final config = this.config();
     _parsed = null;
     _parseFailure = null;
@@ -624,10 +626,13 @@ class HtmlDocumentEngine {
     BuildContext layoutContext,
     double width, {
     bool withoutAuthorCss = false,
+    HtmlImageResolver? imageResolver,
   }) {
     debugSessionCount++;
     final inputs = _inputs!;
-    final config = inputs.config;
+    final config = imageResolver == null
+        ? inputs.config
+        : inputs.config.copyWith(imageResolver: imageResolver);
     final media = _media!.copyWith(width: width);
     images.beginBuild(inputs.document);
     var parsed = inputs.document;
@@ -728,7 +733,7 @@ class HtmlDocumentEngine {
       imageScope: images,
       baseUri: HtmlLinkScope.documentBaseUri(config, inputs.document),
       documentUri: config.baseUri,
-      quoteFolds: quoteFoldHost?.bind(parsed),
+      quoteFolds: quoteFoldHost?.bind(inputs.document),
     );
     tree.session.documentRoot = parsed.root;
     tree.session.imageResolverOverride = imageResolverOverride
@@ -750,7 +755,6 @@ class HtmlDocumentEngine {
       rootStyle: rootStyle,
       userStyles: userStyles,
       width: width,
-      media: signatureAt(width),
       withoutAuthorCss: withoutAuthorCss,
     );
   }
@@ -814,32 +818,55 @@ class HtmlDocumentEngine {
     );
   }
 
-  /// Builds the whole message at [width] (the view's `_buildDocument`):
+  /// Builds the whole message at [width]:
   /// degraded to its inline styles when the selector budget is exhausted,
   /// and the failure widget when building throws. Returns the widget and
   /// the session (null after a failure).
   ({Widget widget, HtmlDocumentSession? session}) buildWhole(
     BuildContext layoutContext,
-    double width,
-  ) {
+    double width, {
+    HtmlImageResolver? imageResolver,
+    String? failureText,
+    VoidCallback? onBuildAttempt,
+  }) {
     const owner = #whole;
     lastBuildError = null;
+    lastWholeSelectorLimit = null;
     disposeRecognizers(owner);
+    ({Widget widget, HtmlDocumentSession? session}) build({
+      bool withoutAuthorCss = false,
+    }) {
+      onBuildAttempt?.call();
+      return _buildWhole(
+        layoutContext,
+        width,
+        owner,
+        withoutAuthorCss: withoutAuthorCss,
+        imageResolver: imageResolver,
+      );
+    }
+
+    ({Widget widget, HtmlDocumentSession? session}) failure(
+      Object error,
+      StackTrace stack,
+    ) => (
+      widget: buildFailure(layoutContext, error, stack, plainText: failureText),
+      session: null,
+    );
+
     try {
-      return _buildWhole(layoutContext, width, owner);
+      return build();
     } on CssMatchLimitException catch (error, stack) {
+      lastWholeSelectorLimit = error;
       report_(error, stack, flutterError: false);
       disposeRecognizers(owner);
       try {
-        return _buildWhole(layoutContext, width, owner, withoutAuthorCss: true);
+        return build(withoutAuthorCss: true);
       } catch (error, stack) {
-        return (
-          widget: buildFailure(layoutContext, error, stack),
-          session: null,
-        );
+        return failure(error, stack);
       }
     } catch (error, stack) {
-      return (widget: buildFailure(layoutContext, error, stack), session: null);
+      return failure(error, stack);
     }
   }
 
@@ -848,11 +875,13 @@ class HtmlDocumentEngine {
     double width,
     Object owner, {
     bool withoutAuthorCss = false,
+    HtmlImageResolver? imageResolver,
   }) {
     final session = openSession(
       layoutContext,
       width,
       withoutAuthorCss: withoutAuthorCss,
+      imageResolver: imageResolver,
     );
     final Widget root;
     try {
@@ -865,15 +894,20 @@ class HtmlDocumentEngine {
   }
 
   /// The failure widget of a message whose build threw [error].
-  Widget buildFailure(BuildContext context, Object error, StackTrace stack) {
+  Widget buildFailure(
+    BuildContext context,
+    Object error,
+    StackTrace stack, {
+    String? plainText,
+  }) {
     lastBuildError = error;
     disposeRecognizers(#whole);
+    fragmentTargets = null;
     report_(error, stack);
     canvasColor.value = null;
     images.beginBuild();
-    String plainText;
     try {
-      plainText = plainTextOfElement(_inputs!.document.root);
+      plainText ??= plainTextOfElement(_inputs!.document.root);
     } catch (_) {
       plainText = '';
     }
@@ -1013,12 +1047,15 @@ class HtmlDocumentEngine {
         return true;
       }
       if (result is Future<bool>) {
+        final message = _messageEpoch;
         result.then(
           (handled) {
-            if (!handled && mounted()) _defaultLinkAction(link);
+            if (!handled && mounted() && message == _messageEpoch) {
+              _defaultLinkAction(link);
+            }
           },
           onError: (Object error, StackTrace stack) {
-            if (mounted()) report_(error, stack);
+            if (mounted() && message == _messageEpoch) report_(error, stack);
           },
         );
       } else if (!result) {

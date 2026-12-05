@@ -217,8 +217,7 @@ class _MessagePageState extends State<MessagePage> {
     final selected = _controller.selectedText;
     if (selected == null) {
       final text = _controller.plainText;
-      await Clipboard.setData(ClipboardData(text: text));
-      if (mounted) _copied(text.length);
+      if (await _controller.copyDocumentText() && mounted) _copied(text.length);
       return;
     }
     if (await _controller.copySelection() && mounted) _copied(selected.length);

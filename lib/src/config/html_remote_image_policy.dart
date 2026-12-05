@@ -17,6 +17,17 @@ enum HtmlRemoteImageMode {
   allowListed,
 }
 
+/// How the built-in image resolver fetches allowed remote images.
+enum HtmlRemoteImageTransport {
+  /// The Dart HTTP client enforces the policy's transport options, including
+  /// DNS and redirect checks and the encoded response size limit.
+  nativeHttp,
+
+  /// The browser manages the request, redirects and caching. The renderer
+  /// applies its initial URL policy before handing the URL to the browser.
+  browser,
+}
+
 /// Rewrites the URL a remote image is fetched from, for example to route it
 /// through an image proxy ([HtmlImageProxy]).
 ///
@@ -225,6 +236,12 @@ class HtmlImageLoadException implements Exception {
 /// `<meta name="referrer" content="no-referrer">`.
 @immutable
 class HtmlRemoteImagePolicy {
+  /// The transport the built-in resolver uses on the current platform, for
+  /// example when choosing whether to require a host-managed image proxy.
+  static HtmlRemoteImageTransport get transport => kIsWeb
+      ? HtmlRemoteImageTransport.browser
+      : HtmlRemoteImageTransport.nativeHttp;
+
   /// Creates a policy. The defaults block every remote image.
   const HtmlRemoteImagePolicy({
     this.mode = HtmlRemoteImageMode.block,

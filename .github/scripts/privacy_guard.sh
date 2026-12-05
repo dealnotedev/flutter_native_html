@@ -14,7 +14,12 @@ done < <(git ls-files -z)
 
 while IFS= read -r -d '' entry; do
   if [[ "$entry" == i/crlf[[:space:]]* ]]; then
-    printf '%s\n' "${entry#*$'\t'}"
+    file="${entry#*$'\t'}"
+    # These synthetic messages are stored in MIME wire format.
+    if [[ "$file" == tool/email_corpus/mime_fixtures/*.eml ]]; then
+      continue
+    fi
+    printf '%s\n' "$file"
     failed=1
   fi
 done < <(git ls-files --eol -z)

@@ -51,6 +51,12 @@ final class RenderDiagnostics {
   /// The node count of the message.
   int nodeCount = 0;
 
+  /// The number of planned chunks for a sliver.
+  int? chunkCount;
+
+  /// The reason the sliver renders the entire message at once.
+  HtmlSingleChunkReason? singleChunkReason;
+
   /// The fit-to-width scale of the last layout.
   double fitScale = 1;
 
@@ -84,6 +90,8 @@ final class RenderDiagnostics {
       nodeCount: nodeCount,
       colorDecision: rendered ? colorDecision : null,
       images: rendered ? images : null,
+      chunkCount: rendered ? chunkCount : null,
+      singleChunkReason: rendered ? singleChunkReason : null,
       timings: HtmlRenderTimings(
         parse: parse,
         build: build,

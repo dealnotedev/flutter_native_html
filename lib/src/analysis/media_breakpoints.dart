@@ -72,21 +72,25 @@ class HtmlMediaBreakpoints {
   /// A value-comparable key of the results of every environment-dependent
   /// media condition in [environment], under both color schemes.
   HtmlMediaSignature signature(CssMediaEnvironment environment) {
+    if (isEmpty) return HtmlMediaSignature._unconditional;
     final bits = Uint32List((_queries.length * 2 + 31) >> 5);
-    final light = environment.copyWith(colorScheme: Brightness.light);
-    final dark = environment.copyWith(colorScheme: Brightness.dark);
+    final readsScheme = dependsOn(CssMediaDependency.colorScheme);
+    final light = readsScheme
+        ? environment.copyWith(colorScheme: Brightness.light)
+        : environment;
+    final dark = readsScheme
+        ? environment.copyWith(colorScheme: Brightness.dark)
+        : environment;
     for (var k = 0; k < _queries.length; k++) {
       final query = _queries[k];
+      final bit = 2 * k;
       final schemeDependent =
           query.dependencies & CssMediaDependency.colorScheme != 0;
-      final results = schemeDependent
-          ? [query.matches(light), query.matches(dark)]
-          : [query.matches(environment)];
-      for (var r = 0; r < results.length; r++) {
-        if (results[r]) {
-          final bit = 2 * k + r;
-          bits[bit >> 5] |= 1 << (bit & 31);
-        }
+      if (query.matches(schemeDependent ? light : environment)) {
+        bits[bit >> 5] |= 1 << (bit & 31);
+      }
+      if (schemeDependent && query.matches(dark)) {
+        bits[bit >> 5] |= 2 << (bit & 31);
       }
     }
     return HtmlMediaSignature._(bits);
@@ -104,6 +108,8 @@ class HtmlMediaSignature {
   static final HtmlMediaSignature none = HtmlMediaSignature._(
     Uint32List.fromList(const [0xffffffff]),
   );
+
+  static final _unconditional = HtmlMediaSignature._(Uint32List(0));
 
   final Uint32List _bits;
 

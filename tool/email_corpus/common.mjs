@@ -89,7 +89,7 @@ export function captureJobs(corpus, dir) {
   const jobs = new Map();
   for (const email of corpus) {
     const html = fs.readFileSync(email.file, 'utf8');
-    const sourceHash = sha256(html);
+    const sourceHash = captureSourceHash(email, html);
     for (const width of widths) {
       const key = jobKey(email.id, width);
       if (jobs.has(key)) throw new Error(`Duplicate capture job: ${email.id} at ${width}px`);
@@ -101,6 +101,14 @@ export function captureJobs(corpus, dir) {
     [...jobs].map(([key, job]) => [key, { id: job.email.id, sourceHash: job.sourceHash }]),
   ));
   return jobs;
+}
+
+/** Fingerprints both the independent browser reference and the MIME input. */
+export function captureSourceHash(email, html) {
+  const reference = sha256(html);
+  return email.emlFile
+    ? sha256(JSON.stringify([reference, sha256(fs.readFileSync(email.emlFile))]))
+    : reference;
 }
 
 export function captureSettings(dir, settings) {
@@ -163,8 +171,8 @@ export function writeJson(file, value) {
 }
 
 /**
- * Loads a corpus: a manifest.jsonl (lines {id, path}) relative to its folder,
- * or a directory scanned recursively for .html files.
+ * Loads a JSONL manifest (entries with id, path, and optional eml, with paths
+ * relative to the manifest), or a directory scanned recursively for .html.
  */
 export function loadCorpus(source) {
   const resolved = path.resolve(source);
@@ -176,7 +184,11 @@ export function loadCorpus(source) {
       .split(/\r?\n/)
       .filter((line) => line.trim())
       .map((line) => JSON.parse(line))
-      .map((entry) => ({ ...entry, file: path.resolve(base, entry.path) }));
+      .map((entry) => ({
+        ...entry,
+        file: path.resolve(base, entry.path),
+        emlFile: entry.eml === undefined ? undefined : path.resolve(base, entry.eml),
+      }));
   }
   const out = [];
   const walk = (dir) => {

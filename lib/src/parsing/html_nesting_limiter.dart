@@ -18,6 +18,9 @@
 /// the exact DOM depth limit after parsing remains the safety net.
 library;
 
+/// How many nested `<noscript>` levels to parse as fallback HTML.
+const htmlNoscriptLevels = 4;
+
 /// The outcome of [limitHtmlNesting].
 class HtmlNestingScan {
   const HtmlNestingScan._({

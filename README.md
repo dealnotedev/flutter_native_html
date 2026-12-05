@@ -16,6 +16,12 @@ Built for the constraints of email rendering:
 
 ## Usage
 
+Place `HtmlEmailView` inside a width-bounded parent such as a padded item in a
+vertical `ListView`. It sizes itself to the message. Keep the configuration and
+any controllers in the owning `State` when they depend on the message or host
+callbacks. Reuse them across builds and dispose controllers when their owner
+is removed.
+
 ```dart
 import 'package:flutter_native_html/flutter_native_html.dart';
 
@@ -67,6 +73,35 @@ the same normalized `url`.
   a link tappable across the whole cell, a larger touch target than a
   browser offers.
 
+### Decoded HTML, plain text, and `.eml`
+
+Pass a correctly decoded Dart `String` to `HtmlEmailView(html: ...)`. If your
+provider returns MIME part bytes, decode the transfer encoding before decoding
+the charset. The [MIME companion](packages/html_email_renderer_mime/README.md)
+provides `decodeMimeEmailTransferEncoding`, `decodeMimeEmailHtml`, and
+`decodeMimeEmailText`. It is available as a separate path dependency in the
+source checkout.
+
+For an `.eml`, parse the message once outside `build`. The MIME view helpers
+use the message's base URL and local image resolver by default.
+
+```dart
+import 'package:html_email_renderer_mime/html_email_renderer_mime.dart';
+
+final bytes = await readMimeEmailBytes(messageStream);
+final message = await parseMimeEmailInBackground(bytes);
+final view = message.toHtmlEmailView();
+```
+
+The MIME view helpers use the selected plain-text body's `format=flowed` and
+`delsp` metadata when displaying it. Pass `preferPlainText: true` to offer a
+text view when the message has both versions. For a decoded `text/plain` body
+from another source, use `HtmlEmailView.plainText`, `HtmlEmailScrollView.plainText`
+or `SliverHtmlEmail.plainText` and pass the format parameters yourself. The
+MIME helper returns `null` when the message has no displayable body. To set a
+custom remote image policy while keeping MIME images, use
+`message.imageResolver(remoteImages: policy)` in `HtmlRenderConfig`.
+
 ### Message analysis and reports
 
 `analyzeHtmlEmail(html, config: config)` (or `analyzeHtmlEmailInIsolate`)
@@ -77,12 +112,47 @@ reports what the image policy blocked (for a "load images" banner and a
 "trackers blocked" line) and how loading goes, and
 `HtmlRenderConfig.onRenderReport` reports how each message rendered: its
 size, the limits that changed it, its colour decision, its images and
-timings.
+timings. For a rendered sliver, `HtmlRenderReport.chunkCount` reports the
+number of planned chunks, and `singleChunkReason` explains one-chunk plans.
 
-Place it inside a width-bounded parent (e.g. `ListView`/`Padding`); it sizes its
-height to content. Run the demo with `cd example && flutter run` to browse sample
-emails, or open a real `.eml`/`.html` file from disk (📂 in the app bar) — `.eml` files are
-MIME-decoded to their HTML body (quoted-printable/base64 + inline `cid:` images).
+### Long messages, threads, and preparation
+
+Use `HtmlEmailScrollView` for one scrolling message with an optional `header`
+and `footer`. Use a `SliverHtmlEmail` per message in a `CustomScrollView` for a
+thread and wrap the scroll view in a `SelectionArea` when selection should span
+messages. Give each message a stable key and its own `HtmlEmailController`.
+
+```dart
+// In State, create this future when the source or parse policy changes.
+final pending = prepareHtmlEmail(emailBody, config: config, analyze: true);
+
+// In build(), using the same future, configuration, and controller.
+HtmlEmailScrollView.future(
+  future: pending,
+  config: config,
+  controller: controller,
+  placeholderBuilder: (_) => const LinearProgressIndicator(),
+);
+```
+
+Pass the result to `.prepared` to reuse it after the future completes. For
+synchronous parsing, `HtmlEmailParser().parse` gives a `ParsedEmail` for
+`HtmlEmailView.document`. Treat a parsed or prepared document as immutable and
+create a new one when the HTML or its parse policy changes. The widget uses the
+sanitization and parse limits applied at preparation. For adaptive preparation
+of raw HTML, configure `HtmlRenderConfig.preparation`. Native platforms can
+use an isolate. Web preparation yields between phases on the calling isolate.
+
+Slivers usually build chunks near the viewport. Layouts that cannot be split
+safely, such as a message with floats, render in one chunk. Search spans the
+message, including unbuilt chunks. Select-all covers the built chunks, so use
+`HtmlEmailController.copyDocumentText()` to copy the full message as plain text.
+Await `waitForLayout()` after attachment before layout-dependent actions. It
+reports readiness for the current message or its fallback and returns `false`
+when a pending wait is interrupted by detach, disposal or a different message.
+Exact sliver content size becomes available once all chunks are measured. Use
+`HtmlMemoryBudget` to tune retained chunks and `HtmlImageLoading` for decoded
+bitmap memory.
 
 For legacy fixed-width mail, enable `fitToWidth`. Responsive `@media` rules are
 applied first; only a layout that remains oversized is scaled. The minimum
@@ -115,13 +185,68 @@ and `doubleTapScale`. Links and text selection keep working through the
 transform. With double tap enabled, a single tap on a link fires after the
 double-tap timeout; pass `doubleTapScale: null` to avoid that delay.
 
-Untrusted inputs are bounded by `maxHtmlCharacters`, `maxDomNodes`,
-`maxCssCharacters`, and `maxCssRules`. The default resolver also caps encoded
-payloads and decoded image dimensions. On native platforms,
-`DefaultHtmlImageResolver.maxRemoteImageBytes` limits each remote response to
-8 MiB by default. The renderer also bounds total CSS selector work during each
-layout and falls back to a row layout for spanning grids that exceed their
-column or occupied-slot budget.
+`HtmlZoomConfig` also controls wheel and keyboard zoom, zoom stops, and the
+optional accessible zoom control. `HtmlAccessibilityConfig` configures keyboard
+traversal and can follow the host's high-contrast and reduced-motion settings.
+
+### Capture and print
+
+Use `HtmlEmailController.captureImageTiles()` to deliver tiles from top to
+bottom at message scale 1. Encode each tile or pass it to a PDF or print
+compositor inside the awaited callback. The controller disposes each image
+when the callback completes. Clone the image if you need to retain it, then
+dispose the clone yourself. Set `maxTileHeight` and `maxPixels` to bound the
+output in physical pixels, and pass an `HtmlCaptureCancellationToken` to stop
+the job. A `false` result can follow previously delivered tiles, so publish
+the export only after a successful result.
+
+For a small capture, `captureImages()` returns a list of images owned by the
+caller. Sliver capture builds offscreen chunks and may invoke custom image
+providers. Keep the message's resource policy in effect during capture.
+
+## Privacy and resource limits
+
+Remote content is blocked by default. Show the message's image-consent UI
+when `HtmlImageReport.hasBlockedRemoteContent` is true. Use
+`HtmlEmailController.loadRemoteImages()` for one-message consent, and
+`retryFailedImages()` for retry. The image report reflects the resolver's
+decisions, including `Content-Location` references satisfied locally by MIME.
+For app-managed exceptions or an image proxy, configure `HtmlRemoteImagePolicy`
+on `DefaultHtmlImageResolver`. Use an independently authenticated sender for
+any sender-based exception. Custom resolvers and handlers control the resources
+they load.
+
+`HtmlRemoteImagePolicy.transport` reports the built-in resolver's transport on
+the current platform.
+
+| Platform | Remote image transport after consent |
+| --- | --- |
+| Android, iOS, Windows, macOS, Linux | The default resolver fetches through a bounded native client. The policy controls redirect rechecks, private-network filtering, request concurrency, timeouts, and the byte cache. The default response cap is 8 MiB per image. |
+| Web | The browser fetches approved sources, including through an `<img>` fallback for some non-CORS images. Native DNS, redirect, header, byte-budget and byte-cache settings are unavailable. Set `<meta name="referrer" content="no-referrer">` in the host page. Use an app-controlled proxy to enforce bounds on the fetched resources when you require them on Web. |
+
+HTML input size, DOM size and depth, stylesheet size and rule count, selector
+work, and layout nesting have configurable limits in `HtmlRenderConfig`. The
+default image resolver also bounds embedded payloads and decoded dimensions.
+Use `onRenderReport` and `contentLimitBuilder` to surface degraded layouts and
+rejected inputs in the host UI.
+
+Use `HtmlSanitizer.forSerialization()` when parsing HTML that will be serialized
+into a reply, stored as sanitized HTML, or handed to a WebView. This policy
+restricts external URLs to anchor links and strips additional attributes and
+resource references. The default sanitizer's contract covers rendering with
+this package.
+
+### Optional fonts
+
+Leave `fontLoader` unset to use installed or app-bundled fonts. To opt in to
+`@font-face` for trusted sources, delegate to `HtmlFontRequest.loadWithPolicy`
+and use `HtmlFontRequest.kind` to choose which source kinds to accept. Remote
+font requests require remote-content consent and the resource policy. The
+bounded remote font loader is native-only. Font formats depend on the Flutter
+runtime and platform, so provide a font-family fallback and test source formats
+where your app runs.
+
+## Appearance and layout
 
 ### Message color modes
 
@@ -244,7 +369,7 @@ can leave sides unknown. This function does not build widgets, fetch resources,
 mutate the parsed document, or change rendering defaults. Recompute when the
 document, available width or base font size changes.
 
-## Detecting HTML without a page layout
+### Detecting HTML without a page layout
 
 ```dart
 final document = HtmlEmailParser().parse(emailBody);
@@ -278,7 +403,10 @@ mutate the document, load images, add padding or change rendering defaults.
 
 ## Architecture
 
-A linear pipeline, each stage isolated and replaceable:
+The renderer passes a prepared document through a width-aware cascade and
+builds Flutter paragraphs, layout boxes, and widgets. `HtmlDocumentEngine`
+shares document processing, reporting, and resource and interaction handling
+between `HtmlEmailView` and the sliver views.
 
 ```
 HTML string
@@ -287,7 +415,7 @@ HTML string
   │     └─ HtmlSanitizer         strip <script>/forms/plugins, on* attrs, js: URLs
   │
   ├─▶ CssParser → CssStylesheet  in-tree CSS parser (email subset)
-  │     └─ CssSelector           selector matching (tag/.class/#id, descendant/child)
+  │     └─ CssSelector           bounded selector matching
   │
   ├─▶ StyleResolver              cascade: inherited → UA defaults → presentational
   │     └─ CssDeclarationMapper    attrs → author <style> → inline style="" → HtmlStyle
@@ -295,6 +423,8 @@ HTML string
   └─▶ HtmlTreeBuilder            DOM → InlineSpan + widgets
         ├─ ElementRegistry       element → HtmlElementHandler  ← extension point
         └─ flow()                coalesce inline runs into paragraphs, stack blocks
+           ├─ HtmlEmailView      width-bounded box using the shared document engine
+           └─ SliverHtmlEmail    lazy chunks using the shared document engine
 ```
 
 ### Folder layout (`lib/src/`)
@@ -305,7 +435,9 @@ HTML string
 | `css/`       | length/color value parsing, `HtmlStyle`, selector engine, CSS parser, cascade resolver |
 | `config/`    | `HtmlRenderConfig`, `HtmlImageResolver` (loading policy) |
 | `rendering/` | `HtmlTreeBuilder`, `ElementRegistry`, `HtmlRenderContext`, and per-tag `handlers/` |
-| `widget/`    | `HtmlEmailView` (the public widget) |
+| `analysis/`  | Extracted text, message sections, resource references, and layout estimates |
+| `preparation/` | Background parsing, prewarmed cascade, and prepared documents |
+| `widget/`    | `HtmlEmailView`, `HtmlEmailScrollView`, `SliverHtmlEmail`, and controllers |
 
 ## Extending it
 
@@ -367,59 +499,50 @@ the cascade's user origin (below the message's own rules unless
 `!important`), and `customStylesBuilder` adds declarations to single
 elements as if appended to their `style` attribute.
 
-**Other seams:**
-- Custom image loading / caching → implement `HtmlImageResolver`.
-- Custom blocked-image UI → `HtmlRenderConfig.blockedImageInfoBuilder`.
-- Tighter/looser sanitization → custom `HtmlSanitizer`.
-- The CSS parser is hidden behind `CssStylesheet`, so a fuller engine can replace
-  `CssParser` without touching callers.
+Use `HtmlImageResolver` for custom loading or caching,
+`HtmlRenderConfig.blockedImageInfoBuilder` for the blocked-image UI,
+and `HtmlSanitizer` to configure sanitization.
 
-## Scope & limits
+## Compatibility
 
-Supported: block/inline flow, headings, definition/ordered/unordered lists,
-links and auto-links, selectable text, tables with `colspan` and `rowspan`,
-responsive stacked columns, email-style floats, flex rows and columns, RTL,
-inline and CSS background images, box sizing, visibility/opacity/overflow
-clipping, white-space modes,
-`object-fit`, attribute/structural/sibling selectors, `!important`, and
-width-based `@media` rules using `px`, `em`, or `rem`, and
-`prefers-color-scheme` queries with inherited CSS color tokens.
+This renderer targets static email bodies. Verify representative messages at
+your app's narrow and wide reader widths, theme, and text scale. Flutter and
+browser text engines can choose different metrics and fallback fonts.
 
-With `display:flex`, `flex-direction` supports `row` and `column`.
-Horizontal rows support `justify-content`, `align-items`, `flex-wrap:wrap`,
-and `flex` sizing through absolute or percentage `flex-basis`, `flex-grow`,
-and `flex-shrink`. Percentage widths and width limits use the available row
-width. Wrapped rows group items by their preferred widths and support start,
-center, and end cross-axis alignment. Columns stack items
-vertically and support start, center, end, and stretch cross-axis alignment.
-Full Flexbox sizing, vertical wrapping, `gap`, `inline-flex`, CSS Grid, and
-web-font downloads are outside the supported subset. The renderer ignores
-unsupported declarations. Complex table column sizing uses email-specific
-heuristics. JavaScript, forms, iframe/plugin content, arbitrary positioning,
-generated content, animation, print CSS, and interactive pseudo-classes are
-outside the renderer's scope.
+| Area | Support | Scope |
+| --- | --- | --- |
+| HTML and typography | Supported | Block and inline flow, headings and lists, links and automatic link detection, RTL, text selection, common white-space modes, and styled inline text. |
+| Email tables | Supported | Fixed and automatic table layout, legacy attributes, captions, collapsed borders, `colspan`, and `rowspan`. Unusually complex tables can differ from browsers or hit layout limits. |
+| CSS cascade | Supported | Inline styles, embedded `<style>` rules, user CSS, specificity, `!important`, cascade layers, inherited variables, common structural selectors, and `@supports` for features the renderer advertises. |
+| Responsive layout | Supported | Width-based `@media` and `prefers-color-scheme`, stacked columns, floats and clearing, and `flex` and `inline-flex` with row and column directions, wrapping, alignment, order, and gaps. |
+| Grid and container queries | Partial | Block grids with explicit column tracks and row-by-row placement. Named grid areas, manual placement, and auto-fill/auto-fit grids fall back to block flow. `@supports (display: grid)` remains false. Width-based `@container` rules work when the normal-flow container width can be resolved. |
+| Positioning | Partial | Relative offsets and a subset of absolute positioning. Fixed boxes are anchored to the message and sticky boxes are treated as relative. |
+| Images and paint | Supported | Raster images, `cid:` and `data:` sources, `picture` and `srcset`, `object-fit`, backgrounds, gradients, borders, and opacity. An optional `svgBuilder` draws sanitized inline SVG. |
+| Web fonts | Opt-in | `@font-face` through a host `fontLoader`. See [optional fonts](#optional-fonts) for platform and resource policy limits. |
+| Active and browser-specific features | Outside scope | JavaScript, forms, iframe and plugin execution, interactive CSS pseudo-classes, generated content, CSS animation, external stylesheets, print CSS, and Outlook-specific VML rendering. Where available, readable fallback content survives sanitization. |
 
-For repeated rendering, prepare once with `HtmlEmailParser` and pass the result
-to `HtmlEmailView.document`.
-The parser applies that document's sanitization and resource limits; the view
-does not apply the preparation settings from its config again. Treat the parsed
-DOM as immutable and prepare a new document after changing HTML or its policy.
-Default image resolution reuses providers and inline bytes within a rendering
-document, with an LRU cache bounded to 10 MiB and 256 entries. Custom resolvers
-keep their attribute-dependent behaviour. The demo starts with remote images
-blocked; incoming Android EML reads are asynchronous and limited to 20 MiB.
+`HtmlRenderReport.unsupportedFeatures` and `HtmlEmailAnalysis.unsupportedFeatures`
+help identify unsupported declarations and markup in your corpus.
 
 ## Development
 
 The root package contains the renderer and its synthetic regression tests. Its
 runtime dependencies are limited to the Flutter SDK and `html`.
 
-The runnable demo is a separate app in `example/`, with its own platform projects,
-tests, and `pubspec.yaml`. It depends on the renderer through `path: ../`;
-`file_picker` and `desktop_drop` are dependencies of the example app only.
+The [standalone example](example/example.dart) uses only Flutter and this
+renderer. Copy it into `lib/main.dart` of a Flutter app with `flutter_native_html`
+in its dependencies and run that app. In the source checkout, the demo supplies
+the platform runners, so you can also run `flutter run -t example.dart` from
+`example/` after `flutter pub get`.
 
-Use Flutter 3.47.7 (bundled Dart 3.13.5), matching the CI setup. The package
-requires Dart 3.12.2 or later within the 3.x series.
+The full email reader demo runs from the source checkout. It has its own
+platform projects, tests, and `pubspec.yaml`, and uses the MIME companion to
+open `.eml` files as well as separate dependencies for file picking and desktop
+drop. Its bundled messages are synthetic. See the [demo guide](example/README.md).
+
+The package requires Flutter 3.47.0 or newer and Dart 3.12.2 or later within the
+3.x series. CI checks current stable Flutter and the minimum Flutter SDK from
+`pubspec.yaml` with the lowest supported dependencies.
 
 ```sh
 flutter pub get --no-example
@@ -433,16 +556,29 @@ Run the same checks used by CI before submitting changes:
 ```sh
 # From the repository root:
 flutter pub get --no-example
-dart format --output=none --set-exit-if-changed lib test example/lib example/test
-flutter analyze --no-pub
-flutter test --no-pub --coverage
+dart format --output=none --set-exit-if-changed \
+  lib test example/example.dart example/lib example/test example/tool packages \
+  tool/email_corpus/flutter_capture.dart tool/email_corpus/flutter_layout.dart .github/scripts
+flutter analyze --no-pub --fatal-infos
+flutter test --no-pub --exclude-tags 'perf || golden'
+flutter test --no-pub --tags golden
+flutter test --no-pub --tags perf
 
 cd example
 flutter pub get
-flutter analyze --no-pub
-flutter test --no-pub --coverage
+flutter analyze --no-pub --fatal-infos
+flutter test --no-pub
 flutter build apk --debug --no-pub
 ```
+
+CI runs `flutter test --no-pub --platform chrome test/web` on Ubuntu. Run
+`flutter pub publish --dry-run` at the root to inspect the core package archive.
+The PR calibration compares the repository's synthetic fixtures in Chromium
+and Flutter at 375 and 680 logical pixels. It gates missing text, required decoded
+images, renderer errors, and incomplete captures. Geometry scores and
+screenshots are available in the workflow artifact for diagnosis.
+The [mobile WebView corpus](tool/email_corpus/native/README.md) compares the
+same MIME fixtures in the platform WebView and Flutter at 390 and 1280 pixels.
 
 Android input tests also run in CI with `./gradlew :app:testDebugUnitTest` from
 the `example/android/` directory (`gradlew.bat` on Windows). Test inputs use

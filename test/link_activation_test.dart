@@ -330,6 +330,35 @@ void main() {
     expect(errors, isEmpty);
   });
 
+  for (final sliver in [false, true]) {
+    testWidgets('a pending link is discarded when its message changes '
+        '(sliver: $sliver)', (tester) async {
+      final navigator = _installNavigator();
+      final result = Completer<bool>();
+      final config = HtmlRenderConfig(
+        links: HtmlLinkCallbacks(onActivate: (_) => result.future),
+      );
+      Future<void> show(String html) {
+        if (!sliver) return _pump(tester, html, config);
+        return tester.pumpWidget(
+          MaterialApp(
+            home: CustomScrollView(
+              slivers: [SliverHtmlEmail(html: html, config: config)],
+            ),
+          ),
+        );
+      }
+
+      await show(_toc);
+      await _tapText(tester, 'Jump');
+      await show('<h2 id="sec">Another message</h2>');
+      result.complete(false);
+      await tester.pumpAndSettle();
+
+      expect(navigator.calls, isEmpty);
+    });
+  }
+
   test('config equality compares the presence of onActivate', () {
     bool yes(HtmlLinkInfo link) => true;
     bool no(HtmlLinkInfo link) => false;

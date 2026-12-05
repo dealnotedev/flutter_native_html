@@ -58,6 +58,36 @@ void main() {
     picture.dispose();
   });
 
+  testWidgets('percentage image width resolves before its absolute cap', (
+    tester,
+  ) async {
+    for (final (viewport, expectedWidth, configCap) in [
+      (390.0, 0.85 * (390 - 58), null),
+      (1280.0, 460.0, null),
+      (1280.0, 390.0, 390.0),
+    ]) {
+      await _pump(
+        tester,
+        '<blockquote style="margin:0 20px;padding:0 8px;'
+        'border-left:2px solid #888">'
+        '<img src="cid:stamp@example.test" width="120" height="40" '
+        'style="display:block;width:85%;max-width:460px;height:auto">'
+        '</blockquote>',
+        width: viewport,
+        config: HtmlRenderConfig(
+          enableTextSelection: false,
+          pauseOffscreenImageAnimations: false,
+          imageResolver: _Images(MemoryImage(png)),
+          maxImageWidth: configCap,
+        ),
+      );
+
+      final image = tester.getSize(find.byType(Image));
+      expect(image.width, closeTo(expectedWidth, 0.01));
+      expect(image.height, closeTo(expectedWidth / 3, 0.01));
+    }
+  });
+
   testWidgets('responsive inherited height restores the block to normal flow', (
     tester,
   ) async {

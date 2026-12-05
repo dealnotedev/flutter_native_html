@@ -9,29 +9,56 @@ Uint8List decodeMimeEmailTransferEncoding(
   String? transferEncoding,
 ) => _transfer(encoded, transferEncoding?.trim().toLowerCase() ?? '7bit').$1;
 
-(Uint8List, MimeEmailWarningKind?) _transfer(List<int> bytes, String name) {
+(Uint8List, MimeEmailWarningKind?) _transfer(
+  List<int> bytes,
+  String name, {
+  int? maxDecodedBytes,
+}) {
   switch (name) {
     case 'base64':
-      final (decoded, alphabetError) = _decodeBase64(bytes);
+      final (decoded, alphabetError) = _decodeBase64(
+        bytes,
+        maxDecodedBytes: maxDecodedBytes,
+      );
       return (
         decoded,
         alphabetError ? MimeEmailWarningKind.invalidTransferEncoding : null,
       );
     case 'quoted-printable':
-      final (decoded, error) = _quotedPrintable(bytes);
+      final (decoded, error) = _quotedPrintable(
+        bytes,
+        maxDecodedBytes: maxDecodedBytes,
+      );
       return (
         decoded,
         error ? MimeEmailWarningKind.invalidTransferEncoding : null,
       );
     case '' || '7bit' || '8bit' || 'binary':
+      _checkAttachmentSize(bytes.length, maxDecodedBytes);
       return (_asBytes(bytes), null);
     default:
+      _checkAttachmentSize(bytes.length, maxDecodedBytes);
       return (_asBytes(bytes), MimeEmailWarningKind.unknownTransferEncoding);
   }
 }
 
-(Uint8List, bool) _decodeBase64(List<int> input) {
-  final output = Uint8List((input.length * 3 + 3) ~/ 4);
+void _checkAttachmentSize(int observed, int? allowed) {
+  if (allowed != null && observed > allowed) {
+    throw MimeEmailLimitException(
+      MimeEmailLimit.attachmentBytes,
+      observed: observed,
+      allowed: allowed,
+    );
+  }
+}
+
+int _outputCapacity(int upperBound, int? limit) =>
+    limit == null || upperBound <= limit ? upperBound : limit;
+
+(Uint8List, bool) _decodeBase64(List<int> input, {int? maxDecodedBytes}) {
+  final output = Uint8List(
+    _outputCapacity((input.length * 3 + 3) ~/ 4, maxDecodedBytes),
+  );
   var cursor = 0;
   var bits = 0;
   var window = 0;
@@ -54,14 +81,20 @@ Uint8List decodeMimeEmailTransferEncoding(
     bits += 6;
     if (bits >= 8) {
       bits -= 8;
-      output[cursor++] = (window >> bits) & 255;
+      if (cursor < output.length) output[cursor] = (window >> bits) & 255;
+      cursor++;
     }
   }
+  _checkAttachmentSize(cursor, maxDecodedBytes);
   return (Uint8List.sublistView(output, 0, cursor), malformed || bits == 6);
 }
 
-(Uint8List, bool) _quotedPrintable(List<int> input, {bool header = false}) {
-  final output = Uint8List(input.length);
+(Uint8List, bool) _quotedPrintable(
+  List<int> input, {
+  bool header = false,
+  int? maxDecodedBytes,
+}) {
+  final output = Uint8List(_outputCapacity(input.length, maxDecodedBytes));
   var cursor = 0;
   var trailing = 0;
   var malformed = false;
@@ -72,24 +105,31 @@ Uint8List decodeMimeEmailTransferEncoding(
       final b = index + 2 < input.length ? input[index + 2] : -1;
       if (!header && (a == 10 || (a == 13 && b == 10))) {
         index += a == 10 ? 1 : 2;
-        cursor -= trailing;
+        // Whitespace before '=' belongs to the continued logical line.
         trailing = 0;
         continue;
       }
       final first = _hex(a);
       final second = _hex(b);
       if (first >= 0 && second >= 0) {
-        output[cursor++] = (first << 4) | second;
+        if (cursor < output.length) output[cursor] = (first << 4) | second;
+        cursor++;
         index += 2;
         trailing = 0;
         continue;
       }
       malformed = true;
     }
+    // Keep counting past the capped buffer. Trailing literal whitespace can
+    // still be dropped before a line break or at the end of the part.
     if (!header && (byte == 10 || byte == 13)) cursor -= trailing;
-    output[cursor++] = header && byte == 95 ? 32 : byte;
+    if (cursor < output.length) {
+      output[cursor] = header && byte == 95 ? 32 : byte;
+    }
+    cursor++;
     trailing = !header && _white(byte) ? trailing + 1 : 0;
   }
   cursor -= trailing;
+  _checkAttachmentSize(cursor, maxDecodedBytes);
   return (Uint8List.sublistView(output, 0, cursor), malformed);
 }

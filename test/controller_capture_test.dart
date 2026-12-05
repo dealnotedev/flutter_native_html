@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -16,19 +17,31 @@ const _html =
 Widget _host(
   HtmlEmailController controller, {
   HtmlRenderConfig config = const HtmlRenderConfig(),
+  String html = _html,
+  bool sliver = false,
 }) => MaterialApp(
   home: Scaffold(
     body: Align(
       alignment: Alignment.topLeft,
       child: SizedBox(
         width: 200,
-        child: SingleChildScrollView(
-          child: HtmlEmailView(
-            html: _html,
-            config: config,
-            controller: controller,
-          ),
-        ),
+        child: sliver
+            ? CustomScrollView(
+                slivers: [
+                  SliverHtmlEmail(
+                    html: html,
+                    config: config,
+                    controller: controller,
+                  ),
+                ],
+              )
+            : SingleChildScrollView(
+                child: HtmlEmailView(
+                  html: html,
+                  config: config,
+                  controller: controller,
+                ),
+              ),
       ),
     ),
   ),
@@ -132,5 +145,219 @@ void main() {
     final controller = HtmlEmailController();
     addTearDown(controller.dispose);
     expect(await controller.captureImages(), isEmpty);
+  });
+
+  for (final sliver in [false, true]) {
+    final host = sliver ? 'sliver' : 'box';
+    testWidgets('$host streams tiles with one borrowed image at a time', (
+      tester,
+    ) async {
+      final controller = HtmlEmailController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(_host(controller, sliver: sliver));
+      await tester.pump();
+
+      final borrowed = <ui.Image>[];
+      final heights = <int>[];
+      ui.Image? retained;
+      addTearDown(() => retained?.dispose());
+      final completed = await tester.runAsync(
+        () => controller.captureImageTiles(
+          (image) async {
+            expect(borrowed.every((tile) => tile.debugDisposed), isTrue);
+            retained ??= image.clone();
+            borrowed.add(image);
+            await Future<void>.delayed(const Duration(milliseconds: 1));
+            expect(image.debugDisposed, isFalse);
+            expect(image.width, 200);
+            heights.add(image.height);
+          },
+          pixelRatio: 1,
+          maxTileHeight: 128,
+          maxPixels: 60000,
+        ),
+      );
+
+      expect(completed, isTrue);
+      expect(heights, [128, 128, 44]);
+      expect(borrowed.every((tile) => tile.debugDisposed), isTrue);
+      expect(retained?.debugDisposed, isFalse);
+    });
+
+    testWidgets('$host stops before delivering a tile over the pixel budget', (
+      tester,
+    ) async {
+      final controller = HtmlEmailController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(_host(controller, sliver: sliver));
+      await tester.pump();
+
+      final borrowed = <ui.Image>[];
+      await tester.runAsync(
+        () => expectLater(
+          controller.captureImageTiles(
+            borrowed.add,
+            pixelRatio: 1,
+            maxTileHeight: 128,
+            maxPixels: 59999,
+          ),
+          throwsA(isA<HtmlCapturePixelLimitException>()),
+        ),
+      );
+      expect(borrowed, hasLength(2));
+      expect(borrowed.every((tile) => tile.debugDisposed), isTrue);
+    });
+
+    testWidgets('$host can cancel an active capture and start another', (
+      tester,
+    ) async {
+      final controller = HtmlEmailController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(_host(controller, sliver: sliver));
+      await tester.pump();
+
+      final cancellation = HtmlCaptureCancellationToken();
+      final borrowed = <ui.Image>[];
+      final completed = await tester.runAsync(
+        () => controller.captureImageTiles(
+          (image) {
+            borrowed.add(image);
+            cancellation.cancel();
+          },
+          pixelRatio: 1,
+          maxTileHeight: 128,
+          cancellationToken: cancellation,
+        ),
+      );
+      expect(completed, isFalse);
+      expect(borrowed, hasLength(1));
+      expect(borrowed.single.debugDisposed, isTrue);
+
+      expect(
+        await tester.runAsync(
+          () => controller.captureImageTiles((_) {}, pixelRatio: 1),
+        ),
+        isTrue,
+      );
+    });
+
+    testWidgets('$host disposes the borrowed tile on callback failure', (
+      tester,
+    ) async {
+      final controller = HtmlEmailController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(_host(controller, sliver: sliver));
+      await tester.pump();
+
+      final error = StateError('Tile processing failed');
+      ui.Image? borrowed;
+      await tester.runAsync(
+        () => expectLater(
+          controller.captureImageTiles((image) {
+            borrowed = image;
+            throw error;
+          }),
+          throwsA(same(error)),
+        ),
+      );
+      expect(borrowed?.debugDisposed, isTrue);
+    });
+  }
+
+  testWidgets('capture cancellation can finish before the first paint', (
+    tester,
+  ) async {
+    final controller = HtmlEmailController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(_host(controller), phase: EnginePhase.layout);
+    final cancellation = HtmlCaptureCancellationToken();
+    final completed = controller.captureImageTiles(
+      (_) => fail('Cancelled capture produced an image'),
+      cancellationToken: cancellation,
+    );
+    cancellation.cancel();
+    expect(await completed, isFalse);
+  });
+
+  testWidgets('replacing the message cancels its pending capture', (
+    tester,
+  ) async {
+    final controller = HtmlEmailController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(_host(controller), phase: EnginePhase.layout);
+    final completed = controller.captureImageTiles(
+      (_) => fail('Capture of the previous message produced an image'),
+    );
+    await tester.pumpWidget(_host(controller, html: '<p>New message</p>'));
+    expect(await completed, isFalse);
+  });
+
+  testWidgets('changing the image policy stops an in-progress sliver capture', (
+    tester,
+  ) async {
+    final controller = HtmlEmailController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      _host(
+        controller,
+        sliver: true,
+        config: const HtmlRenderConfig(
+          imageResolver: DefaultHtmlImageResolver(allowRemoteImages: true),
+        ),
+      ),
+    );
+    await tester.pump();
+    late Completer<void> processed;
+    late Future<bool> capture;
+    var tiles = 0;
+    await tester.runAsync(() async {
+      final started = Completer<void>();
+      processed = Completer<void>();
+      capture = controller.captureImageTiles(
+        (_) async {
+          tiles++;
+          started.complete();
+          await processed.future;
+        },
+        pixelRatio: 1,
+        maxTileHeight: 128,
+      );
+      await started.future;
+    });
+
+    await tester.pumpWidget(_host(controller, sliver: true));
+    expect(
+      await tester.runAsync(() {
+        processed.complete();
+        return capture;
+      }),
+      isFalse,
+    );
+    expect(tiles, 1);
+  });
+
+  testWidgets('capture budget counts the rounded physical tile areas', (
+    tester,
+  ) async {
+    final controller = HtmlEmailController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(_host(controller));
+    await tester.pump();
+
+    final heights = <int>[];
+    await tester.runAsync(
+      () => expectLater(
+        controller.captureImageTiles(
+          (tile) => heights.add(tile.height),
+          pixelRatio: 1.25,
+          maxTileHeight: 128,
+          maxPixels: 93999,
+        ),
+        throwsA(isA<HtmlCapturePixelLimitException>()),
+      ),
+    );
+    // Two rounded-up 128 pixel tiles and a final 120 pixel tile, each 250
+    // pixels wide, require 94,000 pixels. The last tile is not allocated.
+    expect(heights, [128, 128]);
   });
 }

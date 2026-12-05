@@ -413,6 +413,22 @@ class ImageHandler extends HtmlElementHandler {
     final maxWidthFactor = style.maxWidth?.unit == CssLengthUnit.percent
         ? math.max(0.0, style.maxWidth!.value / 100)
         : null;
+    double? smaller(double? first, double? second) => first == null
+        ? second
+        : second == null || first < second
+        ? first
+        : second;
+    final cssMaxWidth = _dimension(context, style.maxWidth);
+    final maxWidth = smaller(
+      config.maxImageWidth,
+      cssMaxWidth == null
+          ? null
+          : cssMaxWidth +
+                (widthFactor != null && !borderBox ? box.horizontal : 0),
+    );
+    // Resolve a percentage against the containing width before applying any
+    // absolute cap. Narrowing the incoming constraints would change its basis.
+    final percentageWidthCap = widthFactor == null ? null : maxWidth;
     if (fixedAnchorOverflow) {
       child = OverflowBox(
         alignment: Alignment.topLeft,
@@ -433,6 +449,7 @@ class ImageHandler extends HtmlElementHandler {
         widthFactor: widthFactor != null && style.float != null
             ? 1
             : widthFactor,
+        maxWidth: percentageWidthCap,
         maxWidthFactor: maxWidthFactor,
         maxWidthExtra: borderBox ? 0 : box.horizontal,
         aspectRatio: height == null ? fixedRatio : null,
@@ -465,7 +482,10 @@ class ImageHandler extends HtmlElementHandler {
         constraints: BoxConstraints(
           minWidth: minWidth == null
               ? 0
-              : math.max(0.0, minWidth + (borderBox ? 0 : box.horizontal)),
+              : (minWidth + (borderBox ? 0 : box.horizontal)).clamp(
+                  0.0,
+                  percentageWidthCap ?? double.infinity,
+                ),
           minHeight: minHeight == null
               ? 0
               : math.max(0.0, minHeight + (borderBox ? 0 : box.vertical)),
@@ -474,24 +494,15 @@ class ImageHandler extends HtmlElementHandler {
       );
     }
 
-    // Clamp to the configured max dimensions so wide images never overflow.
-    double? smaller(double? first, double? second) => first == null
-        ? second
-        : second == null || first < second
-        ? first
-        : second;
-    final maxWidth = smaller(
-      config.maxImageWidth,
-      _dimension(context, style.maxWidth),
-    );
+    final outerMaxWidth = widthFactor == null ? maxWidth : null;
     final maxHeight = smaller(
       config.maxImageHeight,
       _dimension(context, style.maxHeight),
     );
-    if (maxWidth != null || maxHeight != null) {
+    if (outerMaxWidth != null || maxHeight != null) {
       child = ConstrainedBox(
         constraints: BoxConstraints(
-          maxWidth: maxWidth ?? double.infinity,
+          maxWidth: outerMaxWidth ?? double.infinity,
           maxHeight: maxHeight ?? double.infinity,
         ),
         child: child,
@@ -1517,6 +1528,7 @@ class _MaxWidthFull extends SingleChildRenderObjectWidget {
     required this.naturalWidth,
     required this.naturalHeight,
     this.widthFactor,
+    this.maxWidth,
     this.aspectRatio,
     this.pendingRatio,
     this.maxWidthFactor,
@@ -1530,6 +1542,7 @@ class _MaxWidthFull extends SingleChildRenderObjectWidget {
   final double? naturalWidth;
   final double? naturalHeight;
   final double? widthFactor;
+  final double? maxWidth;
   final double? maxWidthFactor;
   final double maxWidthExtra;
 
@@ -1550,6 +1563,7 @@ class _MaxWidthFull extends SingleChildRenderObjectWidget {
     naturalWidth,
     naturalHeight,
     widthFactor,
+    maxWidth,
     maxWidthFactor,
     maxWidthExtra,
     aspectRatio,
@@ -1566,6 +1580,7 @@ class _MaxWidthFull extends SingleChildRenderObjectWidget {
       ..naturalWidth = naturalWidth
       ..naturalHeight = naturalHeight
       ..widthFactor = widthFactor
+      ..maxWidth = maxWidth
       ..maxWidthFactor = maxWidthFactor
       ..maxWidthExtra = maxWidthExtra
       ..aspectRatio = aspectRatio
@@ -1579,6 +1594,7 @@ class _RenderMaxWidthFull extends RenderProxyBox {
     this._naturalWidth,
     this._naturalHeight,
     this._widthFactor,
+    this._maxWidth,
     this._maxWidthFactor,
     this._maxWidthExtra,
     this._aspectRatio,
@@ -1589,6 +1605,7 @@ class _RenderMaxWidthFull extends RenderProxyBox {
   double? _naturalWidth;
   double? _naturalHeight;
   double? _widthFactor;
+  double? _maxWidth;
   double? _maxWidthFactor;
   double _maxWidthExtra;
   double? _aspectRatio;
@@ -1616,6 +1633,12 @@ class _RenderMaxWidthFull extends RenderProxyBox {
   set widthFactor(double? value) {
     if (value == _widthFactor) return;
     _widthFactor = value;
+    markNeedsLayout();
+  }
+
+  set maxWidth(double? value) {
+    if (value == _maxWidth) return;
+    _maxWidth = value;
     markNeedsLayout();
   }
 
@@ -1673,6 +1696,7 @@ class _RenderMaxWidthFull extends RenderProxyBox {
     var width = _widthFactor != null && constraints.maxWidth.isFinite
         ? constraints.maxWidth * _widthFactor!
         : natural;
+    if (_maxWidth case final cap?) width = math.min(width, cap);
     if (_maxWidthFactor case final fraction?
         when constraints.maxWidth.isFinite) {
       width = math.min(width, constraints.maxWidth * fraction + _maxWidthExtra);
@@ -1710,8 +1734,10 @@ class _RenderMaxWidthFull extends RenderProxyBox {
   double computeMinIntrinsicWidth(double height) => 0;
 
   @override
-  double computeMaxIntrinsicWidth(double height) =>
-      _naturalWidth ?? child?.getMaxIntrinsicWidth(height) ?? 0;
+  double computeMaxIntrinsicWidth(double height) {
+    final width = _naturalWidth ?? child?.getMaxIntrinsicWidth(height) ?? 0;
+    return math.min(width, _maxWidth ?? double.infinity);
+  }
 
   @override
   double computeMinIntrinsicHeight(double width) {

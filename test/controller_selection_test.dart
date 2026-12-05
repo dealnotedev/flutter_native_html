@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -96,6 +97,45 @@ void main() {
     expect(controller.selectedText, isNull);
     // The plain text does not need the selection.
     expect(controller.plainText, 'One');
+  });
+
+  testWidgets('copies the full sliver without building or selecting its tail', (
+    tester,
+  ) async {
+    final clipboard = <Object?>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') clipboard.add(call.arguments);
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    expect(await controller.copyDocumentText(), isFalse);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CustomScrollView(
+          scrollCacheExtent: const ScrollCacheExtent.pixels(0),
+          slivers: [
+            SliverHtmlEmail(
+              html:
+                  '<p>First section</p>${'<p>Filler</p>' * 100}'
+                  '<p>Last section</p>',
+              controller: controller,
+              config: const HtmlRenderConfig(enableTextSelection: false),
+            ),
+          ],
+        ),
+      ),
+    );
+    expect(find.text('Last section'), findsNothing);
+    expect(await controller.copyDocumentText(), isTrue);
+    final copied = (clipboard.single as Map)['text'] as String;
+    expect(copied, startsWith('First section'));
+    expect(copied, endsWith('Last section'));
+    expect(controller.selectedText, isNull);
+    expect(find.text('Last section'), findsNothing);
   });
 
   testWidgets('works in a CupertinoApp and a WidgetsApp', (tester) async {

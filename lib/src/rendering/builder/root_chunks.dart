@@ -31,6 +31,7 @@ import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
 import '../../accessibility/semantics_annotator.dart';
+import '../../analysis/html_render_report.dart' show HtmlSingleChunkReason;
 import '../../config/html_image_request.dart' show HtmlImageKind;
 import '../../config/html_image_resolver.dart' show HtmlImageResolver;
 import '../../config/html_render_config.dart';
@@ -50,31 +51,6 @@ import 'inline_flow.dart' show joinMixedInlineBlocks;
 import 'margin_collapse.dart';
 import 'paragraph_builder.dart' show ParagraphAssembler;
 import 'predicates.dart';
-
-/// Why a message is built as one chunk.
-@internal
-enum HtmlSingleChunkReason {
-  /// The overflow strategy is not `clip`.
-  overflow,
-
-  /// The body (or the root element) is hidden or not a frame.
-  notAFrame,
-
-  /// A float switches the build to float flows.
-  floats,
-
-  /// A positioned box switches the build to float flows.
-  positioned,
-
-  /// A negative margin may move a box over the one before it.
-  negativeMargin,
-
-  /// The selector budget ran out while completing the cascade.
-  selectorBudget,
-
-  /// Fewer than two leaves.
-  tooSmall,
-}
 
 /// A frame of a [HtmlRootChunkPlan]: the body or an expanded block
 /// container. Internal.

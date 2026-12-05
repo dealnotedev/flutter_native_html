@@ -47,6 +47,13 @@ HtmlImageBlockReason? _reason(
 const _allow = HtmlRemoteImagePolicy.allowAll;
 
 void main() {
+  test('the native resolver advertises the Dart HTTP transport', () {
+    expect(
+      HtmlRemoteImagePolicy.transport,
+      HtmlRemoteImageTransport.nativeHttp,
+    );
+  });
+
   test(
     'single-label and private-suffix hosts are refused before resolution',
     () {

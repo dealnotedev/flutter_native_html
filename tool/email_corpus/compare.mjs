@@ -1,10 +1,11 @@
 // Compares Chrome and Flutter layout dumps of a run and writes metrics,
 // root-cause clusters and an HTML report.
 // Usage: node compare.mjs --run <name> [--corpus <manifest|dir>]
+//   [--require-structure <expectations.json|mime-manifest.jsonl>]
 import fs from 'node:fs';
 import path from 'node:path';
-import { compareJob, registeredCssProperties } from './compare_lib.mjs';
-import { comparisonJobs, currentCaptureSettings, loadCorpus, matchesCaptureSettings, readJson, repoDir, runDir, writeJson } from './common.mjs';
+import { checkStructure, compareJob, registeredCssProperties } from './compare_lib.mjs';
+import { comparisonJobs, currentCaptureSettings, jobKey, loadCorpus, matchesCaptureSettings, readJson, repoDir, runDir, widths, writeJson } from './common.mjs';
 
 const args = process.argv.slice(2);
 const option = (name, fallback) => {
@@ -12,6 +13,37 @@ const option = (name, fallback) => {
   return i >= 0 ? args[i + 1] : fallback;
 };
 const run = option('--run', 'pilot');
+const structureFile = option('--require-structure');
+if (args.includes('--require-structure') && !structureFile) {
+  throw new Error('--require-structure requires an expectations file');
+}
+const mimeStructures = structureFile?.endsWith('.jsonl');
+const expectedEntries = !structureFile ? null : mimeStructures
+  ? loadCorpus(structureFile).map((fixture) => [fixture.id, fixture])
+  : Object.entries(readJson(structureFile));
+const expectations = expectedEntries && new Map(expectedEntries);
+if (expectations?.size === 0) throw new Error('No structural expectations supplied');
+if (expectations && expectations.size !== expectedEntries.length) {
+  throw new Error('Duplicate structural fixture ID');
+}
+const strings = (values) => Array.isArray(values) &&
+  values.every((value) => typeof value === 'string' && value.trim());
+const dimensions = ({ width, height } = {}) =>
+  [width, height].every((value) => Number.isSafeInteger(value) && value > 0);
+for (const [id, expected] of expectations ?? []) {
+  if (typeof id !== 'string' || !id.trim() || !expected) {
+    throw new Error(`Invalid structural expectations for ${id}`);
+  }
+  const { decodedImage } = expected;
+  const valid = mimeStructures
+    ? expected.emlFile && strings(expected.visibleText) && expected.visibleText.length > 0 &&
+      strings(expected.hiddenText) && strings(expected.links) && strings(expected.attachments) &&
+      Array.isArray(expected.images) && expected.images.every((image) => image && dimensions(image))
+    : typeof expected.text === 'string' && expected.text.trim() &&
+      (decodedImage === undefined ||
+        (typeof decodedImage?.src === 'string' && decodedImage.src && dimensions(decodedImage)));
+  if (!valid) throw new Error(`Invalid structural expectations for ${id}`);
+}
 const dir = runDir(run);
 const reportDir = path.join(dir, 'report');
 fs.mkdirSync(path.join(reportDir, 'jobs'), { recursive: true });
@@ -26,6 +58,10 @@ const jobs = comparisonJobs(chromeDir, flutterDir);
 const results = [];
 const blocksByJob = new Map();
 const incomplete = [];
+const structuralFailures = [];
+const requiredJobs = new Set(
+  [...(expectations?.keys() ?? [])].flatMap((id) => widths.map((width) => jobKey(id, width))),
+);
 // Sources whose public web view is not the sent email (e.g. Flodesk renders
 // text in SVG foreignObject on the web, as images in the email).
 const exclude = new RegExp(option('--exclude', '(?:^|/)flodesk-'));
@@ -47,8 +83,19 @@ for (const [key, job] of jobs) {
     continue;
   }
   const result = compareJob(key, chrome, flutter);
+  if (expectations) {
+    const expected = expectations.get(job.id);
+    requiredJobs.delete(key);
+    const problems = expected
+      ? checkStructure(result, chrome, flutter, expected)
+      : ['fixture has no structural expectations'];
+    if (problems.length) structuralFailures.push({ key, problems });
+  }
   results.push(result);
   blocksByJob.set(key, chrome.blocks);
+}
+for (const key of requiredJobs) {
+  structuralFailures.push({ key, problems: ['required capture is missing or invalid'] });
 }
 results.sort((a, b) => b.score - a.score);
 
@@ -126,6 +173,7 @@ const totals = {
   skipped: incomplete.length,
   crashed: results.filter((r) => r.crashed).length,
   alignmentTimeouts: results.filter((r) => r.alignmentTimeout).length,
+  ...(expectations && { structuralFailures: structuralFailures.length }),
 };
 const categories = new Map();
 for (const r of results) {
@@ -158,7 +206,10 @@ for (const r of results) {
   const root = (r.errors ?? []).find((e) => !e.startsWith('RenderBox was not laid out')) ?? r.errors?.[0];
   if (root) errorKinds[errorKind(root)] = (errorKinds[errorKind(root)] ?? 0) + 1;
 }
-writeJson(path.join(dir, 'results.json'), { totals, byCategory, incomplete, clusters, unsupportedCss, errorKinds, results });
+writeJson(path.join(dir, 'results.json'), {
+  totals, byCategory, incomplete, clusters, unsupportedCss, errorKinds, results,
+  ...(expectations && { structuralFailures }),
+});
 
 // ---------- HTML report ----------
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -202,5 +253,9 @@ console.log(JSON.stringify(totals));
 console.log(`report: ${path.join(reportDir, 'index.html')}`);
 if (!results.length || incomplete.length || totals.crashed || totals.alignmentTimeouts) {
   console.error(`Incomplete comparison: ${incomplete.length} missing or stale, ${totals.crashed} crashed, ${totals.alignmentTimeouts} alignment timeouts`);
+  process.exitCode = 1;
+}
+for (const { key, problems } of structuralFailures) {
+  console.error(`${key}: ${problems.join('; ')}`);
   process.exitCode = 1;
 }

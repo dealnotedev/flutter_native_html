@@ -230,6 +230,24 @@ bytes
     expect(decodeMimeEmailHeader('bad\r\nname\u007f'), 'bad  name');
   });
 
+  test('quoted-printable preserves whitespace before soft breaks in HTML', () {
+    final email = parseMimeEmail(
+      message(
+        'Content-Type: text/html; charset=utf-8\r\n'
+        'Content-Transfer-Encoding: quoted-printable\r\n\r\n'
+        '<table><tr><td =\r\n'
+        'align=3D"center">Open =\n'
+        'document</td></tr></table> \t\r\n'
+        '<p>Footer</p>',
+      ),
+    );
+    expect(
+      email.html,
+      '<table><tr><td align="center">Open document</td></tr></table>\r\n'
+      '<p>Footer</p>',
+    );
+  });
+
   test(
     'malformed multipart and depth restrictions degrade without throwing',
     () {

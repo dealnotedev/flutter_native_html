@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:developer' as developer;
-import 'dart:ui' as ui;
 import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart'
@@ -51,6 +50,7 @@ import '../rendering/link_detector.dart' show DefaultHtmlLinkDetector;
 import '../rendering/layout/chunk_fill.dart';
 import '../rendering/layout/inline_selection.dart';
 import '../rendering/text_wrapping.dart' show withoutSelectionFillers;
+import 'controller/capture.dart';
 import 'controller/find_document.dart';
 import 'controller/find_highlight.dart';
 import 'controller/fragment_navigation.dart';
@@ -859,6 +859,7 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     double width,
     HtmlMediaSignature media,
     bool widthDependent,
+    HtmlSingleChunkReason reason,
   })?
   _whole;
 
@@ -1125,10 +1126,17 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
       widget.config.onContentSizeChanged != null ||
       widget.config.onRenderReport != null;
 
-  void _recordBuild(HtmlDocumentSession? session, Stopwatch? watch) {
+  void _recordBuild(
+    HtmlDocumentSession? session,
+    Stopwatch? watch, {
+    required int chunkCount,
+    HtmlSingleChunkReason? singleChunkReason,
+  }) {
     if (watch == null) return;
     final diagnostics = _diagnostics = RenderDiagnostics(parse: _parseTime)
-      ..build = watch.elapsed;
+      ..build = watch.elapsed
+      ..chunkCount = chunkCount
+      ..singleChunkReason = singleChunkReason;
     if (session == null) {
       diagnostics
         ..outcome = HtmlRenderOutcome.failed
@@ -1572,28 +1580,38 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
   int retryFailedImages() => _engine.images.retryFailedImages();
 
   @override
-  Future<List<ui.Image>> captureImages({
-    required double pixelRatio,
-    required double maxTileHeight,
+  Future<bool> captureImageTiles(
+    HtmlCaptureSession capture, {
+    required bool reportErrors,
   }) async {
-    if (!mounted || _pending || _capturing) return const [];
+    if (!mounted || _pending || _capturing) return false;
     final source = (widget.html, widget._plain, widget.prepared, widget.future);
+    final config = widget.config;
+    final consentResolver = _consent.resolver;
     bool stillCurrent() =>
         mounted &&
+        capture.isActive &&
+        config == widget.config &&
+        identical(consentResolver, _consent.resolver) &&
         source == (widget.html, widget._plain, widget.prepared, widget.future);
     if (!isMessageLaidOut) {
       // Futures without a completed message return immediately.
-      if (widget.future != null && document == null) return const [];
+      if (widget.future != null && document == null) return false;
       final ready = Completer<void>();
-      whenMessageLaidOut(ready.complete);
-      await ready.future;
-      if (!mounted || !stillCurrent()) return const [];
+      final complete = ready.complete;
+      whenMessageLaidOut(complete);
+      try {
+        await capture.waitFor(ready.future);
+      } finally {
+        _layoutRequests.remove(complete);
+      }
     }
+    if (!mounted || !stillCurrent()) return false;
     final parsed = document;
     final width = _plan?.builder != null
         ? _plan?.width
         : _whole?.width ?? _plan?.width;
-    if (parsed == null || width == null || _failure() != null) return const [];
+    if (parsed == null || width == null || _failure() != null) return false;
     final quoted = HtmlQuotedTextController();
     for (final key in _quotes.keys) {
       if (_quotedTextController.isExpandedKey(key)) {
@@ -1601,8 +1619,8 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
       }
     }
     _SliverHtmlEmailState? offscreen;
-    final captureConfig = widget.config.copyWith(
-      imageResolver: _consent.resolver,
+    final captureConfig = config.copyWith(
+      imageResolver: consentResolver,
       imageLoading: HtmlImageLoading.eager,
       fallbackHorizontalPadding: 0,
       selection: const HtmlSelectionConfig(enabled: false),
@@ -1621,8 +1639,7 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
       return await captureHtmlSliver(
         context: context,
         width: width,
-        pixelRatio: pixelRatio,
-        maxTileHeight: maxTileHeight,
+        capture: capture,
         stillCurrent: stillCurrent,
         messageExtent: () => offscreen?.scrollExtent,
         hasPendingImages: () =>
@@ -1644,8 +1661,9 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
         ),
       );
     } catch (error, stack) {
+      if (!reportErrors) rethrow;
       if (stillCurrent()) _engine.report_(error, stack, flutterError: false);
-      return const [];
+      return false;
     } finally {
       quoted.dispose();
     }
@@ -2044,7 +2062,12 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     Widget content;
     if (gutters == null) {
       _dropPlan();
-      content = _singleChunk(context);
+      content = _singleChunk(
+        context,
+        config.overflow == HtmlOverflowStrategy.clip
+            ? HtmlSingleChunkReason.fallbackPadding
+            : HtmlSingleChunkReason.overflow,
+      );
     } else {
       content = _chunked(context, reach.width, gutters);
     }
@@ -2068,14 +2091,14 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
 
   // --- One chunk, built like the view ---
 
-  Widget _singleChunk(BuildContext context) {
+  Widget _singleChunk(BuildContext context, HtmlSingleChunkReason reason) {
     final config = widget.config;
     final inputs = _engine.inputs!;
     Widget body = HtmlImageRoot(
       scope: _engine.images,
       child: LayoutBuilder(
         builder: (context, constraints) =>
-            _wholeAt(context, constraints.maxWidth),
+            _wholeAt(context, constraints.maxWidth, reason),
       ),
     );
     if (config.fallbackHorizontalPadding > 0) {
@@ -2102,11 +2125,17 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     return SliverToBoxAdapter(child: HtmlTapTargetBands(child: body));
   }
 
-  Widget _wholeAt(BuildContext context, double width) {
+  Widget _wholeAt(
+    BuildContext context,
+    double width,
+    HtmlSingleChunkReason reason,
+  ) {
     final generation = _engine.generation;
     final media = _engine.signatureAt(width);
     final cached = _whole;
-    if (cached != null && cached.generation == generation) {
+    if (cached != null &&
+        cached.generation == generation &&
+        cached.reason == reason) {
       if (cached.width == width ||
           (!cached.widthDependent &&
               width.isFinite &&
@@ -2128,7 +2157,12 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
             _diagnostics?.fit(scale, natural);
           };
     final built = _engine.buildWhole(context, width);
-    _recordBuild(built.session, watch);
+    _recordBuild(
+      built.session,
+      watch,
+      chunkCount: 1,
+      singleChunkReason: reason,
+    );
     if (!_capturing) {
       SliverHtmlEmail._debugLastResolverStats = built.session?.resolver.stats;
     } else {
@@ -2144,6 +2178,7 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
       width: width,
       media: media,
       widthDependent: built.session?.widthDependent ?? true,
+      reason: reason,
     );
     return built.widget;
   }
@@ -2247,7 +2282,12 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
       chunks = HtmlRootChunkPlan.single(HtmlSingleChunkReason.notAFrame);
     }
     _engine.finishSession(session);
-    _recordBuild(session, watch);
+    _recordBuild(
+      session,
+      watch,
+      chunkCount: chunks.length,
+      singleChunkReason: chunks.reason,
+    );
     final builder = chunks.chunked
         ? (HtmlRootChunkBuilder(chunks, session.tree.session)
             ..onLeafBuilt = _leafBuilt)
@@ -2265,7 +2305,7 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     )..onLaidOut = () => _laidOut(plan);
     if (builder == null) {
       // One chunk: the whole message, exactly as the view builds it.
-      plan.content = _singleChunk(context);
+      plan.content = _singleChunk(context, chunks.reason!);
       _scheduleUsage();
       return plan;
     }

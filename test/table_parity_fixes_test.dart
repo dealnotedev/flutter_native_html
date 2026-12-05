@@ -230,6 +230,25 @@ void main() {
       expect(_rect(tester, 'Description').left, 200);
     });
 
+    testWidgets('a table cell min-width wins over a smaller max-width', (
+      tester,
+    ) async {
+      // Chrome gives both columns 350px at a 390px viewport. The second
+      // cell's minimum includes its horizontal padding.
+      await _pump(
+        tester,
+        '<table $_flat><tr><td style="min-width:350px;max-width:70vw">'
+        'Bundle overview here</td></tr></table>'
+        '<table $_flat><tr><td style="min-width:350px;max-width:70vw;'
+        'box-sizing:border-box;padding:0 14px">Shipping overview</td>'
+        '</tr></table>',
+        width: 390,
+      );
+      expect(_table(tester).debugColumnWidths, _list([350]));
+      expect(_table(tester, index: 1).debugColumnWidths, _list([350]));
+      expect(_rect(tester, 'Bundle overview here').height, 14);
+    });
+
     testWidgets('a rebuilt table drops its old min-width percentage', (
       tester,
     ) async {
