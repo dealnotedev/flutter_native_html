@@ -1,0 +1,6 @@
+label="Float" value="" hint="" flags= actions= rect=0,0,50,28
+label="Lines of sample text " value="" hint="" flags= actions= rect=0,0,190,28
+label="Note" value="" hint="" flags= actions= rect=0,0,56,14
+label="wrap beside the block and then continue below it." value="" hint="" flags= actions= rect=0,0,240,56
+label="Relative label" value="" hint="" flags= actions= rect=0,0,240,14
+label="Below floats" value="" hint="" flags= actions= rect=0,0,240,14

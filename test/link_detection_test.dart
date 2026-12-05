@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/perf_budget.dart';
+
 const _detector = DefaultHtmlLinkDetector();
 
 /// The linked substrings and their targets.
@@ -216,12 +218,14 @@ void main() {
           watch.stop();
           expect(
             watch.elapsedMilliseconds,
-            lessThan(50),
+            lessThan(
+              perfBudget(const Duration(milliseconds: 50)).inMilliseconds,
+            ),
             reason: '$key (${text.length} chars)',
           );
         }
       }
-    });
+    }, tags: [perfTag]);
 
     test('detectors compare by value', () {
       expect(
@@ -243,8 +247,11 @@ void main() {
       watch.stop();
       expect(tester.takeException(), isNull);
       // The former regex took tens of seconds on this input.
-      expect(watch.elapsedMilliseconds, lessThan(3000));
-    });
+      expect(
+        watch.elapsedMilliseconds,
+        lessThan(perfBudget(const Duration(milliseconds: 3000)).inMilliseconds),
+      );
+    }, tags: [perfTag]);
 
     testWidgets('a <wbr>-broken URL is one link and copies without ZWSP', (
       tester,

@@ -1,0 +1,11 @@
+extent 98.00
+line 0,1400,19000,4000 2
+line 19000,2700,0,1400 2
+line 2500,2700,14000,1400 10
+line 800,7600,16800,1400 12
+box 0,1400,100,4000 Color(alpha: 1.0000, red: 0.0824, green: 0.2706, blue: 0.5020, colorSpace: ColorSpace.sRGB)
+box 0,6800,18400,3000 Color(alpha: 1.0000, red: 0.0824, green: 0.2706, blue: 0.5020, colorSpace: ColorSpace.sRGB)
+box 0,1400,19000,100 Color(alpha: 1.0000, red: 0.0824, green: 0.2706, blue: 0.5020, colorSpace: ColorSpace.sRGB)
+box 0,5300,19000,100 Color(alpha: 1.0000, red: 0.0824, green: 0.2706, blue: 0.5020, colorSpace: ColorSpace.sRGB)
+box 18900,1400,100,4000 Color(alpha: 1.0000, red: 0.0824, green: 0.2706, blue: 0.5020, colorSpace: ColorSpace.sRGB)
+box 0,1400,19000,4000 Color(alpha: 1.0000, red: 0.0863, green: 0.2824, blue: 0.5373, colorSpace: ColorSpace.sRGB)

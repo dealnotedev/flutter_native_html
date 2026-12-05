@@ -50,6 +50,7 @@ app.*.map.json
 /slice.html
 /extract.dart
 /test/_tmp_*.dart
+/test/**/failures/
 
 # Local email regression corpus. Contains private EML files and screenshots.
 /.email_test_store/

@@ -1,0 +1,5 @@
+label="مرحبا بالزائر Station 24 ٢٠٢٦" value="" hint="" flags= actions= rect=0,0,373,28
+label="ملاحظة أولى" value="" hint="" flags= actions= rect=0,0,333,14
+label="ملاحظة ثانية" value="" hint="" flags= actions= rect=0,0,333,14
+label="ימין" value="" hint="" flags= actions= rect=0,0,56,14
+label="ABC 11" value="" hint="" flags= actions= rect=0,0,84,14

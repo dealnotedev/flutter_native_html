@@ -1,0 +1,2 @@
+label="Measured edges" value="" hint="" flags= actions= rect=0,0,178,28
+label="Reserved height" value="" hint="" flags= actions= rect=0,0,230,14

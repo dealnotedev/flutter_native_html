@@ -1,0 +1,5 @@
+label="Remote placeholders" value="" hint="" flags= actions= rect=0,0,375,14
+label=" \n \n " value="" hint="" flags= actions= rect=0,0,375,30
+label="Sized picture" value="" hint="Image blocked" flags=isImage actions= rect=0,0,70,24
+label="Unsized picture" value="" hint="Image blocked" flags=isImage actions= rect=0,0,206,22
+label="Linked picture" value="" hint="Image blocked" flags=isImage actions= rect=0,0,44,26

@@ -1,0 +1,4 @@
+label="שלום עולם. מספר 42." value="" hint="" flags= actions= rect=0,0,375,14
+label="أهلاً بالعالم" value="" hint="" flags= actions= rect=0,0,375,14
+label="日本語の文章を表示します。折り返しの位置。" value="" hint="" flags= actions= rect=0,0,375,14
+label="Mix 👩‍💻 and an é combining mark." value="" hint="" flags= actions= rect=0,0,375,28

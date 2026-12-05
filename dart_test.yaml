@@ -4,6 +4,7 @@ tags:
     timeout: 4x
   # Scheduled fuzz job runs more seeds than the local default.
   fuzz:
+    timeout: 4x
   # Dedicated leak job enables global tracking through --dart-define.
   leak:
   # Goldens are run by the dedicated Ubuntu job.

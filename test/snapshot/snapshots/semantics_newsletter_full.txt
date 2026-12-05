@@ -1,0 +1,21 @@
+label="Weekly field guide" value="" hint="" flags=isHeader actions= rect=0,0,375,84
+label="Illustration of a map" value="" hint="Image blocked" flags=isImage actions= rect=0,0,375,22
+label="In the neighborhood" value="" hint="" flags=isHeader actions= rect=0,0,351,42
+label="Alex Example leads an afternoon walk on the east side of the river." value="" hint="" flags= actions= rect=0,0,351,42
+label="Read the route" value="" hint="" flags= actions= rect=0,0,351,32
+label="Upcoming dates" value="" hint="" flags=isHeader actions= rect=0,0,351,21
+label="Friday field workshop" value="" hint="" flags= actions= rect=0,0,311,14
+label="Saturday exhibit" value="" hint="" flags= actions= rect=0,0,311,14
+label="Sunday repair session" value="" hint="" flags= actions= rect=0,0,311,14
+label="View the calendar" value="" hint="" flags= actions= rect=0,0,351,32
+label="Trail notes" value="" hint="" flags=isHeader actions= rect=0,0,353,15
+label="The upper path is quiet in the morning. The lower path follows a shaded bank." value="" hint="" flags=isHidden actions= rect=0,0,353,56
+label="Weekly checklist" value="" hint="" flags=isHeader,isHidden actions= rect=0,0,347,21
+label="1. \nBring a notebook" value="" hint="" flags=isHidden actions= rect=0,0,307,14
+label="2. \nFill a water bottle" value="" hint="" flags=isHidden actions= rect=0,0,307,14
+label="3. \nSave the return address" value="" hint="" flags=isHidden actions= rect=0,0,307,28
+label="Quote" value="" hint="" flags=isHidden actions= rect=0,0,375,56
+label="A useful meeting point is the crossing beside the south gate." value="" hint="" flags=isHidden actions= rect=0,0,293,56
+label="次の散歩は日曜日です。" value="" hint="" flags=isHidden actions= rect=0,0,375,14
+label="Need help? Contact the organizers." value="" hint="" flags=isHidden actions= rect=0,0,375,28
+label="Field guide · example community" value="" hint="" flags=isHidden actions= rect=0,0,375,14

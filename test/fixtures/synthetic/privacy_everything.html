@@ -1,0 +1,26 @@
+<!doctype html><html><head>
+<base href="https://{{host}}/base/">
+<meta http-equiv="refresh" content="5;url=https://{{host}}/refresh">
+<link rel="stylesheet" href="https://{{host}}/style"><link rel="preload" href="https://{{host}}/pre"><link rel="prefetch" href="https://{{host}}/next"><link rel="icon" href="https://{{host}}/icon">
+<style>
+@import url(https://{{host}}/import);
+@font-face { font-family:blocked;src:url(https://{{host}}/font); }
+.probe { --layer:image-set("https://{{host}}/set-variable" 1x);background-image:var(--layer);cursor:url(https://{{host}}/cursor),pointer;border-image:url(https://{{host}}/border) 1;mask-image:url(https://{{host}}/mask); }
+.probe::before { content:url(https://{{host}}/generated); }
+.with-images { list-style-image:url(https://{{host}}/marker); }
+.layers { background-image:image-set(url(https://{{host}}/set-url) 1x,"https://{{host}}/set-string" 2x),-webkit-image-set("https://{{host}}/webkit" 1x); }
+</style></head>
+<body background="https://{{host}}/body">
+<p>Visible synthetic content <a href="https://example.test/read" ping="https://{{host}}/ping">Read more</a></p>
+<img src="https://{{host}}/main" lowsrc="https://{{host}}/low" dynsrc="https://{{host}}/dyn" alt="Remote picture">
+<img srcset="https://{{host}}/responsive 2x" src="//{{host}}/schemeless" alt="Responsive">
+<picture><source srcset="https://{{host}}/picture" type="image/png"><img src="relative.png" alt="Picture fallback"></picture>
+<table background="https://{{host}}/table"><tr><th background="https://{{host}}/th">Font</th><td background="https://{{host}}/td">Cell</td></tr></table>
+<div class="probe">Probe</div><div class="layers" style="background:url(http://{{host}}/inline)">Layers</div><ul class="with-images"><li>List</li></ul>
+<video poster="https://{{host}}/poster"></video><audio src="https://{{host}}/audio"></audio>
+<iframe src="https://{{host}}/frame"></iframe><object data="https://{{host}}/object"></object><embed src="https://{{host}}/embed"><input type="image" src="https://{{host}}/input">
+<svg viewBox="0 0 20 20"><image href="https://{{host}}/svg"><use href="https://{{host}}/use"><rect fill="url(https://{{host}}/fill)"/></svg>
+<blockquote type="cite"><img src="https://{{host}}/quote" alt="Quoted picture"></blockquote>
+<img width="20" height="20" alt="Attached" src="cid:fixture@example.test">
+<img width="20" height="20" alt="Inline" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==">
+</body></html>

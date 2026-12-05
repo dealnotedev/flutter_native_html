@@ -1,0 +1,33 @@
+extent 371.50
+line 400,1800,7000,1400 5
+line 500,5500,8400,1400 6
+line 500,9300,8400,1400 6
+line 700,13300,8400,1400 6
+line 700,17500,8400,1400 6
+line 700,21700,7000,1400 5
+line 700,25900,7000,1400 5
+line 700,30100,8400,1400 6
+line 350,33950,11200,1400 8
+box 0,33600,50,2150 Color(alpha: 1.0000, red: 0.0431, green: 0.2431, blue: 0.5216, colorSpace: ColorSpace.sRGB)
+box 0,33600,21000,50 Color(alpha: 1.0000, red: 0.0431, green: 0.2431, blue: 0.5216, colorSpace: ColorSpace.sRGB)
+box 20950,33600,50,2150 Color(alpha: 1.0000, red: 0.0431, green: 0.2431, blue: 0.5216, colorSpace: ColorSpace.sRGB)
+box 0,16800,400,2800 Color(alpha: 1.0000, red: 0.1765, green: 0.4392, blue: 0.6353, colorSpace: ColorSpace.sRGB)
+box 0,21000,400,2800 Color(alpha: 1.0000, red: 0.1765, green: 0.4392, blue: 0.6353, colorSpace: ColorSpace.sRGB)
+box 0,25200,400,2800 Color(alpha: 1.0000, red: 0.1765, green: 0.4392, blue: 0.6353, colorSpace: ColorSpace.sRGB)
+box 0,29400,400,2800 Color(alpha: 1.0000, red: 0.1765, green: 0.4392, blue: 0.6353, colorSpace: ColorSpace.sRGB)
+box 0,16800,21000,400 Color(alpha: 1.0000, red: 0.1765, green: 0.4392, blue: 0.6353, colorSpace: ColorSpace.sRGB)
+box 0,19200,21000,400 Color(alpha: 1.0000, red: 0.1765, green: 0.4392, blue: 0.6353, colorSpace: ColorSpace.sRGB)
+box 0,21000,21000,400 Color(alpha: 1.0000, red: 0.1765, green: 0.4392, blue: 0.6353, colorSpace: ColorSpace.sRGB)
+box 0,23400,21000,400 Color(alpha: 1.0000, red: 0.1765, green: 0.4392, blue: 0.6353, colorSpace: ColorSpace.sRGB)
+box 0,25200,21000,400 Color(alpha: 1.0000, red: 0.1765, green: 0.4392, blue: 0.6353, colorSpace: ColorSpace.sRGB)
+box 0,27600,21000,400 Color(alpha: 1.0000, red: 0.1765, green: 0.4392, blue: 0.6353, colorSpace: ColorSpace.sRGB)
+box 0,29400,21000,400 Color(alpha: 1.0000, red: 0.1765, green: 0.4392, blue: 0.6353, colorSpace: ColorSpace.sRGB)
+box 0,31800,21000,400 Color(alpha: 1.0000, red: 0.1765, green: 0.4392, blue: 0.6353, colorSpace: ColorSpace.sRGB)
+box 20600,16800,400,2800 Color(alpha: 1.0000, red: 0.1765, green: 0.4392, blue: 0.6353, colorSpace: ColorSpace.sRGB)
+box 20600,21000,400,2800 Color(alpha: 1.0000, red: 0.1765, green: 0.4392, blue: 0.6353, colorSpace: ColorSpace.sRGB)
+box 20600,25200,400,2800 Color(alpha: 1.0000, red: 0.1765, green: 0.4392, blue: 0.6353, colorSpace: ColorSpace.sRGB)
+box 20600,29400,400,2800 Color(alpha: 1.0000, red: 0.1765, green: 0.4392, blue: 0.6353, colorSpace: ColorSpace.sRGB)
+box 0,1400,100,2200 Color(alpha: 1.0000, red: 0.2078, green: 0.4000, blue: 0.6667, colorSpace: ColorSpace.sRGB)
+box 0,1400,21000,100 Color(alpha: 1.0000, red: 0.2078, green: 0.4000, blue: 0.6667, colorSpace: ColorSpace.sRGB)
+box 0,3500,21000,100 Color(alpha: 1.0000, red: 0.2078, green: 0.4000, blue: 0.6667, colorSpace: ColorSpace.sRGB)
+box 20900,1400,100,2200 Color(alpha: 1.0000, red: 0.2078, green: 0.4000, blue: 0.6667, colorSpace: ColorSpace.sRGB)

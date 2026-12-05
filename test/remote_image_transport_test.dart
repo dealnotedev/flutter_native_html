@@ -10,6 +10,8 @@ import 'package:flutter_native_html/src/images/image_fetcher_io.dart';
 import 'package:flutter_native_html/src/images/image_transport.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/perf_budget.dart';
+
 // A self-signed certificate for the synthetic host proxy.example.test, used
 // only by the loopback TLS test below.
 const _certPem = '''
@@ -826,9 +828,12 @@ void main() {
         InternetAddress.loopbackIPv4,
       ], server.port).timeout(const Duration(seconds: 5));
       expect(socket.remoteAddress, InternetAddress.loopbackIPv4);
-      expect(watch.elapsedMilliseconds, lessThan(3000));
+      expect(
+        watch.elapsedMilliseconds,
+        lessThan(perfBudget(const Duration(milliseconds: 3000)).inMilliseconds),
+      );
       socket.destroy();
-    });
+    }, tags: [perfTag]);
 
     test('a slow host lookup counts against the connection timeout', () async {
       debugHtmlImageLookup = (host) async {
@@ -847,8 +852,11 @@ void main() {
         ),
         _fails(HtmlImageLoadFailure.timedOut),
       );
-      expect(watch.elapsedMilliseconds, lessThan(3000));
-    });
+      expect(
+        watch.elapsedMilliseconds,
+        lessThan(perfBudget(const Duration(milliseconds: 3000)).inMilliseconds),
+      );
+    }, tags: [perfTag]);
 
     test('network failures are HtmlImageLoadExceptions', () async {
       debugHtmlImageLookup = (host) async =>
@@ -901,8 +909,11 @@ void main() {
         ),
         _fails(HtmlImageLoadFailure.timedOut),
       );
-      expect(watch.elapsedMilliseconds, lessThan(4000));
-    });
+      expect(
+        watch.elapsedMilliseconds,
+        lessThan(perfBudget(const Duration(milliseconds: 4000)).inMilliseconds),
+      );
+    }, tags: [perfTag]);
   });
 
   group('limits', () {

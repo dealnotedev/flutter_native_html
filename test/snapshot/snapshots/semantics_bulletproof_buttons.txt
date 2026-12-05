@@ -1,0 +1,2 @@
+label="Open guide" value="" hint="" flags= actions= rect=0,0,375,40
+label="Read details" value="" hint="" flags= actions= rect=0,0,168,14

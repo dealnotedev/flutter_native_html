@@ -1,9 +1,8 @@
 import 'dart:ui' as ui;
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
+import 'package:flutter/services.dart' show SystemChannels;
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_native_html/src/rendering/layout/css_table/render_css_table.dart';
@@ -578,14 +577,6 @@ void main() {
     natural.dispose();
   });
   testWidgets('linked image does not acquire a text underline', (tester) async {
-    final font = File(
-      '${Platform.environment['WINDIR'] ?? '/nonexistent'}/Fonts/arial.ttf',
-    );
-    if (font.existsSync()) {
-      final loader = FontLoader('UnderlineRegressionFont')
-        ..addFont(Future.value(ByteData.sublistView(font.readAsBytesSync())));
-      await loader.load();
-    }
     final boundary = GlobalKey();
     await tester.pumpWidget(
       MaterialApp(
@@ -602,7 +593,7 @@ void main() {
                   config: HtmlRenderConfig(
                     pauseOffscreenImageAnimations: false,
                     imageResolver: _Images(),
-                    defaultFontFamily: 'UnderlineRegressionFont',
+                    defaultFontFamily: 'FnhTestSans',
                     enableTextSelection: false,
                   ),
                 ),

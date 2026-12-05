@@ -1,0 +1,14 @@
+label="Visible synthetic content Read more" value="" hint="" flags= actions= rect=0,0,375,28
+label=" \n " value="" hint="" flags= actions= rect=0,0,375,52
+label="Remote picture" value="" hint="Image blocked" flags=isImage actions= rect=0,0,194,22
+label="Responsive" value="" hint="Image blocked" flags=isImage actions= rect=0,0,146,22
+label="Picture fallback" value="" hint="Image blocked" flags=isImage actions= rect=0,0,218,22
+label="Font" value="" hint="" flags= actions= rect=0,0,56,14
+label="Cell" value="" hint="" flags= actions= rect=0,0,56,14
+label="Probe" value="" hint="" flags= actions= rect=0,0,375,14
+label="Layers" value="" hint="" flags= actions= rect=0,0,375,14
+label="List" value="" hint="" flags= actions= rect=0,0,335,14
+label="Quote" value="" hint="" flags= actions= rect=0,0,375,26
+label="Quoted picture" value="" hint="Image blocked" flags=isImage actions= rect=0,0,194,22
+label="Attached\n " value="" hint="" flags= actions= rect=0,0,375,24
+label="Inline" value="" hint="" flags=isImage actions= rect=0,0,20,20

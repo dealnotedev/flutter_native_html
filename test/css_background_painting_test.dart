@@ -8,6 +8,8 @@ import 'package:flutter_native_html/src/rendering/paint/css_background_painter.d
 import 'package:flutter_native_html/src/rendering/paint/css_box_decoration.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/perf_budget.dart';
+
 // Backgrounds painted by the CSS box decoration, compared with Chrome 159
 // screenshots of the same markup on white (pixel values in the comments,
 // sampled at the same logical pixel).
@@ -480,8 +482,11 @@ void main() {
       final tiles = tiling.tilesIn(const Rect.fromLTWH(0, 0, 5000, 5000));
       expect(tiles, hasLength(maxCssBackgroundTiles));
       // 25 million tiles would take seconds.
-      expect(watch.elapsedMilliseconds, lessThan(200));
-    });
+      expect(
+        watch.elapsedMilliseconds,
+        lessThan(perfBudget(const Duration(milliseconds: 200)).inMilliseconds),
+      );
+    }, tags: [perfTag]);
 
     test('listing the tiles of a vanishing tile stays fast', () {
       // A 0.00001px tile on 600px would be 60 million positions per axis.
@@ -499,8 +504,11 @@ void main() {
       final watch = Stopwatch()..start();
       final tiles = tiling.tilesIn(const Rect.fromLTWH(0, 0, 600, 600));
       expect(tiles.length, lessThanOrEqualTo(maxCssBackgroundTiles));
-      expect(watch.elapsedMilliseconds, lessThan(200));
-    });
+      expect(
+        watch.elapsedMilliseconds,
+        lessThan(perfBudget(const Duration(milliseconds: 200)).inMilliseconds),
+      );
+    }, tags: [perfTag]);
 
     testWidgets('a small gradient pattern covers a large box', (tester) async {
       // 100 x 67 tiles of 6px: Chrome draws them all (red then blue in
@@ -531,8 +539,11 @@ void main() {
           height: 200,
         ),
       );
-      expect(watch.elapsedMilliseconds, lessThan(1500));
-    });
+      expect(
+        watch.elapsedMilliseconds,
+        lessThan(perfBudget(const Duration(milliseconds: 1500)).inMilliseconds),
+      );
+    }, tags: [perfTag]);
   });
 
   testWidgets('tiled images sample smoothly (filter quality medium)', (

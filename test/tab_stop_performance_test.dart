@@ -6,6 +6,8 @@ import 'package:flutter_native_html/src/rendering/layout/inline_advances.dart';
 import 'package:flutter_native_html/src/rendering/layout/tab_stops.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/perf_budget.dart';
+
 Widget _app(String html, double width) => MaterialApp(
   home: Align(
     alignment: Alignment.topLeft,
@@ -59,8 +61,8 @@ void main() {
     await tester.pumpWidget(_app(html, 600));
     layout.stop();
     expect(
-      layout.elapsedMilliseconds,
-      lessThan(300),
+      layout.elapsed,
+      lessThan(perfBudget(const Duration(milliseconds: 300))),
       reason: 'first layout took ${layout.elapsedMilliseconds} ms',
     );
 
@@ -68,8 +70,8 @@ void main() {
     await tester.pumpWidget(_app(html, 500));
     relayout.stop();
     expect(
-      relayout.elapsedMilliseconds,
-      lessThan(100),
+      relayout.elapsed,
+      lessThan(perfBudget(const Duration(milliseconds: 100))),
       reason: 'relayout took ${relayout.elapsedMilliseconds} ms',
     );
 
@@ -77,7 +79,7 @@ void main() {
     // advances to column 8, "col b" to 16 (Chrome, tab-size 8).
     expect(_columnOf(tester, 'col b'), 8);
     expect(_columnOf(tester, '13993'), 16);
-  });
+  }, tags: [perfTag]);
 
   testWidgets('cluster advances are measured once per style', (tester) async {
     // A text scale no other test uses: nothing is cached for it yet.

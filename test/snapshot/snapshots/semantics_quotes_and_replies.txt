@@ -1,0 +1,8 @@
+label="Thanks for the field report." value="" hint="" flags= actions= rect=0,0,375,28
+label="On Monday, Alex Example wrote:" value="" hint="" flags= actions= rect=0,0,375,28
+label="Quote" value="" hint="" flags= actions= rect=0,0,375,14
+label="Earlier observation" value="" hint="" flags= actions= rect=0,0,361,14
+label="Forwarded message" value="" hint="" flags= actions= rect=0,0,375,14
+label="Quote" value="" hint="" flags= actions= rect=0,0,375,14
+label="Notes from Tuesday" value="" hint="" flags= actions= rect=0,0,295,14
+label="-- \nAlex Example" value="" hint="" flags= actions= rect=0,0,375,28
