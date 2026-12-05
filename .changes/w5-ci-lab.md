@@ -35,6 +35,12 @@
 - Resolved GitHub Actions pins from upstream tags and validated both workflows
   with actionlint. Checked the minimum SDK script, placeholder workspace
   package path, staged privacy guard and coverage fixtures (pass and fail).
-- All 19 public harness tests passed. Dart analysis passed for the harness,
-  CI scripts and browser suites. The release JavaScript build of the example
-  succeeded on Flutter 3.47.1.
+- All 19 public harness tests passed. The synthetic calibration produced 10
+  capture pairs with no failed capture or alignment timeout. Dart analysis
+  passed for the harness, CI scripts and browser suites. Both release web
+  builds and the package publication dry-run passed.
+- The installed Flutter 3.47.1 Windows test runner starts Chromium and returns
+  404 for the SDK's local CanvasKit route. Browser suites are gated on Ubuntu.
+  The VM verified that those suites are excluded.
+- The package archive omits the transport test carrying a synthetic loopback
+  TLS key. That test remains in the repository and the CI test suite.
