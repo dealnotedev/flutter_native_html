@@ -86,6 +86,38 @@ class QuoteFolds {
     return [_buildFold(section, decision, inherited)];
   }
 
+  /// Publishes every fold before a lazy chunk is built.
+  void publishPlan() {
+    final plan = _plan;
+    if (plan == null) return;
+    final decisions = _decisions ??= _decide(plan);
+    for (final section in plan.sections) {
+      if (decisions[section] case final decision?) {
+        host!.noteFold(decision.section, section.key, members: section.members);
+      }
+    }
+  }
+
+  List<dom.Node>? plannedMembersOf(dom.Node node) {
+    final plan = _plan;
+    final section = plan?.byMember[node];
+    if (section == null || (_decisions ??= _decide(plan!))[section] == null) {
+      return null;
+    }
+    return section.members;
+  }
+
+  bool hiddenInFold(dom.Node node) {
+    final plan = _plan;
+    final section = plan?.byMember[node];
+    if (section == null || (_decisions ??= _decide(plan!))[section] == null) {
+      return false;
+    }
+    return !host!.controller().isExpandedKey(section.key);
+  }
+
+  final _measuredFoldBottom = Map<dom.Node, HtmlCollapsedMargin>.identity();
+
   // --- Plan (per document and detectors) ---
 
   _DocumentPlan? _makePlan() {
@@ -396,7 +428,10 @@ class QuoteFolds {
       if (foldWidth > declaredWidth) {
         content = _DeclaredMinWidth(width: foldWidth, child: content);
       }
-      if (controller.isExpandedKey(key)) bottom = run.trailing;
+      bottom = _measuredFoldBottom.putIfAbsent(
+        key,
+        () => controller.isExpandedKey(key) ? run.trailing : _toggleMargin,
+      );
     }
     return BlockResult.collapsible(
       QuoteFold(
@@ -865,6 +900,7 @@ class _QuoteFoldState extends State<QuoteFold> {
     _requestContentIfNeeded();
     setState(() {});
     _scope?.host.onFoldChanged?.call();
+    _scope?.host.onFoldChangedAt?.call(widget.foldKey);
   }
 
   void _toggle() {

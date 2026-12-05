@@ -41,6 +41,7 @@ class HtmlZoomKeyboard extends StatefulWidget {
     required this.zoom,
     required this.canPan,
     required this.pan,
+    this.sliverFocusNode,
     required this.child,
   });
 
@@ -48,6 +49,7 @@ class HtmlZoomKeyboard extends StatefulWidget {
   final void Function(HtmlZoomStep) zoom;
   final bool Function(double) canPan;
   final void Function(double) pan;
+  final FocusNode? sliverFocusNode;
   final Widget child;
 
   @override
@@ -55,11 +57,12 @@ class HtmlZoomKeyboard extends StatefulWidget {
 }
 
 class _HtmlZoomKeyboardState extends State<HtmlZoomKeyboard> {
-  final _viewport = FocusNode(debugLabel: 'HTML zoom viewport');
+  final _ownedFocus = FocusNode(debugLabel: 'HTML zoom viewport');
+  FocusNode get _viewport => widget.sliverFocusNode ?? _ownedFocus;
 
   @override
   void dispose() {
-    _viewport.dispose();
+    _ownedFocus.dispose();
     super.dispose();
   }
 
@@ -80,6 +83,7 @@ class _HtmlZoomKeyboardState extends State<HtmlZoomKeyboard> {
         ),
       },
       child: Shortcuts(
+        includeSemantics: widget.sliverFocusNode == null,
         shortcuts: {
           if (widget.keyboardZoom) ...{
             for (final key in [
@@ -122,7 +126,14 @@ class _HtmlZoomKeyboardState extends State<HtmlZoomKeyboard> {
           const SingleActivator(LogicalKeyboardKey.arrowRight):
               const _PanIntent(-50),
         },
-        child: HtmlClickFocus(focusNode: _viewport, child: widget.child),
+        child: widget.sliverFocusNode == null
+            ? HtmlClickFocus(focusNode: _viewport, child: widget.child)
+            : Focus(
+                focusNode: _viewport,
+                skipTraversal: true,
+                includeSemantics: false,
+                child: widget.child,
+              ),
       ),
     );
   }

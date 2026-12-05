@@ -33,6 +33,8 @@ class FindUnit {
     text = buffer.toString();
   }
 
+  FindUnit.model(this.text, this.order) : parts = const [];
+
   /// The unit's text, part after part, in the paragraphs.
   final List<FindPart> parts;
 
@@ -98,7 +100,10 @@ String _textOf(RenderParagraph paragraph) =>
 /// A match of a find: a range of a unit's text, in one paragraph or, across
 /// a box of text, in several.
 class FindMatch {
-  FindMatch(this.unit, this.at, this.parts) : assert(parts.isNotEmpty);
+  FindMatch(this.unit, this.at, this.parts, {this.segment = 0});
+
+  /// The segment this match belongs to, in message order.
+  final int segment;
 
   /// Where the match is.
   final FindUnit unit;
@@ -118,14 +123,20 @@ class FindMatch {
 
   /// Whether this match comes before [other] in document order (or is it).
   bool isAtOrAfter(FindMatch other) =>
-      unit.order > other.unit.order ||
-      (unit.order == other.unit.order && at >= other.at);
+      segment > other.segment ||
+      (segment == other.segment &&
+          (unit.order > other.unit.order ||
+              (unit.order == other.unit.order && at >= other.at)));
 }
 
 /// The text of the paragraphs under a message's root, in document order,
 /// ready for finds. Built once per built message.
 class FindTextIndex {
   FindTextIndex._(this.units);
+
+  factory FindTextIndex.model(List<String> units) => FindTextIndex._([
+    for (var i = 0; i < units.length; i++) FindUnit.model(units[i], i),
+  ]);
 
   /// Indexes the paragraphs under [root] in a depth-first walk of the
   /// render tree. Offstage subtrees, subtrees at zero opacity, subtrees
@@ -239,6 +250,22 @@ class FindTextIndex {
       caseSensitive: caseSensitive,
       isQuery: true,
     ).text;
+    return searchFolded(
+      needle,
+      caseSensitive: caseSensitive,
+      wholeWord: wholeWord,
+      segment: 0,
+      limit: limit,
+    );
+  }
+
+  ({List<FindMatch> matches, bool truncated}) searchFolded(
+    String needle, {
+    required bool caseSensitive,
+    required bool wholeWord,
+    required int limit,
+    required int segment,
+  }) {
     final matches = <FindMatch>[];
     if (needle.isEmpty) return (matches: matches, truncated: false);
     for (final unit in units) {
@@ -259,7 +286,12 @@ class FindTextIndex {
         }
         final first = folded.startOf(at);
         matches.add(
-          FindMatch(unit, first, unit.partsOf(first, folded.endOf(end - 1))),
+          FindMatch(
+            unit,
+            first,
+            unit.partsOf(first, folded.endOf(end - 1)),
+            segment: segment,
+          ),
         );
         from = end;
       }

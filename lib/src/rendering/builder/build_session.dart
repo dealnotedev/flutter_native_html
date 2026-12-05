@@ -225,8 +225,10 @@ class BuildSession {
   }
 
   /// The document-scoped image resolver (it owns the inline image cache).
-  late final HtmlImageResolver imageResolver = config.imageResolver
-      .forDocument();
+  HtmlImageResolver? imageResolverOverride;
+  late final _documentImages = config.imageResolver.forDocument();
+  HtmlImageResolver get imageResolver =>
+      imageResolverOverride ?? _documentImages;
 
   /// The view's images: the image report of this build, the fetches the
   /// view retains and the visibility of its images. Null outside a view.
