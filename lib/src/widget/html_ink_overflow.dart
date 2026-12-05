@@ -41,7 +41,8 @@ class HtmlInkOverflowScope extends SingleChildRenderObjectWidget {
 /// The render object of [HtmlInkOverflowScope]. Internal.
 @internal
 class RenderHtmlInkOverflowScope extends RenderProxyBox {
-  final _sources = <HtmlInkOverflow>{};
+  final _sources =
+      <HtmlInkOverflow, bool Function(BoxHitTestResult, Offset)?>{};
   final _clips = <RenderHtmlInkOverflowClip>{};
 
   /// The nearest scope above [node], or null.
@@ -54,22 +55,29 @@ class RenderHtmlInkOverflowScope extends RenderProxyBox {
 
   /// The registered boxes (for tests).
   @visibleForTesting
-  Iterable<HtmlInkOverflow> get debugSources => _sources;
+  Iterable<HtmlInkOverflow> get debugSources => _sources.keys;
 
   /// Registers [source], whose ink extends outside its bounds, unless an
   /// overflow clip of the message (any clip between it and this scope other
   /// than the view's [HtmlInkOverflowClip]) cuts that ink anyway.
-  void register(HtmlInkOverflow source) {
+  void register(
+    HtmlInkOverflow source, {
+    bool Function(BoxHitTestResult, Offset)? hitTestInk,
+  }) {
     if (_clippedBelow(source)) {
       unregister(source);
       return;
     }
-    if (_sources.add(source)) _changed();
+    final wasRegistered = _sources.containsKey(source);
+    _sources[source] = hitTestInk;
+    if (!wasRegistered) _changed();
   }
 
   /// Unregisters [source].
   void unregister(HtmlInkOverflow source) {
-    if (_sources.remove(source)) _changed();
+    if (!_sources.containsKey(source)) return;
+    _sources.remove(source);
+    _changed();
   }
 
   bool _clippedBelow(RenderObject source) {
@@ -97,7 +105,7 @@ class RenderHtmlInkOverflowScope extends RenderProxyBox {
   /// rectangles below [target], or null when there is none.
   Rect? inkBoundsIn(RenderObject target) {
     Rect? bounds;
-    for (final source in _sources) {
+    for (final source in _sources.keys) {
       final rect = source.inkOverflowRect;
       if (rect == null || !source.attached || !_isBelow(source, target)) {
         continue;
@@ -118,6 +126,13 @@ class RenderHtmlInkOverflowScope extends RenderProxyBox {
     return false;
   }
 
+  /// Tries ink outside this box after a neighbouring chunk's ordinary hit.
+  bool hitTestOverflow(BoxHitTestResult result, Offset position) {
+    if (position.dx < 0 || position.dx >= size.width) return false;
+    if (size.contains(position)) return false;
+    return _hitUnreachable(result, position, includeTapBands: true);
+  }
+
   @override
   bool hitTest(BoxHitTestResult result, {required Offset position}) {
     if (size.contains(position)) {
@@ -134,7 +149,7 @@ class RenderHtmlInkOverflowScope extends RenderProxyBox {
     // Above or below the view: only the ink of a registered box, and never
     // beside the view.
     if (position.dx < 0 || position.dx >= size.width) return false;
-    for (final source in _sources.toList().reversed) {
+    for (final source in _sources.keys.toList().reversed) {
       final rect = source.inkOverflowRect;
       if (rect == null || !source.attached || !_isBelow(source, this)) {
         continue;
@@ -163,8 +178,12 @@ extension on RenderHtmlInkOverflowScope {
   /// Hit tests the registered boxes whose ink covers [position] (in this
   /// scope's coordinates) where the normal routing cannot reach it: a box
   /// between them and this scope does not contain it.
-  bool _hitUnreachable(BoxHitTestResult result, Offset position) {
-    for (final source in _sources.toList().reversed) {
+  bool _hitUnreachable(
+    BoxHitTestResult result,
+    Offset position, {
+    bool includeTapBands = false,
+  }) {
+    for (final source in _sources.keys.toList().reversed) {
       final rect = source.inkOverflowRect;
       if (rect == null || !source.attached) continue;
       final path = <RenderObject>[];
@@ -209,7 +228,11 @@ extension on RenderHtmlInkOverflowScope {
       final hit = result.addWithRawTransform(
         transform: inverse,
         position: position,
-        hitTest: (result, local) => source.hitTest(result, position: local),
+        hitTest: (result, local) {
+          final hitTestInk = includeTapBands ? _sources[source] : null;
+          return hitTestInk?.call(result, local) ??
+              source.hitTest(result, position: local);
+        },
       );
       if (!hit) continue;
       // The boxes on the way take the hit too, innermost first, as the

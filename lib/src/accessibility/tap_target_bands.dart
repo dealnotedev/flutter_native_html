@@ -12,6 +12,14 @@ class HtmlTapTargetBands extends StatefulWidget {
 
   final Widget child;
 
+  /// Whether the normal route reached an interactive target.
+  static bool hasTapAction(Iterable<HitTestEntry> path) => path.any((entry) {
+    final target = entry.target;
+    return target is RenderHtmlLinkHitArea ||
+        target is _RenderTapTargetBand ||
+        (target is TextSpan && target.recognizer != null) ||
+        (target is RenderSemanticsGestureHandler && target.onTap != null);
+  });
   @override
   State<HtmlTapTargetBands> createState() => _HtmlTapTargetBandsState();
 }
@@ -71,14 +79,9 @@ class _RenderBandHost extends RenderProxyBox {
     if (candidates.isEmpty) return super.hitTest(result, position: position);
     final original = BoxHitTestResult();
     super.hitTest(original, position: position);
-    final hasAction = original.path.any((entry) {
-      final target = entry.target;
-      return target is RenderHtmlLinkHitArea ||
-          target is _RenderTapTargetBand ||
-          (target is TextSpan && target.recognizer != null) ||
-          (target is RenderSemanticsGestureHandler && target.onTap != null);
-    });
-    if (hasAction) return super.hitTest(result, position: position);
+    if (HtmlTapTargetBands.hasTapAction(original.path)) {
+      return super.hitTest(result, position: position);
+    }
     candidates.sort(
       (a, b) =>
           compareDocumentPositions(a.$1.order ?? (0, 0), b.$1.order ?? (0, 0)),
@@ -177,7 +180,8 @@ class _RenderTapTargetBand extends RenderSemanticsAnnotations
   void attach(PipelineOwner owner) {
     super.attach(owner);
     _targets?.add(this);
-    _ink = RenderHtmlInkOverflowScope.of(this)?..register(this);
+    _ink = RenderHtmlInkOverflowScope.of(this)
+      ?..register(this, hitTestInk: hitTestBand);
   }
 
   @override

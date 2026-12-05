@@ -2256,7 +2256,11 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
                 child: const SizedBox.shrink(),
               ),
             ),
-            _ChunkList(delegate: _ChunkDelegate(this, plan), plan: plan),
+            _ChunkList(
+              delegate: _ChunkDelegate(this, plan),
+              plan: plan,
+              state: this,
+            ),
           ],
         ),
       ),
@@ -2958,19 +2962,26 @@ class _ChunkDelegate extends SliverChildBuilderDelegate {
 /// jumps: a scroll offset far from the chunks laid out starts at the chunk
 /// estimated there instead of building every chunk in between.
 class _ChunkList extends SliverList {
-  const _ChunkList({required super.delegate, required this.plan});
+  const _ChunkList({
+    required super.delegate,
+    required this.plan,
+    required this.state,
+  });
 
   final _Plan plan;
+  final _SliverHtmlEmailState state;
 
   @override
   RenderSliverList createRenderObject(BuildContext context) {
     final element = context as SliverMultiBoxAdaptorElement;
-    return _RenderChunkList(childManager: element, plan: plan);
+    return _RenderChunkList(childManager: element, plan: plan, state: state);
   }
 
   @override
   void updateRenderObject(BuildContext context, _RenderChunkList renderObject) {
-    renderObject.plan = plan;
+    renderObject
+      ..plan = plan
+      ..state = state;
   }
 }
 
@@ -2983,9 +2994,14 @@ typedef _FramePaint = ({
 });
 
 class _RenderChunkList extends RenderSliverList implements HtmlChunkFillHost {
-  _RenderChunkList({required super.childManager, required this.plan});
+  _RenderChunkList({
+    required super.childManager,
+    required this.plan,
+    required this.state,
+  });
 
   _Plan plan;
+  _SliverHtmlEmailState state;
 
   /// The frame backgrounds of the chunks ([HtmlChunkFill]), painted before
   /// any chunk, so that no chunk's background covers ink of the chunk
@@ -3000,6 +3016,60 @@ class _RenderChunkList extends RenderSliverList implements HtmlChunkFillHost {
   @override
   void removeFill(RenderHtmlChunkFill fill) {
     if (_fills.remove(fill)) markNeedsPaint();
+  }
+
+  @override
+  bool hitTestChildren(
+    SliverHitTestResult result, {
+    required double mainAxisPosition,
+    required double crossAxisPosition,
+  }) {
+    bool normalHit(SliverHitTestResult hits) => super.hitTestChildren(
+      hits,
+      mainAxisPosition: mainAxisPosition,
+      crossAxisPosition: crossAxisPosition,
+    );
+    if (constraints.axis != Axis.vertical) return normalHit(result);
+    final down =
+        applyGrowthDirectionToAxisDirection(
+          constraints.axisDirection,
+          constraints.growthDirection,
+        ) ==
+        AxisDirection.down;
+    final position = Offset(
+      crossAxisPosition,
+      down ? mainAxisPosition : geometry!.paintExtent - mainAxisPosition,
+    );
+    final candidates = <(RenderHtmlInkOverflowScope, Matrix4, Offset)>[];
+    for (var child = lastChild; child != null; child = childBefore(child)) {
+      final scope = state._views[indexOf(child)]?.inkScope;
+      if (scope == null || !scope.attached || !scope.hasSize) continue;
+      final bounds = scope.inkBoundsIn(scope);
+      if (bounds == null) continue;
+      final transform = scope.getTransformTo(this);
+      final inverse = Matrix4.tryInvert(transform);
+      if (inverse == null) continue;
+      final local = MatrixUtils.transformPoint(inverse, position);
+      if (!scope.size.contains(local) && bounds.contains(local)) {
+        candidates.add((scope, transform, local));
+      }
+    }
+    if (candidates.isEmpty) return normalHit(result);
+    final original = SliverHitTestResult();
+    normalHit(original);
+    if (HtmlTapTargetBands.hasTapAction(original.path)) {
+      return normalHit(result);
+    }
+    final boxes = BoxHitTestResult.wrap(result);
+    for (final (scope, transform, local) in candidates) {
+      if (boxes.addWithOutOfBandPosition(
+        paintTransform: transform,
+        hitTest: (hits) => scope.hitTestOverflow(hits, local),
+      )) {
+        return true;
+      }
+    }
+    return normalHit(result);
   }
 
   @override
@@ -3234,6 +3304,10 @@ class _ChunkViewState extends State<_ChunkView>
   bool _focused = false;
   final _focusNode = FocusNode(debugLabel: 'HTML message chunk');
 
+  final _inkKey = GlobalKey();
+
+  RenderHtmlInkOverflowScope? get inkScope =>
+      _inkKey.currentContext?.findRenderObject() as RenderHtmlInkOverflowScope?;
   @override
   bool get wantKeepAlive => _visited || _selected || _focused;
 
@@ -3298,7 +3372,12 @@ class _ChunkViewState extends State<_ChunkView>
     final state = widget.state;
     Widget chunk = ClipRect(
       clipper: const _HorizontalClip(),
-      child: state._chunkWidget(widget.plan, index),
+      child: HtmlInkOverflowScope(
+        key: _inkKey,
+        child: HtmlTapTargetBands(
+          child: state._chunkWidget(widget.plan, index),
+        ),
+      ),
     );
     if (!state.widget.config.effectiveSelection.enabled) {
       chunk = SelectionContainer.disabled(child: chunk);
@@ -3324,7 +3403,7 @@ class _ChunkViewState extends State<_ChunkView>
         segment: index,
         canvasColor: state._engine.canvasColor,
         onScrollNotification: state._revealScrollables.note,
-        child: HtmlTapTargetBands(child: chunk),
+        child: chunk,
       ),
     );
   }
