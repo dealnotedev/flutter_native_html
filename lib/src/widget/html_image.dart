@@ -412,11 +412,13 @@ class _HtmlImageSlotState extends State<_HtmlImageSlot>
   void _onImage(ImageInfo info, bool synchronousCall) {
     final image = info.image;
     final natural = Size(image.width / info.scale, image.height / info.scale);
+    final decodedBytes = image.width * image.height * 4;
+    info.dispose();
     final changed = !_hasFrame || _intrinsic != natural;
     _hasFrame = true;
     _bytesReady = true;
     _intrinsic = natural;
-    _decodedBytes = image.width * image.height * 4;
+    _decodedBytes = decodedBytes;
     // A decoded-bytes budget is checked again once the bitmap is in.
     final scope = _scope;
     if (scope != null && scope.loading.maxDecodedBytes != null) {

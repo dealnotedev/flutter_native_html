@@ -104,7 +104,9 @@ Future<void> _pump(
 /// Allocates until [control] is collected (so a full collection has run),
 /// then a little more.
 void _collectGarbage(WeakReference<Object> control) {
-  var extra = 8;
+  // The two builders can end up in different GC generations during layout.
+  // Keep applying pressure briefly after the control has been collected.
+  var extra = 128;
   for (var i = 0; i < 4096 && extra > 0; i++) {
     Uint8List(1 << 20)[0] = i;
     if (control.target == null) extra--;

@@ -12,6 +12,24 @@ Widget _host(String html, HtmlRenderConfig config) => MaterialApp(
 );
 
 void main() {
+  testWidgets('link action survives an unbreakable text box', (tester) async {
+    final semantics = tester.ensureSemantics();
+    try {
+      await tester.pumpWidget(
+        _host(
+          '<p><nobr><a href="https://example.test/route">'
+          'Find <b>route</b></a></nobr></p>',
+          HtmlRenderConfig(links: HtmlLinkCallbacks(onTap: (_) {})),
+        ),
+      );
+      final link = linkNodes().single.getSemanticsData();
+      expect(link.label, 'Find route');
+      expect(link.hasAction(SemanticsAction.tap), isTrue);
+    } finally {
+      semantics.dispose();
+    }
+  });
+
   testWidgets('one styled text link exposes the URL, title and long press', (
     tester,
   ) async {

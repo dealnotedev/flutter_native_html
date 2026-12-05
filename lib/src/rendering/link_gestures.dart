@@ -693,7 +693,10 @@ class _HtmlLinkBoxState extends State<HtmlLinkBox> {
       ownBox: widget.ownBox && behavior == null,
       ring: hasRing,
       ringColor: target.focusRingColor,
-      child: widget.child,
+      child: DefaultSelectionStyle.merge(
+        mouseCursor: SystemMouseCursors.click,
+        child: widget.child,
+      ),
     );
     child = RawGestureDetector(
       behavior: behavior ?? HitTestBehavior.deferToChild,
