@@ -7,6 +7,10 @@ import java.io.InterruptedIOException
 
 internal class EmailInputTooLarge : IOException("File is too large to render safely")
 
+/** Accepts only shared files provided by another app's content provider. */
+internal fun isAcceptedEmailUriScheme(scheme: String?): Boolean =
+    scheme.equals("content", ignoreCase = true)
+
 /** Bounds even providers with an absent or inaccurate OpenableColumns.SIZE. */
 internal fun InputStream.readEmailBytes(maxBytes: Int): ByteArray {
     require(maxBytes >= 0)

@@ -11,6 +11,8 @@ dependencies:
     sdk: flutter
   flutter_native_html:
     path: ../
+  html_email_renderer_mime:
+    path: ../packages/html_email_renderer_mime
   # 11.x requires AGP 9 Built-in Kotlin, which Flutter currently disables for
   # plugin compatibility. Keep the compatible 10.x release.
   file_picker: 10.3.10
