@@ -6,6 +6,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
+import 'package:flutter_native_html/src/config/html_image_providers.dart';
 import 'package:flutter_native_html/src/config/remote_image_provider.dart';
 import 'package:flutter_native_html/src/images/image_fetcher.dart';
 import 'package:flutter_native_html/src/images/image_transport.dart';
@@ -79,17 +80,23 @@ void main() {
       remoteImages: HtmlRemoteImagePolicy.allowAll,
     );
     final documentBase = Uri.parse('https://mail.example.test/m/');
-    final image =
-        resolver
-                .resolveRequest(
-                  HtmlImageRequest(
-                    src: 'img/a.png',
-                    documentBaseUri: documentBase,
-                  ),
-                )
-                .provider
-            as NetworkImage;
-    expect(image.url, 'https://mail.example.test/m/img/a.png');
+    final provider = resolver
+        .resolveRequest(
+          HtmlImageRequest(src: 'img/a.png', documentBaseUri: documentBase),
+        )
+        .provider;
+    expect(
+      provider,
+      isA<HtmlBoundedImage>().having(
+        (image) => image.imageProvider,
+        'network provider',
+        isA<NetworkImage>().having(
+          (image) => image.url,
+          'url',
+          'https://mail.example.test/m/img/a.png',
+        ),
+      ),
+    );
   });
 
   test('data: and cid: images decode through the package on the web', () async {

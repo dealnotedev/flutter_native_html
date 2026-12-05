@@ -45,6 +45,10 @@ Cross-lane notes from the spec author (where they disagree with the BINDING CONT
 
 ## Deferred
 
+- Switch `HtmlEmailView` onto `HtmlDocumentEngine` in a separate post-Wave-5
+  refactor. Gate the migration on prepared view behavior, chunk identity,
+  accessibility parity, and controller tests for both entry points.
+
 - widget-g11 (docs part): a README guide to HtmlEmailScrollView and to the thread pattern (a CustomScrollView of SliverHtmlEmail in a SelectionArea) belongs to the wave-6 README. This lane writes dartdoc and the release note; the zoom and 2D-pan remainder is item 15.
 - api-g16 (docs part): README guidance on printing and PDF export of captured tiles (with the printing package) is wave-6 README work. Dartdoc mentions it; the sliver capture itself is item 16.
 - widget-g2 / perf-g2 (docs part; wave-4 async-sliver note 8): the README integration guide for long messages and threads is wave 6. The example thread belongs to the stage-2 example-mime lane.

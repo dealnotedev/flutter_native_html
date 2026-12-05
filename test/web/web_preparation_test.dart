@@ -90,19 +90,29 @@ void main() {
       final html = '<p>Prepared document</p>${'<p>Filler paragraph</p>' * 20}';
       await tester.pumpWidget(
         MaterialApp(
-          home: HtmlEmailView(
-            html: html,
-            config: HtmlRenderConfig(
-              preparation: HtmlPreparationConfig(
-                minCharacters: 64,
-                placeholderBuilder: (_) => const Text('Preparing'),
+          home: SingleChildScrollView(
+            child: HtmlEmailView(
+              html: html,
+              config: HtmlRenderConfig(
+                preparation: HtmlPreparationConfig(
+                  minCharacters: 64,
+                  placeholderBuilder: (_) => const Text('Preparing'),
+                ),
               ),
             ),
           ),
         ),
       );
       expect(find.text('Preparing'), findsOneWidget);
-      await tester.pumpAndSettle();
+      // Each web preparation phase yields to an event-loop turn before
+      // scheduling the next one. A quiet frame can precede completion.
+      for (
+        var frame = 0;
+        frame < 20 && find.text('Preparing').evaluate().isNotEmpty;
+        frame++
+      ) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
       expect(find.text('Preparing'), findsNothing);
       expect(find.text('Prepared document'), findsOneWidget);
     },
