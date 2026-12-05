@@ -298,7 +298,7 @@ Message-ID: <workshop-1@example.com>
 Subject: Workshop plan
 Content-Type: text/html; charset=UTF-8
 
-<p>We have booked the east room for the workshop.</p>
+<p>We have booked the east room for the workshop.</p><img src="https://img.demo.example/workshop-room.png" alt="East room" width="100" height="60">
 ''';
 
 const _workshop2 = r'''
@@ -338,7 +338,7 @@ References: <workshop-1@example.com> <workshop-2@example.com> <workshop-3@exampl
 Subject: Re: Workshop plan
 Content-Type: text/html; charset=UTF-8
 
-<p>Thanks. See you in the east room at 10:00.</p><blockquote type="cite">I can bring the projector adapter.</blockquote>
+<p>Thanks. See you in the east room at 10:00.</p><img src="https://img.demo.example/workshop-layout.png" alt="Room layout" width="100" height="60"><blockquote type="cite">I can bring the projector adapter.</blockquote>
 ''';
 
 String _digest() {

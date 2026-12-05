@@ -12,6 +12,8 @@ final demoImageUrls = Set<String>.unmodifiable([
   'https://img.demo.example/garden.png',
   'https://img.demo.example/seedlings.png',
   'https://img.demo.example/quoted.png',
+  'https://img.demo.example/workshop-room.png',
+  'https://img.demo.example/workshop-layout.png',
   for (var index = 0; index < 300; index++)
     'https://img.demo.example/digest-$index.png',
 ]);

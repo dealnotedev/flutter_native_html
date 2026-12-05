@@ -29,6 +29,24 @@ void main() {
     expect(find.byType(SliverHtmlEmail), findsOneWidget);
   });
 
+  demoWidgetTest('thread image consent applies to one message at a time', (
+    tester,
+  ) async {
+    await pumpMailbox(tester);
+    await openMessage(tester, 'Workshop plan');
+    final slivers = find.byType(SliverHtmlEmail);
+    final newest = tester.widget<SliverHtmlEmail>(slivers).controller!;
+    expect(newest.remoteImagesLoaded, isFalse);
+    await tester.tap(find.byType(ListTile).first);
+    await tester.pumpAndSettle();
+    final oldest = tester.widget<SliverHtmlEmail>(slivers.first).controller!;
+    expect(oldest.remoteImagesLoaded, isFalse);
+    await tester.tap(find.text('Show images').first);
+    await tester.pumpAndSettle();
+    expect(oldest.remoteImagesLoaded, isTrue);
+    expect(newest.remoteImagesLoaded, isFalse);
+    expect(find.text('Show images'), findsOneWidget);
+  });
   demoWidgetTest('thread reuses the prepared flowed plain-text body', (
     tester,
   ) async {
