@@ -3,7 +3,7 @@
 // still keeps the colours around it, and gradients are adapted stop by stop
 // with the text over them readable against every stop.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/css/email_color_transform.dart';
 import 'package:flutter_native_html/src/css/style_resolver.dart';

@@ -2,19 +2,8 @@ import 'dart:async';
 import 'dart:developer' as developer;
 import 'dart:math' as math;
 
-import 'package:flutter/cupertino.dart'
-    show
-        CupertinoAdaptiveTextSelectionToolbar,
-        CupertinoLocalizations,
-        cupertinoTextSelectionHandleControls;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart'
-    show
-        AdaptiveTextSelectionToolbar,
-        MaterialLocalizations,
-        SelectionArea,
-        SelectionAreaState;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
@@ -60,6 +49,7 @@ import 'controller/sliver_find_model.dart';
 import 'desktop/keyboard_scrolling.dart';
 import 'desktop/text_cursor_region.dart';
 import 'fallback_horizontal_padding.dart';
+import 'html_design_host.dart' show HtmlSelectionHost;
 import 'html_document_engine.dart';
 import 'html_email_controller.dart';
 import 'html_email_zoom.dart';
@@ -131,7 +121,7 @@ enum HtmlSliverKeepAlive {
 /// chunk is shown.
 ///
 /// Text selection: the sliver creates no selection area. Wrap the scroll
-/// view in a [SelectionArea] (or a [SelectableRegion]); the message's
+/// view in a `SelectionArea` (or a [SelectableRegion]); the message's
 /// copied text is then structured as `HtmlEmailView`'s. With selection
 /// disabled ([HtmlRenderConfig.selection]) the message is not selectable.
 /// A chunk that holds part of the selection, or the focus, stays alive.
@@ -558,70 +548,19 @@ class HtmlEmailScrollView extends StatefulWidget {
     // Handles and toolbars live in an overlay: without one (a bare
     // `WidgetsApp.builder`) the message is not selectable.
     if (!selection.enabled || Overlay.maybeOf(context) == null) return child;
-    child = HtmlTextCursorRegion(child: child);
-    final customMenu = selection.contextMenuBuilder;
-    final onChanged = selection.onSelectionChanged;
-    Widget result;
-    if (Localizations.of<MaterialLocalizations>(
-          context,
-          MaterialLocalizations,
-        ) !=
-        null) {
-      result = SelectionArea(
-        key: state._area,
-        focusNode: state.selectionFocusNode,
-        contextMenuBuilder: customMenu ?? _materialContextMenu,
-        onSelectionChanged: onChanged,
-        child: child,
-      );
-    } else {
-      final cupertino =
-          Localizations.of<CupertinoLocalizations>(
-            context,
-            CupertinoLocalizations,
-          ) !=
-          null;
-      result = SelectableRegion(
-        key: state._region,
-        focusNode: state.selectionFocusNode,
-        selectionControls: cupertino
-            ? cupertinoTextSelectionHandleControls
-            : emptyTextSelectionControls,
-        contextMenuBuilder:
-            customMenu ?? (cupertino ? _cupertinoContextMenu : null),
-        onSelectionChanged: onChanged,
-        child: child,
-      );
-    }
-    final color = selection.selectionColor;
-    if (color != null) {
-      result = DefaultSelectionStyle.merge(
-        selectionColor: color,
-        child: result,
-      );
-    }
-    return result;
+    return state._selectionHost.build(
+      context,
+      focusNode: state.selectionFocusNode,
+      contextMenuBuilder: selection.contextMenuBuilder,
+      onSelectionChanged: selection.onSelectionChanged,
+      selectionColor: selection.selectionColor,
+      child: HtmlTextCursorRegion(child: child),
+    );
   }
-
-  static Widget _materialContextMenu(
-    BuildContext context,
-    SelectableRegionState state,
-  ) => AdaptiveTextSelectionToolbar.selectableRegion(
-    selectableRegionState: state,
-  );
-
-  static Widget _cupertinoContextMenu(
-    BuildContext context,
-    SelectableRegionState state,
-  ) => CupertinoAdaptiveTextSelectionToolbar.buttonItems(
-    anchors: state.contextMenuAnchors,
-    buttonItems: state.contextMenuButtonItems,
-  );
 }
 
 class _HtmlEmailScrollViewState extends State<HtmlEmailScrollView> {
-  final _area = GlobalKey<SelectionAreaState>();
-  final _region = GlobalKey<SelectableRegionState>();
+  final _selectionHost = HtmlSelectionHost();
   final selectionFocusNode = FocusNode(debugLabel: 'HTML message selection');
 
   @override
@@ -630,8 +569,7 @@ class _HtmlEmailScrollViewState extends State<HtmlEmailScrollView> {
     super.dispose();
   }
 
-  SelectableRegionState? get selection =>
-      _area.currentState?.selectableRegion ?? _region.currentState;
+  SelectableRegionState? get selection => _selectionHost.region;
 
   @override
   Widget build(BuildContext context) => widget._build(context, this);

@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart' as rendering show ScrollCacheExtent;
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -55,7 +55,7 @@ void main() {
             tester,
             CustomScrollView(
               controller: scroll,
-              scrollCacheExtent: const ScrollCacheExtent.pixels(0),
+              scrollCacheExtent: const rendering.ScrollCacheExtent.pixels(0),
               slivers: [SliverHtmlEmail(html: html, controller: sliver)],
             ),
           );
@@ -124,7 +124,7 @@ void main() {
     await _pumpCaptureComparison(
       tester,
       CustomScrollView(
-        scrollCacheExtent: const ScrollCacheExtent.pixels(0),
+        scrollCacheExtent: const rendering.ScrollCacheExtent.pixels(0),
         slivers: [
           SliverHtmlEmail(html: html, config: config, controller: sliver),
         ],
@@ -159,7 +159,7 @@ void main() {
             height: 100,
             child: CustomScrollView(
               controller: scroll,
-              scrollCacheExtent: const ScrollCacheExtent.pixels(0),
+              scrollCacheExtent: const rendering.ScrollCacheExtent.pixels(0),
               slivers: [
                 SliverHtmlEmail(
                   html: html,
@@ -240,7 +240,7 @@ void main() {
             height: 120,
             child: CustomScrollView(
               controller: scroll,
-              scrollCacheExtent: const ScrollCacheExtent.pixels(0),
+              scrollCacheExtent: const rendering.ScrollCacheExtent.pixels(0),
               slivers: [
                 SliverHtmlEmail(
                   html: html,

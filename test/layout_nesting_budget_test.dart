@@ -2,7 +2,7 @@
 // rows nested deeper than the budget are rendered as plain block flow, so
 // their content survives while layout cost stays bounded.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_native_html/src/rendering/layout/css_table/render_css_table.dart';

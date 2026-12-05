@@ -189,6 +189,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-flutter
+        with:
+          # Keep pixel baselines on the engine that generated them.
+          flutter-version: '3.50.2'
       - run: flutter pub get --no-example
       - run: bash .github/scripts/run_tagged_tests.sh golden --no-pub
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

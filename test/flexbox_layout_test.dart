@@ -6,7 +6,7 @@
 // glyph 1em wide, like Flutter's test font). A rect is
 // [left, top, width, height] relative to that box.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';

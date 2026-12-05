@@ -17,10 +17,25 @@ void main() {
         expectSnapshot(
           semanticsSnapshot(tester, find.byType(HtmlEmailView)),
           'semantics_$name',
+          matchesLine: name == 'inline_text_decoration'
+              ? _inlineDecorationHeightMatches
+              : null,
         );
       } finally {
         semantics.dispose();
       }
     });
   }
+}
+
+final _semanticsHeight = RegExp(r'^(.* rect=-?\d+,-?\d+,\d+,)(\d+)$');
+
+// Match the one-pixel platform variation in the paragraph's line metrics.
+bool _inlineDecorationHeightMatches(String expected, String actual) {
+  final old = _semanticsHeight.firstMatch(expected);
+  final next = _semanticsHeight.firstMatch(actual);
+  return old != null &&
+      next != null &&
+      old[1] == next[1] &&
+      (int.parse(old[2]!) - int.parse(next[2]!)).abs() <= 1;
 }

@@ -2,7 +2,7 @@
 // like browsers share them, nothing overflows the line, and nothing in a
 // table is silently dropped.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/rendering/layout/percent_boxes.dart';

@@ -5,7 +5,7 @@
 // adapted backdrop, and lightness ordering. The light (Chrome) values are in
 // the comments.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/css/email_color_transform.dart';
 import 'package:flutter_native_html/src/css/style_resolver.dart';

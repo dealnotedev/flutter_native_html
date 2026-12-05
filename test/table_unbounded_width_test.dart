@@ -2,7 +2,7 @@
 // to wrap their content in SizedBox(width: double.infinity), which throws
 // "BoxConstraints forces an infinite width" when the width is unbounded.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_native_html/src/rendering/layout/css_table/render_css_table.dart';

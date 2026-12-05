@@ -526,14 +526,15 @@ help identify unsupported declarations and markup in your corpus.
 
 ## Development
 
-The root package contains the renderer and its synthetic regression tests. Its
-runtime dependencies are limited to the Flutter SDK and `html`.
+The root package contains the renderer and its synthetic regression tests. It
+uses `html` for parsing and supports host themes and selection menus from
+Flutter's SDK and standalone `material_ui` and `cupertino_ui` libraries.
 
-The [standalone example](example/example.dart) uses only Flutter and this
-renderer. Copy it into `lib/main.dart` of a Flutter app with `flutter_native_html`
-in its dependencies and run that app. In the source checkout, the demo supplies
-the platform runners, so you can also run `flutter run -t example.dart` from
-`example/` after `flutter pub get`.
+The [standalone example](example/example.dart) uses Flutter, `material_ui`, and
+this renderer. Copy it into `lib/main.dart` of a Flutter app with
+`flutter_native_html` and `material_ui` in its dependencies. In the source
+checkout, the demo supplies the platform runners, so you can also run
+`flutter run -t example.dart` from `example/` after `flutter pub get`.
 
 The full email reader demo runs from the source checkout. It has its own
 platform projects, tests, and `pubspec.yaml`, and uses the MIME companion to
@@ -570,6 +571,11 @@ flutter analyze --no-pub --fatal-infos
 flutter test --no-pub
 flutter build apk --debug --no-pub
 ```
+
+The PNG goldens use the Ubuntu Flutter SDK version pinned in the `golden` CI
+job. For intentional rendering changes, run
+`flutter test --no-pub --tags golden --update-goldens` on Ubuntu with that SDK
+and review the resulting image diffs.
 
 CI runs `flutter test --no-pub --platform chrome test/web` on Ubuntu. Run
 `flutter pub publish --dry-run` at the root to inspect the core package archive.

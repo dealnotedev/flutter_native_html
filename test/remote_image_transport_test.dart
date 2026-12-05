@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/config/remote_image_provider_io.dart';
 import 'package:flutter_native_html/src/images/encoded_image_cache.dart';
@@ -12,28 +12,52 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'support/perf_budget.dart';
 
-// A self-signed certificate for the synthetic host proxy.example.test, used
-// only by the loopback TLS test below.
+// Private CA and server certificate for the synthetic proxy.example.test host.
+// The fixed June 2019 start date keeps the fixture valid across test runs
+// under macOS's validity limit for certificates issued after July 1, 2019.
+const _rootPem = '''
+-----BEGIN CERTIFICATE-----
+MIIDHzCCAgegAwIBAgICEAAwDQYJKoZIhvcNAQELBQAwLzEtMCsGA1UEAwwkRmx1
+dHRlciBOYXRpdmUgSFRNTCBMb29wYmFjayBUZXN0IENBMB4XDTE5MDYwMTAwMDAw
+MFoXDTQ5MDYwMTAwMDAwMFowLzEtMCsGA1UEAwwkRmx1dHRlciBOYXRpdmUgSFRN
+TCBMb29wYmFjayBUZXN0IENBMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKC
+AQEA7SxRpVHJS1gsI/MmbLffHlZgwOtVYnKt+uuNrf/e0CmdtcMPnPEFqj0V0/Yz
+b9tckhsRo8F4tipXp5mgUiLAcvzRYKSH9wfI+vqQ68Ngcqun4/VwcBpnpToJxr0k
+ib1Sxrznr9dLN6xV5Zcvm91Zo3IZgxcB0SfunTvsRWwtH7o7wvDf+M/vsPqrnrVi
+00vAD9U+EvONNecHJnlW0re63dWG7ZR3FG88HNdLrg4AsK9lN2o/zZ70fdU4QVQy
+3SWkaNu0agyF7EmcU7XnUXtulFaFw1/78b/rsVfJgtF2iTbewkhINx6LzW0n41nC
+dKRm8cE27I+qYmIpVAzN/GW9JQIDAQABo0UwQzASBgNVHRMBAf8ECDAGAQH/AgEA
+MA4GA1UdDwEB/wQEAwIBBjAdBgNVHQ4EFgQURf5tZcClxhin1qR5e1Lqd/ArEUww
+DQYJKoZIhvcNAQELBQADggEBAAdFK5q+Y1+Oav2n32tQ0kF3Wo1O8dU2vgCugBCK
+Jqur7TFWzCqQq+rhcZGXv5Logx4zAmlz4OMwSUdzzRnRwlB29duaNmGADOd/qmSA
+S3x/cW02USuc6B5fZBZDriiCG6krdvMLouZ6iy7motMYDddNmLgTZslwIUk7lOmd
+wxJk6vucVgnjN45tyvQLYoIaV8s0Rfzief1GkV3XQdYSKJmnbRIb90+8smsKOP5j
+NA551zFE8/lot3yI5iwVHjUxn0BJyoXEKYiWaBM+PUKQ2cp13o5+JRRjUcXVfbTG
+pxvrka3DigJ8ubvDZUd4R2oks8GuNk4zOJs84EtgvnDeG6w=
+-----END CERTIFICATE-----
+''';
+
 const _certPem = '''
 -----BEGIN CERTIFICATE-----
-MIIDPDCCAiSgAwIBAgIUIlGbq57veQh1Ag1v+RB+7Moyd9kwDQYJKoZIhvcNAQEL
-BQAwHTEbMBkGA1UEAwwScHJveHkuZXhhbXBsZS50ZXN0MCAXDTI2MTIwMzIyMDg1
-OFoYDzIxMjYxMTA5MjIwODU4WjAdMRswGQYDVQQDDBJwcm94eS5leGFtcGxlLnRl
-c3QwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQCwOFbyulACNHN40Fk7
-T50Fjqhng9YdKU1lR9cHnfifjw25br22UrMZRD9UdaoZK9xDS0Draeja+HgsfgnP
-JIGKUJF3QCsUSYAACOk0WPX7aRjJ7zmXeqQKEE5EpBNzTNhhMQjZyv3jG8Ku0xbv
-5urK0XyJNliCI3uonahb9POWjVINlUztD6e1W4KH3cRc8lU+2rFCyqac58tPDR/A
-AhgROwhGvtC/ExrrRLUYKQJgE4r+SEqCk17ddPAaIsuXoxuVtW3dwPjgRSvOzN/a
-gxfn2+9U/E25yxrC6oJj/lnws/NN096MOzmps8lAOJ67gMxeh+tT8T30kAKv4H7s
-dxxpAgMBAAGjcjBwMB0GA1UdDgQWBBTbOonTV6nKvaRYQ8JmexNDGGF6XjAfBgNV
-HSMEGDAWgBTbOonTV6nKvaRYQ8JmexNDGGF6XjAPBgNVHRMBAf8EBTADAQH/MB0G
-A1UdEQQWMBSCEnByb3h5LmV4YW1wbGUudGVzdDANBgkqhkiG9w0BAQsFAAOCAQEA
-Eu7iquoVOnCOAaSGU8paEg9Poy6sJGeR5ryKfXp8ftrXc2AkH0Z4FiuRmeFXL5zS
-cdZBruEC5nmxTus5QLx+Pv0zLD0eABxodFfHiy+VQx0ayxnuxWA6bDMrG1MBE7fH
-XVxS582cER9alK9TI+k3NUDcQQUPvUOpNsao9WO/vedSEJ3pOzk9t/JOr5CP+9Y5
-JbARkXxpEOOfTcdgh1fhyBjymThuNaQKrX2650AQvcSra3DCeubCl6MDTcC817oR
-E4UNyQRX1Je39ceFLkKKGC63kceI4BOMmeQ/YnYUkaLMQRnQZCuajE92dbrC3VMb
-za9yoKZcpsf7caOFGmOsRg==
+MIIDXjCCAkagAwIBAgICEAEwDQYJKoZIhvcNAQELBQAwLzEtMCsGA1UEAwwkRmx1
+dHRlciBOYXRpdmUgSFRNTCBMb29wYmFjayBUZXN0IENBMB4XDTE5MDYwMjAwMDAw
+MFoXDTQ5MDYwMTAwMDAwMFowHTEbMBkGA1UEAwwScHJveHkuZXhhbXBsZS50ZXN0
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsDhW8rpQAjRzeNBZO0+d
+BY6oZ4PWHSlNZUfXB534n48NuW69tlKzGUQ/VHWqGSvcQ0tA62no2vh4LH4JzySB
+ilCRd0ArFEmAAAjpNFj1+2kYye85l3qkChBORKQTc0zYYTEI2cr94xvCrtMW7+bq
+ytF8iTZYgiN7qJ2oW/Tzlo1SDZVM7Q+ntVuCh93EXPJVPtqxQsqmnOfLTw0fwAIY
+ETsIRr7QvxMa60S1GCkCYBOK/khKgpNe3XTwGiLLl6MblbVt3cD44EUrzszf2oMX
+59vvVPxNucsawuqCY/5Z8LPzTdPejDs5qbPJQDieu4DMXofrU/E99JACr+B+7Hcc
+aQIDAQABo4GVMIGSMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgWgMBMGA1Ud
+JQQMMAoGCCsGAQUFBwMBMB0GA1UdEQQWMBSCEnByb3h5LmV4YW1wbGUudGVzdDAd
+BgNVHQ4EFgQU2zqJ01epyr2kWEPCZnsTQxhhel4wHwYDVR0jBBgwFoAURf5tZcCl
+xhin1qR5e1Lqd/ArEUwwDQYJKoZIhvcNAQELBQADggEBAELGe/vejIBCJ530ggd9
+uvI1wbgOZpzzHRhiSt0KcewXioHjsNv9+seJvGanJLPC6ETbJGOIZszK6ADAe97U
+7ti8nD7X3EDJ/vaKqFkktFhhIcLb8ZcO2Ls58K0fKsGqQSqdNVN129Wvo3c/gq7d
+Pl0349noKEYspnqnh3ud2OjxwVamNxMeAZ6xgGRzDAiQIFQFqiB1o7TuZWjYwVuh
+o8KJhXfXDuzqwCSwB5n8ae5LbBuP/RKVygAdnsIv12DKkVjPtokEsajfeMwP9lPP
+9IHIZjufmDRC5bV8SJvxoN/lQE5qXp1kM/aEoDlY2I/Fp6LrL0hGBAZ3DfkXDaYr
+x6E=
 -----END CERTIFICATE-----
 ''';
 
@@ -561,7 +585,7 @@ void main() {
         await request.response.close();
       }, context: serverContext);
       addTearDown(server.close);
-      // The app trusts its proxy's self-signed certificate through
+      // The app trusts its proxy's private certificate through
       // HttpOverrides, as hosts whose proxy uses a private CA do.
       HttpOverrides.global = _TrustingHttp();
       final looked = <String>[];
@@ -629,17 +653,13 @@ void main() {
         _fetch(uri, HtmlImageTransport.of(base)),
         _fails(HtmlImageLoadFailure.connectionFailed),
       );
-      expect(
-        (await _fetch(
-          uri,
-          HtmlImageTransport.of(
-            base.copyWith(
-              trustedCertificates: [_certPem],
-              trustSystemRoots: false,
-            ),
-          ),
-        )).bytes,
-        _png,
+      final withRoot = HtmlImageTransport.of(
+        base.copyWith(trustedCertificates: [_rootPem], trustSystemRoots: false),
+      );
+      expect((await _fetch(uri, withRoot)).bytes, _png);
+      await expectLater(
+        _fetch(uri.replace(host: 'other.example.test'), withRoot),
+        _fails(HtmlImageLoadFailure.connectionFailed),
       );
       HtmlImageCertificate? received;
       final trusted = base.copyWith(
@@ -736,7 +756,7 @@ void main() {
     test(
       'https through an HttpOverrides proxy uses its TLS settings',
       () async {
-        // The image host's certificate is self-signed (a private CA): only
+        // The image host's certificate uses a private CA. Only
         // the app's badCertificateCallback accepts it.
         final serverContext = SecurityContext()
           ..useCertificateChainBytes(_certPem.codeUnits)
@@ -876,7 +896,7 @@ void main() {
         _fetch(Uri.parse('http://127.0.0.1:$port/a.png'), _loopback()),
         _fails(HtmlImageLoadFailure.connectionFailed),
       );
-      // A TLS failure (an untrusted self-signed certificate).
+      // A TLS failure (a certificate issued by an untrusted private CA).
       final serverContext = SecurityContext()
         ..useCertificateChainBytes(_certPem.codeUnits)
         ..usePrivateKeyBytes(_keyPem.codeUnits);

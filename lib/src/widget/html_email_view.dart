@@ -1,19 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/cupertino.dart'
-    show
-        CupertinoAdaptiveTextSelectionToolbar,
-        CupertinoLocalizations,
-        cupertinoTextSelectionHandleControls;
 import 'package:flutter/foundation.dart' show internal;
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart'
-    show
-        AdaptiveTextSelectionToolbar,
-        MaterialLocalizations,
-        SelectionArea,
-        SelectionAreaState;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
@@ -48,6 +37,7 @@ import 'controller/image_consent.dart';
 import 'controller/reveal.dart';
 import 'desktop/selection_autoscroll.dart';
 import 'desktop/text_cursor_region.dart';
+import 'html_design_host.dart' show HtmlSelectionHost;
 import 'fallback_horizontal_padding.dart';
 import 'html_document_engine.dart';
 import 'html_email_controller.dart';
@@ -933,49 +923,14 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
     final customMenu = selection.contextMenuBuilder == null
         ? null
         : _contextMenu;
-    Widget result;
-    if (Localizations.of<MaterialLocalizations>(
-          context,
-          MaterialLocalizations,
-        ) !=
-        null) {
-      result = SelectionArea(
-        key: _selectionAreaKey,
-        focusNode: _selectionFocusNode,
-        contextMenuBuilder: customMenu ?? _materialContextMenu,
-        onSelectionChanged: onChanged,
-        child: child,
-      );
-    } else {
-      // No Material localizations (CupertinoApp, WidgetsApp): a selection
-      // region with Cupertino controls when those localizations exist,
-      // otherwise keyboard/mouse selection without a toolbar.
-      final cupertino =
-          Localizations.of<CupertinoLocalizations>(
-            context,
-            CupertinoLocalizations,
-          ) !=
-          null;
-      result = SelectableRegion(
-        key: _selectableRegionKey,
-        focusNode: _selectionFocusNode,
-        selectionControls: cupertino
-            ? cupertinoTextSelectionHandleControls
-            : emptyTextSelectionControls,
-        contextMenuBuilder:
-            customMenu ?? (cupertino ? _cupertinoContextMenu : null),
-        onSelectionChanged: onChanged,
-        child: child,
-      );
-    }
-    final color = selection.selectionColor;
-    if (color != null) {
-      result = DefaultSelectionStyle.merge(
-        selectionColor: color,
-        child: result,
-      );
-    }
-    return result;
+    return _selectionHost.build(
+      context,
+      focusNode: _selectionFocusNode,
+      contextMenuBuilder: customMenu,
+      onSelectionChanged: onChanged,
+      selectionColor: selection.selectionColor,
+      child: child,
+    );
   }
 
   void _selectionChanged(SelectedContent? content) =>
@@ -985,21 +940,6 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
     final builder = widget.config.effectiveSelection.contextMenuBuilder;
     return builder == null ? const SizedBox.shrink() : builder(context, state);
   }
-
-  static Widget _materialContextMenu(
-    BuildContext context,
-    SelectableRegionState state,
-  ) => AdaptiveTextSelectionToolbar.selectableRegion(
-    selectableRegionState: state,
-  );
-
-  static Widget _cupertinoContextMenu(
-    BuildContext context,
-    SelectableRegionState state,
-  ) => CupertinoAdaptiveTextSelectionToolbar.buttonItems(
-    anchors: state.contextMenuAnchors,
-    buttonItems: state.contextMenuButtonItems,
-  );
 
   Widget _layoutDocument(BuildContext layoutContext, double width) {
     final inputs = _inputs!;
@@ -1104,8 +1044,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
   HtmlFragmentRegistry? get _fragments => _engine.fragmentTargets;
 
   final _selectionFocusNode = FocusNode(debugLabel: 'HTML email selection');
-  final _selectionAreaKey = GlobalKey<SelectionAreaState>();
-  final _selectableRegionKey = GlobalKey<SelectableRegionState>();
+  final _selectionHost = HtmlSelectionHost();
   final _selectionStructureKey = GlobalKey();
 
   void _attachController(HtmlEmailController? controller) {
@@ -1443,18 +1382,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
 
   // Selection.
 
-  SelectableRegionState? get _selectableRegion {
-    final area = _selectionAreaKey.currentState;
-    if (area != null && area.mounted) {
-      try {
-        return area.selectableRegion;
-      } catch (_) {
-        return null;
-      }
-    }
-    final region = _selectableRegionKey.currentState;
-    return region != null && region.mounted ? region : null;
-  }
+  SelectableRegionState? get _selectableRegion => _selectionHost.region;
 
   @override
   bool selectAll() {

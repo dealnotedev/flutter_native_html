@@ -3,7 +3,7 @@
 // link is exactly as tall as the button, as in Chrome (it used to add about
 // 20px of line box around each button).
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/rendering/layout/css_table/render_css_table.dart';
 import 'package:flutter_test/flutter_test.dart';

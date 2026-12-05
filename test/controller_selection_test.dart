@@ -1,6 +1,6 @@
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart' as rendering show ScrollCacheExtent;
 import 'package:flutter/services.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -116,7 +116,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: CustomScrollView(
-          scrollCacheExtent: const ScrollCacheExtent.pixels(0),
+          scrollCacheExtent: const rendering.ScrollCacheExtent.pixels(0),
           slivers: [
             SliverHtmlEmail(
               html:

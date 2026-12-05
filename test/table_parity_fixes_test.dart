@@ -4,7 +4,7 @@
 // test font draws every glyph one em wide (14px at the default size); a line
 // of 14px text is 14px high.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/semantics.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';

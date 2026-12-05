@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 final _bidiControls = RegExp('[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]');
 

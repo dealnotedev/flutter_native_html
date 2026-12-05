@@ -18,6 +18,7 @@ dependencies:
   # plugin compatibility. Keep the compatible 10.x release.
   file_picker: 10.3.10
   desktop_drop: ^0.7.1
+  material_ui: ^1.1.1
 
 dev_dependencies:
   flutter_test:

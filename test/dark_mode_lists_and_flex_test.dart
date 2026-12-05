@@ -2,7 +2,7 @@
 // numbers, and flex containers, take the adapted colours of the text and
 // boxes they belong to. Synthetic content only.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/rendering/layout/list_item.dart';
 import 'package:flutter_test/flutter_test.dart';

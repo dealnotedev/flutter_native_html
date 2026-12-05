@@ -5,7 +5,7 @@
 // normal: the test font's ascent plus descent is one em, as for Ahem in
 // Chrome).
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show RenderDecoratedBox;
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/rendering/layout/css_table/render_css_table.dart';

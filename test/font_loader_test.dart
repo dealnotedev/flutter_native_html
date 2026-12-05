@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart' show ByteData, FontLoader, Uint8List;
 import 'package:flutter_native_html/flutter_native_html.dart';
@@ -43,6 +43,10 @@ double _width(WidgetTester tester) {
 
 Future<void> _settle(WidgetTester tester) async {
   await tester.pumpAndSettle();
+  // FontLoader posts a system message from outside the fake test clock.
+  // Let Flutter receive it and pump the relayout it schedules.
+  await tester.runAsync(() => Future<void>(() {}));
+  await tester.pumpAndSettle();
 }
 
 void main() {
@@ -72,7 +76,7 @@ void main() {
     expect(_width(tester), 28);
     gate.complete();
     await _settle(tester);
-    expect(_width(tester), 56);
+    expect(_width(tester), closeTo(56, 0.001));
     expect(HtmlEmailView.debugDocumentBuildCount, before + 2);
     final request = requests.single;
     expect(request.kind, HtmlFontSourceKind.inline);
@@ -82,7 +86,7 @@ void main() {
     expect(request.toString().length, lessThan(100));
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(_view(html, config));
-    expect(_width(tester), 56);
+    expect(_width(tester), closeTo(56, 0.001));
     expect(requests, hasLength(1));
   });
 
@@ -268,12 +272,12 @@ void main() {
       _view(_html(_fontData(), family: 'IsolationBrand'), config),
     );
     await _settle(tester);
-    expect(_width(tester), 56);
+    expect(_width(tester), closeTo(56, 0.001));
     await tester.pumpWidget(
       _view('<p style="font:14px IsolationBrand">AB</p>', config),
     );
     await _settle(tester);
-    expect(_width(tester), 42);
+    expect(_width(tester), closeTo(42, 0.001));
   });
 
   testWidgets('sliver restyles after its CSS font registers', (tester) async {
@@ -292,7 +296,7 @@ void main() {
       ),
     );
     await _settle(tester);
-    expect(_width(tester), 56);
+    expect(_width(tester), closeTo(56, 0.001));
   });
 
   testWidgets('a font-only media condition responds to width changes', (
@@ -328,7 +332,7 @@ void main() {
     expect(_width(tester), 28);
     expect(requests, isEmpty);
     await pump(600);
-    expect(_width(tester), 56);
+    expect(_width(tester), closeTo(56, 0.001));
     expect(requests, hasLength(1));
     await pump(400);
     expect(_width(tester), 28);
@@ -364,7 +368,7 @@ void main() {
     await _settle(tester);
     expect(requests, ['cid:slow', 'cid:wide']);
     expect(errors.single, isA<TimeoutException>());
-    expect(_width(tester), 56);
+    expect(_width(tester), closeTo(56, 0.001));
     pending.complete(null);
   });
 

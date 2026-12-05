@@ -6,7 +6,7 @@
 // the gaps are the collapsed margins alone; the test font draws every glyph
 // one em wide.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/css/list_counter_styles.dart';

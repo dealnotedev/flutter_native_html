@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:developer' as developer;
 
-import 'package:flutter/cupertino.dart' show CupertinoTheme;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
@@ -13,6 +12,7 @@ import '../config/html_render_config.dart';
 import '../css/css_media_query.dart' show CssMediaEnvironment;
 import '../css/style_resolver.dart' show CascadeSnapshotData;
 import '../parsing/html_email_parser.dart';
+import '../widget/html_design_host.dart' show htmlHostBrightness;
 import 'plain_text_fallback.dart';
 import 'preparation_worker.dart';
 import 'prewarmed_cascade.dart';
@@ -41,7 +41,7 @@ class HtmlPreparationHints {
 
   /// The hints for a view in [context]: the [MediaQuery] or [View] width
   /// (or [width]), the appearance an auto-mode view follows
-  /// (`CupertinoTheme.maybeBrightnessOf`, else light; [config]'s
+  /// (Cupertino theme, platform appearance, then light; [config]'s
   /// `colorMode` and `brightness` win), and the viewport height, pixel
   /// ratio, reduced motion, high contrast and platform pointer the view's
   /// `@media` queries see. [config]'s `mediaFeatures` overrides win when
@@ -92,9 +92,7 @@ class HtmlPreparationHints {
       HtmlEmailColorMode.original => Brightness.light,
       HtmlEmailColorMode.dark => Brightness.dark,
       HtmlEmailColorMode.auto =>
-        config.brightness ??
-            CupertinoTheme.maybeBrightnessOf(context) ??
-            Brightness.light,
+        config.brightness ?? htmlHostBrightness(context) ?? Brightness.light,
     };
     final platform = defaultTargetPlatform;
     return HtmlPreparationHints(

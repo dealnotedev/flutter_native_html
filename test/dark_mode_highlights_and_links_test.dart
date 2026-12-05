@@ -2,7 +2,7 @@
 // dark mode, links keep their hue, and the host's link colour is made
 // readable on dark backgrounds (adapted messages and author dark themes).
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/css/email_color_transform.dart';
 import 'package:flutter_native_html/src/css/style_resolver.dart';

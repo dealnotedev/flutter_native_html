@@ -5,7 +5,7 @@
 // link colours as currentColor, viewport-height units, HTML dimension
 // attributes, and huge numbers that must not reach layout.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/css/css_parser.dart';
 import 'package:flutter_native_html/src/css/style_resolver.dart';

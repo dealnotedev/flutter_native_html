@@ -4,7 +4,7 @@ library;
 
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/config/remote_image_provider.dart';
 import 'package:flutter_native_html/src/images/image_fetcher.dart';

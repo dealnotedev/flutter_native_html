@@ -5,7 +5,7 @@
 // three, as in Chrome, instead of the whole paragraph being estimated as
 // narrowed beside the float (or moved below it).
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/rendering/layout/float_flow.dart';

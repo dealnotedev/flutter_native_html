@@ -9,7 +9,7 @@
 // monospace font and `line-height:20px` in a 400px-wide `display:flow-root`
 // box, so the lines break at the same words as here.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';

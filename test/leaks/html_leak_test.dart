@@ -3,7 +3,7 @@ library;
 
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show SystemChannels;
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/images/image_fetcher_io.dart';

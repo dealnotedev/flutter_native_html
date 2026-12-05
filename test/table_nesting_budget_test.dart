@@ -3,7 +3,7 @@
 // tables nested inside deeply nested boxes render flat once the box budget
 // is used up, instead of building ever deeper widget stacks.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/rendering/layout/css_table/render_css_table.dart';
 import 'package:flutter_test/flutter_test.dart';

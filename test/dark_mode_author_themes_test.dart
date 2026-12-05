@@ -5,7 +5,7 @@ import 'dart:math' as math;
 // mode markers) is shown with them, and the colours they set are not
 // transformed again.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
 

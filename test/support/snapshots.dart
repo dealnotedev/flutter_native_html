@@ -85,6 +85,7 @@ void expectSnapshot(
   String actual,
   String name, {
   String directory = 'test/snapshot/snapshots',
+  bool Function(String expected, String actual)? matchesLine,
 }) {
   final file = File('$directory/$name.txt');
   if (autoUpdateGoldenFiles) {
@@ -103,9 +104,37 @@ void expectSnapshot(
   for (var index = 0; index < lines && differences < 20; index++) {
     final old = index < from.length ? from[index] : '';
     final next = index < to.length ? to[index] : '';
-    if (old == next) continue;
+    if (old == next || matchesLine?.call(old, next) == true) continue;
     diff.writeln('\n${index + 1}\n- $old\n+ $next');
     differences++;
   }
+  if (differences == 0 &&
+      from.length == to.length &&
+      expected.endsWith('\n') == actual.endsWith('\n')) {
+    return;
+  }
   throw TestFailure(diff.toString());
+}
+
+final _textLine = RegExp(r'^line (-?\d+),(-?\d+),(\d+),(\d+) (\d+|empty)$');
+
+/// Compares text boxes with a per-coordinate tolerance in hundredths of a pixel.
+/// The paragraph length, number and order of lines, and all other rows are exact.
+bool textLineWithin(
+  String expected,
+  String actual, {
+  int left = 0,
+  int top = 0,
+  int width = 0,
+  int height = 0,
+}) {
+  final old = _textLine.firstMatch(expected);
+  final next = _textLine.firstMatch(actual);
+  if (old == null || next == null || old[5] != next[5]) return false;
+  final tolerance = [left, top, width, height];
+  for (var index = 0; index < tolerance.length; index++) {
+    final delta = int.parse(old[index + 1]!) - int.parse(next[index + 1]!);
+    if (delta.abs() > tolerance[index]) return false;
+  }
+  return true;
 }

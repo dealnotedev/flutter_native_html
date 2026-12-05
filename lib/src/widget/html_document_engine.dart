@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/cupertino.dart' show CupertinoTheme;
 import 'package:flutter/foundation.dart' show internal;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
@@ -39,6 +38,7 @@ import '../rendering/link_gestures.dart' show HtmlFragmentLinkCallbacks;
 import 'controller/fragment_navigation.dart' show htmlHasInMessageLinks;
 import 'controller/image_consent.dart';
 import 'fit_to_width.dart';
+import 'html_design_host.dart' show htmlHostBrightness;
 import 'html_ink_overflow.dart';
 import 'plain_text_fallback.dart';
 import 'quote_fold_scope.dart';
@@ -528,7 +528,7 @@ class HtmlDocumentEngine {
       document: document,
       config: config,
       brightness: followsHost
-          ? CupertinoTheme.maybeBrightnessOf(context) ?? Brightness.light
+          ? htmlHostBrightness(context) ?? Brightness.light
           : null,
       fontFamily:
           config.defaultFontFamily ??

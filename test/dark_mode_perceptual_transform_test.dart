@@ -7,7 +7,7 @@
 
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart' show Brightness, Color;
+import 'package:material_ui/material_ui.dart' show Brightness, Color;
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/css/css_parser.dart';
 import 'package:flutter_native_html/src/css/email_color_transform.dart';

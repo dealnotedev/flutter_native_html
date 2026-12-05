@@ -9,7 +9,7 @@
 // of an inline element's text as its 16px content area, 2px below the top
 // of its 20px line; the paragraphs found here are the whole line.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/rendering/layout/list_item.dart';

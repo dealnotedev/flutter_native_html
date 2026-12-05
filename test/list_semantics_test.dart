@@ -5,7 +5,7 @@
 // selection of `<ul><li>One<li>Two</ul><ol><li>Three<li>Four</ol>` reads
 // "One\nTwo\nThree\nFour").
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';

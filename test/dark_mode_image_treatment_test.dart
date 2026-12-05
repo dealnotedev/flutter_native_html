@@ -3,7 +3,7 @@
 // dimming of photos, a per-image opt-out, and the colour context blocked
 // image placeholders receive.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/widget/html_image.dart';
 import 'package:flutter_native_html/src/widget/html_image_placeholder.dart';
