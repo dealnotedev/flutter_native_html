@@ -3,6 +3,7 @@ import 'package:html/dom.dart' as dom;
 
 import '../config/html_email_localizations.dart';
 import '../css/css_flex_values.dart';
+import '../css/css_values.dart';
 import '../css/html_style.dart';
 import '../rendering/builder/build_session.dart';
 import '../rendering/html_build_result.dart';
@@ -33,7 +34,7 @@ class HtmlSemanticsAnnotator {
     List<HtmlBuildResult> Function() build,
   ) {
     final direction = _direction ?? session.config.effectiveDocumentDirection;
-    final ownDirection = _readingDirection(context.style, direction);
+    final ownDirection = _readingDirection(element, context.style, direction);
     final isQuote =
         element.localName == 'blockquote' &&
         session.config.accessibility.announceQuotes;
@@ -55,7 +56,11 @@ class HtmlSemanticsAnnotator {
         : baseHeading != null || aria.role == 'heading'
         ? aria.level ?? baseHeading ?? 2
         : null;
-    final isAnnouncedQuote = isQuote && !aria.presentation && !aria.hidden;
+    final isAnnouncedQuote =
+        isQuote &&
+        !aria.presentation &&
+        !aria.hidden &&
+        _hasContent(element, context.style);
     final quoteDirection = context.style.textDirection ?? ownDirection;
     final quoteName = isAnnouncedQuote
         ? aria.name(session.documentOrder(element))
@@ -96,14 +101,14 @@ class HtmlSemanticsAnnotator {
       if (heading != null) {
         box = Semantics(header: true, headingLevel: heading, child: box);
       }
-      if (isAnnouncedQuote && element.nodes.isNotEmpty) {
+      if (isAnnouncedQuote) {
         return _QuoteSemantics(
           label: quoteName,
           direction: quoteDirection,
           child: box,
         );
       }
-      return ownDirection != direction
+      return ownDirection != direction && _hasContent(element, context.style)
           ? Semantics(
               container: true,
               explicitChildNodes: true,
@@ -151,13 +156,33 @@ class HtmlSemanticsAnnotator {
     ];
   }
 
-  TextDirection _readingDirection(HtmlStyle style, TextDirection inherited) {
+  bool _hasContent(dom.Element element, HtmlStyle style) {
+    final facts = session.facts.of(element, style);
+    return facts.hasVisibleText ||
+        facts.hasImage ||
+        facts.hasLink ||
+        facts.hasFormControl;
+  }
+
+  TextDirection _readingDirection(
+    dom.Element element,
+    HtmlStyle style,
+    TextDirection inherited,
+  ) {
     final flex = style.flexbox?.direction ?? CssFlexDirection.row;
+    final direction = style.textDirection ?? inherited;
+    final isGrid =
+        style.display == CssDisplay.block &&
+        direction != inherited &&
+        CssValues.displayKeyword(
+              session.owner.computedDeclarationsFor(element)['display'] ?? '',
+            ) ==
+            'grid';
     if (style.display != CssDisplay.table &&
-        !(style.isFlexContainer && !flex.isColumn)) {
+        !(style.isFlexContainer && !flex.isColumn) &&
+        !isGrid) {
       return inherited;
     }
-    final direction = style.textDirection ?? inherited;
     return flex == CssFlexDirection.rowReverse
         ? (direction == TextDirection.ltr
               ? TextDirection.rtl

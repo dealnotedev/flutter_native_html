@@ -27,7 +27,9 @@ class HtmlAria {
 
   bool get presentation => role == 'none' || role == 'presentation';
 
-  String? name(HtmlDocumentOrder order) => order.nameFor(labelledBy) ?? label;
+  String? name(HtmlDocumentOrder order) =>
+      order.nameFor(labelledBy) ??
+      (label == null ? null : boundedSemanticsText(label!, 1024));
 
   static int? _levelOf(String? value) {
     final level = int.tryParse(value ?? '');

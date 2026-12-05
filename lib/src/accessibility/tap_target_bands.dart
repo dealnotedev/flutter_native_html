@@ -3,6 +3,8 @@ import 'package:flutter/widgets.dart';
 
 import '../rendering/link_gestures.dart';
 import '../widget/html_ink_overflow.dart';
+import 'document_order.dart';
+import 'link_focus.dart';
 
 /// Adds the bands of the default quote toggles to the message's hit test.
 class HtmlTapTargetBands extends StatefulWidget {
@@ -77,6 +79,10 @@ class _RenderBandHost extends RenderProxyBox {
           (target is RenderSemanticsGestureHandler && target.onTap != null);
     });
     if (hasAction) return super.hitTest(result, position: position);
+    candidates.sort(
+      (a, b) =>
+          compareDocumentPositions(a.$1.order ?? (0, 0), b.$1.order ?? (0, 0)),
+    );
     for (final (target, transform) in candidates.reversed) {
       if (result.addWithPaintTransform(
         transform: transform,
@@ -102,9 +108,11 @@ class HtmlTapTargetBand extends Semantics {
     super.onCollapse,
     required super.child,
     required this.registerBand,
+    this.order,
   }) : super(container: true, button: true);
 
   final bool registerBand;
+  final HtmlDocumentPosition? order;
 
   Set<_RenderTapTargetBand>? _targets(BuildContext context) => registerBand
       ? context.dependOnInheritedWidgetOfExactType<_BandScope>()?.targets
@@ -116,6 +124,7 @@ class HtmlTapTargetBand extends Semantics {
         properties: properties,
         textDirection: Directionality.maybeOf(context),
         targets: _targets(context),
+        order: order,
       );
 
   @override
@@ -124,7 +133,9 @@ class HtmlTapTargetBand extends Semantics {
     RenderSemanticsAnnotations renderObject,
   ) {
     super.updateRenderObject(context, renderObject);
-    (renderObject as _RenderTapTargetBand).targets = _targets(context);
+    (renderObject as _RenderTapTargetBand)
+      ..targets = _targets(context)
+      ..order = order;
   }
 }
 
@@ -134,9 +145,11 @@ class _RenderTapTargetBand extends RenderSemanticsAnnotations
     required super.properties,
     required super.textDirection,
     required this._targets,
+    this.order,
   }) : super(container: true);
 
   Set<_RenderTapTargetBand>? _targets;
+  HtmlDocumentPosition? order;
   RenderHtmlInkOverflowScope? _ink;
 
   @override

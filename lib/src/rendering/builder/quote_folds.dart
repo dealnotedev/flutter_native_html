@@ -882,8 +882,8 @@ class _QuoteFoldState extends State<QuoteFold> {
         _scope?.host.report(error, stack);
       }
     }
-    final toggle = HtmlQuoteToggle.withTapBands(info);
     final order = widget.order;
+    final toggle = HtmlQuoteToggle.withTapBands(info, order: order);
     return order == null
         ? toggle
         : FocusTraversalOrder(
@@ -897,17 +897,28 @@ class _QuoteFoldState extends State<QuoteFold> {
     final expanded = _shown = _expanded;
     final strings = HtmlEmailLocalizations.of(context);
     final configuredLabel = expanded ? widget.hideLabel : widget.showLabel;
-    final label = switch (configuredLabel) {
-      HtmlQuotedTextConfig.defaultShowLabel when !expanded =>
+    final signature = widget.section.kind == HtmlMessageSectionKind.signature;
+    final (defaultLabel, translation) = switch ((signature, expanded)) {
+      (false, false) => (
+        HtmlQuotedTextConfig.defaultShowLabel,
         strings.showQuotedText,
-      HtmlQuotedTextConfig.defaultHideLabel when expanded =>
+      ),
+      (false, true) => (
+        HtmlQuotedTextConfig.defaultHideLabel,
         strings.hideQuotedText,
-      HtmlQuotedTextConfig.defaultShowSignatureLabel when !expanded =>
+      ),
+      (true, false) => (
+        HtmlQuotedTextConfig.defaultShowSignatureLabel,
         strings.showSignature,
-      HtmlQuotedTextConfig.defaultHideSignatureLabel when expanded =>
+      ),
+      (true, true) => (
+        HtmlQuotedTextConfig.defaultHideSignatureLabel,
         strings.hideSignature,
-      _ => configuredLabel,
+      ),
     };
+    final label = configuredLabel == defaultLabel
+        ? translation
+        : configuredLabel;
     final info = HtmlQuoteToggleInfo(
       section: widget.section,
       expanded: expanded,
