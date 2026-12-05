@@ -1836,27 +1836,23 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
       child: Focus.withExternalFocusNode(
         focusNode: leading,
         includeSemantics: false,
-        onFocusChange: (focused) {
-          if (focused && leading.hasPrimaryFocus)
-            scheduleMicrotask(() {
-              if (mounted && leading.hasPrimaryFocus)
-                unawaited(_enterMessage(leading));
-            });
-        },
+        onFocusChange: (focused) => _onEntryFocus(leading, focused),
         child: Focus.withExternalFocusNode(
           focusNode: trailing,
           includeSemantics: false,
-          onFocusChange: (focused) {
-            if (focused && trailing.hasPrimaryFocus)
-              scheduleMicrotask(() {
-                if (mounted && trailing.hasPrimaryFocus)
-                  unawaited(_enterMessage(trailing));
-              });
-          },
+          onFocusChange: (focused) => _onEntryFocus(trailing, focused),
           child: child,
         ),
       ),
     );
+  }
+
+  void _onEntryFocus(HtmlDocumentBoundaryFocusNode entry, bool focused) {
+    if (!focused || !entry.hasPrimaryFocus) return;
+    // Traversal updates may change the focus manager's pending nodes.
+    scheduleMicrotask(() {
+      if (mounted && entry.hasPrimaryFocus) unawaited(_enterMessage(entry));
+    });
   }
 
   void _updateFocusEntries() {
@@ -1886,10 +1882,12 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
     if (plan != null) {
       final candidates = _focusCandidates(plan);
       for (final index in entry.leading ? candidates : candidates.reversed) {
-        if (await _focusCandidate(plan, index, entry, forward: entry.leading))
+        if (await _focusCandidate(plan, index, entry, forward: entry.leading)) {
           return;
-        if (!mounted || !entry.hasPrimaryFocus || !identical(plan, _plan))
+        }
+        if (!mounted || !entry.hasPrimaryFocus || !identical(plan, _plan)) {
           return;
+        }
       }
     }
     if (!mounted || !entry.hasPrimaryFocus) return;
@@ -2806,8 +2804,9 @@ class _SliverHtmlEmailState extends State<SliverHtmlEmail>
       if (await _focusCandidate(plan, index, focused!, forward: forward)) {
         return true;
       }
-      if (!mounted || !focused.hasFocus || !identical(plan, _plan))
+      if (!mounted || !focused.hasFocus || !identical(plan, _plan)) {
         return false;
+      }
     }
     return false;
   }
