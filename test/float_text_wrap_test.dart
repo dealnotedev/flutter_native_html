@@ -16,6 +16,7 @@ import 'package:flutter_native_html/src/rendering/layout/float_text_wrap.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/perf_budget.dart';
+import 'support/test_images.dart';
 
 Future<void> _pump(
   WidgetTester tester,
@@ -227,6 +228,88 @@ void main() {
       expect(_word(tester, 'Hotel'), const Offset(0, 60));
       expect(_word(tester, 'Lima'), const Offset(0, 80));
       expect(_height(tester), 100);
+    });
+
+    testWidgets(
+      'a floated image resolves its spacing against its containing block',
+      (tester) async {
+        final links = <String>[];
+        for (final (width, imageLeft, imageTop, wrapX, clearY) in [
+          (400, 110.0, 40.0, 210.0, 120.0),
+          (280, 78.8, 28.0, 175.8, 96.0),
+        ]) {
+          await _pump(
+            tester,
+            '<div style="width:${width}px">'
+            '<a href="https://example.test/play">'
+            '<img src="$kEncodedPixelPngbf780" width="90" height="40" '
+            'style="float:left;padding-left:25%;padding-top:5%;'
+            'margin:5% 2.5% 10% calc(1% + 6px)"></a>'
+            '<p style="margin:0">Alpha</p>'
+            '<p style="margin:0;clear:both">Below</p></div>',
+            width: 420,
+            config: HtmlRenderConfig(
+              enableTextSelection: false,
+              pauseOffscreenImageAnimations: false,
+              onLinkTap: (url, _) => links.add(url),
+            ),
+          );
+          await tester.pump();
+
+          final view = tester.getTopLeft(find.byType(HtmlEmailView));
+          final image = tester.getRect(find.byType(Image)).shift(-view);
+          expect(image.left, closeTo(imageLeft, 0.02));
+          expect(image.top, imageTop);
+          expect(image.width, closeTo(90, 0.02));
+          expect(image.height, 40);
+          expect(_word(tester, 'Alpha').dx, closeTo(wrapX, 0.02));
+          expect(_word(tester, 'Below'), Offset(0, clearY));
+
+          // Both the bitmap and the padding belong to the link. The margins do
+          // not, and the old unpadded position no longer catches taps.
+          links.clear();
+          await tester.tapAt(view + image.center);
+          await tester.tapAt(view + Offset(image.left - 8, image.center.dy));
+          await tester.pump(const Duration(seconds: 1));
+          expect(links, List.filled(2, 'https://example.test/play'));
+
+          links.clear();
+          await tester.tapAt(view + Offset(2, image.center.dy));
+          await tester.tapAt(view + Offset(image.center.dx, 2));
+          await tester.tapAt(view + Offset(image.right + 2, image.center.dy));
+          await tester.pump(const Duration(seconds: 1));
+          expect(links, isEmpty);
+          expect(tester.takeException(), isNull);
+        }
+      },
+    );
+
+    testWidgets('a right floated image caps its percent width after sizing', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        '<img src="$kEncodedPixelPngbf780" '
+        'style="float:right;width:50%;max-width:120px;height:40px;'
+        'padding-left:20%;border:2px solid black;'
+        'margin:5% 2.5% 10% calc(1% + 6px)">'
+        '<p style="margin:0">Alpha</p>'
+        '<p style="margin:0;clear:both">Below</p>',
+        config: const HtmlRenderConfig(
+          enableTextSelection: false,
+          pauseOffscreenImageAnimations: false,
+        ),
+      );
+      await tester.pump();
+
+      final view = tester.getTopLeft(find.byType(HtmlEmailView));
+      expect(
+        tester.getRect(find.byType(Image)).shift(-view),
+        const Rect.fromLTWH(268, 22, 120, 40),
+      );
+      expect(_word(tester, 'Alpha'), Offset.zero);
+      expect(_word(tester, 'Below'), const Offset(0, 104));
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('a right float shortens the lines on the right', (

@@ -24,6 +24,7 @@ import '../layout/intrinsic_sizing.dart';
 import '../layout/inline_vertical_align.dart';
 import '../layout/shifted_text.dart';
 import 'build_session.dart';
+import 'float_layout.dart' show FloatColumnResult;
 import 'predicates.dart';
 import 'text_style_application.dart';
 import 'whitespace.dart';
@@ -577,6 +578,18 @@ class InlineFlow {
 
     if (children.any((child) => child is! InlineResult)) {
       final opacity = (style.opacity ?? 1).clamp(0.0, 1.0);
+      // A plain link around a floated image covers the image's border box.
+      // Keep the float in this flow and its margins outside the link.
+      if (children case [final FloatColumnResult image]
+          when image.flowMargins != null &&
+              wrap != null &&
+              !boxed &&
+              !flowsShifted &&
+              !spaced &&
+              !decorated &&
+              opacity == 1) {
+        return [image.withWidget(wrapBox(image.widget))];
+      }
       // Columns (percentage inline-blocks) cannot take a wrapper of their
       // own: a faded or linked inline around them stays one block.
       final columns =

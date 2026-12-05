@@ -8,6 +8,7 @@ import '../../css/css_length.dart';
 import '../../css/html_style.dart';
 import 'block_column.dart';
 import 'dry_baseline.dart';
+import 'percent_boxes.dart' show PercentMathSides;
 import 'positioned_box.dart';
 
 /// The blocks of a CSS block formatting context and the floats among them
@@ -150,6 +151,7 @@ class FloatFlowItem extends ParentDataWidget<FloatFlowParentData> {
     this.halfLine = false,
     this.marginTop = 0,
     this.marginBottom = 0,
+    this.flowMargins,
     this.clear = FloatClear.none,
     this.anchored = false,
     required super.child,
@@ -185,6 +187,10 @@ class FloatFlowItem extends ParentDataWidget<FloatFlowParentData> {
   /// The float's bottom margin; negative values shorten its area.
   final double marginBottom;
 
+  /// Margins to resolve against the full flow width. When supplied, the
+  /// child sizes itself against the full flow width as well.
+  final PercentMathSides? flowMargins;
+
   /// The floats this float or block starts below.
   final FloatClear clear;
 
@@ -198,6 +204,7 @@ class FloatFlowItem extends ParentDataWidget<FloatFlowParentData> {
         data.halfLine == halfLine &&
         data.marginTop == marginTop &&
         data.marginBottom == marginBottom &&
+        data.flowMargins == flowMargins &&
         data.clear == clear &&
         data.anchored == anchored) {
       return;
@@ -210,6 +217,7 @@ class FloatFlowItem extends ParentDataWidget<FloatFlowParentData> {
       ..halfLine = halfLine
       ..marginTop = marginTop
       ..marginBottom = marginBottom
+      ..flowMargins = flowMargins
       ..clear = clear
       ..anchored = anchored;
     renderObject.parent?.markNeedsLayout();
@@ -446,6 +454,9 @@ class FloatFlowParentData extends ContainerBoxParentData<RenderBox> {
   /// The float's bottom margin.
   double marginBottom = 0;
 
+  /// The float's margins to resolve against the width of its flow.
+  PercentMathSides? flowMargins;
+
   /// The floats the child starts below.
   FloatClear clear = FloatClear.none;
 
@@ -675,6 +686,7 @@ class RenderFloatFlow extends RenderBox
   /// whether it has a known width.
   (double, bool) _floatSlot(RenderBox child, double width) {
     final data = child.parentData! as FloatFlowParentData;
+    if (data.flowMargins != null && width.isFinite) return (width, true);
     final first = data.float == null;
     final fixed = first ? _floatWidth : data.width;
     final half = first ? !_exactWidth : data.halfLine;
@@ -837,35 +849,43 @@ class RenderFloatFlow extends RenderBox
         case _Measure.dry:
           size = child.getDryLayout(constraints);
         case _Measure.intrinsic:
-          final w = math.min(child.getMaxIntrinsicWidth(double.infinity), slot);
-          size = Size(w, child.getMaxIntrinsicHeight(w));
+          if (data.flowMargins != null) {
+            size = child.getDryLayout(constraints);
+          } else {
+            final w = math.min(
+              child.getMaxIntrinsicWidth(double.infinity),
+              slot,
+            );
+            size = Size(w, child.getMaxIntrinsicHeight(w));
+          }
       }
       // The margin box: a negative margin makes the float's area
       // smaller than its box.
-      final areaHeight = math.max(
-        0.0,
-        data.marginTop + size.height + data.marginBottom,
-      );
+      final margins =
+          data.flowMargins?.resolve(width) ??
+          EdgeInsets.only(top: data.marginTop, bottom: data.marginBottom);
+      final areaWidth = math.max(0.0, size.width + margins.horizontal);
+      final areaHeight = math.max(0.0, size.height + margins.vertical);
       // A float's top is not above an earlier float's, nor above the
       // content before it; it moves down until the line has room.
       var top = math.max(math.max(minTop, floatTop), clearance(data.clear));
       if (anchor != null && anchor.top > top - _epsilon) {
         top = anchor.top;
         final line = band(anchor.top, math.max(anchor.bottom, anchor.top + 1));
-        if (anchor.before + size.width > line.right - line.left + 0.5) {
+        if (anchor.before + areaWidth > line.right - line.left + 0.5) {
           top = anchor.bottom;
         }
       }
       var room = band(top, top + math.max(areaHeight, 1));
-      while (room.bottom != null && room.right - room.left < size.width - 0.5) {
+      while (room.bottom != null && room.right - room.left < areaWidth - 0.5) {
         final next = nextBottom(top);
         if (next == null || next <= top) break;
         top = next;
         room = band(top, top + math.max(areaHeight, 1));
       }
-      final x = side == 'right' ? room.right - size.width : room.left;
-      final rect = Rect.fromLTWH(x, top, size.width, areaHeight);
-      final boxOffset = Offset(x, top + data.marginTop);
+      final x = side == 'right' ? room.right - areaWidth : room.left;
+      final rect = Rect.fromLTWH(x, top, areaWidth, areaHeight);
+      final boxOffset = Offset(x + margins.left, top + margins.top);
       floats.add(
         _Placed(
           rect,

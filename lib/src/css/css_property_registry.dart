@@ -261,6 +261,7 @@ abstract final class CssPropertyRegistry {
     ),
     // Box model.
     CssPropertyInfo('display', inherited: false, initial: 'inline'),
+    CssPropertyInfo('transform', inherited: false, initial: 'none'),
     CssPropertyInfo('box-sizing', inherited: false, initial: 'content-box'),
     CssPropertyInfo('container-type', inherited: false, initial: 'normal'),
     CssPropertyInfo('container-name', inherited: false, initial: 'none'),
@@ -514,6 +515,7 @@ abstract final class CssPropertyRegistry {
       return component != null && CssValues.url(component) != null;
     },
     'display': (v) => CssValues.display(v) != null,
+    'transform': (v) => CssValues.translations(v) != null,
     'box-sizing': (v) => CssValues.boxSizing(v) != null,
     'container-type': (v) =>
         const {'normal', 'inline-size', 'size'}.contains(CssValues.keyword(v)),

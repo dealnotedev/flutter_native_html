@@ -5,6 +5,74 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../css/css_length.dart';
+import '../../css/css_values.dart' show CssTranslation;
+
+/// Identifies a positioned element's border box inside its layout wrappers.
+class CssPositioningReference {
+  CssPositioningReference(this.borders);
+
+  final EdgeInsets borders;
+}
+
+/// Marks the box before its margins and block alignment are applied.
+class CssPositionedBorderBox extends SingleChildRenderObjectWidget {
+  const CssPositionedBorderBox({
+    super.key,
+    required this.reference,
+    required super.child,
+  });
+
+  final CssPositioningReference reference;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderCssPositionedBorderBox(reference);
+
+  @override
+  void updateRenderObject(BuildContext context, RenderObject renderObject) {
+    final box = renderObject as _RenderCssPositionedBorderBox;
+    if (box.reference == reference) return;
+    box.reference = reference;
+    box.markNeedsLayout();
+  }
+}
+
+class _RenderCssPositionedBorderBox extends RenderProxyBox {
+  _RenderCssPositionedBorderBox(this.reference);
+
+  CssPositioningReference reference;
+  // The layer reads this through intervening layout wrappers.
+  Size borderSize = Size.zero;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    borderSize = size;
+  }
+}
+
+_RenderCssPositionedBorderBox? _positionedBorderBox(
+  RenderBox? box,
+  CssPositioningReference? ref,
+) {
+  if (ref == null) return null;
+  for (var depth = 0; box != null && depth < 24; depth++) {
+    if (box is _RenderCssPositionedBorderBox && box.reference == ref) {
+      return box;
+    }
+    box = switch (box) {
+      RenderCssAbsoluteLayer(:final firstChild) => firstChild,
+      RenderObjectWithChildMixin<RenderBox>(:final child) => child,
+      ContainerRenderObjectMixin<RenderBox, ContainerBoxParentData<RenderBox>>(
+        childCount: 1,
+        :final firstChild,
+      ) =>
+        firstChild,
+      _ => null,
+    };
+  }
+  return null;
+}
 
 /// The `top`, `right`, `bottom` and `left` of a positioned box (CSS
 /// Positioned Layout 3), with the font sizes their `em` and `rem` units
@@ -19,6 +87,7 @@ class CssBoxOffsets {
     this.left,
     this.fontSize = 16,
     this.rootFontSize = 16,
+    this.translations = const [],
   });
 
   /// The offsets that are all `auto`.
@@ -42,6 +111,9 @@ class CssBoxOffsets {
   /// The font size `rem` resolves against.
   final double rootFontSize;
 
+  /// Paint translations, resolved against the element's own border box.
+  final List<CssTranslation> translations;
+
   /// Whether every side is `auto`.
   bool get isNone =>
       top == null && right == null && bottom == null && left == null;
@@ -58,6 +130,16 @@ class CssBoxOffsets {
     return value != null && value.isFinite ? value : 0;
   }
 
+  Offset translationFor(Size box) {
+    var x = 0.0;
+    var y = 0.0;
+    for (final translation in translations) {
+      x += resolve(translation.x, box.width) ?? 0;
+      y += resolve(translation.y, box.height) ?? 0;
+    }
+    return x.isFinite && y.isFinite ? Offset(x, y) : Offset.zero;
+  }
+
   @override
   bool operator ==(Object other) =>
       other is CssBoxOffsets &&
@@ -66,11 +148,19 @@ class CssBoxOffsets {
       other.bottom == bottom &&
       other.left == left &&
       other.fontSize == fontSize &&
-      other.rootFontSize == rootFontSize;
+      other.rootFontSize == rootFontSize &&
+      listEquals(other.translations, translations);
 
   @override
-  int get hashCode =>
-      Object.hash(top, right, bottom, left, fontSize, rootFontSize);
+  int get hashCode => Object.hash(
+    top,
+    right,
+    bottom,
+    left,
+    fontSize,
+    rootFontSize,
+    Object.hashAll(translations),
+  );
 
   @override
   String toString() =>
@@ -92,6 +182,7 @@ class CssRelativePosition extends SingleChildRenderObjectWidget {
     super.key,
     this.offsets = CssBoxOffsets.none,
     this.zIndex,
+    this.reference,
     super.child,
   });
 
@@ -100,10 +191,15 @@ class CssRelativePosition extends SingleChildRenderObjectWidget {
 
   /// The box's `z-index`, or null for `auto`.
   final int? zIndex;
+  final CssPositioningReference? reference;
 
   @override
   RenderCssRelativePosition createRenderObject(BuildContext context) =>
-      RenderCssRelativePosition(offsets: offsets, zIndex: zIndex);
+      RenderCssRelativePosition(
+        offsets: offsets,
+        zIndex: zIndex,
+        reference: reference,
+      );
 
   @override
   void updateRenderObject(
@@ -112,6 +208,7 @@ class CssRelativePosition extends SingleChildRenderObjectWidget {
   ) {
     renderObject
       ..offsets = offsets
+      ..reference = reference
       ..zIndex = zIndex;
   }
 }
@@ -122,9 +219,11 @@ class RenderCssRelativePosition extends RenderProxyBox {
   RenderCssRelativePosition({
     CssBoxOffsets offsets = CssBoxOffsets.none,
     int? zIndex,
+    CssPositioningReference? reference,
     RenderBox? child,
   }) : _offsets = offsets, // ignore: prefer_initializing_formals
        _zIndex = zIndex, // ignore: prefer_initializing_formals
+       _reference = reference, // ignore: prefer_initializing_formals
        super(child);
 
   /// How many of these boxes are attached: without any, no flow searches
@@ -150,6 +249,13 @@ class RenderCssRelativePosition extends RenderProxyBox {
   set offsets(CssBoxOffsets value) {
     if (value == _offsets) return;
     _offsets = value;
+    markNeedsLayout();
+  }
+
+  CssPositioningReference? _reference;
+  set reference(CssPositioningReference? value) {
+    if (value == _reference) return;
+    _reference = value;
     markNeedsLayout();
   }
 
@@ -179,10 +285,15 @@ class RenderCssRelativePosition extends RenderProxyBox {
     final right = offsets.resolve(offsets.right, width);
     final top = offsets.resolve(offsets.top, null);
     final bottom = offsets.resolve(offsets.bottom, null);
-    _delta = Offset(
+    var delta = Offset(
       left ?? (right == null ? 0 : -right),
       top ?? -(bottom ?? 0),
     );
+    if (offsets.translations.isNotEmpty) {
+      final borderBox = _positionedBorderBox(child, _reference);
+      delta += offsets.translationFor(borderBox?.borderSize ?? size);
+    }
+    _delta = delta.isFinite ? delta : Offset.zero;
   }
 
   @override
@@ -420,23 +531,27 @@ class CssAbsoluteLayer extends MultiChildRenderObjectWidget {
   const CssAbsoluteLayer({
     super.key,
     this.insets = EdgeInsets.zero,
+    this.reference,
     required super.children,
   });
 
   /// The padding box's distance from the box's edges (its margins and
   /// borders).
   final EdgeInsets insets;
+  final CssPositioningReference? reference;
 
   @override
   RenderCssAbsoluteLayer createRenderObject(BuildContext context) =>
-      RenderCssAbsoluteLayer(insets: insets);
+      RenderCssAbsoluteLayer(insets: insets, reference: reference);
 
   @override
   void updateRenderObject(
     BuildContext context,
     RenderCssAbsoluteLayer renderObject,
   ) {
-    renderObject.insets = insets;
+    renderObject
+      ..insets = insets
+      ..reference = reference;
   }
 }
 
@@ -449,6 +564,7 @@ class CssAbsoluteItem extends ParentDataWidget<CssAbsoluteParentData> {
     this.fillsWidth = false,
     this.ownWidth = false,
     this.zIndex,
+    this.reference,
     required super.child,
   });
 
@@ -465,6 +581,7 @@ class CssAbsoluteItem extends ParentDataWidget<CssAbsoluteParentData> {
 
   /// The box's `z-index`, or null for `auto`.
   final int? zIndex;
+  final CssPositioningReference? reference;
 
   @override
   void applyParentData(RenderObject renderObject) {
@@ -472,6 +589,7 @@ class CssAbsoluteItem extends ParentDataWidget<CssAbsoluteParentData> {
     if (data.offsets == offsets &&
         data.fillsWidth == fillsWidth &&
         data.ownWidth == ownWidth &&
+        data.reference == reference &&
         data.zIndex == zIndex) {
       return;
     }
@@ -479,6 +597,7 @@ class CssAbsoluteItem extends ParentDataWidget<CssAbsoluteParentData> {
       ..offsets = offsets
       ..fillsWidth = fillsWidth
       ..ownWidth = ownWidth
+      ..reference = reference
       ..zIndex = zIndex;
     renderObject.parent?.markNeedsLayout();
   }
@@ -500,6 +619,7 @@ class CssAbsoluteParentData extends ContainerBoxParentData<RenderBox> {
 
   /// The box's `z-index`.
   int? zIndex;
+  CssPositioningReference? reference;
 
   /// Whether the box lies entirely outside its containing block and is not
   /// drawn.
@@ -512,13 +632,23 @@ class RenderCssAbsoluteLayer extends RenderBox
         ContainerRenderObjectMixin<RenderBox, CssAbsoluteParentData>,
         RenderBoxContainerDefaultsMixin<RenderBox, CssAbsoluteParentData> {
   /// Creates the layer.
-  RenderCssAbsoluteLayer({EdgeInsets insets = EdgeInsets.zero})
-    : _insets = insets; // ignore: prefer_initializing_formals
+  RenderCssAbsoluteLayer({
+    EdgeInsets insets = EdgeInsets.zero,
+    CssPositioningReference? reference,
+  }) : _insets = insets, // ignore: prefer_initializing_formals
+       _reference = reference; // ignore: prefer_initializing_formals
 
   EdgeInsets _insets;
   set insets(EdgeInsets value) {
     if (value == _insets) return;
     _insets = value;
+    markNeedsLayout();
+  }
+
+  CssPositioningReference? _reference;
+  set reference(CssPositioningReference? value) {
+    if (value == _reference) return;
+    _reference = value;
     markNeedsLayout();
   }
 
@@ -554,7 +684,15 @@ class RenderCssAbsoluteLayer extends RenderBox
     main.layout(constraints, parentUsesSize: true);
     size = main.size;
     _data(main).offset = Offset.zero;
-    final block = _insets.deflateRect(Offset.zero & size);
+    final borderBox = _positionedBorderBox(main, _reference);
+    final block = borderBox == null
+        ? _insets.deflateRect(Offset.zero & size)
+        : _reference!.borders.deflateRect(
+            MatrixUtils.transformRect(
+              borderBox.getTransformTo(this),
+              Offset.zero & borderBox.borderSize,
+            ),
+          );
     final cbWidth = math.max(0.0, block.width);
     final cbHeight = math.max(0.0, block.height);
     for (var child = childAfter(main); child != null;) {
@@ -590,18 +728,26 @@ class RenderCssAbsoluteLayer extends RenderBox
           : right != null
           ? block.right - right - box.width
           : block.left;
-      final y = top != null
+      var y = top != null
           ? block.top + top
           : bottom != null
           ? block.bottom - bottom - box.height
           : block.top;
+      if (offsets.translations.isNotEmpty) {
+        final borderBox = _positionedBorderBox(child, data.reference);
+        final shift = offsets.translationFor(borderBox?.borderSize ?? box);
+        x += shift.dx;
+        y += shift.dy;
+      }
       data.hidden =
-          box.width > 0 &&
-          (x + box.width <= block.left + 0.5 || x >= block.right - 0.5);
+          !x.isFinite ||
+          !y.isFinite ||
+          (box.width > 0 &&
+              (x + box.width <= block.left + 0.5 || x >= block.right - 0.5));
       if (!data.hidden) {
         x = x.clamp(0.0, math.max(0.0, size.width - box.width));
       }
-      data.offset = Offset(x, y);
+      data.offset = data.hidden ? Offset.zero : Offset(x, y);
       child = childAfter(child);
     }
   }

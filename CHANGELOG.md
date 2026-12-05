@@ -20,6 +20,9 @@
 - Keep a table cell's authored minimum width when it exceeds its maximum.
 - Resolve a percentage image width against its containing block before
   applying the CSS or configured pixel cap, preserving the image's aspect ratio.
+- Position overlays with CSS `translate()`, `translateX()` and `translateY()`
+  and move the link hit areas with them. Resolve percentage padding and margins
+  on floated images against the containing block's width.
 - Add bounded, cancellable tiled capture. The host can consume and release
   one tile at a time for image export or printing.
 - Document CSS and platform support and package a standalone example that

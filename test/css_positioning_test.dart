@@ -12,12 +12,15 @@ import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_native_html/src/rendering/layout/positioned_box.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/test_images.dart';
+
 Future<void> _pump(
   WidgetTester tester,
   String html, {
+  double width = 400,
   void Function(String url)? onTap,
 }) async {
-  tester.view.physicalSize = const Size(400, 1600);
+  tester.view.physicalSize = Size(width, 1600);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
@@ -27,12 +30,13 @@ Future<void> _pump(
           child: Align(
             alignment: Alignment.topLeft,
             child: SizedBox(
-              width: 400,
+              width: width,
               child: HtmlEmailView(
                 html:
                     '<div style="font-size:16px;line-height:20px">$html</div>',
                 config: HtmlRenderConfig(
                   enableTextSelection: false,
+                  pauseOffscreenImageAnimations: false,
                   onLinkTap: onTap == null ? null : (url, _) => onTap(url),
                 ),
               ),
@@ -50,6 +54,35 @@ Offset _at(WidgetTester tester, String text) =>
 
 double _height(WidgetTester tester) =>
     tester.getSize(find.byType(HtmlEmailView)).height;
+
+const _overlayUrl = 'https://example.test/play';
+const _overlayImage =
+    '<img style="display:block" src="$kEncodedPixelPngbf780" '
+    'width="40" height="40" alt="Play">';
+
+Future<void> _expectOverlayHitRegion(
+  WidgetTester tester,
+  Rect expected,
+  List<String> taps,
+) async {
+  await tester.pump();
+  final origin = tester.getTopLeft(find.byType(HtmlEmailView));
+  final image = tester.getRect(
+    find.byWidgetPredicate(
+      (widget) => widget is Image && widget.semanticLabel == 'Play',
+    ),
+  );
+  expect(image.shift(-origin), expected);
+
+  await tester.tapAt(origin + expected.topLeft + const Offset(1, 1));
+  await tester.tapAt(origin + expected.bottomRight - const Offset(1, 1));
+  expect(taps, [_overlayUrl, _overlayUrl]);
+
+  await tester.tapAt(origin + expected.centerLeft - const Offset(1, 0));
+  await tester.tapAt(origin + expected.centerRight + const Offset(1, 0));
+  await tester.tapAt(origin + expected.bottomCenter + const Offset(0, 1));
+  expect(taps, [_overlayUrl, _overlayUrl]);
+}
 
 void main() {
   group('position:relative', () {
@@ -201,7 +234,80 @@ void main() {
     });
   });
 
+  testWidgets('combined translations use the border box without reflow', (
+    tester,
+  ) async {
+    final taps = <String>[];
+    await _pump(
+      tester,
+      '<div style="width:80px;height:40px;'
+      'transform:translate(calc(50% - 4px)) translateY(25%)">'
+      '<a href="$_overlayUrl">Play</a></div><p style="margin:0">After</p>',
+      onTap: taps.add,
+    );
+    expect(_at(tester, 'Play'), const Offset(36, 10));
+    expect(_at(tester, 'After'), const Offset(0, 40));
+    final origin = tester.getTopLeft(find.byType(HtmlEmailView));
+    await tester.tapAt(origin + const Offset(8, 19));
+    await tester.tapAt(origin + const Offset(44, 19));
+    expect(taps, [_overlayUrl]);
+  });
+
+  testWidgets('a translated block image uses its own width', (tester) async {
+    await _pump(
+      tester,
+      '<img src="$kEncodedPixelPngbf780" alt="Play" width="40" height="40" '
+      'style="display:block;transform:translateX(50%)">',
+    );
+    await tester.pump();
+    final origin = tester.getTopLeft(find.byType(HtmlEmailView));
+    final image = tester.getRect(find.byType(Image));
+    expect(image.shift(-origin), const Rect.fromLTWH(20, 0, 40, 40));
+  });
+
   group('position:absolute', () {
+    for (final (width, frameWidth) in [(400.0, 300.0), (240.0, 180.0)]) {
+      testWidgets('a percentage-translated overlay is centered at $width px', (
+        tester,
+      ) async {
+        final taps = <String>[];
+        await _pump(
+          tester,
+          '<div style="position:relative;width:${frameWidth}px;'
+          'height:150px;background:#222">'
+          '<a href="$_overlayUrl" style="display:block;position:absolute;'
+          'left:50%;top:50%;width:40px;height:40px;'
+          'transform:translate(-50%, -50%)">$_overlayImage</a></div>',
+          width: width,
+          onTap: taps.add,
+        );
+        await _expectOverlayHitRegion(
+          tester,
+          Rect.fromLTWH(frameWidth / 2 - 20, 55, 40, 40),
+          taps,
+        );
+      });
+    }
+
+    testWidgets('translateX can bring an overlay in from the right edge', (
+      tester,
+    ) async {
+      final taps = <String>[];
+      await _pump(
+        tester,
+        '<div style="position:relative;height:100px;background:#222">'
+        '<a href="$_overlayUrl" style="display:block;position:absolute;'
+        'left:100%;top:20px;width:40px;height:40px;'
+        'transform:translateX(-100%)">$_overlayImage</a></div>',
+        onTap: taps.add,
+      );
+      await _expectOverlayHitRegion(
+        tester,
+        const Rect.fromLTWH(360, 20, 40, 40),
+        taps,
+      );
+    });
+
     testWidgets('is out of the flow, placed in its positioned ancestor', (
       tester,
     ) async {

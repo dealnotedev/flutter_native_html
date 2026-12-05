@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:html/dom.dart' as dom;
 
 import '../../css/css_length.dart';
+import '../../css/css_values.dart' show CssTranslation, CssValues;
 import '../../css/html_style.dart';
 import '../html_build_result.dart';
 import '../html_render_context.dart';
@@ -38,7 +39,14 @@ class PositionedLayout {
   // For each positioned box being built (innermost last, the message's
   // first): the absolutely positioned boxes it is the containing block of.
   final _layers = <List<Widget>>[];
+  final _references = <(HtmlStyle, CssPositioningReference)>[];
   final _inlineOffsets = <Offset>{};
+
+  /// The reference that belongs to the element [style] is decorating.
+  CssPositioningReference? referenceFor(HtmlStyle style) {
+    final current = _references.lastOrNull;
+    return identical(current?.$1, style) ? current?.$2 : null;
+  }
 
   /// Starts collecting the absolutely positioned boxes of the message.
   void openRoot() => _layers.add([]);
@@ -61,38 +69,74 @@ class PositionedLayout {
   ) {
     final declarations = session.resolver.computedDeclarationsFor(element);
     final position = declarations['position']?.trim().toLowerCase();
+    final rawTransform = declarations['transform'];
+    final translations = rawTransform == null
+        ? const <CssTranslation>[]
+        : CssValues.translations(rawTransform) ?? const <CssTranslation>[];
+    final zIndex = _zIndex(declarations['z-index']);
     switch (position) {
       case 'relative' || 'sticky':
-        return _relative(ctx, declarations, build);
+        return _relative(
+          ctx,
+          _offsets(declarations, ctx.style, translations),
+          zIndex,
+          build,
+        );
       case 'absolute' || 'fixed':
+        final offsets = _offsets(declarations, ctx.style, translations);
         // Without any offset a box sits at its static position, which only
         // the flow knows: it stays in the flow.
-        if (_layers.isEmpty || _offsets(declarations, ctx.style).isNone) {
-          return build();
+        if (_layers.isEmpty || offsets.isNone) {
+          return translations.isEmpty
+              ? build()
+              : _relative(ctx, offsets, zIndex, build);
         }
-        return _absolute(ctx, declarations, build, fixed: position == 'fixed');
+        return _absolute(
+          ctx,
+          offsets,
+          zIndex,
+          build,
+          fixed: position == 'fixed',
+        );
       default:
-        return build();
+        if (translations.isEmpty) return build();
+        return _relative(
+          ctx,
+          CssBoxOffsets(
+            fontSize: ctx.style.resolvedFontSize,
+            rootFontSize: session.rootStyle.resolvedFontSize,
+            translations: translations,
+          ),
+          null,
+          build,
+        );
+    }
+  }
+
+  (List<HtmlBuildResult>, List<Widget>, CssPositioningReference) _buildBox(
+    HtmlStyle style,
+    List<HtmlBuildResult> Function() build,
+  ) {
+    final reference = CssPositioningReference(_borders(style));
+    final absolutes = <Widget>[];
+    _layers.add(absolutes);
+    _references.add((style, reference));
+    try {
+      return (build(), absolutes, reference);
+    } finally {
+      _references.removeLast();
+      _layers.removeLast();
     }
   }
 
   List<HtmlBuildResult> _relative(
     HtmlRenderContext ctx,
-    Map<String, String> declarations,
+    CssBoxOffsets offsets,
+    int? zIndex,
     List<HtmlBuildResult> Function() build,
   ) {
-    // A message does not scroll inside itself: a sticky box stays where
-    // its offsets put it at the top, as a relative one.
-    final offsets = _offsets(declarations, ctx.style);
-    final zIndex = _zIndex(declarations['z-index']);
-    _layers.add([]);
-    List<HtmlBuildResult> results;
-    List<Widget> absolutes;
-    try {
-      results = build();
-    } finally {
-      absolutes = _layers.removeLast();
-    }
+    // A sticky box stays where its offsets put it at the top, as a relative one.
+    final (results, absolutes, reference) = _buildBox(ctx.style, build);
     // Its flow paints positioned boxes in z-index order.
     session.floats.notePositioned();
     final boxes = results.where(_wrappable).length;
@@ -101,12 +145,20 @@ class PositionedLayout {
       // No single box to place them in: the next containing block.
       if (_layers.isNotEmpty) _layers.last.addAll(absolutes);
     }
-    final insets = _insets(ctx.style);
     Widget wrap(Widget box) {
       if (hostsLayer) {
-        box = CssAbsoluteLayer(insets: insets, children: [box, ...absolutes]);
+        box = CssAbsoluteLayer(
+          reference: reference,
+          insets: _insets(ctx.style, reference.borders),
+          children: [box, ...absolutes],
+        );
       }
-      return CssRelativePosition(offsets: offsets, zIndex: zIndex, child: box);
+      return CssRelativePosition(
+        offsets: offsets,
+        zIndex: zIndex,
+        reference: reference,
+        child: box,
+      );
     }
 
     return [
@@ -153,27 +205,20 @@ class PositionedLayout {
 
   List<HtmlBuildResult> _absolute(
     HtmlRenderContext ctx,
-    Map<String, String> declarations,
+    CssBoxOffsets offsets,
+    int? zIndex,
     List<HtmlBuildResult> Function() build, {
     required bool fixed,
   }) {
     final style = ctx.style;
-    final offsets = _offsets(declarations, style);
-    final zIndex = _zIndex(declarations['z-index']);
-    _layers.add([]);
-    List<HtmlBuildResult> results;
-    List<Widget> absolutes;
-    try {
-      results = build();
-    } finally {
-      absolutes = _layers.removeLast();
-    }
+    final (results, absolutes, reference) = _buildBox(style, build);
     if (results.isEmpty) return const [];
     // Out of the flow: its own block formatting context.
     Widget box = session.blocks.flow(results, style);
     if (absolutes.isNotEmpty) {
       box = CssAbsoluteLayer(
-        insets: _insets(style),
+        reference: reference,
+        insets: _insets(style, reference.borders),
         children: [box, ...absolutes],
       );
     }
@@ -184,6 +229,7 @@ class PositionedLayout {
         fillsWidth: width != null && width.hasPercentage,
         ownWidth: width != null && !width.isAuto && !width.hasPercentage,
         zIndex: zIndex,
+        reference: reference,
         child: box,
       ),
     );
@@ -222,16 +268,7 @@ class PositionedLayout {
       case FloatResult():
         return FloatResult(wrap(result.widget), result.side);
       case FloatColumnResult():
-        return FloatColumnResult(
-          wrap(result.widget),
-          float: result.float!,
-          floatWidth: result.floatWidth,
-          widthFactor: result.widthFactor,
-          extraWidth: result.extraWidth,
-          marginTop: result.marginTop,
-          marginBottom: result.marginBottom,
-          clear: result.clear,
-        );
+        return result.withWidget(wrap(result.widget));
       case PercentInlineBlockResult():
         return result;
       case ColumnResult():
@@ -273,7 +310,11 @@ class PositionedLayout {
 
   /// The offsets `top`, `right`, `bottom`, `left` (or the `inset`
   /// shorthand) in [declarations].
-  CssBoxOffsets _offsets(Map<String, String> declarations, HtmlStyle style) {
+  CssBoxOffsets _offsets(
+    Map<String, String> declarations,
+    HtmlStyle style,
+    List<CssTranslation> translations,
+  ) {
     CssLength? side(String? raw) {
       if (raw == null) return null;
       final length = CssLength.tryParse(raw.trim(), allowUnitless: false);
@@ -298,6 +339,7 @@ class PositionedLayout {
       left: side(declarations['left'] ?? fromInset(3)),
       fontSize: style.resolvedFontSize,
       rootFontSize: session.rootStyle.resolvedFontSize,
+      translations: translations,
     );
   }
 
@@ -308,7 +350,7 @@ class PositionedLayout {
 
   /// Where the padding box of a box with [style] starts inside the box a
   /// relative or absolute element builds (horizontal margins and borders).
-  EdgeInsets _insets(HtmlStyle style) {
+  EdgeInsets _insets(HtmlStyle style, EdgeInsets borders) {
     double px(CssLength? length) {
       if (length == null || length.isAuto || length.hasPercentage) return 0;
       final value = length.resolve(
@@ -318,6 +360,14 @@ class PositionedLayout {
       return value != null && value.isFinite ? math.max(0.0, value) : 0;
     }
 
+    return borders +
+        EdgeInsets.only(
+          left: px(style.margin?.left),
+          right: px(style.margin?.right),
+        );
+  }
+
+  static EdgeInsets _borders(HtmlStyle style) {
     double border(CssBorderSide? side) =>
         side == null ||
             side.style.isNone ||
@@ -327,9 +377,9 @@ class PositionedLayout {
         : side.width;
     final borders = style.borders;
     return EdgeInsets.fromLTRB(
-      px(style.margin?.left) + border(borders?.left),
+      border(borders?.left),
       border(borders?.top),
-      px(style.margin?.right) + border(borders?.right),
+      border(borders?.right),
       border(borders?.bottom),
     );
   }

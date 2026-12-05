@@ -17,6 +17,7 @@ import '../layout/inline_vertical_align.dart' show CssLineRelativeBoxes;
 import '../layout/inline_box_fragments.dart' show InlineBoxDecorations;
 import '../layout/intrinsic_sizing.dart';
 import '../layout/paragraph_min_width.dart';
+import '../layout/percent_boxes.dart' show PercentMathSides;
 import '../layout/shifted_text.dart' show ShiftedTextOverlay;
 import '../layout/vertical_align_box.dart';
 import '../text_wrapping.dart' show CopyAsTextSpan, SoftBreakSelection;
@@ -42,6 +43,7 @@ class FloatColumnResult extends ColumnResult {
     this.extraWidth = 0,
     this.marginTop = 0,
     this.marginBottom = 0,
+    this.flowMargins,
     super.clear,
   }) : super(widget, 100, exactFloat: true);
 
@@ -56,6 +58,22 @@ class FloatColumnResult extends ColumnResult {
 
   /// The float's bottom margin.
   final double marginBottom;
+
+  /// Margins of a float laid out against the full containing block width.
+  final PercentMathSides? flowMargins;
+
+  /// Replaces the box of the float without changing its placement.
+  FloatColumnResult withWidget(Widget box) => FloatColumnResult(
+    box,
+    float: float!,
+    floatWidth: floatWidth,
+    widthFactor: widthFactor,
+    extraWidth: extraWidth,
+    marginTop: marginTop,
+    marginBottom: marginBottom,
+    flowMargins: flowMargins,
+    clear: clear,
+  );
 }
 
 /// CSS floats and the column rows of percent-width inline-blocks and legacy
@@ -242,20 +260,23 @@ class FloatLayout {
   static Widget _wrapped(Widget content, Widget Function(Widget)? wrap) =>
       wrap == null ? content : wrap(content);
 
-  /// A floated image [box] (its margins included) on [side]: [width] px
-  /// wide, [widthFactor] of the line, or its own width.
+  /// A floated image [box] on [side]: [width] px wide, [widthFactor] of the
+  /// line, or its own width. When [flowMargins] is set, the flow gives [box]
+  /// the containing width and places its margins outside it.
   HtmlBuildResult floatedImage(
     Widget box,
     String side, {
     double? width,
     double? widthFactor,
     double extraWidth = 0,
+    PercentMathSides? flowMargins,
   }) => FloatColumnResult(
     box,
     float: side,
     floatWidth: widthFactor == null ? width : null,
     widthFactor: widthFactor,
     extraWidth: extraWidth,
+    flowMargins: flowMargins,
   );
 
   /// The box of [block] for a float, and its fixed vertical margins (a
@@ -351,6 +372,7 @@ class FloatLayout {
           extraWidth: result.extraWidth,
           marginTop: result.marginTop,
           marginBottom: result.marginBottom,
+          flowMargins: result.flowMargins,
           clear: FloatClear.parse(result.clear),
           child: result.widget,
         ),

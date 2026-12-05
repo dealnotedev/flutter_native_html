@@ -16,7 +16,8 @@ import '../layout/negative_margin.dart';
 import '../layout/intrinsic_sizing.dart';
 import '../layout/fieldset_content.dart';
 import '../layout/percent_boxes.dart';
-import '../layout/positioned_box.dart' show CssOutlineLayer;
+import '../layout/positioned_box.dart'
+    show CssOutlineLayer, CssPositionedBorderBox;
 import '../paint/box_geometry.dart';
 import '../paint/css_box_decoration.dart';
 import 'build_session.dart';
@@ -379,6 +380,16 @@ class BoxDecorator {
         ? null
         : maxHeightRaw + verticalBoxExtra;
 
+    final reference = session.positions.referenceFor(style);
+    final marksLinkBox = session.marksBorderBoxes;
+    final marks = marksLinkBox || reference != null;
+    Widget markBorderBox(Widget box) {
+      if (reference != null) {
+        box = CssPositionedBorderBox(reference: reference, child: box);
+      }
+      return marksLinkBox ? CssBorderBox(child: box) : box;
+    }
+
     if (margin == null &&
         !hasPercentMargin &&
         fixedPadding == null &&
@@ -398,7 +409,7 @@ class BoxDecorator {
         style.visibilityHidden != true) {
       // Inside a link every box is marked, so the outermost marker under a
       // link box is the link's own.
-      return session.marksBorderBoxes ? CssBorderBox(child: content) : content;
+      return markBorderBox(content);
     }
 
     Widget child = applyPercentInside
@@ -432,7 +443,6 @@ class BoxDecorator {
     // Inside a link the border box is marked for the link's hit area; the
     // margin then moves to a Padding outside the marker (what Container
     // builds for a margin anyway).
-    final marks = session.marksBorderBoxes;
     Widget result = Container(
       margin: clipNonuniformBorder || marks ? null : margin,
       padding: containerPadding,
@@ -456,10 +466,10 @@ class BoxDecorator {
     );
     if (clipNonuniformBorder) {
       result = ClipRRect(borderRadius: requestedRadius, child: result);
-      if (marks) result = CssBorderBox(child: result);
+      if (marks) result = markBorderBox(result);
       if (margin != null) result = Padding(padding: margin, child: result);
     } else if (marks) {
-      result = CssBorderBox(child: result);
+      result = markBorderBox(result);
       if (margin != null) result = Padding(padding: margin, child: result);
     }
     if (hasPercentMargin) {

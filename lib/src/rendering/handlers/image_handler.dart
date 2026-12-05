@@ -35,6 +35,7 @@ import '../html_render_context.dart';
 import '../layout/float_flow.dart';
 import '../layout/inline_vertical_align.dart';
 import '../layout/percent_boxes.dart' show PercentMathSides;
+import '../layout/positioned_box.dart' show CssPositionedBorderBox;
 import 'handler_utils.dart';
 
 /// Renders `<img>` as an inline widget.
@@ -407,18 +408,38 @@ class ImageHandler extends HtmlElementHandler {
       fontSize: style.resolvedFontSize,
       rootFontSize: config.baseFontSize,
     );
+    final flowMargins =
+        style.float != null &&
+            (!relativeSides.isEmpty ||
+                style.maxWidth?.unit == CssLengthUnit.percent ||
+                [
+                  margin?.left,
+                  margin?.top,
+                  margin?.right,
+                  margin?.bottom,
+                ].any((side) => side?.hasPercentage ?? false))
+        ? PercentMathSides(
+            left: margin?.left,
+            top: margin?.top,
+            right: margin?.right,
+            bottom: margin?.bottom,
+            fontSize: style.resolvedFontSize,
+            rootFontSize: config.baseFontSize,
+          )
+        : null;
     final borderInsets = box - padding;
     double? insideBorder(double? limit, double border, double padding) =>
         limit == null
         ? null
         : math.max(0.0, limit + (borderBox ? -border : padding));
-    final relativePadding = relativeSides.isEmpty
+    final relativePadding = relativeSides.isEmpty && flowMargins == null
         ? null
         : (
             sides: relativeSides,
             border: borderInsets,
             borderBox: borderBox,
-            marginWidth: ml + mr,
+            marginWidth: flowMargins == null ? ml + mr : 0.0,
+            flowMargins: flowMargins,
             minWidth: insideBorder(
               minWidth,
               borderInsets.horizontal,
@@ -524,9 +545,10 @@ class ImageHandler extends HtmlElementHandler {
       child = _MaxWidthFull(
         naturalWidth: width == null ? null : width + sizingInsets.horizontal,
         naturalHeight: height == null ? null : height + sizingInsets.vertical,
-        // A float's slot is already the percentage of the line: the image
-        // fills it.
-        widthFactor: widthFactor != null && style.float != null
+        // For a float with no relative spacing, the slot is already its
+        // share of the line. Other floats receive the whole containing width.
+        widthFactor:
+            widthFactor != null && style.float != null && flowMargins == null
             ? 1
             : widthFactor,
         maxWidth: sizeWidthCap,
@@ -581,6 +603,13 @@ class ImageHandler extends HtmlElementHandler {
         ),
         child: child,
       );
+    }
+
+    // A replaced element builds its own border box before the block's
+    // alignment and margins, which do not belong to its transform reference.
+    final reference = context.builder.session.positions.referenceFor(style);
+    if (reference != null) {
+      child = CssPositionedBorderBox(reference: reference, child: child);
     }
 
     // A linked image (`<a href><img></a>`) must navigate the link, not fire the
@@ -654,7 +683,7 @@ class ImageHandler extends HtmlElementHandler {
     final collapses = style.display == CssDisplay.block && style.float == null;
     final mt = collapses ? 0.0 : resolveMargin(margin?.top);
     final mb = collapses ? 0.0 : resolveMargin(margin?.bottom);
-    if (ml > 0 || mr > 0 || mt > 0 || mb > 0) {
+    if (flowMargins == null && (ml > 0 || mr > 0 || mt > 0 || mb > 0)) {
       child = Padding(
         padding: EdgeInsets.fromLTRB(ml, mt, mr, mb),
         child: child,
@@ -673,6 +702,7 @@ class ImageHandler extends HtmlElementHandler {
           // `width:50%`: half of the line, beside which the text wraps.
           widthFactor: widthFactor,
           extraWidth: widthFactor == null ? 0 : box.horizontal + ml + mr,
+          flowMargins: flowMargins,
         ),
       ];
     }
@@ -856,18 +886,7 @@ class ImageHandler extends HtmlElementHandler {
           ),
         ];
       case (final FloatColumnResult a, final FloatColumnResult b):
-        return [
-          FloatColumnResult(
-            slot(a.widget, b.widget),
-            float: a.float!,
-            floatWidth: a.floatWidth,
-            widthFactor: a.widthFactor,
-            extraWidth: a.extraWidth,
-            marginTop: a.marginTop,
-            marginBottom: a.marginBottom,
-            clear: a.clear,
-          ),
-        ];
+        return [a.withWidget(slot(a.widget, b.widget))];
       case (final BlockResult a, final BlockResult b):
         if (identical(a.box, a.widget) && a.margins == HtmlBlockMargins.none) {
           return [
@@ -1581,6 +1600,7 @@ typedef _RelativeImagePadding = ({
   EdgeInsets border,
   bool borderBox,
   double marginWidth,
+  PercentMathSides? flowMargins,
   double? minWidth,
   double? minHeight,
   double? maxHeight,
@@ -1772,8 +1792,8 @@ class _RenderMaxWidthFull extends RenderShiftedBox {
         : width + relative.marginWidth + relative.border.horizontal;
   }
 
-  EdgeInsets _insetsFor(double width) =>
-      clampNonNegative(_relativePadding?.sides.resolve(_percentBase(width))) ??
+  EdgeInsets _insetsFor(double percentBase) =>
+      clampNonNegative(_relativePadding?.sides.resolve(percentBase)) ??
       EdgeInsets.zero;
 
   BoxConstraints _innerConstraints(BoxConstraints outer, EdgeInsets insets) {
@@ -1971,13 +1991,17 @@ class _RenderMaxWidthFull extends RenderShiftedBox {
   }
 
   (BoxConstraints, EdgeInsets, double) _layoutInputs(BoxConstraints outer) {
-    final insets = _insetsFor(outer.maxWidth);
-    final inner = _innerConstraints(outer, insets);
-    return (
-      inner,
-      insets,
-      _resolveWidth(inner, insets, _percentBase(outer.maxWidth)),
-    );
+    final percentBase = _percentBase(outer.maxWidth);
+    final marginWidth =
+        _relativePadding?.flowMargins?.resolve(percentBase).horizontal ?? 0;
+    // The float's margins take space in the line, after all percentages have
+    // been based on the containing block's width.
+    final available = marginWidth > 0
+        ? outer.deflate(EdgeInsets.only(right: marginWidth))
+        : outer;
+    final insets = _insetsFor(percentBase);
+    final inner = _innerConstraints(available, insets);
+    return (inner, insets, _resolveWidth(inner, insets, percentBase));
   }
 
   Size _withPadding(

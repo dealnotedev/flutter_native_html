@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:html/dom.dart' as dom;
 
 import '../../css/css_length.dart';
+import '../../css/css_values.dart' show CssValues;
 import '../../css/html_style.dart';
 import 'build_session.dart';
 import 'predicates.dart';
@@ -75,8 +76,7 @@ class ElementFacts {
   /// max-width.
   final bool hasPercentWidth;
 
-  /// Whether the subtree contains a box whose computed `position` is not
-  /// `static` (relative, sticky, absolute or fixed): positioned boxes, like
+  /// Whether the subtree contains a positioned or translated box. Such boxes, like
   /// floats, switch the build to float flows.
   final bool hasPositioned;
 
@@ -172,16 +172,17 @@ class SubtreeFacts {
         style.width?.unit == CssLengthUnit.percent ||
         style.minWidth?.unit == CssLengthUnit.percent ||
         style.maxWidth?.unit == CssLengthUnit.percent;
-    final position = session.resolver
-        .computedDeclarationsFor(element)['position']
-        ?.trim()
-        .toLowerCase();
+    final declarations = session.resolver.computedDeclarationsFor(element);
+    final position = declarations['position']?.trim().toLowerCase();
+    final transform = declarations['transform'];
     var hasPositioned =
-        position != null &&
-        position != 'static' &&
-        position != 'initial' &&
-        position != 'unset' &&
-        position != 'revert';
+        (position != null &&
+            position != 'static' &&
+            position != 'initial' &&
+            position != 'unset' &&
+            position != 'revert') ||
+        (transform != null &&
+            CssValues.translations(transform)?.isNotEmpty == true);
     for (final node in element.nodes) {
       if (node is dom.Text) {
         final text = node.text;

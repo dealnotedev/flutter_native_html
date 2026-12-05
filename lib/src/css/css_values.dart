@@ -44,6 +44,9 @@ enum CssSizingKeyword {
   stretch,
 }
 
+/// One two-dimensional translation in a CSS transform list.
+typedef CssTranslation = ({CssLength? x, CssLength? y});
+
 /// Shared value parsers.
 abstract final class CssValues {
   /// The CSS-wide keywords, valid for every property.
@@ -175,6 +178,33 @@ abstract final class CssValues {
     return component == null
         ? null
         : length(component, percentages: percentages, negative: negative);
+  }
+
+  /// The supported `transform` values: `none` and lists of translations.
+  static List<CssTranslation>? translations(String value) {
+    if (keyword(value) == 'none') return const [];
+    final functions = words(value);
+    if (functions.isEmpty || functions.length > 32) return null;
+    final translations = <CssTranslation>[];
+    for (final function in functions) {
+      if (function is! CssFunction) return null;
+      final args = splitCommas(function.arguments);
+      if (args.length > 2 || args.any((arg) => arg.length != 1)) return null;
+      final first = length(args[0].single);
+      final second = args.length == 2 ? length(args[1].single) : null;
+      if (first == null || (args.length == 2 && second == null)) return null;
+      switch (cssAsciiLowerCase(function.name)) {
+        case 'translate':
+          translations.add((x: first, y: second));
+        case 'translatex' when second == null:
+          translations.add((x: first, y: null));
+        case 'translatey' when second == null:
+          translations.add((x: null, y: first));
+        default:
+          return null;
+      }
+    }
+    return List.unmodifiable(translations);
   }
 
   /// A `<number>` from one component value: a number token or a math
