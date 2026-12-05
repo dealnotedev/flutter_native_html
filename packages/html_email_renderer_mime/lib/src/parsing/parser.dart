@@ -324,6 +324,9 @@ final class MimeEmailParser {
 
   Uint8List _decoded(_RawPart part) {
     if (part.decoded case final existing?) return existing;
+    if (part.encoding == 'base64' || part.encoding == 'quoted-printable') {
+      _scan(part.end - part.start);
+    }
     final (bytes, warning) = _transfer(
       Uint8List.sublistView(_source, part.start, part.end),
       part.encoding,
