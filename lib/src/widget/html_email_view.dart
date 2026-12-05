@@ -41,6 +41,7 @@ import '../css/style_resolver.dart';
 import '../images/image_view_scope.dart';
 import '../images/image_visibility.dart';
 import '../parsing/html_email_parser.dart';
+import '../parsing/utf16.dart';
 import '../plain_text/html_plain_text.dart';
 import '../preparation/prepare_html_email.dart';
 import '../rendering/fragment_targets.dart';
@@ -391,9 +392,7 @@ class _PlainTextLimitFailure extends _LimitFailure {
   _PlainTextLimitFailure(super.exception, super.source, super.maxCharacters);
 
   @override
-  String get plainText => source.length > maxCharacters
-      ? source.substring(0, maxCharacters)
-      : source;
+  String get plainText => htmlWellFormed(htmlSafePrefix(source, maxCharacters));
 }
 
 class _ErrorFailure extends _Failure {
@@ -799,7 +798,8 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
             ],
           ),
         );
-      case _ErrorFailure(:final error, :final plainText):
+      case _ErrorFailure(:final error, plainText: final rawText):
+        final plainText = htmlWellFormed(rawText);
         final builder = config.errorBuilder;
         if (builder != null) {
           try {
@@ -861,7 +861,10 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
       _report(exception, stack, flutterError: false);
     } catch (error, stack) {
       _report(error, stack);
-      _parseFailure = _ErrorFailure(error, _plainTextOfSource(widget.html));
+      _parseFailure = _ErrorFailure(
+        error,
+        _plainTextOfSource(widget.html, config.maxHtmlCharacters),
+      );
     }
     if (watch != null) _reports?.parseTime = watch.elapsed;
     return _parsed;
@@ -1025,7 +1028,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
   /// [MediaQuery] are looked up, so other changes never rebuild the view.
   CssMediaEnvironment _readMedia(_ViewInputs inputs) {
     final overrides = widget.config.mediaFeatures;
-    final breakpoints = HtmlMediaBreakpoints.of(inputs.document.stylesheet);
+    final breakpoints = _breakpoints(inputs);
     bool reads(int bits) => breakpoints.dependsOn(bits);
     return CssMediaEnvironment.resolve(
       width: 0,
@@ -1115,8 +1118,8 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
       if (cached != null &&
           cached.generation == _generation &&
           (!cached.width.isFinite ||
-              HtmlMediaBreakpoints.of(
-                    document.stylesheet,
+              _breakpoints(
+                    inputs,
                   ).signature(media.copyWith(width: cached.width)) !=
                   cached.media ||
               (document.usesViewportHeightUnits &&
@@ -1589,7 +1592,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
 
   Widget _layoutDocument(BuildContext layoutContext, double width) {
     final inputs = _inputs!;
-    final breakpoints = HtmlMediaBreakpoints.of(inputs.document.stylesheet);
+    final breakpoints = _breakpoints(inputs);
     final media = width.isFinite
         ? breakpoints.signature(_media!.copyWith(width: width))
         : HtmlMediaSignature.none;
@@ -1904,14 +1907,14 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
     rendered = RepaintBoundary(
       child: ColoredBox(color: canvas, child: rendered),
     );
-    return (
-      widget: rendered,
-      // The breakpoints of the user style sheet are not tracked: a sheet
-      // with `@media` rules rebuilds at every width.
-      widthDependent:
-          tree.readsAvailableWidth || userStyles.sheet.mediaQueries.isNotEmpty,
-    );
+    return (widget: rendered, widthDependent: tree.readsAvailableWidth);
   }
+
+  static HtmlMediaBreakpoints _breakpoints(_ViewInputs inputs) =>
+      HtmlMediaBreakpoints.of(
+        inputs.document.stylesheet,
+        userSheet: CssUserStyles.of(inputs.config).sheet,
+      );
 
   /// The user style sheet text last reported as over a limit.
   String? _reportedUserSheet;
@@ -2535,31 +2538,9 @@ String _plainTextOf(dom.Element root) {
   return _normalizePlainText(buffer.toString());
 }
 
-final _tag = RegExp(r'<[^>]*>');
-final _hidden = RegExp(
-  r'<(script|style|head)\b[^>]*>.*?</\1\s*>',
-  caseSensitive: false,
-  dotAll: true,
-);
-final _breakTag = RegExp(
-  r'<(br|/p|/div|/tr|/li|/h[1-6])\b[^>]*>',
-  caseSensitive: false,
-);
-
 /// Plain text of raw [html] that could not be parsed.
-String _plainTextOfSource(String html) {
-  final text = html
-      .replaceAll(_hidden, ' ')
-      .replaceAll(_breakTag, '\n')
-      .replaceAll(_tag, ' ')
-      .replaceAll('&nbsp;', ' ')
-      .replaceAll('&lt;', '<')
-      .replaceAll('&gt;', '>')
-      .replaceAll('&quot;', '"')
-      .replaceAll('&#39;', "'")
-      .replaceAll('&amp;', '&');
-  return _normalizePlainText(text);
-}
+String _plainTextOfSource(String html, int maxCharacters) =>
+    plainTextOfHtmlSource(html, maxCharacters: maxCharacters);
 
 // --- Host builders ---
 

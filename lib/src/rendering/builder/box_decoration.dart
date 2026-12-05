@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
 
 import '../../config/html_image_request.dart';
@@ -11,6 +13,7 @@ import '../css_border_decoration.dart';
 import '../css_border_radius.dart';
 import '../link_gestures.dart' show CssBorderBox;
 import '../layout/negative_margin.dart';
+import '../layout/intrinsic_sizing.dart';
 import '../layout/percent_boxes.dart';
 import '../layout/positioned_box.dart' show CssOutlineLayer;
 import '../paint/box_geometry.dart';
@@ -24,6 +27,48 @@ class BoxDecorator {
   BoxDecorator(this.session);
 
   final BuildSession session;
+
+  /// Resolves a height using the nearest containing block, when definite.
+  double? resolveHeight(CssLength? value, HtmlStyle style) => value?.resolve(
+    fontSize: style.resolvedFontSize,
+    rootFontSize: session.rootStyle.resolvedFontSize,
+    percentBase: session.containingBlockHeight,
+  );
+
+  /// A block's definite content height, to be used by its children.
+  double? contentHeight(HtmlStyle style) {
+    final height = resolveHeight(style.height, style);
+    if (height == null) return null;
+    final min = resolveHeight(style.minHeight, style) ?? 0;
+    final max = math.max(
+      min,
+      resolveHeight(style.maxHeight, style) ?? double.infinity,
+    );
+    final clamped = height.clamp(min, max);
+    if (style.boxSizing != CssBoxSizing.borderBox) return clamped;
+    double padding(CssLength? length) {
+      if (length == null) return 0;
+      return math.max(
+        0,
+        length.resolve(
+              fontSize: style.resolvedFontSize,
+              rootFontSize: session.rootStyle.resolvedFontSize,
+              percentBase: length.unit == CssLengthUnit.percent || length.isCalc
+                  ? session.availableWidth
+                  : null,
+            ) ??
+            0,
+      );
+    }
+
+    return math.max(
+      0,
+      clamped -
+          padding(style.padding?.top) -
+          padding(style.padding?.bottom) -
+          borderExtent(style.borders, false),
+    );
+  }
 
   /// Wraps [content] with margin/padding/background/border/width from [style].
   ///
@@ -217,6 +262,11 @@ class BoxDecorator {
         !border.isUniform &&
         !_canRoundBorder(border);
     final BorderRadius? radius = clipNonuniformBorder ? null : requestedRadius;
+    final backgroundBox =
+        session.imageScope != null &&
+            consentProviders.values.any((image) => image != null)
+        ? CssBackgroundBoxPosition()
+        : null;
     final Decoration? decoration = !hasDecoration
         ? null
         : cssPainted
@@ -231,6 +281,7 @@ class BoxDecorator {
             contentInsets: fixedPadding ?? EdgeInsets.zero,
             pauseHiddenAnimations: session.config.pauseOffscreenImageAnimations,
             imageScope: session.imageScope,
+            backgroundBox: backgroundBox,
           )
         : BoxDecoration(
             color: background,
@@ -257,6 +308,7 @@ class BoxDecorator {
               pauseHiddenAnimations:
                   session.config.pauseOffscreenImageAnimations,
               imageScope: session.imageScope,
+              backgroundBox: backgroundBox,
             ),
             consentProviders.values,
           )
@@ -304,30 +356,18 @@ class BoxDecorator {
     final minWidth = declaredMinWidth == null
         ? null
         : declaredMinWidth + horizontalBoxExtra;
-    final declaredHeight = resolveAbsoluteLength(
-      style.height,
-      fontSize,
-      rootFontSize,
-    );
+    final declaredHeight = resolveHeight(style.height, style);
     final height = declaredHeight == null
         ? null
         : declaredHeight + verticalBoxExtra;
     // min/max-height are content-box measurements like width/height: under the
     // default content-box, the padding/border add on top (so `min-height:40px;
     // padding:12px 0` reserves ≥64px), matching the width path above.
-    final minHeightRaw = resolveAbsoluteLength(
-      style.minHeight,
-      fontSize,
-      rootFontSize,
-    );
+    final minHeightRaw = resolveHeight(style.minHeight, style);
     final minHeight = minHeightRaw == null
         ? null
         : minHeightRaw + verticalBoxExtra;
-    final maxHeightRaw = resolveAbsoluteLength(
-      style.maxHeight,
-      fontSize,
-      rootFontSize,
-    );
+    final maxHeightRaw = resolveHeight(style.maxHeight, style);
     final maxHeight = maxHeightRaw == null
         ? null
         : maxHeightRaw + verticalBoxExtra;
@@ -363,6 +403,10 @@ class BoxDecorator {
             child: content,
           )
         : content;
+    if (!isTableCell &&
+        (height != null || minHeight != null || maxHeight != null)) {
+      child = CssLooseBlockHeight(child: child);
+    }
     // `overflow` other than visible clips the content at the padding box
     // (inside the border, with the radii the border leaves), not at the
     // margin or at the outer border edge.
@@ -375,6 +419,7 @@ class BoxDecorator {
         borders: style.borders,
       );
     }
+    if (backgroundBox != null) child = backgroundBox.track(child);
     // Inside a link the border box is marked for the link's hit area; the
     // margin then moves to a Padding outside the marker (what Container
     // builds for a margin anyway).

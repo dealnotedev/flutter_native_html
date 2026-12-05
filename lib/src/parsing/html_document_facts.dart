@@ -3,6 +3,7 @@ import 'package:flutter/painting.dart' show TextDirection;
 import 'package:html/dom.dart' as dom;
 
 import 'url_normalizer.dart';
+import 'utf16.dart';
 
 /// What kind of authored feature the renderer ignores (see
 /// [HtmlUnsupportedFeature]).
@@ -416,8 +417,7 @@ class HtmlDocumentFactsCollector {
       }
       buffer.writeCharCode(rune);
     }
-    var result = buffer.toString();
-    if (result.length > max) result = result.substring(0, max);
+    final result = htmlSafePrefix(buffer.toString(), max);
     return result.isEmpty ? null : result;
   }
 

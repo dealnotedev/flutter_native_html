@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:html/dom.dart' as dom;
 
 import '../config/html_render_config.dart';
+import '../parsing/dom_walk.dart';
 import '../parsing/html_email_parser.dart';
 import '../parsing/url_normalizer.dart';
 import 'html_link_info.dart';
@@ -84,10 +85,7 @@ class HtmlFragmentElements {
           all.add(element);
         }
       }
-      final children = element.children;
-      for (var i = children.length - 1; i >= 0; i--) {
-        pending.add(children[i]);
-      }
+      htmlPushChildElementsReversed(element, pending);
     }
     return HtmlFragmentElements._(ids, names, all);
   }

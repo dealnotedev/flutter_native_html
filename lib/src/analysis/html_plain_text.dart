@@ -13,6 +13,7 @@ import '../css/list_counter_styles.dart';
 import '../css/style_resolver.dart';
 import '../parsing/html_email_parser.dart';
 import '../parsing/url_normalizer.dart';
+import '../parsing/utf16.dart';
 import '../rendering/builder/text_style_application.dart';
 import 'html_message_sections.dart';
 
@@ -934,10 +935,12 @@ String normalizePlainText(String raw) =>
 /// lines. Internal to the package.
 @internal
 String plainTextOfHtmlSource(String html, {required int maxCharacters}) {
-  final source = html.length > maxCharacters
-      ? html.substring(0, maxCharacters < 0 ? 0 : maxCharacters)
-      : html;
-  final lower = source.toLowerCase();
+  final source = htmlWellFormed(htmlSafePrefix(html, maxCharacters));
+  // Only HTML syntax is case-insensitive. Keep token offsets in source
+  // units even when the Unicode lowercase mapping changes a word's length.
+  final lower = source.replaceAllMapped(_sourceUppercase, (match) {
+    return match[0]!.toLowerCase();
+  });
   final out = StringBuffer();
   final n = source.length;
   var i = 0;
@@ -996,6 +999,8 @@ String plainTextOfHtmlSource(String html, {required int maxCharacters}) {
   }
   return _collapseSourceText(out.toString());
 }
+
+final _sourceUppercase = RegExp('[A-Z]');
 
 bool _isTagNameUnit(int c) =>
     (c >= 0x61 && c <= 0x7a) || (c >= 0x30 && c <= 0x39) || c == 0x2d;

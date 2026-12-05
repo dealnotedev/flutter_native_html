@@ -474,6 +474,31 @@ void main() {
   });
 
   group('serialize-safe sanitizing', () {
+    test(
+      'strips substituted image sources and URL-valued custom properties',
+      () {
+        const source =
+            "<div style=\"--u:'https://example.test/x';"
+            "--v:'//example.test/y';--label:'Hello';--safe:'cid:logo'\">"
+            "<p style=\"background-image:image-set(var(--u) 1x);"
+            "color:red\">first</p>"
+            "<p style=\"background:-webkit-image-set(env(icon) 1x);"
+            "border-image:src(attr(data-image))\">second</p></div>";
+        final sanitized = _parse(
+          source,
+          sanitizer: const HtmlSanitizer.forSerialization(),
+        ).root.outerHtml;
+        expect(sanitized, isNot(contains('example.test')));
+        expect(sanitized, contains("--label:'Hello';--safe:'cid:logo'"));
+        expect(sanitized, contains('background-image:none;color:red'));
+        expect(sanitized, contains('background:none;border-image:none'));
+        expect(
+          _parse(source).root.outerHtml,
+          contains('image-set(var(--u) 1x)'),
+        );
+      },
+    );
+
     const tracked =
         '<p data-id="7" aria-label="Intro" foo="bar" ping="https://t.example/p" '
         'style="color:red;background:url(https://t.example/bg.png)">Hi '

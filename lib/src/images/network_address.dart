@@ -208,15 +208,26 @@ bool _nonPublicIpv4(List<int> a) {
 }
 
 /// Whether [host] (normalized) is a name reserved for the local machine or
-/// network: `localhost` and `*.localhost`, mDNS `*.local`, `*.home.arpa`
-/// and `*.internal`.
+/// network, including single-label names and private DNS suffixes.
 bool htmlIsLocalHostName(String host) {
-  bool under(String suffix) => host == suffix || host.endsWith('.$suffix');
-  return under('localhost') ||
-      under('local') ||
-      under('home.arpa') ||
-      under('internal');
+  if (!host.contains('.')) return htmlIpLiteral(host) == null;
+  final suffix = host.substring(host.lastIndexOf('.') + 1);
+  return _localSuffixes.contains(suffix) ||
+      host == 'home.arpa' ||
+      host.endsWith('.home.arpa');
 }
+
+const _localSuffixes = {
+  'localhost',
+  'local',
+  'internal',
+  'lan',
+  'home',
+  'corp',
+  'localdomain',
+  'intranet',
+  'private',
+};
 
 /// Whether the literal [host] is non-public: a local name or a non-public
 /// IP literal. Names that need DNS are not judged here.

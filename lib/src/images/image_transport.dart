@@ -21,6 +21,7 @@ class HtmlImageTransport {
     this.byteCache,
     this.exemptHost,
     this.pinConnections = true,
+    this.tls = const HtmlImageTlsSettings(),
   });
 
   /// The settings of [policy]. [exemptHost] is the host of the URL
@@ -42,6 +43,11 @@ class HtmlImageTransport {
     byteCache: policy.byteCache,
     exemptHost: exemptHost,
     pinConnections: policy.pinConnections,
+    tls: HtmlImageTlsSettings(
+      trustedCertificates: List.unmodifiable(policy.trustedCertificates),
+      trustSystemRoots: policy.trustSystemRoots,
+      onBadCertificate: policy.onBadCertificate,
+    ),
   );
 
   final String userAgent;
@@ -60,9 +66,7 @@ class HtmlImageTransport {
   /// See [HtmlRemoteImagePolicy.pinConnections].
   final bool pinConnections;
 
-  /// The settings that need a client of their own.
-  (String, Duration, int) get clientKey =>
-      (userAgent, connectionTimeout, maxConnectionsPerHost);
+  final HtmlImageTlsSettings tls;
 
   @override
   bool operator ==(Object other) =>
@@ -79,7 +83,8 @@ class HtmlImageTransport {
       setEquals(other.blockedHosts, blockedHosts) &&
       other.byteCache == byteCache &&
       other.exemptHost == exemptHost &&
-      other.pinConnections == pinConnections;
+      other.pinConnections == pinConnections &&
+      other.tls == tls;
 
   @override
   int get hashCode => Object.hash(
@@ -98,6 +103,40 @@ class HtmlImageTransport {
     byteCache,
     exemptHost,
     pinConnections,
+    tls,
+  );
+}
+
+/// The TLS options that must match when reusing a connection or result.
+@immutable
+class HtmlImageTlsSettings {
+  const HtmlImageTlsSettings({
+    this.trustedCertificates = const [],
+    this.trustSystemRoots = true,
+    this.onBadCertificate,
+  });
+
+  final List<String> trustedCertificates;
+  final bool trustSystemRoots;
+  final HtmlImageCertificateCallback? onBadCertificate;
+
+  bool get isDefault =>
+      trustedCertificates.isEmpty &&
+      trustSystemRoots &&
+      onBadCertificate == null;
+
+  @override
+  bool operator ==(Object other) =>
+      other is HtmlImageTlsSettings &&
+      listEquals(other.trustedCertificates, trustedCertificates) &&
+      other.trustSystemRoots == trustSystemRoots &&
+      other.onBadCertificate == onBadCertificate;
+
+  @override
+  int get hashCode => Object.hash(
+    Object.hashAll(trustedCertificates),
+    trustSystemRoots,
+    onBadCertificate,
   );
 }
 

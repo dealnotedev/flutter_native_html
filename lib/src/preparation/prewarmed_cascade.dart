@@ -8,6 +8,7 @@ import '../css/css_media_query.dart' show CssMediaEnvironment;
 import '../css/css_user_styles.dart';
 import '../css/email_color_transform.dart';
 import '../css/style_resolver.dart';
+import '../parsing/dom_walk.dart';
 import '../parsing/html_email_parser.dart';
 
 /// One cascade a view may build a message in: its colour scheme and
@@ -48,10 +49,7 @@ List<dom.Element> cascadeElementsOf(ParsedEmail email) {
   while (pending.isNotEmpty) {
     final element = pending.removeLast();
     elements.add(element);
-    final children = element.children;
-    for (var i = children.length - 1; i >= 0; i--) {
-      pending.add(children[i]);
-    }
+    htmlPushChildElementsReversed(element, pending);
   }
   return elements;
 }

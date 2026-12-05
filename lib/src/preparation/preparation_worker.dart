@@ -294,7 +294,10 @@ PreparationOutcome runPreparationGuarded(PreparationRequest request) {
   } catch (error, stack) {
     return PreparationFailure(
       error,
-      plainTextOfFailedSource(request.html),
+      plainTextOfFailedSource(
+        request.html,
+        maxCharacters: request.maxHtmlCharacters,
+      ),
       stack.toString(),
     );
   }
@@ -358,7 +361,10 @@ Future<PreparationOutcome> runPreparationPhased(
   } catch (error, stack) {
     return PreparationFailure(
       error,
-      plainTextOfFailedSource(request.html),
+      plainTextOfFailedSource(
+        request.html,
+        maxCharacters: request.maxHtmlCharacters,
+      ),
       stack.toString(),
     );
   }

@@ -1,14 +1,15 @@
 import 'package:flutter/foundation.dart' show internal;
 import 'package:flutter/widgets.dart';
 
+import '../parsing/utf16.dart';
 import '../rendering/layout/inline_selection.dart';
 
 /// A piece of a long plain text ends at the first line feed after this many
 /// code units.
 const _piece = 4096;
 
-/// A piece without a line feed ends after its last space before this many
-/// code units.
+/// A piece without a line feed ends at a break opportunity before this
+/// many code units.
 const _maxPiece = 16384;
 
 /// The most code units of one run without a line break opportunity in a
@@ -33,11 +34,13 @@ List<PlainTextPiece> plainTextPieces(String text) {
   var breakBefore = false;
   var runStart = 0;
   var lastSpace = -1;
+  var lastBreak = -1;
   void cut(int end, int next, {required bool lineFeed}) {
     pieces.add((start: start, end: end, breakBefore: breakBefore));
     start = next;
     breakBefore = lineFeed;
-    lastSpace = -1;
+    if (lastSpace <= start) lastSpace = -1;
+    if (lastBreak <= start) lastBreak = -1;
     if (runStart < start) runStart = start;
   }
 
@@ -48,23 +51,40 @@ List<PlainTextPiece> plainTextPieces(String text) {
       runStart = i + 1;
       continue;
     }
+    if (i > start && _canCutBefore(text, i)) {
+      if (i - start >= _maxPiece) {
+        final end = lastSpace > start
+            ? lastSpace
+            : lastBreak > start
+            ? lastBreak
+            : i;
+        cut(end, end, lineFeed: false);
+      }
+      if (!_breaksRun(unit) && i - runStart >= _maxRun && i > start) {
+        cut(i, i, lineFeed: false);
+      }
+    }
     if (_breaksRun(unit)) {
-      if (unit == 0x20 || unit == 0x09) lastSpace = i;
+      if (i + 1 < text.length && _canCutBefore(text, i + 1)) {
+        if (unit == 0x20 || unit == 0x09) lastSpace = i + 1;
+        lastBreak = i + 1;
+      }
       runStart = i + 1;
-      continue;
     }
-    // Never between the two halves of a surrogate pair.
-    if (unit >= 0xdc00 && unit <= 0xdfff && i > start) continue;
-    if (i - start >= _maxPiece) {
-      final end = lastSpace >= start ? lastSpace + 1 : i;
-      cut(end, end, lineFeed: false);
-    }
-    if (i - runStart >= _maxRun && i > start) cut(i, i, lineFeed: false);
   }
-  if (start < text.length || pieces.isEmpty) {
+  if (start < text.length || breakBefore || pieces.isEmpty) {
     pieces.add((start: start, end: text.length, breakBefore: breakBefore));
   }
   return pieces;
+}
+
+bool _canCutBefore(String text, int index) {
+  final unit = text.codeUnitAt(index);
+  return htmlSafeCutIndex(text, index) == index &&
+      !(unit >= 0x300 && unit <= 0x36f) &&
+      unit != 0xe31 &&
+      !(unit >= 0xe34 && unit <= 0xe3a) &&
+      !(unit >= 0xe47 && unit <= 0xe4e);
 }
 
 /// Whether the text engine may break a line around [unit] (white space,
@@ -99,6 +119,7 @@ class HtmlPlainTextFallback extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final text = htmlWellFormed(this.text);
     final pieces = plainTextPieces(text);
     if (pieces.length == 1) return Text(text);
     final paragraph = Object();

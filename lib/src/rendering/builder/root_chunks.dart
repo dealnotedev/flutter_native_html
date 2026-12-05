@@ -1199,9 +1199,10 @@ class HtmlRootChunkBuilder {
         );
       }
       final inherited = style.inheritedOnly();
-      final children = element.children;
+      final children = element.nodes;
       for (var i = children.length - 1; i >= 0; i--) {
         final child = children[i];
+        if (child is! dom.Element) continue;
         // A closed details shows its summary only.
         if (tag == 'details' &&
             !element.attributes.containsKey('open') &&

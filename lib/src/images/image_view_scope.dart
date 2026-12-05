@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter/painting.dart';
 
 import '../config/html_image_loading.dart';
@@ -39,6 +40,20 @@ class HtmlImageViewScope {
 
   /// When images decode and release.
   HtmlImageLoading loading = const HtmlImageLoading();
+
+  final _animationPause = ValueNotifier(false);
+
+  /// Whether animated images keep their current frame.
+  bool get animationsPaused => _animationPause.value;
+  set animationsPaused(bool value) => _animationPause.value = value;
+
+  /// Lets image painters react even when a view reuses its render tree.
+  void addAnimationListener(VoidCallback listener) =>
+      _animationPause.addListener(listener);
+
+  /// Removes a registered image painter's listener.
+  void removeAnimationListener(VoidCallback listener) =>
+      _animationPause.removeListener(listener);
 
   /// Where the view's images are relative to the viewport.
   late final HtmlImageVisibility visibility = HtmlImageVisibility(this);
@@ -124,6 +139,7 @@ class HtmlImageViewScope {
     }
     _pins.clear();
     visibility.dispose();
+    _animationPause.dispose();
     _slots.clear();
   }
 }

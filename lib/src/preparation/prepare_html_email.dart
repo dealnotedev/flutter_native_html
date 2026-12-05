@@ -582,7 +582,7 @@ PreparedHtmlEmail prepareHtmlEmailSync(
   } catch (error, stack) {
     throw HtmlPreparationException(
       error,
-      plainTextOfFailedSource(html),
+      plainTextOfFailedSource(html, maxCharacters: config.maxHtmlCharacters),
       stack.toString(),
     );
   }

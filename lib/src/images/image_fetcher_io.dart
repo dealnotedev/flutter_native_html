@@ -22,10 +22,9 @@ Future<List<InternetAddress>> _systemLookup(String host) =>
 @visibleForTesting
 HtmlImageLookup debugHtmlImageLookup = _systemLookup;
 
-/// The TLS context of the remote image transport's pinned connections
-/// (null: the platform's trusted roots). For loopback TLS tests.
+/// Maps an address after vetting it, for loopback TLS tests.
 @visibleForTesting
-SecurityContext? debugHtmlImageSecurityContext;
+InternetAddress Function(InternetAddress vetted)? debugHtmlImageConnectAddress;
 
 /// Connects to the first of [targets] that accepts a connection on [port],
 /// as the transport's vetted connections do. For tests.
@@ -110,7 +109,16 @@ void htmlPrioritizeRemoteImage(
 ) => _HtmlImageNetwork.instance.prioritize((uri, transport, maxBytes));
 
 typedef _FetchKey = (Uri, HtmlImageTransport, int);
-typedef _ClientKey = (String, Duration, int, int, bool, String?, bool);
+typedef _ClientKey = (
+  String,
+  Duration,
+  int,
+  int,
+  bool,
+  String?,
+  bool,
+  HtmlImageTlsSettings,
+);
 
 enum _State { waiting, queued, active, done }
 
@@ -207,11 +215,11 @@ class _HtmlImageNetwork {
   }) {
     final key = (uri, transport, maxBytes);
     var entry = _entries[key];
+    final isNew = entry == null;
     if (entry == null) {
       entry = _Entry(key);
       _entries[key] = entry;
       if (scope == null) entry.pinned = true;
-      _start(entry);
     } else if (scope == null && !join) {
       entry.pinned = true;
     }
@@ -220,6 +228,7 @@ class _HtmlImageNetwork {
       (_scopes[scope] ??= {}).add(entry);
     }
     if (onProgress != null) entry.progress.add(onProgress);
+    if (isNew) _start(entry);
     return entry.completer.future;
   }
 
@@ -308,7 +317,13 @@ class _HtmlImageNetwork {
       }
       if (entry.cancelled) return;
     }
-    final client = _clientFor(entry.transport);
+    final _Client client;
+    try {
+      client = _clientFor(entry.transport);
+    } catch (error, stack) {
+      _finish(entry, error: _networkFailure(error, entry.uri), stack: stack);
+      return;
+    }
     entry
       ..client = client
       ..state = _State.queued;
@@ -328,18 +343,28 @@ class _HtmlImageNetwork {
       transport.blockPrivateNetworks,
       transport.blockPrivateNetworks ? transport.exemptHost : null,
       pinned,
+      transport.tls,
     );
     final existing = _clients[key];
     if (existing != null) return existing;
+    final context = _securityContext(transport.tls);
+    final callback = _certificateCallback(transport.tls.onBadCertificate);
     late final _Client client;
     client = _Client(
       key,
       _newClient(
         transport,
+        context: context,
+        callback: callback,
         vetted: pinned,
         onProxied: () => client.proxied = true,
       ),
-      () => _newClient(transport, vetted: false),
+      () => _newClient(
+        transport,
+        context: context,
+        callback: callback,
+        vetted: false,
+      ),
     );
     return _clients[key] = client;
   }
@@ -348,20 +373,61 @@ class _HtmlImageNetwork {
   static bool _pins(HtmlImageTransport transport) =>
       transport.blockPrivateNetworks && transport.pinConnections;
 
+  static SecurityContext? _securityContext(HtmlImageTlsSettings tls) {
+    if (tls.trustSystemRoots && tls.trustedCertificates.isEmpty) return null;
+    if (tls.trustedCertificates.isEmpty) {
+      throw ArgumentError(
+        'trustedCertificates is required without system roots',
+      );
+    }
+    final context = SecurityContext(withTrustedRoots: tls.trustSystemRoots);
+    try {
+      for (final pem in tls.trustedCertificates) {
+        context.setTrustedCertificatesBytes(pem.codeUnits);
+      }
+    } catch (_) {
+      throw ArgumentError(
+        'Invalid PEM in HtmlRemoteImagePolicy.trustedCertificates',
+      );
+    }
+    return context;
+  }
+
+  static bool Function(X509Certificate, String, int)? _certificateCallback(
+    HtmlImageCertificateCallback? callback,
+  ) {
+    if (callback == null) return null;
+    return (certificate, host, port) => callback(
+      HtmlImageCertificate(
+        der: certificate.der.asUnmodifiableView(),
+        pem: certificate.pem,
+        subject: certificate.subject,
+        issuer: certificate.issuer,
+        startValidity: certificate.startValidity,
+        endValidity: certificate.endValidity,
+      ),
+      host,
+      port,
+    );
+  }
+
   /// A client made through the app's `HttpOverrides` (its proxy, and for
   /// the connections it secures itself its TLS settings). A [vetted] client
   /// opens its connections through [_vettedConnection], or through
   /// [_proxiedConnection] when its `findProxy` names a proxy.
   HttpClient _newClient(
     HtmlImageTransport transport, {
+    required SecurityContext? context,
+    required bool Function(X509Certificate, String, int)? callback,
     required bool vetted,
     void Function()? onProxied,
   }) {
-    final http = HttpClient()
+    final http = HttpClient(context: context)
       ..userAgent = transport.userAgent
       ..connectionTimeout = transport.connectionTimeout
       ..maxConnectionsPerHost = transport.maxConnectionsPerHost
       ..autoUncompress = true;
+    if (callback != null) http.badCertificateCallback = callback;
     if (vetted) {
       http.connectionFactory = (url, proxyHost, proxyPort) =>
           proxyHost == null || proxyPort == null
@@ -369,6 +435,10 @@ class _HtmlImageNetwork {
               url,
               transport.exemptHost,
               transport.connectionTimeout,
+              context,
+              callback,
+              reportOverride:
+                  transport.tls.isDefault && HttpOverrides.current != null,
             )
           : _proxiedConnection(
               url,
@@ -449,20 +519,42 @@ class _HtmlImageNetwork {
     Uri url,
     String? exemptHost,
     Duration? timeout,
-  ) async {
+    SecurityContext? context,
+    bool Function(X509Certificate, String, int)? callback, {
+    required bool reportOverride,
+  }) async {
     final targets = (await _vettedTargets(url, exemptHost, timeout))!;
-    final attempt = _ConnectAttempt(targets, url.port);
+    final mapTarget = debugHtmlImageConnectAddress;
+    final attempt = _ConnectAttempt(
+      mapTarget == null ? targets : targets.map(mapTarget).toList(),
+      url.port,
+    );
     final connected = attempt.socket;
     if (url.scheme != 'https') {
       return ConnectionTask.fromSocket(connected, attempt.cancel);
     }
-    final secured = connected.then(
-      (socket) => SecureSocket.secure(
-        socket,
-        host: url.host,
-        context: debugHtmlImageSecurityContext,
-      ),
-    );
+    final secured = connected.then((socket) async {
+      try {
+        return await SecureSocket.secure(
+          socket,
+          host: url.host,
+          context: context,
+          onBadCertificate: callback == null
+              ? null
+              : (certificate) => callback(certificate, url.host, url.port),
+        );
+      } on TlsException catch (error) {
+        if (!reportOverride) rethrow;
+        throw HtmlImageLoadException(
+          HtmlImageLoadFailure.connectionFailed,
+          uri: url,
+          message:
+              '$error. Pinned image connections do not use HttpOverrides '
+              'TLS settings; set HtmlRemoteImagePolicy.trustedCertificates '
+              'or onBadCertificate, or pinConnections: false.',
+        );
+      }
+    });
     return ConnectionTask.fromSocket(secured, attempt.cancel);
   }
 

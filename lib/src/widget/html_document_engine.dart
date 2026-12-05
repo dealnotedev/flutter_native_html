@@ -23,6 +23,7 @@ import '../css/html_style.dart';
 import '../css/style_resolver.dart';
 import '../images/image_view_scope.dart';
 import '../parsing/html_email_parser.dart';
+import '../parsing/utf16.dart';
 import '../preparation/plain_text_fallback.dart';
 import '../rendering/fragment_targets.dart';
 import '../rendering/html_link_info.dart';
@@ -31,6 +32,7 @@ import '../rendering/link_gestures.dart' show HtmlFragmentLinkCallbacks;
 import 'controller/fragment_navigation.dart' show htmlHasInMessageLinks;
 import 'fit_to_width.dart';
 import 'html_ink_overflow.dart';
+import 'plain_text_fallback.dart';
 
 /// Everything a message build reads from its widget and ancestors. Any
 /// change starts a new build generation. A copy of `HtmlEmailView`'s.
@@ -135,8 +137,7 @@ class HtmlDocumentSession {
   Color canvas = const Color(0xffffffff);
 
   /// Whether a decision of the build read the exact width.
-  bool get widthDependent =>
-      tree.readsAvailableWidth || userStyles.sheet.mediaQueries.isNotEmpty;
+  bool get widthDependent => tree.readsAvailableWidth;
 }
 
 /// The message pipeline of `HtmlEmailView` (`_HtmlEmailViewState
@@ -322,10 +323,15 @@ class HtmlDocumentEngine {
         final column = Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
-          children: [notice, const SizedBox(height: 12), Text(plainText)],
+          children: [
+            notice,
+            const SizedBox(height: 12),
+            HtmlPlainTextFallback(plainText),
+          ],
         );
         return withSelection == null ? column : withSelection(column);
-      case HtmlDocumentErrorFailure(:final error, :final plainText):
+      case HtmlDocumentErrorFailure(:final error, plainText: final rawText):
+        final plainText = htmlWellFormed(rawText);
         final builder = config.errorBuilder;
         if (builder != null) {
           try {
@@ -334,7 +340,7 @@ class HtmlDocumentEngine {
             report_(builderError, stack);
           }
         }
-        return Text(plainText);
+        return HtmlPlainTextFallback(plainText);
     }
   }
 
@@ -397,7 +403,7 @@ class HtmlDocumentEngine {
       report_(error, stack);
       _parseFailure = HtmlDocumentErrorFailure(
         error,
-        plainTextOfFailedSource(html),
+        plainTextOfFailedSource(html, maxCharacters: config.maxHtmlCharacters),
       );
     }
     return _parsed;
@@ -439,8 +445,8 @@ class HtmlDocumentEngine {
       _media = media;
       if (builtWidth != null &&
           (!builtWidth.isFinite ||
-              HtmlMediaBreakpoints.of(
-                    document.stylesheet,
+              _breakpoints(
+                    inputs,
                   ).signature(media.copyWith(width: builtWidth)) !=
                   builtMedia ||
               (document.usesViewportHeightUnits &&
@@ -491,7 +497,7 @@ class HtmlDocumentEngine {
     HtmlDocumentInputs inputs,
   ) {
     final overrides = inputs.config.mediaFeatures;
-    final breakpoints = HtmlMediaBreakpoints.of(inputs.document.stylesheet);
+    final breakpoints = _breakpoints(inputs);
     bool reads(int bits) => breakpoints.dependsOn(bits);
     return CssMediaEnvironment.resolve(
       width: 0,
@@ -526,11 +532,15 @@ class HtmlDocumentEngine {
   HtmlMediaSignature signatureAt(double width) {
     final inputs = _inputs!;
     return width.isFinite
-        ? HtmlMediaBreakpoints.of(
-            inputs.document.stylesheet,
-          ).signature(_media!.copyWith(width: width))
+        ? _breakpoints(inputs).signature(_media!.copyWith(width: width))
         : HtmlMediaSignature.none;
   }
+
+  static HtmlMediaBreakpoints _breakpoints(HtmlDocumentInputs inputs) =>
+      HtmlMediaBreakpoints.of(
+        inputs.document.stylesheet,
+        userSheet: CssUserStyles.of(inputs.config).sheet,
+      );
 
   // --- Sessions ---
 

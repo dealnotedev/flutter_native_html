@@ -5,10 +5,13 @@
 library;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/painting.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
 
+import '../../config/html_image_providers.dart';
 import '../../css/css_background_values.dart';
 import '../../css/html_style.dart';
+import '../../images/image_report_recorder.dart';
 import '../../images/image_view_scope.dart';
 import 'box_geometry.dart';
 import 'css_background_painter.dart';
@@ -69,12 +72,16 @@ class CssBoxDecoration extends BoxDecoration {
     this.contentInsets = EdgeInsets.zero,
     this.pauseHiddenAnimations = true,
     this.imageScope,
+    this.backgroundBox,
   });
 
   /// The images of the view the box is in: a background image that fails
   /// registers there, so `HtmlEmailController.retryFailedImages` requests
   /// it again. Null outside a view.
   final HtmlImageViewScope? imageScope;
+
+  /// The render box whose position determines when backgrounds decode.
+  final CssBackgroundBoxPosition? backgroundBox;
 
   /// The borders as CSS describes them; null for none.
   final CssBorders? cssBorders;
@@ -129,6 +136,7 @@ class CssBoxDecoration extends BoxDecoration {
       listEquals(other.shadows, shadows) &&
       other.contentInsets == contentInsets &&
       other.pauseHiddenAnimations == pauseHiddenAnimations &&
+      identical(other.backgroundBox, backgroundBox) &&
       identical(other.imageScope, imageScope);
 
   @override
@@ -139,6 +147,7 @@ class CssBoxDecoration extends BoxDecoration {
     Object.hashAll(shadows),
     contentInsets,
     pauseHiddenAnimations,
+    backgroundBox,
   );
 
   @override
@@ -146,6 +155,65 @@ class CssBoxDecoration extends BoxDecoration {
     super.debugFillProperties(properties);
     properties.add(IterableProperty<CssPaintLayer>('layers', layers));
     properties.add(IterableProperty<CssBoxShadow>('shadows', shadows));
+  }
+}
+
+/// Connects a background painter with the render box that owns its bounds.
+class CssBackgroundBoxPosition {
+  RenderBox? _box;
+
+  /// Tracks the position of the decoration around [child].
+  Widget track(Widget child) =>
+      _BackgroundPosition(position: this, child: child);
+}
+
+class _BackgroundPosition extends SingleChildRenderObjectWidget {
+  const _BackgroundPosition({required this.position, required super.child});
+
+  final CssBackgroundBoxPosition position;
+
+  @override
+  _RenderBackgroundPosition createRenderObject(BuildContext context) =>
+      _RenderBackgroundPosition(position);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderBackgroundPosition renderObject,
+  ) {
+    renderObject.position = position;
+  }
+}
+
+class _RenderBackgroundPosition extends RenderProxyBox {
+  _RenderBackgroundPosition(this._position);
+  CssBackgroundBoxPosition _position;
+
+  set position(CssBackgroundBoxPosition value) {
+    if (identical(value, _position)) return;
+    _position._box = null;
+    _position = value;
+    if (attached) _locateBackground();
+  }
+
+  void _locateBackground() {
+    RenderObject? box = parent;
+    while (box != null && box is! RenderDecoratedBox) {
+      box = box.parent;
+    }
+    _position._box = box is RenderDecoratedBox ? box : this;
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _locateBackground();
+  }
+
+  @override
+  void detach() {
+    _position._box = null;
+    super.detach();
   }
 }
 
@@ -179,14 +247,14 @@ class _LayerImage {
   ImageStreamListener? listener;
   ImageInfo? info;
 
-  /// Whether the stream sent more than one frame.
-  bool animated = false;
-
   /// Whether the box was painted since the last frame arrived.
   bool painted = false;
 
   /// Whether the stream failed.
   bool failed = false;
+
+  /// Whether a frame was produced before the bitmap was released.
+  bool loaded = false;
 
   void stopListening() {
     final listener = this.listener;
@@ -207,9 +275,9 @@ class _CssBoxPainter extends BoxPainter implements HtmlImageSlotHandle {
   final CssBoxDecoration decoration;
   final Map<ImageProvider, _LayerImage> _images = {};
   bool _disposed = false;
+  bool _released = false;
 
-  /// Whether this painter is registered with the view as having a failed
-  /// image.
+  /// Whether this painter is tracked by its image view.
   bool _registered = false;
 
   // --- The view's requests (a failed background image) ---
@@ -222,11 +290,11 @@ class _CssBoxPainter extends BoxPainter implements HtmlImageSlotHandle {
       for (final entry in _images.values)
         if (entry.failed) entry,
     ];
-    _unregister();
     if (failed.isEmpty || _disposed) return false;
     final cache = PaintingBinding.instance.imageCache;
     for (final entry in failed) {
       _images.remove(entry.provider);
+      decoration.imageScope?.recorder.removeImage(entry);
       entry.provider
           .obtainKey(ImageConfiguration.empty)
           .then<void>((key) => cache.evict(key), onError: (Object _) {});
@@ -237,27 +305,95 @@ class _CssBoxPainter extends BoxPainter implements HtmlImageSlotHandle {
   }
 
   @override
-  void setReleased(bool release) {}
+  void setReleased(bool release) {
+    if (_disposed || _released == release) return;
+    _released = release;
+    if (release) {
+      for (final entry in _images.values) {
+        if (!_canDefer(entry.provider)) continue;
+        entry.dispose();
+        entry.stream = null;
+        _report(entry);
+      }
+    }
+    onChanged?.call();
+  }
 
   @override
-  int get decodedBytes => 0;
+  int get decodedBytes =>
+      _images.values.fold(0, (total, entry) => total + _bytesOf(entry.info));
 
   @override
-  bool get defersDecode => false;
+  bool get defersDecode =>
+      decoration.layers.any((layer) => _canDefer(layer.image));
+
+  bool _canDefer(ImageProvider? provider) =>
+      !kIsWeb &&
+      provider is HtmlBoundedImage &&
+      decoration.backgroundBox?._box != null &&
+      decoration.imageScope?.loading.deferDecoding == true;
+
+  static int _bytesOf(ImageInfo? frame) =>
+      frame == null ? 0 : frame.image.width * frame.image.height * 4;
+
+  void _register() {
+    final scope = decoration.imageScope;
+    if (_registered || scope == null || scope.disposed) return;
+    _registered = true;
+    scope
+      ..attach(this)
+      ..addAnimationListener(_animationChanged);
+    if (decoration.backgroundBox?._box case final box?) {
+      _released = defersDecode && !scope.visibility.isNear(this);
+      scope.visibility.register(this, box, decoding: !_released);
+    }
+  }
 
   void _unregister() {
     if (!_registered) return;
     _registered = false;
-    decoration.imageScope?.detach(this);
+    decoration.imageScope
+      ?..removeAnimationListener(_animationChanged)
+      ..detach(this);
+  }
+
+  bool get _paused => decoration.imageScope?.animationsPaused == true;
+
+  void _animationChanged() {
+    if (_paused) {
+      for (final entry in _images.values) {
+        if (entry.info != null) entry.stopListening();
+      }
+    } else {
+      onChanged?.call();
+    }
+  }
+
+  void _report(_LayerImage entry) {
+    decoration.imageScope?.recorder.setImage(
+      entry,
+      entry.failed
+          ? HtmlImageLoadState.failed
+          : entry.loaded
+          ? HtmlImageLoadState.loaded
+          : HtmlImageLoadState.pending,
+      decodedBytes: _bytesOf(entry.info),
+    );
   }
 
   ImageInfo? _image(ImageProvider provider, ImageConfiguration configuration) {
-    final entry = _images[provider] ??= _LayerImage(provider);
+    _register();
+    final entry = _images.putIfAbsent(provider, () {
+      final entry = _LayerImage(provider);
+      _report(entry);
+      return entry;
+    });
+    if (entry.failed || (_released && _canDefer(provider))) return null;
     entry.painted = true;
     final known = entry.stream;
     if (known != null) {
       // An animation paused while the box was not painted goes on.
-      if (entry.listener == null && entry.animated && !entry.failed) {
+      if (entry.listener == null && !_paused && !entry.failed) {
         _listen(entry, known);
       }
       return entry.info;
@@ -284,22 +420,23 @@ class _CssBoxPainter extends BoxPainter implements HtmlImageSlotHandle {
         final first = entry.info == null;
         entry.info?.dispose();
         entry.info = info;
-        if (!first) entry.animated = true;
-        if (!first && decoration.pauseHiddenAnimations && !entry.painted) {
+        entry.loaded = true;
+        if (_paused ||
+            (!first && decoration.pauseHiddenAnimations && !entry.painted)) {
           // Not painted since the last frame: pause until it is.
           entry.stopListening();
         }
         entry.painted = false;
+        _report(entry);
+        if (first && decoration.imageScope?.loading.maxDecodedBytes != null) {
+          decoration.imageScope?.visibility.schedule();
+        }
         if (!_painting) onChanged?.call();
       },
       onError: (error, stack) {
         entry.failed = true;
         entry.stopListening();
-        final scope = decoration.imageScope;
-        if (!_disposed && !_registered && scope != null && !scope.disposed) {
-          _registered = true;
-          scope.attach(this);
-        }
+        if (!_disposed) _report(entry);
       },
     );
     entry.listener = listener;
@@ -379,6 +516,7 @@ class _CssBoxPainter extends BoxPainter implements HtmlImageSlotHandle {
     _disposed = true;
     _unregister();
     for (final entry in _images.values) {
+      decoration.imageScope?.recorder.removeImage(entry);
       entry.dispose();
     }
     _images.clear();
@@ -432,7 +570,7 @@ class HtmlConsentDecoration extends Decoration {
 
 class _ConsentBoxPainter extends BoxPainter {
   _ConsentBoxPainter(this.decoration, super.onChanged) {
-    decoration.consent.addListener(_changed);
+    decoration.consent.addListener(_consentChanged);
   }
 
   final HtmlConsentDecoration decoration;
@@ -440,6 +578,17 @@ class _ConsentBoxPainter extends BoxPainter {
   BoxPainter? _loaded;
 
   void _changed() => onChanged?.call();
+
+  void _consentChanged() {
+    if (decoration.consent.value) {
+      _blocked?.dispose();
+      _blocked = null;
+    } else {
+      _loaded?.dispose();
+      _loaded = null;
+    }
+    _changed();
+  }
 
   @override
   void paint(Canvas canvas, Offset offset, ImageConfiguration configuration) {
@@ -451,7 +600,7 @@ class _ConsentBoxPainter extends BoxPainter {
 
   @override
   void dispose() {
-    decoration.consent.removeListener(_changed);
+    decoration.consent.removeListener(_consentChanged);
     _blocked?.dispose();
     _loaded?.dispose();
     super.dispose();

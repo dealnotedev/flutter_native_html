@@ -84,6 +84,12 @@ class ParagraphAssembler {
     // child has no text (images and sized inline-blocks use them).
     final meaningful = buffer
         .where((result) => hasInlineContent(result.span))
+        .map((result) {
+          final span = _withBreakMetrics(result.span, baseStyle, baseStyle);
+          return identical(span, result.span)
+              ? result
+              : InlineResult(span, isWhitespaceOnly: result.isWhitespaceOnly);
+        })
         .toList();
     final plain = meaningful.map((r) => r.span.toPlainText()).join();
     // Only ASCII white space collapses: a line of no-break or ideographic
@@ -339,6 +345,63 @@ class ParagraphAssembler {
     text: '\u200B',
     silent: true,
   );
+
+  /// A forced break has no painted glyph, so Flutter can omit its font
+  /// metrics from the line above it. Give styled breaks a silent glyph
+  /// with those metrics while leaving their newline in the copied text.
+  static InlineSpan _withBreakMetrics(
+    InlineSpan span,
+    TextStyle inherited,
+    TextStyle base,
+  ) {
+    if (span is! TextSpan) return span;
+    final style = span.style == null ? inherited : inherited.merge(span.style);
+    List<InlineSpan>? children;
+    if (span.children case final original?) {
+      for (var index = 0; index < original.length; index++) {
+        final child = _withBreakMetrics(original[index], style, base);
+        if (!identical(child, original[index])) {
+          (children ??= List.of(original))[index] = child;
+        }
+      }
+    }
+    final text = span.text;
+    if (text == null ||
+        !text.contains('\n') ||
+        (style.fontSize == base.fontSize &&
+            style.height == base.height &&
+            style.fontFamily == base.fontFamily)) {
+      return children == null ? span : copyTextSpan(span, children: children);
+    }
+    final pieces = <InlineSpan>[];
+    var start = 0;
+    for (final lineFeed in '\n'.allMatches(text)) {
+      if (start < lineFeed.start) {
+        pieces.add(
+          copyTextSpan(
+            span,
+            text: text.substring(start, lineFeed.start),
+            children: const [],
+          ),
+        );
+      }
+      pieces.add(
+        const CopyAsTextSpan(copyText: '', text: '\u200b', silent: true),
+      );
+      pieces.add(copyTextSpan(span, text: '\n', children: const []));
+      start = lineFeed.end;
+    }
+    if (start < text.length) {
+      pieces.add(
+        copyTextSpan(span, text: text.substring(start), children: const []),
+      );
+    }
+    return copyTextSpan(
+      span,
+      text: '',
+      children: [...pieces, ...?(children ?? span.children)],
+    );
+  }
 
   /// Whether [span] holds a soft break (U+200B) that a selection would
   /// copy: one outside the spans that copy as other text (the zero-width

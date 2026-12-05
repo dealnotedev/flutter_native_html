@@ -141,7 +141,11 @@ class HtmlRenderContext {
       (identical(element, this.element)
           ? builder.session.flex.buildFlexChildren(element, this)
           : null) ??
-      builder.buildChildNodes(element, childInherited);
+      builder.buildChildNodes(
+        element,
+        childInherited,
+        parentStyle: identical(element, this.element) ? style : null,
+      );
 
   /// Builds [element], which must be this context's own element, as it
   /// renders without the calling handler: by the next custom handler in

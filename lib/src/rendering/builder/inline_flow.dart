@@ -40,13 +40,14 @@ class InlineFlow {
     HtmlStyle inherited,
     dom.Element? parent, {
     required bool linkify,
+    dom.Text? node,
   }) {
     if (raw.isEmpty) return const [];
     final preserve = inherited.preservesWhitespace;
     final preserveNewlines = inherited.preservesNewlines;
     final textStyle = inherited.toTextStyle();
     if (preserve) {
-      return _spansFor(raw, textStyle, linkify, inherited, parent, raw);
+      return _spansFor(raw, textStyle, linkify, inherited, parent, node);
     }
     final collapsed = collapseWhiteSpace(
       raw,
@@ -68,7 +69,7 @@ class InlineFlow {
         ),
       ];
     }
-    return _spansFor(collapsed, textStyle, linkify, inherited, parent, raw);
+    return _spansFor(collapsed, textStyle, linkify, inherited, parent, node);
   }
 
   /// Builds spans for a text run, optionally turning bare emails/URLs into
@@ -79,7 +80,7 @@ class InlineFlow {
     bool linkify,
     HtmlStyle inherited,
     dom.Element? parent,
-    String raw,
+    dom.Text? node,
   ) {
     final transform = inherited.textTransform;
     final wrapping = inherited.preventsWrapping
@@ -140,7 +141,7 @@ class InlineFlow {
     // `capitalize` starts no word inside one that an inline element split
     // (`wo<b>rd</b>`): the text before this node decides.
     var continuesWord =
-        transform == CssTextTransform.capitalize && _continuesWord(parent, raw);
+        transform == CssTextTransform.capitalize && _continuesWord(node);
     String transformed(String piece) {
       if (transform == null || transform == CssTextTransform.none) {
         return piece;
@@ -273,24 +274,16 @@ class InlineFlow {
     return display != null && display != 'inline' && display != 'contents';
   }
 
-  /// Whether the text node of [parent] with [raw] text follows text that
+  /// Whether [node] follows text that
   /// ends inside a word, with nothing that separates words in between.
-  bool _continuesWord(dom.Element? parent, String raw) {
-    if (parent == null) return false;
-    dom.Node? node;
-    for (final child in parent.nodes) {
-      if (child is dom.Text && child.text == raw) {
-        node = child;
-        break;
-      }
-    }
+  bool _continuesWord(dom.Text? node) {
     if (node == null) return false;
     // Back through the document, to the nearest text.
-    var current = node;
+    dom.Node current = node;
     for (var steps = 0; steps < 256; steps++) {
       final container = current.parentNode;
       if (container == null) return false;
-      final index = container.nodes.indexOf(current);
+      final index = indexOfChildNode(container.nodes, current);
       if (index <= 0) {
         if (container is! dom.Element || _separatesWords(container)) {
           return false;

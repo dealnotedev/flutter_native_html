@@ -60,7 +60,8 @@ import 'media_fallback.dart';
 /// [HtmlSanitizer.forSerialization] ([serializeSafe]), which also keeps only
 /// known attributes, drops `ping`, `xlink:href` and unknown URL-bearing
 /// attributes, strips `url()` from `style` unless it is `cid:` or `data:`,
-/// and removes `<template>`.
+/// replaces image functions that use `var()`, `env()` or `attr()` with
+/// `none`, and removes `<template>`.
 ///
 /// The default tag/attribute policy is exposed through constructor parameters
 /// so callers can tighten or relax it and pass the sanitizer via
@@ -124,7 +125,9 @@ class HtmlSanitizer {
   /// Whether the sanitized DOM is also safe to serialize again: only known
   /// attributes stay (`aria-*` and `data-*` included), `ping`, `xlink:href`
   /// and unknown URL-bearing attributes go, `style` keeps `url()` only for
-  /// `cid:` and `data:` images, and `<template>` is removed.
+  /// `cid:` and `data:` images, and `<template>` is removed. Image
+  /// functions with a source from `var()`, `env()` or `attr()` become
+  /// `none`; custom properties containing foreign URL strings are removed.
   final bool serializeSafe;
 
   /// The default link schemes: web, mail, phone and messaging, calendar
@@ -528,14 +531,24 @@ class HtmlSanitizer {
         end = tokens.skip(end);
       }
       final references = <(int, int)>[];
-      _foreignReferences(tokens, index, end, references);
-      if (references.isNotEmpty) {
+      final property = tokens.skipWhitespace(index, end);
+      final drop =
+          property < end &&
+          switch (tokens[property]) {
+            CssIdentToken(:final value) when value.startsWith('--') =>
+              _containsForeignUrlString(tokens, property + 1, end),
+            _ => false,
+          };
+      if (!drop) _foreignReferences(tokens, index, end, references);
+      if (drop || references.isNotEmpty) {
         final start = tokens[index].start;
         final stop = end < tokens.length ? tokens[end].start : style.length;
-        final hidden = references.any((reference) {
-          final opener = tokens[reference.$1];
-          return style.substring(opener.start, opener.end).contains(r'\');
-        });
+        final hidden =
+            drop ||
+            references.any((reference) {
+              final opener = tokens[reference.$1];
+              return style.substring(opener.start, opener.end).contains(r'\');
+            });
         if (hidden) {
           // The declaration goes, with the `;` before it, or after it
           // when it comes first.
@@ -567,6 +580,21 @@ class HtmlSanitizer {
     return buffer.toString();
   }
 
+  static bool _containsForeignUrlString(CssTokenList tokens, int from, int to) {
+    for (var i = from; i < to; i++) {
+      if (tokens[i] case CssStringToken(:final value)) {
+        final url = value.trim();
+        if (!_harmlessImageUrl(url) &&
+            (url.startsWith('//') || _urlScheme.hasMatch(url))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  static final _urlScheme = RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*:');
+
   /// Adds to [references] the foreign image references among the tokens
   /// `[from, to)`, each as the indices of its first and last token.
   static void _foreignReferences(
@@ -575,7 +603,7 @@ class HtmlSanitizer {
     int to,
     List<(int, int)> references,
   ) {
-    for (var i = from; i < to; i = tokens.skip(i)) {
+    for (var i = from; i < to; i++) {
       final token = tokens[i];
       switch (token.type) {
         case CssTokenType.url:
@@ -591,13 +619,8 @@ class HtmlSanitizer {
             if (_namesForeignUrl(tokens, i + 1, close)) {
               references.add((i, close));
             }
-          } else {
-            _foreignReferences(tokens, i + 1, close, references);
+            i = close;
           }
-        case CssTokenType.leftParen ||
-            CssTokenType.leftBracket ||
-            CssTokenType.leftBrace:
-          _foreignReferences(tokens, i + 1, tokens.closeOf(i), references);
         default:
           break;
       }
@@ -605,17 +628,21 @@ class HtmlSanitizer {
   }
 
   /// Whether the arguments `[from, to)` of an image function name a URL
-  /// other than a harmless one, as a string or `url()`. A `type()`
-  /// argument names a MIME type, not a URL.
+  /// other than a harmless one, or compute a value at substitution time.
+  /// The arguments to `type()` name a MIME type, not a URL.
   static bool _namesForeignUrl(CssTokenList tokens, int from, int to) {
     for (var i = from; i < to && i < tokens.length; i++) {
       final token = tokens[i];
       switch (token) {
         case CssStringToken(:final value) || CssUrlToken(:final value):
           if (!_harmlessImageUrl(value)) return true;
-        case CssFunctionToken(:final name)
-            when cssAsciiLowerCase(name) == 'type':
-          i = tokens.closeOf(i);
+        case CssFunctionToken(:final name):
+          switch (cssAsciiLowerCase(name)) {
+            case 'type':
+              i = tokens.closeOf(i);
+            case 'var' || 'env' || 'attr':
+              return true;
+          }
         case CssSimpleToken(type: CssTokenType.badUrl):
           return true;
         default:

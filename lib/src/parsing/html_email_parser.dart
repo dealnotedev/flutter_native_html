@@ -8,6 +8,7 @@ import 'html_content_limit.dart';
 import 'html_document_facts.dart';
 import 'html_nesting_limiter.dart';
 import 'html_sanitizer.dart';
+import 'utf16.dart';
 
 export 'html_content_limit.dart';
 export 'html_document_facts.dart'
@@ -182,7 +183,10 @@ class HtmlEmailParser {
         allowed: maxHtmlCharacters,
       );
     }
-    final scan = limitHtmlNesting(htmlSource, maxDepth: maxDomDepth - 1);
+    final scan = limitHtmlNesting(
+      htmlWellFormed(htmlSource),
+      maxDepth: maxDomDepth - 1,
+    );
     if (length > maxHtmlCharacters) {
       final dataAllowance = scan.dataUriCharacters < maxDataUriCharacters
           ? scan.dataUriCharacters

@@ -354,7 +354,7 @@ void main() {
   tearDown(() {
     debugResetHtmlImageNetwork();
     debugHtmlImageLookup = InternetAddress.lookup;
-    debugHtmlImageSecurityContext = null;
+    debugHtmlImageConnectAddress = null;
     HttpOverrides.global = previous;
   });
 

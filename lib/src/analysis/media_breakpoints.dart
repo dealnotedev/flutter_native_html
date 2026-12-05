@@ -15,14 +15,30 @@ import '../css/css_stylesheet.dart';
 class HtmlMediaBreakpoints {
   HtmlMediaBreakpoints._(this._queries, this.dependencies);
 
-  /// The (cached) breakpoints of [stylesheet].
-  factory HtmlMediaBreakpoints.of(CssStylesheet stylesheet) =>
-      _cache[stylesheet] ??= HtmlMediaBreakpoints._([
-        for (final query in stylesheet.mediaQueries)
+  /// The cached breakpoints of [stylesheet] and an optional [userSheet].
+  factory HtmlMediaBreakpoints.of(
+    CssStylesheet stylesheet, {
+    CssStylesheet? userSheet,
+  }) {
+    final document = _cache[stylesheet] ??= _ofSheet(stylesheet);
+    if (userSheet == null || userSheet.mediaDependencies == 0) return document;
+    final user = _cache[userSheet] ??= _ofSheet(userSheet);
+    if (document.isEmpty) return user;
+    final merged = _paired[stylesheet] ??= Expando<HtmlMediaBreakpoints>();
+    return merged[userSheet] ??= HtmlMediaBreakpoints._([
+      ...document._queries,
+      ...user._queries,
+    ], document.dependencies | user.dependencies);
+  }
+
+  static HtmlMediaBreakpoints _ofSheet(CssStylesheet sheet) =>
+      HtmlMediaBreakpoints._([
+        for (final query in sheet.mediaQueries)
           if (query.dependencies != 0) query,
-      ], stylesheet.mediaDependencies);
+      ], sheet.mediaDependencies);
 
   static final _cache = Expando<HtmlMediaBreakpoints>('HtmlMediaBreakpoints');
+  static final _paired = Expando<Expando<HtmlMediaBreakpoints>>();
 
   final List<CssMediaQuery> _queries;
 

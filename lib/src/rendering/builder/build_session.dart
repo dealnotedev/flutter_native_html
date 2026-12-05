@@ -350,6 +350,9 @@ class BuildSession {
   /// ([PercentPadding.fromContainingBlock]).
   HtmlStyle? flexItemStyle;
 
+  /// Definite content height of the nearest containing block, if any.
+  double? containingBlockHeight;
+
   /// The `-webkit-line-clamp` of the vertical `-webkit-box` whose items are
   /// being built: the text of a block item (a `<p>` in the box) is clamped
   /// like text directly in the box.

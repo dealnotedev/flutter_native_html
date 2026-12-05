@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 
 import '../text_wrapping.dart' show copyTextSpan;
 import 'dry_baseline.dart';
+import 'final_line_break_trim.dart';
 import 'float_flow.dart';
 import 'inline_box_fragments.dart' show InlineBoxSpan;
 import 'inline_selection.dart' show SelectionRun;
@@ -1111,12 +1112,10 @@ class RenderFloatWrapText extends RenderBox
           ..layout(maxWidth: _lineWidth(paragraph, run.width));
         var runHeight = painter.height;
         final plain = text.toPlainText(includeSemanticsLabels: false);
-        if (trimsFinalBreak && plain.endsWith('\n')) {
-          // The empty line after the final break is not laid out.
-          final top = painter
-              .getOffsetForCaret(TextPosition(offset: plain.length), Rect.zero)
-              .dy;
-          if (top > 0 && top < runHeight) runHeight = top;
+        if (trimsFinalBreak &&
+            plain.endsWith('\n') &&
+            !painter.didExceedMaxLines) {
+          runHeight = heightBeforeFinalBreak(painter);
         }
         height += run.skip + runHeight;
       } finally {

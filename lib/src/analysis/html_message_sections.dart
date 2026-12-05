@@ -1290,9 +1290,9 @@ final class _Scanner {
         if (firstParent == null || lastParent == null) return null;
         return (
           firstParent,
-          firstParent.nodes.indexOf(first),
+          indexOfChildNode(firstParent.nodes, first),
           lastParent,
-          lastParent.nodes.indexOf(last) + 1,
+          indexOfChildNode(lastParent.nodes, last) + 1,
         );
       case _MatchShape.toEnd:
         final start = match.startNode;
@@ -1303,7 +1303,7 @@ final class _Scanner {
         if (identical(start, root) || parent == null) {
           return (root, 0, end.$1, end.$2);
         }
-        return (parent, parent.nodes.indexOf(start), end.$1, end.$2);
+        return (parent, indexOfChildNode(parent.nodes, start), end.$1, end.$2);
       case _MatchShape.range:
         return (
           match.startNode,
@@ -1982,7 +1982,7 @@ final class _OutlookWebQuote extends HtmlQuoteDetector {
         if (parent == null) return null;
         return HtmlSectionMatch.toEnd(
           parent,
-          offset: parent.nodes.indexOf(element) + 1,
+          offset: indexOfChildNode(parent.nodes, element) + 1,
         );
       case 'divrplyfwdmsg':
         final lines = _headerLines(element);
@@ -2097,7 +2097,7 @@ final class _AppleMailQuote extends HtmlQuoteDetector {
       startNode: line.startNode,
       startOffset: line.startOffset,
       endNode: parent,
-      endOffset: parent.nodes.indexOf(element) + 1,
+      endOffset: indexOfChildNode(parent.nodes, element) + 1,
       attribution: attribution,
       isForward: forward,
     );
@@ -2114,7 +2114,7 @@ final class _AppleMailQuote extends HtmlQuoteDetector {
     final next = _nextContentAfter(last.endNode, last.endOffset);
     if (next is! dom.Element || !_isCiteBlockquote(next)) return null;
     final parent = next.parentNode!;
-    final end = parent.nodes.indexOf(next) + 1;
+    final end = indexOfChildNode(parent.nodes, next) + 1;
     final (startNode, startOffset) = _rangeStart(lines, index, parent, end);
     return HtmlSectionMatch.range(
       startNode: startNode,
@@ -2199,7 +2199,7 @@ String _joinLines(List<HtmlTextLine> lines, int index, int length) =>
   if (!_endsAfterContentOf(block, endNode, endOffset)) {
     return (line.startNode, line.startOffset);
   }
-  return (parent, parent.nodes.indexOf(block));
+  return (parent, indexOfChildNode(parent.nodes, block));
 }
 
 /// Whether the point ([node], [offset]) lies after all content of [block]:
@@ -2350,7 +2350,7 @@ final class _PlainTextQuote extends HtmlQuoteDetector {
     final next = _nextContentAfter(last.endNode, last.endOffset);
     if (next is dom.Element && next.localName == 'blockquote') {
       final parent = next.parentNode!;
-      final end = parent.nodes.indexOf(next) + 1;
+      final end = indexOfChildNode(parent.nodes, next) + 1;
       final (startNode, startOffset) = _rangeStart(lines, index, parent, end);
       return HtmlSectionMatch.range(
         startNode: startNode,

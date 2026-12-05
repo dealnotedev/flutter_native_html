@@ -51,111 +51,117 @@ class RenderFinalLineBreakTrim extends RenderProxyBox {
     return top > 0 && top < height ? height - top : 0;
   }
 
-  /// The height of the empty line after [paragraph]'s final break, known
-  /// without laying the paragraph out: an empty line takes its height from
-  /// the style of the break and the paragraph's strut alone, whatever the
-  /// width and the lines before it. Null when the paragraph's lines are
-  /// limited, so the last layout must tell whether that line exists; 0
-  /// when the text does not end with a forced break (a run of a paragraph
-  /// beside floats that ends before it).
-  double? _finalLineOf(RenderParagraph paragraph) {
+  /// The height of the last line of the same paragraph laid out at this
+  /// width. Null when an explicit line limit may hide the final break.
+  double? _finalLineOf(RenderParagraph paragraph, BoxConstraints constraints) {
+    if (paragraph.maxLines != null ||
+        paragraph.overflow == TextOverflow.ellipsis) {
+      return null;
+    }
+    final width = paragraph.softWrap ? constraints.maxWidth : double.infinity;
     final key = (
       paragraph.text,
-      paragraph.maxLines,
       paragraph.textDirection,
+      paragraph.textAlign,
       paragraph.textScaler,
       paragraph.locale,
       paragraph.strutStyle,
       paragraph.textHeightBehavior,
+      paragraph.textWidthBasis,
+      constraints.minWidth,
+      width,
     );
     final cached = _cached;
     if (cached != null &&
+        paragraph.childCount == 0 &&
         identical(cached.key.$1, key.$1) &&
         cached.key == key) {
       return cached.trim;
     }
-    final trim = _measureFinalLineOf(paragraph);
-    _cached = (key: key, trim: trim);
+    final trim = _measureFinalLineOf(paragraph, constraints, width);
+    if (paragraph.childCount == 0) _cached = (key: key, trim: trim);
     return trim;
   }
 
   ({
     (
       InlineSpan,
-      int?,
       TextDirection,
+      TextAlign,
       TextScaler,
       Locale?,
       StrutStyle?,
       TextHeightBehavior?,
+      TextWidthBasis,
+      double,
+      double,
     )
     key,
-    double? trim,
+    double trim,
   })?
   _cached;
 
-  static double? _measureFinalLineOf(RenderParagraph paragraph) {
-    if (paragraph.maxLines != null) return null;
+  static double _measureFinalLineOf(
+    RenderParagraph paragraph,
+    BoxConstraints constraints,
+    double width, {
+    bool laidOut = false,
+  }) {
     final text = paragraph.text.toPlainText(includeSemanticsLabels: false);
     if (!text.endsWith('\n')) return 0;
     final painter = TextPainter(
-      text: TextSpan(text: '\n', style: _endStyleOf(paragraph.text)),
+      text: paragraph.text,
       textDirection: paragraph.textDirection,
+      textAlign: paragraph.textAlign,
       textScaler: paragraph.textScaler,
       locale: paragraph.locale,
       strutStyle: paragraph.strutStyle,
       textHeightBehavior: paragraph.textHeightBehavior,
+      textWidthBasis: paragraph.textWidthBasis,
     );
     try {
-      painter.layout();
-      final top = painter
-          .getOffsetForCaret(const TextPosition(offset: 1), Rect.zero)
-          .dy;
-      return math.max(0, painter.height - top);
+      if (paragraph.childCount != 0) {
+        final childConstraints = BoxConstraints(maxWidth: constraints.maxWidth);
+        painter.setPlaceholderDimensions([
+          for (
+            var box = paragraph.firstChild;
+            box != null;
+            box = paragraph.childAfter(box)
+          )
+            _dimensionsOf(box, childConstraints, laidOut: laidOut),
+        ]);
+      }
+      painter.layout(minWidth: constraints.minWidth, maxWidth: width);
+      return math.max(0, painter.height - heightBeforeFinalBreak(painter));
     } finally {
       painter.dispose();
     }
   }
 
-  /// The style of the last character of [root]: the styles of the spans
-  /// around the last text, merged.
-  static TextStyle? _endStyleOf(InlineSpan root) {
-    TextStyle? result;
-    var found = false;
-    void visit(InlineSpan span, TextStyle? inherited) {
-      final own = span.style;
-      final style = own == null
-          ? inherited
-          : inherited == null
-          ? own
-          : inherited.merge(own);
-      if (span is PlaceholderSpan) {
-        result = style;
-        found = true;
-        return;
-      }
-      if (span is! TextSpan) return;
-      final children = span.children;
-      if (children != null) {
-        for (var i = children.length - 1; i >= 0 && !found; i--) {
-          visit(children[i], style);
-        }
-      }
-      if (!found && (span.text?.isNotEmpty ?? false)) {
-        result = style;
-        found = true;
-      }
-    }
-
-    visit(root, null);
-    return result;
+  static PlaceholderDimensions _dimensionsOf(
+    RenderBox box,
+    BoxConstraints constraints, {
+    required bool laidOut,
+  }) {
+    final span = (box.parentData! as TextParentData).span!;
+    final baseline = span.baseline;
+    return PlaceholderDimensions(
+      size: laidOut ? box.size : box.getDryLayout(constraints),
+      alignment: span.alignment,
+      baseline: baseline,
+      baselineOffset: span.alignment != PlaceholderAlignment.baseline
+          ? null
+          : laidOut
+          ? box.getDistanceToBaseline(baseline!)
+          : box.getDryBaseline(constraints, baseline!),
+    );
   }
 
   /// The height of [child]'s final empty line known before layout (see
   /// [_finalLineOf]), or null.
-  double? _knownTrimOf(RenderBox child) {
+  double? _knownTrimOf(RenderBox child, BoxConstraints constraints) {
     final paragraph = _paragraphOf(child);
-    return paragraph == null ? 0 : _finalLineOf(paragraph);
+    return paragraph == null ? 0 : _finalLineOf(paragraph, constraints);
   }
 
   /// [constraints] for the child, whose empty final line reaches [trim]
@@ -177,10 +183,21 @@ class RenderFinalLineBreakTrim extends RenderProxyBox {
       size = constraints.smallest;
       return;
     }
-    final known = _knownTrimOf(child);
+    final known = _knownTrimOf(child, constraints);
     if (known != null) {
       child.layout(_childConstraints(constraints, known), parentUsesSize: true);
       _laidOutTrim = known;
+      final paragraph = _paragraphOf(child);
+      if (paragraph != null && paragraph.childCount != 0) {
+        final used = paragraph.constraints;
+        final width = paragraph.softWrap ? used.maxWidth : double.infinity;
+        _laidOutTrim = _measureFinalLineOf(
+          paragraph,
+          used,
+          width,
+          laidOut: true,
+        );
+      }
     } else {
       child.layout(constraints, parentUsesSize: true);
       _laidOutTrim = _laidOutFinalLineOf(child);
@@ -192,7 +209,7 @@ class RenderFinalLineBreakTrim extends RenderProxyBox {
   Size computeDryLayout(BoxConstraints constraints) {
     final child = this.child;
     if (child == null) return constraints.smallest;
-    final known = _knownTrimOf(child);
+    final known = _knownTrimOf(child, constraints);
     final trim = known ?? _laidOutTrim;
     final size = child.getDryLayout(
       known == null ? constraints : _childConstraints(constraints, trim),
@@ -204,7 +221,8 @@ class RenderFinalLineBreakTrim extends RenderProxyBox {
   double computeMinIntrinsicHeight(double width) {
     final child = this.child;
     if (child == null) return 0;
-    final trim = _knownTrimOf(child) ?? _laidOutTrim;
+    final trim =
+        _knownTrimOf(child, BoxConstraints(maxWidth: width)) ?? _laidOutTrim;
     return math.max(0, super.computeMinIntrinsicHeight(width) - trim);
   }
 
@@ -212,7 +230,18 @@ class RenderFinalLineBreakTrim extends RenderProxyBox {
   double computeMaxIntrinsicHeight(double width) {
     final child = this.child;
     if (child == null) return 0;
-    final trim = _knownTrimOf(child) ?? _laidOutTrim;
+    final trim =
+        _knownTrimOf(child, BoxConstraints(maxWidth: width)) ?? _laidOutTrim;
     return math.max(0, super.computeMaxIntrinsicHeight(width) - trim);
   }
+}
+
+/// The bottom of the line that ends with the final forced break in
+/// [painter], leaving out the empty line that follows it.
+@internal
+double heightBeforeFinalBreak(TextPainter painter) {
+  final lines = painter.computeLineMetrics();
+  if (lines.length < 2) return painter.height;
+  final lastContent = lines[lines.length - 2];
+  return lastContent.baseline + lastContent.descent;
 }

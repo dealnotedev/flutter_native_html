@@ -399,6 +399,9 @@ class ImageHandler extends HtmlElementHandler {
         widthFactor == null &&
         style.maxWidth == null &&
         _hasSmallerFixedInlineAnchor(element, context, width);
+    final maxWidthFactor = style.maxWidth?.unit == CssLengthUnit.percent
+        ? math.max(0.0, style.maxWidth!.value / 100)
+        : null;
     if (fixedAnchorOverflow) {
       child = OverflowBox(
         alignment: Alignment.topLeft,
@@ -409,6 +412,7 @@ class ImageHandler extends HtmlElementHandler {
       );
     } else if (width != null ||
         widthFactor != null ||
+        maxWidthFactor != null ||
         (fixedRatio != null && height == null)) {
       child = _MaxWidthFull(
         naturalWidth: width == null ? null : width + box.horizontal,
@@ -418,6 +422,8 @@ class ImageHandler extends HtmlElementHandler {
         widthFactor: widthFactor != null && style.float != null
             ? 1
             : widthFactor,
+        maxWidthFactor: maxWidthFactor,
+        maxWidthExtra: borderBox ? 0 : box.horizontal,
         aspectRatio: height == null ? fixedRatio : null,
         pendingRatio: pendingRatio,
         reservePendingHeight: pending,
@@ -1459,6 +1465,8 @@ class _MaxWidthFull extends SingleChildRenderObjectWidget {
     this.widthFactor,
     this.aspectRatio,
     this.pendingRatio,
+    this.maxWidthFactor,
+    this.maxWidthExtra = 0,
     required this.reservePendingHeight,
     required Widget child,
   }) : super(child: child);
@@ -1468,6 +1476,8 @@ class _MaxWidthFull extends SingleChildRenderObjectWidget {
   final double? naturalWidth;
   final double? naturalHeight;
   final double? widthFactor;
+  final double? maxWidthFactor;
+  final double maxWidthExtra;
 
   /// A CSS `aspect-ratio` (width / height) that fixes the height from the
   /// width, overriding the natural size's ratio.
@@ -1486,6 +1496,8 @@ class _MaxWidthFull extends SingleChildRenderObjectWidget {
     naturalWidth,
     naturalHeight,
     widthFactor,
+    maxWidthFactor,
+    maxWidthExtra,
     aspectRatio,
     pendingRatio,
     reservePendingHeight,
@@ -1500,6 +1512,8 @@ class _MaxWidthFull extends SingleChildRenderObjectWidget {
       ..naturalWidth = naturalWidth
       ..naturalHeight = naturalHeight
       ..widthFactor = widthFactor
+      ..maxWidthFactor = maxWidthFactor
+      ..maxWidthExtra = maxWidthExtra
       ..aspectRatio = aspectRatio
       ..pendingRatio = pendingRatio
       ..reservePendingHeight = reservePendingHeight;
@@ -1511,6 +1525,8 @@ class _RenderMaxWidthFull extends RenderProxyBox {
     this._naturalWidth,
     this._naturalHeight,
     this._widthFactor,
+    this._maxWidthFactor,
+    this._maxWidthExtra,
     this._aspectRatio,
     this._pendingRatio,
     this._reservePendingHeight,
@@ -1519,6 +1535,8 @@ class _RenderMaxWidthFull extends RenderProxyBox {
   double? _naturalWidth;
   double? _naturalHeight;
   double? _widthFactor;
+  double? _maxWidthFactor;
+  double _maxWidthExtra;
   double? _aspectRatio;
   double? _pendingRatio;
   bool _reservePendingHeight;
@@ -1544,6 +1562,18 @@ class _RenderMaxWidthFull extends RenderProxyBox {
   set widthFactor(double? value) {
     if (value == _widthFactor) return;
     _widthFactor = value;
+    markNeedsLayout();
+  }
+
+  set maxWidthFactor(double? value) {
+    if (value == _maxWidthFactor) return;
+    _maxWidthFactor = value;
+    markNeedsLayout();
+  }
+
+  set maxWidthExtra(double value) {
+    if (value == _maxWidthExtra) return;
+    _maxWidthExtra = value;
     markNeedsLayout();
   }
 
@@ -1589,6 +1619,10 @@ class _RenderMaxWidthFull extends RenderProxyBox {
     var width = _widthFactor != null && constraints.maxWidth.isFinite
         ? constraints.maxWidth * _widthFactor!
         : natural;
+    if (_maxWidthFactor case final fraction?
+        when constraints.maxWidth.isFinite) {
+      width = math.min(width, constraints.maxWidth * fraction + _maxWidthExtra);
+    }
     if (constraints.maxWidth.isFinite && width > constraints.maxWidth) {
       width = constraints.maxWidth;
     }
@@ -1627,7 +1661,7 @@ class _RenderMaxWidthFull extends RenderProxyBox {
 
   @override
   double computeMinIntrinsicHeight(double width) {
-    if (_widthFactor != null && width.isFinite) {
+    if ((_widthFactor != null || _maxWidthFactor != null) && width.isFinite) {
       // A percentage width can enlarge the bitmap. RenderImage's intrinsic
       // height alone never upscales it, but actual layout fixes the width and
       // does. Use its natural aspect ratio so enclosing tables reserve the
@@ -1635,7 +1669,7 @@ class _RenderMaxWidthFull extends RenderProxyBox {
       if (_naturalWidth == null && _naturalHeight != null) {
         return _naturalHeight!;
       }
-      final resolvedWidth = (width * _widthFactor!).clamp(0.0, width);
+      final resolvedWidth = _resolveWidth(BoxConstraints(maxWidth: width));
       if (_ratio > 0) return resolvedWidth / _ratio;
       final height = child
           ?.getDryLayout(BoxConstraints.tightFor(width: resolvedWidth))

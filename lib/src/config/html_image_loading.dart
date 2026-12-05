@@ -21,7 +21,8 @@ import 'package:flutter/foundation.dart';
 /// viewport is released.
 ///
 /// This applies to the package's own images (`data:`, `cid:` and remote
-/// images behind `HtmlBoundedImage`) on native platforms. Images of a custom
+/// images behind `HtmlBoundedImage`), including CSS background layers
+/// and the legacy `background` attribute, on native platforms. Images of a custom
 /// resolver's providers, and every image on the web, decode eagerly. A view
 /// without a scroll view around it counts every image as visible.
 @immutable

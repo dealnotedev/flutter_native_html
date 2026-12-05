@@ -4,6 +4,7 @@ import 'package:html/dom.dart' as dom;
 import '../analysis/html_plain_text.dart' show normalizePlainText;
 import '../css/css_length.dart';
 import '../css/html_style.dart';
+import '../parsing/utf16.dart';
 import 'builder/text_style_application.dart' show endsInWord, transformText;
 
 /// The most characters of link text kept: enough for any visible label or
@@ -99,7 +100,7 @@ String htmlLinkText(
     visit(child, anchorStyle, 0);
   }
   var text = normalizePlainText(out.toString());
-  if (text.length > _maxLinkText) text = text.substring(0, _maxLinkText);
+  text = htmlSafePrefix(text, _maxLinkText);
   return text.replaceAll('\n', ' ');
 }
 

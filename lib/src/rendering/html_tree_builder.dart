@@ -204,8 +204,13 @@ class HtmlTreeBuilder {
   /// is the inherited-only style children should start from.
   List<HtmlBuildResult> buildChildNodes(
     dom.Element element,
-    HtmlStyle inherited,
-  ) => _session.walk.buildChildNodes(element, inherited);
+    HtmlStyle inherited, {
+    HtmlStyle? parentStyle,
+  }) => _session.walk.buildChildNodes(
+    element,
+    inherited,
+    parentStyle: parentStyle,
+  );
 
   /// Builds a run of existing DOM nodes without cloning or reparenting them.
   List<HtmlBuildResult> buildNodes(

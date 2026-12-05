@@ -107,9 +107,23 @@ class TreeWalk {
   /// a `<q>`) is added around them.
   List<HtmlBuildResult> buildChildNodes(
     dom.Element element,
-    HtmlStyle inherited,
-  ) {
-    final results = buildNodes(element.nodes, inherited);
+    HtmlStyle inherited, {
+    HtmlStyle? parentStyle,
+  }) {
+    final previousHeight = session.containingBlockHeight;
+    final establishesBlock =
+        parentStyle != null &&
+        parentStyle.display != CssDisplay.inline &&
+        parentStyle.display != CssDisplay.contents;
+    if (establishesBlock) {
+      session.containingBlockHeight = session.boxes.contentHeight(parentStyle);
+    }
+    final List<HtmlBuildResult> results;
+    try {
+      results = buildNodes(element.nodes, inherited);
+    } finally {
+      session.containingBlockHeight = previousHeight;
+    }
     final quotes = session.resolver.quotesFor(element, inherited);
     if (quotes == null) return results;
     final style = inherited.toTextStyle();
@@ -126,9 +140,11 @@ class TreeWalk {
     dom.Element element,
     HtmlRenderContext ctx, {
     required bool boxed,
-  }) => boxed && session.canNestBox
-      ? session.nestBox(() => buildChildNodes(element, ctx.childInherited))
-      : buildChildNodes(element, ctx.childInherited);
+  }) {
+    List<HtmlBuildResult> children() =>
+        buildChildNodes(element, ctx.childInherited, parentStyle: ctx.style);
+    return boxed && session.canNestBox ? session.nestBox(children) : children();
+  }
 
   /// Builds a run of existing DOM nodes without cloning or reparenting them.
   ///
@@ -212,6 +228,7 @@ class TreeWalk {
         inherited,
         node.parent,
         linkify: linkify,
+        node: node,
       );
       fragments?.built(node, text);
       return text;
@@ -280,7 +297,12 @@ class TreeWalk {
     // `height: stretch` fills the height its containing block offers (a
     // table cell stretched to its row); the style holds it as `auto`.
     return _fillsHeight(element, ctx)
-        ? withFillHeight(built, ctx.style)
+        ? withFillHeight(
+            built,
+            ctx.style,
+            definiteHeight: session.containingBlockHeight,
+            rootFontSize: session.rootStyle.resolvedFontSize,
+          )
         : built;
   }
 

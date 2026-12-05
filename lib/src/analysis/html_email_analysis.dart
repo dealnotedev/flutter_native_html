@@ -16,6 +16,7 @@ import '../images/srcset.dart';
 import '../parsing/html_email_parser.dart';
 import '../parsing/html_sanitizer.dart';
 import '../parsing/url_normalizer.dart';
+import '../parsing/utf16.dart';
 import '../rendering/fragment_targets.dart';
 import '../rendering/handlers/handler_utils.dart' show attributesOf;
 import '../rendering/html_link_info.dart';
@@ -669,7 +670,7 @@ HtmlEmailAnalysis _fallback(
 String _capped(String text, int? maxLength) =>
     maxLength == null || text.length <= maxLength
     ? text
-    : text.substring(0, maxLength).trimRight();
+    : htmlSafePrefix(text, maxLength).trimRight();
 
 /// The text of [root] with line breaks at block boundaries, at most
 /// [max] characters; for the failure fallback.

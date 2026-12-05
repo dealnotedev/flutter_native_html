@@ -211,12 +211,10 @@ class HtmlImageLoadException implements Exception {
 /// through a proxy the client tunnels `https` itself, with the overrides'
 /// `SecurityContext` and `badCertificateCallback`, and the host is still
 /// refused when it resolves locally to a non-public address (the proxy
-/// resolves a host that does not). A pinned direct connection does its own
-/// TLS: dart:io does not expose an `HttpClient`'s `SecurityContext` or
-/// `badCertificateCallback`, so it verifies against
-/// `SecurityContext.defaultContext` (where an app can add a private CA). An
-/// app whose `HttpOverrides` must decide TLS for every image host sets
-/// [pinConnections] to false.
+/// resolves a host that does not). [trustedCertificates], [trustSystemRoots]
+/// and [onBadCertificate] configure both pinned and client-secured TLS.
+/// With the defaults, pins verify against `SecurityContext.defaultContext`,
+/// and client-secured connections keep the existing `HttpOverrides` trust.
 ///
 /// The transport options ([headers], [userAgent], [maxRedirects],
 /// [maxConcurrentRequests], [maxConnectionsPerHost], [connectionTimeout],
@@ -247,9 +245,13 @@ class HtmlRemoteImagePolicy {
     this.urlRewriter,
     this.byteCache,
     this.pinConnections = true,
+    this.trustedCertificates = const [],
+    this.trustSystemRoots = true,
+    this.onBadCertificate,
   }) : assert(maxRedirects >= 0),
        assert(maxConcurrentRequests >= 1),
-       assert(maxConnectionsPerHost >= 1);
+       assert(maxConnectionsPerHost >= 1),
+       assert(trustSystemRoots || trustedCertificates.length > 0);
 
   /// Blocks every remote image (the default).
   static const block = HtmlRemoteImagePolicy();
@@ -346,15 +348,26 @@ class HtmlRemoteImagePolicy {
   /// Whether [blockPrivateNetworks] pins each direct connection to an
   /// address it checked (the default), so that a DNS answer that changes
   /// between the check and the connection (DNS rebinding) cannot reach the
-  /// local network. Such a connection does its own TLS, verified against
-  /// `SecurityContext.defaultContext`: an `HttpOverrides`'
-  /// `SecurityContext` and `badCertificateCallback` do not apply to it.
+  /// local network. Trust for a pinned connection is set with
+  /// [trustedCertificates], [trustSystemRoots] and [onBadCertificate].
   ///
   /// With false, image hosts are connected by name through the app's
   /// `HttpClient` (its `HttpOverrides` apply in full) after the same check
   /// of their addresses, which leaves that DNS rebinding window open.
   /// Native platforms only.
   final bool pinConnections;
+
+  /// Additional trusted roots for image connections, each in PEM format.
+  /// Native platforms only.
+  final List<String> trustedCertificates;
+
+  /// Whether the system's trusted roots are used. Provide at least one
+  /// [trustedCertificates] entry when this is false. Native platforms only.
+  final bool trustSystemRoots;
+
+  /// Decides whether to accept a certificate that failed verification.
+  /// Keep a stable callback when rebuilding the policy. Native platforms only.
+  final HtmlImageCertificateCallback? onBadCertificate;
 
   /// Whether [host] matches [blockedHosts].
   bool blocksHost(String host) => htmlHostMatches(host, blockedHosts);
@@ -415,6 +428,10 @@ class HtmlRemoteImagePolicy {
     HtmlImageByteCache? byteCache,
     bool clearByteCache = false,
     bool? pinConnections,
+    List<String>? trustedCertificates,
+    bool? trustSystemRoots,
+    HtmlImageCertificateCallback? onBadCertificate,
+    bool clearOnBadCertificate = false,
   }) => HtmlRemoteImagePolicy(
     mode: mode ?? this.mode,
     allowedHosts: allowedHosts ?? this.allowedHosts,
@@ -434,6 +451,11 @@ class HtmlRemoteImagePolicy {
     urlRewriter: clearUrlRewriter ? null : urlRewriter ?? this.urlRewriter,
     byteCache: clearByteCache ? null : byteCache ?? this.byteCache,
     pinConnections: pinConnections ?? this.pinConnections,
+    trustedCertificates: trustedCertificates ?? this.trustedCertificates,
+    trustSystemRoots: trustSystemRoots ?? this.trustSystemRoots,
+    onBadCertificate: clearOnBadCertificate
+        ? null
+        : onBadCertificate ?? this.onBadCertificate,
   );
 
   @override
@@ -457,7 +479,10 @@ class HtmlRemoteImagePolicy {
           other.userAgent == userAgent &&
           other.urlRewriter == urlRewriter &&
           other.byteCache == byteCache &&
-          other.pinConnections == pinConnections;
+          other.pinConnections == pinConnections &&
+          listEquals(other.trustedCertificates, trustedCertificates) &&
+          other.trustSystemRoots == trustSystemRoots &&
+          other.onBadCertificate == onBadCertificate;
 
   @override
   int get hashCode => Object.hash(
@@ -481,6 +506,11 @@ class HtmlRemoteImagePolicy {
     urlRewriter,
     byteCache,
     pinConnections,
+    Object.hash(
+      Object.hashAll(trustedCertificates),
+      trustSystemRoots,
+      onBadCertificate,
+    ),
   );
 
   @override
@@ -489,5 +519,50 @@ class HtmlRemoteImagePolicy {
       '${allowedHosts.isEmpty ? '' : ', allowedHosts: $allowedHosts'}'
       '${blockedHosts.isEmpty ? '' : ', blockedHosts: $blockedHosts'}'
       '${httpsOnly ? ', httpsOnly' : ''}'
-      '${urlRewriter == null ? '' : ', rewriter: $urlRewriter'})';
+      '${urlRewriter == null ? '' : ', rewriter: $urlRewriter'}'
+      '${trustedCertificates.isEmpty && trustSystemRoots && onBadCertificate == null ? '' : ', tls'})';
+}
+
+/// Verifies a failed certificate for an image connection. Return true only
+/// when the certificate for [host] and [port] is trusted by the app.
+typedef HtmlImageCertificateCallback =
+    bool Function(HtmlImageCertificate certificate, String host, int port);
+
+/// A peer's certificate as seen by the native image transport.
+@immutable
+class HtmlImageCertificate {
+  /// Creates the certificate description.
+  const HtmlImageCertificate({
+    required this.der,
+    required this.pem,
+    required this.subject,
+    required this.issuer,
+    required this.startValidity,
+    required this.endValidity,
+  });
+
+  /// The certificate's DER-encoded bytes.
+  final Uint8List der;
+
+  /// The certificate in PEM format.
+  final String pem;
+
+  /// The identity the certificate names.
+  final String subject;
+
+  /// The certificate's issuer.
+  final String issuer;
+
+  /// The beginning of the certificate's validity.
+  final DateTime startValidity;
+
+  /// The end of the certificate's validity.
+  final DateTime endValidity;
+
+  @override
+  bool operator ==(Object other) =>
+      other is HtmlImageCertificate && listEquals(der, other.der);
+
+  @override
+  int get hashCode => Object.hashAll(der);
 }

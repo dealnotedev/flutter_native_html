@@ -406,8 +406,10 @@ List<HtmlBuildResult> withIntrinsicWidths(
 /// around blocks).
 List<HtmlBuildResult> withFillHeight(
   List<HtmlBuildResult> results,
-  HtmlStyle style,
-) {
+  HtmlStyle style, {
+  double? definiteHeight,
+  double? rootFontSize,
+}) {
   if (results.length != 1 || style.float != null) return results;
   switch (style.display) {
     case CssDisplay.block || CssDisplay.flex || CssDisplay.listItem:
@@ -417,10 +419,26 @@ List<HtmlBuildResult> withFillHeight(
   }
   final result = results.single;
   if (result is! BlockResult) return results;
+  final boxHeight = definiteHeight == null
+      ? null
+      : math
+            .max(
+              0,
+              definiteHeight -
+                  (style.margin
+                          ?.resolve(
+                            fontSize: style.resolvedFontSize,
+                            rootFontSize:
+                                rootFontSize ?? style.resolvedFontSize,
+                          )
+                          .vertical ??
+                      0),
+            )
+            .toDouble();
   if (identical(result.widget, result.box)) {
     return [
       BlockResult(
-        CssFillHeight(child: result.widget),
+        CssFillHeight(height: boxHeight, child: result.widget),
         clears: result.clears,
         clearSide: result.clearSide,
       ),
@@ -428,7 +446,7 @@ List<HtmlBuildResult> withFillHeight(
   }
   return [
     BlockResult.collapsible(
-      CssFillHeight(child: result.box),
+      CssFillHeight(height: boxHeight, child: result.box),
       margins: result.margins,
       clears: result.clears,
       clearSide: result.clearSide,
@@ -443,20 +461,40 @@ List<HtmlBuildResult> withFillHeight(
 /// CSS: a message's body, or a cell while its row is measured).
 class CssFillHeight extends SingleChildRenderObjectWidget {
   /// Fills the bounded height offered to [child].
-  const CssFillHeight({super.key, super.child});
+  const CssFillHeight({super.key, this.height, super.child});
+
+  /// A containing block height already resolved during the build.
+  final double? height;
 
   @override
   RenderCssFillHeight createRenderObject(BuildContext context) =>
-      RenderCssFillHeight();
+      RenderCssFillHeight(height: height);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    RenderCssFillHeight renderObject,
+  ) {
+    renderObject.height = height;
+  }
 }
 
 /// The render object behind [CssFillHeight].
 class RenderCssFillHeight extends RenderProxyBox {
   /// Creates the render object; see [CssFillHeight].
-  RenderCssFillHeight({RenderBox? child}) : super(child);
+  RenderCssFillHeight({this._height, RenderBox? child}) : super(child);
+
+  double? _height;
+  set height(double? value) {
+    if (_height == value) return;
+    _height = value;
+    markNeedsLayout();
+  }
 
   BoxConstraints _childConstraints(BoxConstraints constraints) =>
-      _definite(constraints)
+      _height != null
+      ? BoxConstraints.tightFor(height: _height).enforce(constraints)
+      : _definite(constraints)
       ? constraints.copyWith(minHeight: constraints.maxHeight)
       : constraints;
 
@@ -503,6 +541,43 @@ class RenderCssFillHeight extends RenderProxyBox {
     child.layout(_childConstraints(constraints), parentUsesSize: true);
     size = constraints.constrain(child.size);
   }
+}
+
+/// A definite or minimum block height sizes the box independently of its
+/// content. If the content is taller, the box's overflow policy clips it.
+class CssLooseBlockHeight extends SingleChildRenderObjectWidget {
+  const CssLooseBlockHeight({super.key, super.child});
+
+  @override
+  RenderProxyBox createRenderObject(BuildContext context) =>
+      _LooseBlockHeight();
+}
+
+class _LooseBlockHeight extends RenderProxyBox {
+  static BoxConstraints _loose(BoxConstraints constraints) =>
+      constraints.copyWith(minHeight: 0, maxHeight: double.infinity);
+
+  @override
+  void performLayout() {
+    final child = this.child;
+    child?.layout(_loose(constraints), parentUsesSize: true);
+    size = constraints.constrain(child?.size ?? Size.zero);
+  }
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) => constraints.constrain(
+    child?.getDryLayout(_loose(constraints)) ?? Size.zero,
+  );
+
+  @override
+  double? computeDryBaseline(
+    BoxConstraints constraints,
+    TextBaseline baseline,
+  ) => child?.getDryBaseline(_loose(constraints), baseline);
+
+  @override
+  Rect get paintBounds =>
+      super.paintBounds.expandToInclude(child?.paintBounds ?? Rect.zero);
 }
 
 /// Sizes [child], a box whose width has intrinsic sizing keywords

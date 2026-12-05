@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart' show immutable, listEquals;
 import 'package:flutter/painting.dart' show Color;
 
 import '../parsing/html_email_parser.dart';
+import '../parsing/utf16.dart';
 import 'plain_text_decoder.dart';
 import 'plain_text_document.dart';
 import 'plain_text_sections.dart';
@@ -323,7 +324,7 @@ ParsedEmail parsePlainTextEmail(
   }
   final flowed = format == HtmlPlainTextFormat.flowed;
   final lines = decodePlainText(
-    text,
+    htmlWellFormed(text),
     flowed: flowed,
     delSp: flowed && delSp,
     maxDepth: style.maxQuoteDepth,
