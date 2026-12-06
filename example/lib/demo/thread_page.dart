@@ -99,10 +99,12 @@ class _ThreadPageState extends State<ThreadPage> {
   }
 
   void _syncConfigs() {
+    final brightness = Theme.of(context).brightness;
     for (final entry in widget.thread.messages) {
       final allow = _settings.automaticImages || _consented.contains(entry);
       final inputs = (
         allow,
+        brightness,
         _settings.messageColor,
         _settings.overflow,
         _settings.quoteCollapse,
@@ -120,6 +122,7 @@ class _ThreadPageState extends State<ThreadPage> {
           documentDirection: entry.direction,
           accessibility: const HtmlAccessibilityConfig(),
           colorMode: _settings.messageColor,
+          brightness: brightness,
           overflow: _settings.overflow,
           zoom: _settings.zoom
               ? const HtmlZoomConfig(maxScale: 4, semanticsLabel: 'Zoom')

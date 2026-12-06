@@ -1,5 +1,3 @@
-import 'package:cupertino_ui/cupertino_ui.dart'
-    show CupertinoTheme, CupertinoThemeData;
 import 'package:flutter/foundation.dart' show FlutterTimeline;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
@@ -261,17 +259,13 @@ void main() {
   _checkUpdate('host theme', (tester, controller, updated) async {
     await tester.pumpWidget(
       htmlEmailTestHost(
-        CupertinoTheme(
-          data: CupertinoThemeData(
-            brightness: updated ? Brightness.dark : Brightness.light,
-          ),
-          child: HtmlEmailView(
-            html: mediaContent,
-            config: const HtmlRenderConfig(colorMode: HtmlEmailColorMode.auto),
-            controller: controller,
-          ),
+        HtmlEmailView(
+          html: mediaContent,
+          config: const HtmlRenderConfig(colorMode: HtmlEmailColorMode.auto),
+          controller: controller,
         ),
         width: 375,
+        brightness: updated ? Brightness.dark : Brightness.light,
       ),
     );
   });

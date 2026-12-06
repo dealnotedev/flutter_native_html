@@ -37,7 +37,7 @@ import 'controller/image_consent.dart';
 import 'controller/reveal.dart';
 import 'desktop/selection_autoscroll.dart';
 import 'desktop/text_cursor_region.dart';
-import 'html_design_host.dart' show HtmlSelectionHost;
+import 'html_selection_host.dart' show HtmlSelectionHost;
 import 'fallback_horizontal_padding.dart';
 import 'html_document_engine.dart';
 import 'html_email_controller.dart';
@@ -924,11 +924,11 @@ class _HtmlEmailViewState extends State<HtmlEmailView>
         ? null
         : _contextMenu;
     return _selectionHost.build(
-      context,
       focusNode: _selectionFocusNode,
       contextMenuBuilder: customMenu,
       onSelectionChanged: onChanged,
       selectionColor: selection.selectionColor,
+      selectionControls: selection.selectionControls,
       child: child,
     );
   }

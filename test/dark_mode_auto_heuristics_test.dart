@@ -33,6 +33,7 @@ Future<HtmlEmailColorDecision> _decide(
             key: UniqueKey(),
             html: html,
             config: config.copyWith(
+              brightness: config.brightness ?? brightness,
               enableTextSelection: false,
               onColorDecision: (value) => decision = value,
             ),
@@ -320,6 +321,7 @@ void main() {
           child: HtmlEmailView(
             html: '<p>Plain text</p>',
             config: HtmlRenderConfig(
+              brightness: brightness,
               enableTextSelection: false,
               onColorDecision: decisions.add,
             ),

@@ -32,6 +32,7 @@ Future<HtmlEmailColorDecision> _show(
             child: HtmlEmailView.plainText(
               _text,
               config: config.copyWith(
+                brightness: config.brightness ?? brightness,
                 onColorDecision: (value) => decision = value,
               ),
             ),

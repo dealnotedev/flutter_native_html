@@ -33,6 +33,7 @@ Future<HtmlEmailColorDecision> _pump(
             key: UniqueKey(),
             html: html,
             config: config.copyWith(
+              brightness: config.brightness ?? brightness,
               enableTextSelection: false,
               onColorDecision: (value) => decision = value,
             ),

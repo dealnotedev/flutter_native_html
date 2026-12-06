@@ -1,8 +1,6 @@
 import 'dart:async';
 import 'dart:isolate';
 
-import 'package:cupertino_ui/cupertino_ui.dart'
-    show CupertinoTheme, CupertinoThemeData;
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
@@ -123,26 +121,24 @@ void main() {
             size: Size(390, 844),
             devicePixelRatio: 3,
             disableAnimations: true,
+            platformBrightness: Brightness.dark,
           ),
-          child: CupertinoTheme(
-            data: const CupertinoThemeData(brightness: Brightness.dark),
-            child: Builder(
-              builder: (context) {
-                auto = HtmlPreparationHints.of(context);
-                original = HtmlPreparationHints.of(
-                  context,
-                  config: const HtmlRenderConfig(
-                    colorMode: HtmlEmailColorMode.original,
-                  ),
-                );
-                forced = HtmlPreparationHints.of(
-                  context,
-                  config: const HtmlRenderConfig(brightness: Brightness.light),
-                );
-                narrow = HtmlPreparationHints.of(context, width: 300);
-                return const SizedBox();
-              },
-            ),
+          child: Builder(
+            builder: (context) {
+              auto = HtmlPreparationHints.of(context);
+              original = HtmlPreparationHints.of(
+                context,
+                config: const HtmlRenderConfig(
+                  colorMode: HtmlEmailColorMode.original,
+                ),
+              );
+              forced = HtmlPreparationHints.of(
+                context,
+                config: const HtmlRenderConfig(brightness: Brightness.light),
+              );
+              narrow = HtmlPreparationHints.of(context, width: 300);
+              return const SizedBox();
+            },
           ),
         ),
       );

@@ -125,7 +125,8 @@ void main() {
       expect(info.link, isNull);
       expect(info.isBlocked, isFalse);
       // The long press did not start a text selection.
-      expect(find.byType(AdaptiveTextSelectionToolbar), findsNothing);
+      expect(find.text('Copy'), findsNothing);
+      expect(find.text('Select all'), findsNothing);
       // The image exposes the long press to assistive technologies.
       final semantics = tester.getSemantics(image);
       expect(

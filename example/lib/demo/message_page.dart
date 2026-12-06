@@ -89,8 +89,10 @@ class _MessagePageState extends State<MessagePage> {
     final entry = widget.entry;
     final sender = entry.bundled ? entry.senderAddress : null;
     final trusted = sender != null && _settings.trustsSender(sender);
+    final brightness = Theme.of(context).brightness;
     final inputs = (
       entry,
+      brightness,
       _settings.messageColor,
       _settings.overflow,
       _settings.quoteCollapse,
@@ -119,6 +121,7 @@ class _MessagePageState extends State<MessagePage> {
       imageResolver: demoImageResolver(entry, policy),
       overflow: _settings.overflow,
       colorMode: _settings.messageColor,
+      brightness: brightness,
       accessibility: const HtmlAccessibilityConfig(),
       quotedText: HtmlQuotedTextConfig(
         collapse: _settings.quoteCollapse,

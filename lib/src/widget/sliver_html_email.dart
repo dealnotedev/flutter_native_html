@@ -49,7 +49,7 @@ import 'controller/sliver_find_model.dart';
 import 'desktop/keyboard_scrolling.dart';
 import 'desktop/text_cursor_region.dart';
 import 'fallback_horizontal_padding.dart';
-import 'html_design_host.dart' show HtmlSelectionHost;
+import 'html_selection_host.dart' show HtmlSelectionHost;
 import 'html_document_engine.dart';
 import 'html_email_controller.dart';
 import 'html_email_zoom.dart';
@@ -308,9 +308,8 @@ class SliverHtmlEmail extends StatefulWidget {
 
 /// A self-scrolling HTML email body, the drop-in replacement for a
 /// WebView showing one message: a [SliverHtmlEmail] in a
-/// [CustomScrollView], inside a selection area built as `HtmlEmailView`
-/// builds its own (a Material `SelectionArea`, or a [SelectableRegion]
-/// with a Cupertino or no toolbar), following [HtmlRenderConfig.selection].
+/// [CustomScrollView], inside a [SelectableRegion] configured in the same
+/// way as `HtmlEmailView` via [HtmlRenderConfig.selection].
 ///
 /// The message is built in chunks as the reader scrolls, so a very long
 /// message opens as fast as its first screen. [header] and [footer] scroll
@@ -549,11 +548,11 @@ class HtmlEmailScrollView extends StatefulWidget {
     // `WidgetsApp.builder`) the message is not selectable.
     if (!selection.enabled || Overlay.maybeOf(context) == null) return child;
     return state._selectionHost.build(
-      context,
       focusNode: state.selectionFocusNode,
       contextMenuBuilder: selection.contextMenuBuilder,
       onSelectionChanged: selection.onSelectionChanged,
       selectionColor: selection.selectionColor,
+      selectionControls: selection.selectionControls,
       child: HtmlTextCursorRegion(child: child),
     );
   }

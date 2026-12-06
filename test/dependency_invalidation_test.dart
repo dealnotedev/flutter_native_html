@@ -44,6 +44,14 @@ class _ThemeHostState extends State<_ThemeHost> {
     theme: ThemeData(brightness: Brightness.light),
     darkTheme: ThemeData(brightness: Brightness.dark),
     themeMode: mode,
+    builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(
+        platformBrightness: mode == ThemeMode.dark
+            ? Brightness.dark
+            : Brightness.light,
+      ),
+      child: child!,
+    ),
     home: Scaffold(
       body: SingleChildScrollView(
         child: HtmlEmailView(

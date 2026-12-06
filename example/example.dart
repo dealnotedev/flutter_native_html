@@ -11,9 +11,14 @@ class EmailReaderExample extends StatelessWidget {
     return MaterialApp(
       home: Scaffold(
         appBar: AppBar(title: const Text('Workshop reminder')),
-        body: const HtmlEmailScrollView(
-          html: _message,
-          config: HtmlRenderConfig(fallbackHorizontalPadding: 16),
+        body: Builder(
+          builder: (context) => HtmlEmailScrollView(
+            html: _message,
+            config: HtmlRenderConfig(
+              brightness: Theme.of(context).brightness,
+              fallbackHorizontalPadding: 16,
+            ),
+          ),
         ),
       ),
     );

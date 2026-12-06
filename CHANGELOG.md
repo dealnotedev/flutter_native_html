@@ -1,9 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 ### Public preview
 
+- Use Flutter's widgets for built-in text selection and read the menu labels
+  and direction from the host locale. Apps can provide handles and a menu with
+  `HtmlSelectionConfig`, and pass theme brightness with
+  `HtmlRenderConfig.brightness` when it differs from the platform.
 - Select inline resources from the chosen MIME alternative and preserve the
   full reading body when switching a mixed message to plain text. Make MIME
   attachment decoding optionally lazy and bounded.

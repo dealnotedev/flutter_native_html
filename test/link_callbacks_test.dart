@@ -320,7 +320,7 @@ void main() {
       expect(clicks.single.url, 'https://example.com/menu');
       expect(clicks.single.globalRect!.contains(target.center), isTrue);
       expect(taps, isEmpty);
-      expect(find.byType(AdaptiveTextSelectionToolbar), findsNothing);
+      expect(find.text('Select all'), findsNothing);
 
       // Control: without onSecondaryTap the selection menu opens.
       await tester.pumpWidget(
@@ -337,7 +337,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       await control.up();
       await tester.pumpAndSettle();
-      expect(find.byType(AdaptiveTextSelectionToolbar), findsOneWidget);
+      expect(find.text('Select all'), findsOneWidget);
       expect(taps, isEmpty);
     }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 

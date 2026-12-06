@@ -3,6 +3,40 @@ import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('selection controls and toolbar can come from the app', (
+    tester,
+  ) async {
+    final controller = HtmlEmailController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: HtmlEmailScrollView(
+            controller: controller,
+            html: '<p>Message</p>',
+            config: HtmlRenderConfig(
+              selection: HtmlSelectionConfig(
+                selectionControls: materialTextSelectionHandleControls,
+                contextMenuBuilder: (context, state) => const Text('App menu'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final region = find.byType(SelectableRegion);
+    expect(
+      tester.widget<SelectableRegion>(region).selectionControls,
+      same(materialTextSelectionHandleControls),
+    );
+    final text = find.text('Message', findRichText: true);
+    await tester.pumpAndSettle();
+    await tester.longPressAt(tester.getTopLeft(text) + const Offset(8, 8));
+    await tester.pumpAndSettle();
+    expect(find.text('App menu'), findsOneWidget);
+    expect(controller.selectedText, 'Message');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('fold toggles do not add an empty line across chunk boundaries', (
     tester,
   ) async {

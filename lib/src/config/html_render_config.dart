@@ -330,10 +330,8 @@ class HtmlZoomConfig {
 
 /// Text selection of the message body (see [HtmlRenderConfig.selection]).
 ///
-/// Selection works under `MaterialApp`, `CupertinoApp` and a plain
-/// `WidgetsApp`: without Material localizations the view falls back to a
-/// platform selection region (Cupertino controls when Cupertino localizations
-/// exist, otherwise keyboard/mouse selection without a toolbar).
+/// Selection uses a [SelectableRegion] in any host with an [Overlay].
+/// Hosts can supply their selection handles and context menu.
 @immutable
 class HtmlSelectionConfig {
   /// Creates a selection configuration.
@@ -342,15 +340,16 @@ class HtmlSelectionConfig {
     this.contextMenuBuilder,
     this.onSelectionChanged,
     this.selectionColor,
+    this.selectionControls,
   });
 
   /// Whether the message text can be selected and copied.
   final bool enabled;
 
-  /// Builds the selection toolbar. Null uses the platform's adaptive toolbar
-  /// when the host provides the localizations it needs, and no toolbar
-  /// otherwise. Read when the toolbar is shown, so a new closure takes effect
-  /// without rebuilding the message.
+  /// Builds the selection toolbar. Null uses the renderer's default menu
+  /// with labels from the enclosing [WidgetsLocalizations].
+  /// Read when the toolbar is shown, so a new closure takes effect without
+  /// rebuilding the message.
   final SelectableRegionContextMenuBuilder? contextMenuBuilder;
 
   /// Called when the selected content changes (null when cleared). Read when
@@ -361,6 +360,10 @@ class HtmlSelectionConfig {
   /// [DefaultSelectionStyle].
   final Color? selectionColor;
 
+  /// Builds the mobile selection handles. Null uses the renderer's controls.
+  /// Use [TextSelectionHandleControls] so [contextMenuBuilder] handles menus.
+  final TextSelectionControls? selectionControls;
+
   /// Callbacks are compared by presence only: they are always read at event
   /// time, so replacing a closure never needs a rebuild.
   @override
@@ -369,7 +372,8 @@ class HtmlSelectionConfig {
       other.enabled == enabled &&
       (other.contextMenuBuilder == null) == (contextMenuBuilder == null) &&
       (other.onSelectionChanged == null) == (onSelectionChanged == null) &&
-      other.selectionColor == selectionColor;
+      other.selectionColor == selectionColor &&
+      other.selectionControls == selectionControls;
 
   @override
   int get hashCode => Object.hash(
@@ -377,6 +381,7 @@ class HtmlSelectionConfig {
     contextMenuBuilder == null,
     onSelectionChanged == null,
     selectionColor,
+    selectionControls,
   );
 }
 
@@ -859,10 +864,9 @@ class HtmlRenderConfig {
   /// Body appearance, independent of the Flutter application's theme.
   final HtmlEmailColorMode colorMode;
 
-  /// Preferred appearance in auto mode. Null follows the host: the Material
-  /// or Cupertino theme when one is present, otherwise the platform
-  /// brightness. Original and dark modes explicitly select light and dark
-  /// respectively.
+  /// Preferred appearance in auto mode. Null follows [MediaQuery.platformBrightnessOf].
+  /// Apps with their own theme setting can pass that theme's brightness.
+  /// Original and dark modes select light and dark respectively.
   final Brightness? brightness;
 
   /// Canvas and target for adapted light neutral backgrounds in dark mode.
@@ -1072,7 +1076,7 @@ class HtmlRenderConfig {
   final bool enableTextSelection;
 
   /// Text selection settings. Null follows [enableTextSelection] with the
-  /// platform's default toolbar.
+  /// renderer's default toolbar and handles.
   final HtmlSelectionConfig? selection;
 
   /// Enables pinch-to-zoom (and double-tap zoom) of the message body. Null,

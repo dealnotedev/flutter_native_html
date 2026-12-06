@@ -14,6 +14,17 @@ Built for the constraints of email rendering:
   reported through `links: HtmlLinkCallbacks(...)` — the app decides.
 - **Inline + `<style>` CSS** with a real cascade (specificity + source order).
 
+## Installation
+
+Requires Flutter 3.47.0 and Dart 3.12.2 or newer within Dart 3.x.
+
+```sh
+flutter pub add flutter_native_html
+```
+
+The 0.2.0 public preview targets static email content. See the
+[compatibility table](#compatibility) for CSS and layout coverage.
+
 ## Usage
 
 Place `HtmlEmailView` inside a width-bounded parent such as a padded item in a
@@ -77,7 +88,7 @@ the same normalized `url`.
 
 Pass a correctly decoded Dart `String` to `HtmlEmailView(html: ...)`. If your
 provider returns MIME part bytes, decode the transfer encoding before decoding
-the charset. The [MIME companion](packages/html_email_renderer_mime/README.md)
+the charset. The [MIME companion](https://github.com/dealnotedev/flutter_native_html/blob/HEAD/packages/html_email_renderer_mime/README.md)
 provides `decodeMimeEmailTransferEncoding`, `decodeMimeEmailHtml`, and
 `decodeMimeEmailText`. It is available as a separate path dependency in the
 source checkout.
@@ -256,13 +267,15 @@ HtmlEmailView(
   config: const HtmlRenderConfig(
     colorMode: HtmlEmailColorMode.auto, // auto (default), original, dark
     darkBackgroundColor: Color(0xff262629), // match the host's dark surface
-    // brightness: Brightness.dark,    // optional override; otherwise follows Theme
+    // brightness: Brightness.dark,    // optional override of platform brightness
   ),
 )
 ```
 
-`auto` follows the application's appearance. In dark appearance it uses the
-author's `prefers-color-scheme` styles or `color-scheme` declaration, including
+`auto` follows `MediaQuery.platformBrightnessOf(context)`. For an app with its
+own theme setting, pass the app's theme brightness to `HtmlRenderConfig`.
+In dark appearance it uses the author's `prefers-color-scheme` styles or
+`color-scheme` declaration, including
 the head meta hint. Without an author theme it adapts simple text mail with
 neutral backgrounds. Tables, images, background images, saturated surfaces,
 sized layouts, and custom handlers conservatively keep their original colors.
@@ -524,11 +537,23 @@ browser text engines can choose different metrics and fallback fonts.
 `HtmlRenderReport.unsupportedFeatures` and `HtmlEmailAnalysis.unsupportedFeatures`
 help identify unsupported declarations and markup in your corpus.
 
+## Host themes and selection
+
+`HtmlEmailView` and `HtmlEmailScrollView` use Flutter's `SelectableRegion`
+with a built-in selection menu and drag handles. The menu reads labels and
+reading direction from the `WidgetsLocalizations` around the reader, including
+any `Localizations.override`. Apps can register Flutter's
+`GlobalWidgetsLocalizations.delegate` with their supported locales. A host
+with only Flutter's default delegate gets English labels. Apps can provide
+their own controls and menu through `HtmlSelectionConfig.selectionControls`
+and `contextMenuBuilder`. To use the app's theme brightness, pass it in
+`HtmlRenderConfig.brightness`.
+
 ## Development
 
-The root package contains the renderer and its synthetic regression tests. It
-uses `html` for parsing and supports host themes and selection menus from
-Flutter's SDK and standalone `material_ui` and `cupertino_ui` libraries.
+The root package contains the renderer and its synthetic regression tests.
+Its runtime dependencies are Flutter and `html`. Tests use `material_ui`
+and `cupertino_ui` to exercise different Flutter hosts.
 
 The [standalone example](example/example.dart) uses Flutter, `material_ui`, and
 this renderer. Copy it into `lib/main.dart` of a Flutter app with
@@ -539,7 +564,7 @@ checkout, the demo supplies the platform runners, so you can also run
 The full email reader demo runs from the source checkout. It has its own
 platform projects, tests, and `pubspec.yaml`, and uses the MIME companion to
 open `.eml` files as well as separate dependencies for file picking and desktop
-drop. Its bundled messages are synthetic. See the [demo guide](example/README.md).
+drop. Its bundled messages are synthetic. See the [demo guide](https://github.com/dealnotedev/flutter_native_html/blob/HEAD/example/README.md).
 
 The package requires Flutter 3.47.0 or newer and Dart 3.12.2 or later within the
 3.x series. CI checks current stable Flutter and the minimum Flutter SDK from
@@ -583,7 +608,7 @@ The PR calibration compares the repository's synthetic fixtures in Chromium
 and Flutter at 375 and 680 logical pixels. It gates missing text, required decoded
 images, renderer errors, and incomplete captures. Geometry scores and
 screenshots are available in the workflow artifact for diagnosis.
-The [mobile WebView corpus](tool/email_corpus/native/README.md) compares the
+The [mobile WebView corpus](https://github.com/dealnotedev/flutter_native_html/blob/HEAD/tool/email_corpus/native/README.md) compares the
 same MIME fixtures in the platform WebView and Flutter at 390 and 1280 pixels.
 
 Android input tests also run in CI with `./gradlew :app:testDebugUnitTest` from

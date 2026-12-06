@@ -1,9 +1,9 @@
 // ignore: deprecated_member_use
 import 'package:flutter/cupertino.dart';
 // ignore: deprecated_member_use
-import 'package:flutter/material.dart'
-    show MaterialApp, SelectionArea, Scaffold, ThemeData;
+import 'package:flutter/material.dart' show MaterialApp, Scaffold, ThemeData;
 import 'package:flutter/rendering.dart' show SelectedContent;
+import 'package:flutter/services.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -43,11 +43,7 @@ void main() {
     );
     expect(tester.takeException(), isNull);
     expect(find.textContaining('Plain text mail'), findsOneWidget);
-    // Auto mode follows the Cupertino theme / platform brightness.
     expect(_canvas(tester), _darkCanvas);
-    // No MaterialLocalizations: a platform selection region, not the
-    // Material SelectionArea.
-    expect(find.byType(SelectionArea), findsNothing);
     expect(find.byType(SelectableRegion), findsOneWidget);
     final region = tester.widget<SelectableRegion>(
       find.byType(SelectableRegion),
@@ -55,16 +51,23 @@ void main() {
     expect(region.contextMenuBuilder, isNotNull);
   });
 
-  testWidgets('CupertinoTheme brightness wins over the platform', (
+  testWidgets('explicit theme brightness wins over platform brightness', (
     tester,
   ) async {
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
     addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
     await tester.pumpWidget(
-      const CupertinoApp(
-        theme: CupertinoThemeData(brightness: Brightness.dark),
+      CupertinoApp(
+        theme: const CupertinoThemeData(brightness: Brightness.dark),
         home: SingleChildScrollView(
-          child: HtmlEmailView(html: _html, config: _config),
+          child: Builder(
+            builder: (context) => HtmlEmailView(
+              html: _html,
+              config: _config.copyWith(
+                brightness: CupertinoTheme.of(context).brightness,
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -112,8 +115,10 @@ void main() {
     expect(_canvas(tester), _darkCanvas);
     final region = find.byType(SelectableRegion);
     expect(region, findsOneWidget);
-    // Without any toolbar localizations there is no context menu.
-    expect(tester.widget<SelectableRegion>(region).contextMenuBuilder, isNull);
+    expect(
+      tester.widget<SelectableRegion>(region).contextMenuBuilder,
+      isNotNull,
+    );
     expect(
       DefaultSelectionStyle.of(
         tester.element(find.textContaining('Plain text mail')),
@@ -125,6 +130,40 @@ void main() {
     tester.state<SelectableRegionState>(region).selectAll();
     await tester.pump();
     expect(selected?.plainText, contains('Plain text mail'));
+  });
+
+  testWidgets('a WidgetsApp can copy through the default selection menu', (
+    tester,
+  ) async {
+    final clipboard = <Object?>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') clipboard.add(call.arguments);
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    await tester.pumpWidget(
+      WidgetsApp(
+        color: const Color(0xff000000),
+        onGenerateRoute: (settings) => PageRouteBuilder<void>(
+          pageBuilder: (context, _, _) => const SingleChildScrollView(
+            child: HtmlEmailView(html: '<p>Text to copy</p>'),
+          ),
+        ),
+      ),
+    );
+    final region = tester.state<SelectableRegionState>(
+      find.byType(SelectableRegion),
+    );
+    region.selectAll(SelectionChangedCause.toolbar);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Copy'));
+    expect(clipboard, [
+      {'text': 'Text to copy'},
+    ]);
   });
 
   testWidgets('a disabled selection adds no selection region', (tester) async {
@@ -159,6 +198,6 @@ void main() {
         home: const Scaffold(body: HtmlEmailView(html: _html)),
       ),
     );
-    expect(find.byType(SelectionArea), findsOneWidget);
+    expect(find.byType(SelectableRegion), findsOneWidget);
   });
 }

@@ -1,36 +1,17 @@
-# .pubignore replaces .gitignore for `dart pub publish`, so it repeats the
-# local-only entries and drops development tooling from the archive.
-.dart_tool/
-.idea/
-.vs/
-.claude/
-.agents/
-.codex/
-.github/
-.changes/
-.roadmap/
-.local-email-lab/
-.email_test_store/
-build/
-coverage/
-tool/
-packages/
-# Development tests depend on repository fixtures and fonts.
-/test/
-/dart_test.yaml
-/AGENTS.md
-/dump.html
-/dump_html.dart
-/slice.html
-/extract.dart
-*.iml
-/android/
-/ios/
-/linux/
-/macos/
-/windows/
-/web/
-# The full demo uses the companion package via a repository-only path.
+# Include the renderer, its package metadata, and the standalone example.
+/*
+!/CHANGELOG.md
+!/LICENSE
+!/README.md
+!/analysis_options.yaml
+!/pubspec.yaml
+!/lib/
+!/example/
 /example/*
 !/example/example.dart
+
+*.eml
+*.mbox
+*.msg
+*.log
 pubspec_overrides.yaml

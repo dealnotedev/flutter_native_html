@@ -526,6 +526,7 @@ void main() {
               key: UniqueKey(),
               html: html,
               config: HtmlRenderConfig(
+                brightness: Brightness.dark,
                 handlers: const [_Opinionated()],
                 onColorDecision: (value) => decision = value,
               ),

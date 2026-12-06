@@ -36,7 +36,10 @@ Widget _host(
       alignment: Alignment.topLeft,
       child: SizedBox(
         width: width,
-        child: HtmlEmailView.document(document: document, config: config),
+        child: HtmlEmailView.document(
+          document: document,
+          config: config.copyWith(brightness: config.brightness ?? brightness),
+        ),
       ),
     ),
   ),

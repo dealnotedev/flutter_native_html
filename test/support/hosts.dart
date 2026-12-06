@@ -37,9 +37,10 @@ Widget htmlEmailTestHost(
     builder: (context, child) => Directionality(
       textDirection: hostDirection,
       child: MediaQuery(
-        data: MediaQuery.of(
-          context,
-        ).copyWith(textScaler: TextScaler.linear(textScale)),
+        data: MediaQuery.of(context).copyWith(
+          platformBrightness: brightness,
+          textScaler: TextScaler.linear(textScale),
+        ),
         child: child!,
       ),
     ),

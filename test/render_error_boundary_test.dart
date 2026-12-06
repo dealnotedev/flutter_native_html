@@ -270,7 +270,7 @@ void main() {
     expect(tester.widget<Text>(text).data, isNot(contains('color:red')));
     // Selectable like the rendered message.
     expect(
-      find.ancestor(of: text, matching: find.byType(SelectionArea)),
+      find.ancestor(of: text, matching: find.byType(SelectableRegion)),
       findsOneWidget,
     );
   });

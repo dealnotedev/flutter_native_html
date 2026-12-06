@@ -64,7 +64,7 @@ void main() {
     );
     expect(find.text('Loading message'), findsOneWidget);
     expect(find.byType(HtmlEmailZoom), findsNothing);
-    expect(find.byType(SelectionArea), findsNothing);
+    expect(find.byType(SelectableRegion), findsNothing);
     completer.complete(_prepared('<p>Arrived</p>'));
     await tester.pump();
     expect(find.text('Loading message'), findsNothing);

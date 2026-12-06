@@ -28,6 +28,10 @@ Widget _app(
 }) => MaterialApp(
   theme: ThemeData(brightness: brightness),
   themeAnimationDuration: Duration.zero,
+  builder: (context, child) => MediaQuery(
+    data: MediaQuery.of(context).copyWith(platformBrightness: brightness),
+    child: child!,
+  ),
   home: Scaffold(
     body: Align(
       alignment: Alignment.topLeft,

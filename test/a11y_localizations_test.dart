@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart' show SynchronousFuture;
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_native_html/flutter_native_html.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -35,7 +36,120 @@ class _Delegate extends LocalizationsDelegate<HtmlEmailLocalizations> {
   bool shouldReload(_Delegate old) => false;
 }
 
+class _MenuWidgetsStrings extends DefaultWidgetsLocalizations {
+  const _MenuWidgetsStrings({
+    required this.copyButtonLabel,
+    required this.selectAllButtonLabel,
+    required this.shareButtonLabel,
+    required this.textDirection,
+  });
+
+  @override
+  final String copyButtonLabel;
+
+  @override
+  final String selectAllButtonLabel;
+
+  @override
+  final String shareButtonLabel;
+
+  @override
+  final TextDirection textDirection;
+}
+
+const _german = _MenuWidgetsStrings(
+  copyButtonLabel: 'Kopieren',
+  selectAllButtonLabel: 'Alles auswählen',
+  shareButtonLabel: 'Teilen',
+  textDirection: TextDirection.ltr,
+);
+
+const _arabic = _MenuWidgetsStrings(
+  copyButtonLabel: 'نسخ',
+  selectAllButtonLabel: 'اختيار الكل',
+  shareButtonLabel: 'مشاركة',
+  textDirection: TextDirection.rtl,
+);
+
+class _MenuWidgetsDelegate extends LocalizationsDelegate<WidgetsLocalizations> {
+  const _MenuWidgetsDelegate();
+
+  @override
+  bool isSupported(Locale locale) =>
+      locale.languageCode == 'de' || locale.languageCode == 'ar';
+
+  @override
+  Future<WidgetsLocalizations> load(Locale locale) =>
+      SynchronousFuture(locale.languageCode == 'ar' ? _arabic : _german);
+
+  @override
+  bool shouldReload(_MenuWidgetsDelegate old) => false;
+}
+
 void main() {
+  for (final (sliver, locale, strings) in [
+    (false, const Locale('de'), _german),
+    (true, const Locale('ar'), _arabic),
+  ]) {
+    testWidgets('selection menu uses the route locale (sliver: $sliver)', (
+      tester,
+    ) async {
+      final clipboard = <Object?>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') clipboard.add(call.arguments);
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+
+      const html = '<p>Message</p>';
+      await tester.pumpWidget(
+        WidgetsApp(
+          color: const Color(0xff000000),
+          locale: const Locale('en'),
+          onGenerateRoute: (settings) => PageRouteBuilder<void>(
+            pageBuilder: (context, _, _) => Localizations.override(
+              context: context,
+              locale: locale,
+              delegates: const [_MenuWidgetsDelegate()],
+              child: sliver
+                  ? const HtmlEmailScrollView(html: html)
+                  : const SingleChildScrollView(
+                      child: HtmlEmailView(html: html),
+                    ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final text = find.text('Message', findRichText: true);
+      await tester.longPressAt(tester.getTopLeft(text) + const Offset(8, 8));
+      await tester.pumpAndSettle();
+
+      expect(find.text(strings.selectAllButtonLabel), findsOneWidget);
+      expect(find.text(strings.shareButtonLabel), findsOneWidget);
+      expect(find.text('Copy'), findsNothing);
+      final copy = find.text(strings.copyButtonLabel);
+      expect(Directionality.of(tester.element(copy)), strings.textDirection);
+      expect(
+        find.ancestor(
+          of: copy,
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is Semantics && widget.localeForSubtree == locale,
+          ),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(copy);
+      expect(clipboard, [
+        {'text': 'Message'},
+      ]);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  }
+
   testWidgets(
     'the message localizes rejection notices and honors custom text',
     (tester) async {

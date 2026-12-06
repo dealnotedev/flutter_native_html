@@ -38,6 +38,9 @@ Future<void> _pump(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
+  final renderConfig = config.copyWith(
+    brightness: config.brightness ?? brightness,
+  );
   await tester.pumpWidget(
     MaterialApp(
       theme: ThemeData(brightness: brightness),
@@ -50,10 +53,10 @@ Future<void> _pump(
               width: width,
               child: SingleChildScrollView(
                 child: document == null
-                    ? HtmlEmailView(html: html, config: config)
+                    ? HtmlEmailView(html: html, config: renderConfig)
                     : HtmlEmailView.document(
                         document: document,
-                        config: config,
+                        config: renderConfig,
                       ),
               ),
             ),
@@ -135,7 +138,7 @@ void main() {
         boxes.map((box) => box.right).reduce((a, b) => a > b ? a : b),
         344,
       );
-      expect(find.byType(SelectionArea), findsOneWidget);
+      expect(find.byType(SelectableRegion), findsOneWidget);
     }
   });
 

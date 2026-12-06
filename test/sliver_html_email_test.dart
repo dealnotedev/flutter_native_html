@@ -593,7 +593,6 @@ void main() {
       );
       expect(find.textContaining('Prepared text'), findsOneWidget);
       expect(find.byType(SelectableRegion), findsNothing);
-      expect(find.byType(SelectionArea), findsNothing);
 
       await tester.pumpWidget(
         MaterialApp(
@@ -602,7 +601,7 @@ void main() {
           ),
         ),
       );
-      expect(find.byType(SelectionArea), findsOneWidget);
+      expect(find.byType(SelectableRegion), findsOneWidget);
     });
   });
 
